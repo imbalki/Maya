@@ -358,8 +358,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             public void tick() {
                 liveTick();
             }
-        });
-        livePane = new WorkPane(hub, ses.id, new WorkView(this, false), null);
+        }, chatStyle);
+        livePane = new WorkPane(hub, ses.id, new WorkView(this, false, chatStyle), null);
         strip = window.view;
         stripRow = window.head;
         skipBtn = window.skip;
@@ -5282,6 +5282,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         public void oldSteps() {
             startActivity(new android.content.Intent(ChatActivity.this, StepsActivity.class).putExtra("id", ses.id));
         }
+
+        @Override
+        public MayaChatStyle style() {
+            return chatStyle;
+        }
     });
 
     // ------------------------------------------------------------------ steps opened under themselves
@@ -5304,7 +5309,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             f[0] = stepFull = new WorkUi.Full(ChatActivity.this, m, livePane, this, () -> {
                 if (stepFull == f[0]) stepFull = null;
                 liveTick();
-            });
+            }, chatStyle);
         }
 
         @Override
@@ -5375,7 +5380,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }, () -> {
             Sessions.Msg m = liveMsg();
             if (m != null) rowHost.full(m);
-        });
+        }, chatStyle);
         return livePanel;
     }
 

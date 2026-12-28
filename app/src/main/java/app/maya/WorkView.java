@@ -40,6 +40,8 @@ final class WorkView extends FrameLayout {
 
     private final Context c;
     private final boolean small;
+    /** Maya's chat style when shown in a Maya chat; null keeps Buddy's own look for other callers. */
+    private final MayaChatStyle st;
     private Work shown;
     private int version = -1;
     /** The picture on view (a page's or the phone's), for live frames; what it is a picture of. */
@@ -56,10 +58,15 @@ final class WorkView extends FrameLayout {
     private boolean drawnTapped, drawnAll;
 
     WorkView(Context c, boolean small) {
+        this(c, small, null);
+    }
+
+    WorkView(Context c, boolean small, MayaChatStyle st) {
         super(c);
         this.c = c;
         this.small = small;
-        setBackgroundColor(0xFF0B0A09);
+        this.st = st;
+        setBackgroundColor(st != null ? st.code : 0xFF0B0A09);
     }
 
     /** A tile's taps are its own: what is drawn in it doesn't scroll. */
@@ -562,7 +569,9 @@ final class WorkView extends FrameLayout {
             col.addView(card, p);
         }
         if (hits.size() < found.size()) {
-            TextView more = text(c, c.getString(R.string.files_show_more, found.size() - hits.size()), 13, 0xFF8AB4F8);
+            TextView more = st != null
+                    ? st.text(c, c.getString(R.string.files_show_more, found.size() - hits.size()), 14f, 500, st.accentText)
+                    : text(c, c.getString(R.string.files_show_more, found.size() - hits.size()), 13, 0xFF8AB4F8);
             more.setGravity(Gravity.CENTER_VERTICAL);
             more.setMinHeight(dp(c, 44));
             more.setPaddingRelative(dp(c, 4), 0, dp(c, 4), 0);

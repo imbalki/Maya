@@ -50,6 +50,8 @@ final class WorkLine {
     private final ChatHub hub;
     private final Sessions.Session ses;
     private final Host host;
+    /** Maya's chat style, or null for Buddy's own look (the bubble). */
+    private final MayaChatStyle st;
     private final TextView title;
     private final Button stop;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -64,34 +66,45 @@ final class WorkLine {
     private String crewShown = "";
 
     WorkLine(Activity a, ChatHub hub, Sessions.Session ses, Host host) {
+        this(a, hub, ses, host, null);
+    }
+
+    WorkLine(Activity a, ChatHub hub, Sessions.Session ses, Host host, MayaChatStyle st) {
         this.a = a;
         this.hub = hub;
         this.ses = ses;
         this.host = host;
+        this.st = st;
         view = column(a);
         head = row(a);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setMinimumHeight(dp(a, 48));
+        head.setMinimumHeight(dp(a, st != null ? 52 : 48));
         head.setPaddingRelative(dp(a, 16), dp(a, 2), dp(a, 8), dp(a, 2));
         FrameLayout mark = new FrameLayout(a);
-        mark.addView(spinner(a, 18), new FrameLayout.LayoutParams(dp(a, 18), dp(a, 18), Gravity.CENTER));
+        android.widget.ProgressBar spin = spinner(a, 18);
+        if (st != null) spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(st.accent));
+        mark.addView(spin, new FrameLayout.LayoutParams(dp(a, 18), dp(a, 18), Gravity.CENTER));
         head.addView(mark, new LinearLayout.LayoutParams(dp(a, 20), dp(a, 20)));
-        title = text(a, "", 14, TEXT);
+        title = st != null ? st.text(a, "", 15f, 500, st.text) : text(a, "", 14, TEXT);
         title.setMaxLines(2); // ("Waiting for Codex's answer · 40 s" beside Stop)
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setFontFeatureSettings("tnum");
         title.setPaddingRelative(dp(a, 10), 0, dp(a, 8), 0);
         head.addView(title, weight1());
         // Auto: an agent waiting long for its model's answer can be skipped (ChatActivity.paintSkip)
-        skip = pill(a, a.getString(R.string.auto_skip), ACCENT_TEXT, ACCENT_SOFT);
+        skip = buttonPill(a.getString(R.string.auto_skip), st != null ? st.accentText : ACCENT_TEXT,
+                st != null ? st.accentSoft : ACCENT_SOFT);
         skip.setContentDescription(a.getString(R.string.auto_skip_desc));
         skip.setVisibility(View.GONE);
-        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(a, 44));
+        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(a, 44));
         kp.setMarginEnd(dp(a, 6));
         head.addView(skip, kp);
-        stop = pill(a, a.getString(R.string.chat_stop), ERR, ERR_SOFT);
+        stop = buttonPill(a.getString(R.string.chat_stop), st != null ? st.err : ERR,
+                st != null ? st.errSoft : ERR_SOFT);
         stop.setOnClickListener(v -> hub.stop(ses));
-        head.addView(stop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(a, 44)));
+        head.addView(stop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(a, 44)));
         head.setBackgroundResource(ripple(a, false));
         head.setOnClickListener(v -> {
             if (!crew(hub, ses).isEmpty()) crewSheet();
@@ -108,9 +121,13 @@ final class WorkLine {
         engine.view.setVisibility(View.GONE);
         view.addView(engine.view, full());
         View rule = new View(a);
-        rule.setBackgroundColor(OUTLINE);
+        rule.setBackgroundColor(st != null ? st.line : OUTLINE);
         view.addView(rule, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(a, 1))));
         view.setVisibility(View.GONE);
+    }
+
+    private Button buttonPill(String s, int ink, int fill) {
+        return st != null ? st.pillButton(a, s, ink, fill) : pill(a, s, ink, fill);
     }
 
     /** Stop and Auto's Next, here and in the bubble's strip. */

@@ -27,12 +27,25 @@ final class WorkUi {
     }
 
     static int[] tint(int kind, boolean failed) {
-        if (failed) return DARK ? new int[]{0xFF40221F, 0xFFF5A89B} : new int[]{0xFFFADFDB, 0xFFA33A2A};
-        int[][] t = DARK ? TINT : TINT_LIGHT;
+        return tint(kind, failed, null);
+    }
+
+    static int[] tint(int kind, boolean failed, MayaChatStyle st) {
+        boolean dark = st != null ? st.dark : DARK;
+        if (failed) {
+            if (st != null) return new int[]{st.errSoft, st.err};
+            return dark ? new int[]{0xFF40221F, 0xFFF5A89B} : new int[]{0xFFFADFDB, 0xFFA33A2A};
+        }
+        int[][] t = dark ? TINT : TINT_LIGHT;
         return t[Math.max(0, Math.min(kind, t.length - 1))];
     }
 
     private static int good() {
+        return good(null);
+    }
+
+    private static int good(MayaChatStyle st) {
+        if (st != null) return st.ok;
         return DARK ? 0xFF7DD3A3 : 0xFF1F7A45;
     }
 
@@ -62,8 +75,13 @@ final class WorkUi {
 
     /** The colour of what came of a step: red when it failed, green for a command that says it went well. */
     private static int ink(Work w) {
-        if (w.failed) return tint(0, true)[1];
-        return w.kind == Work.RUN && WorkText.tone(w.sub) > 0 ? good() : MUTED;
+        return ink(w, null);
+    }
+
+    private static int ink(Work w, MayaChatStyle st) {
+        if (w.failed) return tint(0, true, st)[1];
+        if (w.kind == Work.RUN && WorkText.tone(w.sub) > 0) return good(st);
+        return st != null ? st.muted : MUTED;
     }
 
     // ------------------------------------------------------------------ a row
@@ -138,19 +156,25 @@ final class WorkUi {
         private final TextView label;
         private final ImageView arrow;
         private final Sessions.Msg first;
+        private final MayaChatStyle st;
         private String drawn = "";
         boolean open;
 
         Repeats(Context c, Sessions.Msg first, Runnable changed) {
+            this(c, first, changed, null);
+        }
+
+        Repeats(Context c, Sessions.Msg first, Runnable changed, MayaChatStyle st) {
             this.first = first;
+            this.st = st;
             view = row(c);
             view.setMinimumHeight(dp(c, 44));
             view.setPaddingRelative(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
-            view.addView(icon(c, symbol(first.work), tint(first.work.kind, first.work.failed || first.notDone)[1], 18));
-            label = text(c, "", 14, TEXT);
+            view.addView(icon(c, symbol(first.work), tint(first.work.kind, first.work.failed || first.notDone, st)[1], 18));
+            label = st != null ? st.text(c, "", 15f, 400, st.text) : text(c, "", 14, TEXT);
             label.setPaddingRelative(dp(c, 12), 0, dp(c, 8), 0);
             view.addView(label, weight1());
-            arrow = icon(c, R.drawable.ms_expand_more, MUTED, 18);
+            arrow = icon(c, R.drawable.ms_expand_more, st != null ? st.muted : MUTED, 18);
             view.addView(arrow);
             view.setBackgroundResource(ripple(c, false));
             view.setOnClickListener(v -> {
@@ -188,6 +212,8 @@ final class WorkUi {
         final LinearLayout line;
         private final Context c;
         private final Host host;
+        /** Maya's chat style, or null for Buddy's own look (the bubble and other callers). */
+        private final MayaChatStyle st;
         /** Where its state is kept as the user left it (see STATE). */
         private final java.util.Map<Sessions.Msg, Integer> state;
         private final FrameLayout tile;
@@ -202,41 +228,46 @@ final class WorkUi {
         private String drawn = "", thumbOf = "";
 
         Row(Context c, Sessions.Msg msg, Host host) {
-            this(c, msg, host, STATE);
+            this(c, msg, host, STATE, null);
         }
 
         Row(Context c, Sessions.Msg msg, Host host, java.util.Map<Sessions.Msg, Integer> state) {
+            this(c, msg, host, state, null);
+        }
+
+        Row(Context c, Sessions.Msg msg, Host host, java.util.Map<Sessions.Msg, Integer> state, MayaChatStyle st) {
             this.c = c;
             this.msg = msg;
             this.host = host;
+            this.st = st;
             this.state = state == null ? STATE : state;
             view = column(c);
             line = row(c);
             line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setMinimumHeight(dp(c, 44));
+            line.setMinimumHeight(dp(c, st != null ? 48 : 44));
             line.setPaddingRelative(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
             view.addView(line, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             tile = new FrameLayout(c);
             line.addView(tile, new LinearLayout.LayoutParams(dp(c, 20), dp(c, 20)));
             LinearLayout words = column(c);
             words.setPaddingRelative(dp(c, 10), 0, dp(c, 8), 0);
-            title = text(c, "", 14, TEXT);
+            title = st != null ? st.text(c, "", 15f, 500, st.text) : text(c, "", 14, TEXT);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             words.addView(title);
-            sub = text(c, "", 13, MUTED); // (only for a step that failed: why, under it)
+            sub = st != null ? st.text(c, "", 14f, 400, st.muted) : text(c, "", 13, MUTED); // (only for a step that failed: why, under it)
             words.addView(sub);
             line.addView(words, weight1());
             // (the phone or the page after it, small)
             thumb = new WorkView.Top(c);
-            thumb.setBackground(rounded(c, CARD2, 6));
+            thumb.setBackground(rounded(c, st != null ? st.card2 : CARD2, 6));
             thumb.setClipToOutline(true);
             thumb.setVisibility(View.GONE);
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(c, 44), dp(c, 28));
             tp.setMarginEnd(dp(c, 8));
             line.addView(thumb, tp);
-            time = text(c, "", 12, MUTED);
+            time = st != null ? st.text(c, "", 13f, 400, st.muted) : text(c, "", 12, MUTED);
             line.addView(time);
-            arrow = icon(c, R.drawable.ms_expand_more, MUTED, 18);
+            arrow = icon(c, R.drawable.ms_expand_more, st != null ? st.muted : MUTED, 18);
             LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(c, 18), dp(c, 18));
             ap.setMarginStart(dp(c, 6));
             arrow.setVisibility(View.GONE);
@@ -247,26 +278,29 @@ final class WorkUi {
             view.addView(more, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             // its work, in a dark box under its line, and under that what more there is
             panel = column(c);
-            panel.setBackground(rounded(c, 0xFF0B0A09, 12));
+            panel.setBackground(rounded(c, st != null ? st.code : 0xFF0B0A09, 12));
             panel.setClipToOutline(true);
             box = new Box(c);
             panel.addView(box, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             foot = row(c);
             foot.setGravity(Gravity.CENTER_VERTICAL);
+            final int codeBg = st != null ? st.code : 0xFF0B0A09;
+            final int ruleColor = st != null ? st.line : 0xFF22201E;
             foot.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
-                    new android.graphics.drawable.ColorDrawable(0xFF22201E), new android.graphics.drawable.ColorDrawable(0xFF0B0A09)}) {{
+                    new android.graphics.drawable.ColorDrawable(ruleColor), new android.graphics.drawable.ColorDrawable(codeBg)}) {{
                 setLayerInset(1, 0, Math.max(1, dp(c, 1)), 0, 0);
             }});
-            footText = single(text(c, "", 13, 0xFF8AB4F8));
+            footText = single(st != null ? st.text(c, "", 14f, 500, st.accentText) : text(c, "", 13, 0xFF8AB4F8));
             footText.setGravity(Gravity.CENTER_VERTICAL);
             footText.setPaddingRelative(dp(c, 12), 0, dp(c, 12), 0);
-            footText.setMinHeight(dp(c, 44));
+            footText.setMinHeight(dp(c, st != null ? 48 : 44));
             footText.setBackgroundResource(ripple(c, false));
             footText.setOnClickListener(v -> footTap());
             foot.addView(footText, weight1());
-            android.widget.ImageButton big = iconButton(c, R.drawable.ms_open_in_full, c.getString(R.string.work_full_screen), 0xFFC9C3B9);
+            android.widget.ImageButton big = iconButton(c, R.drawable.ms_open_in_full, c.getString(R.string.work_full_screen),
+                    st != null ? st.text2 : 0xFFC9C3B9);
             big.setOnClickListener(v -> host.full(msg));
-            foot.addView(big, new LinearLayout.LayoutParams(dp(c, 48), dp(c, 44)));
+            foot.addView(big, new LinearLayout.LayoutParams(dp(c, 48), dp(c, st != null ? 48 : 44)));
             panel.addView(foot, full());
             panel.setVisibility(View.GONE);
             LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -369,14 +403,16 @@ final class WorkUi {
         private void details(Work w, String shown) {
             more.removeAllViews();
             if (w != null && w.mayasPhone()) { // (its answer was the agent's: a short line instead, and how long)
-                TextView v = text(c, w.noPicture(), 13, w.failed || msg.notDone ? tint(0, true)[1] : MUTED);
+                boolean bad = w.failed || msg.notDone;
+                TextView v = st != null ? st.text(c, w.noPicture(), 14f, 400, bad ? st.err : st.muted)
+                        : text(c, w.noPicture(), 13, bad ? tint(0, true)[1] : MUTED);
                 more.addView(v, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
                 String took = time(c, w.ms);
-                if (!took.isEmpty()) pair(R.string.work_took, took, TEXT);
+                if (!took.isEmpty()) pair(R.string.work_took, took, textInk());
                 return;
             }
             String asked = bare(msg.text.trim());
-            if (!asked.equals(shown)) pair(R.string.work_asked, asked, TEXT);
+            if (!asked.equals(shown)) pair(R.string.work_asked, asked, textInk());
             else if (cut()) whole(asked);
             String back = w == null ? "" : w.detail("out").trim();
             String[] lines = back.split("\n", -1);
@@ -385,9 +421,17 @@ final class WorkUi {
             // (Maya's own word to the agent that it was done, "Shown.", "Pressed.", is nothing for the user)
             boolean nod = w != null && w.mayas() && !failed && back.matches("[\\p{L} ]{1,24}\\.?");
             if (!nod) pair(R.string.work_came_back, back.isEmpty() ? c.getString(R.string.work_nothing_back) : back,
-                    failed ? tint(0, true)[1] : back.isEmpty() ? MUTED : TEXT);
+                    failed ? tint(0, true, st)[1] : back.isEmpty() ? mutedInk() : textInk());
             String took = w == null ? "" : time(c, w.ms);
-            if (!took.isEmpty()) pair(R.string.work_took, took, TEXT);
+            if (!took.isEmpty()) pair(R.string.work_took, took, textInk());
+        }
+
+        private int textInk() {
+            return st != null ? st.text : TEXT;
+        }
+
+        private int mutedInk() {
+            return st != null ? st.muted : MUTED;
         }
 
         /** Its line doesn't show all of its words. */
@@ -398,7 +442,7 @@ final class WorkUi {
 
         /** Its words in full, above what came back. */
         private void whole(String s) {
-            TextView v = text(c, s, 14, TEXT);
+            TextView v = st != null ? st.text(c, s, 15f, 400, st.text) : text(c, s, 14, TEXT);
             host.words(v, s);
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             more.addView(v, p);
@@ -406,9 +450,10 @@ final class WorkUi {
 
         private void pair(int label, String value, int ink) {
             LinearLayout r = row(c);
-            TextView l = text(c, c.getString(label), 13, MUTED);
-            r.addView(l, new LinearLayout.LayoutParams(dp(c, 88), LinearLayout.LayoutParams.WRAP_CONTENT));
-            TextView v = text(c, value, 13, ink);
+            TextView l = st != null ? st.text(c, c.getString(label), 14f, 400, st.muted)
+                    : text(c, c.getString(label), 13, MUTED);
+            r.addView(l, new LinearLayout.LayoutParams(dp(c, st != null ? 96 : 88), LinearLayout.LayoutParams.WRAP_CONTENT));
+            TextView v = st != null ? st.text(c, value, 14f, 400, ink) : text(c, value, 13, ink);
             host.words(v, value);
             r.addView(v, weight1());
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -452,7 +497,7 @@ final class WorkUi {
             if (key.equals(drawn)) return;
             drawn = key;
             save();
-            int[] t = tint(w == null ? Work.OTHER : w.kind, failed);
+            int[] t = tint(w == null ? Work.OTHER : w.kind, failed, st);
             tile.removeAllViews();
             tile.addView(icon(c, symbol(w), t[1], 18), new FrameLayout.LayoutParams(dp(c, 18), dp(c, 18), Gravity.CENTER));
             String s = bare(w == null ? msg.text.trim() : w.title());
@@ -470,14 +515,15 @@ final class WorkUi {
             if (!under.isEmpty() && !below) {
                 int from = said.length();
                 said.append(" · ").append(under);
-                said.setSpan(new android.text.style.ForegroundColorSpan(now ? ACCENT_TEXT : ink(w)), from, said.length(), 0);
+                said.setSpan(new android.text.style.ForegroundColorSpan(now ? (st != null ? st.accentText : ACCENT_TEXT) : ink(w, st)),
+                        from, said.length(), 0);
             }
             title.setText(said);
             title.setMaxLines(w == null ? 6 : 1);
             sub.setText(below ? under : "");
             sub.setMaxLines(opened ? Integer.MAX_VALUE : 3);
             sub.setVisibility(below ? View.VISIBLE : View.GONE);
-            sub.setTextColor(tint(0, true)[1]);
+            sub.setTextColor(tint(0, true, st)[1]);
             time.setText(now || w == null ? "" : time(c, w.ms));
             java.io.File f = w == null || w.shot.isEmpty() ? null : w.pictureFile();
             String of = f == null ? "" : f.getPath();
@@ -501,7 +547,7 @@ final class WorkUi {
             panel.setVisibility(showPanel ? View.VISIBLE : View.GONE);
             if (showMore) details(w, s);
             more.setVisibility(showMore ? View.VISIBLE : View.GONE);
-            view.setBackground(opened ? rounded(c, CARD, 14) : null);
+            view.setBackground(opened ? (st != null ? st.outlined(c, st.card, 20, st.line, 1) : rounded(c, CARD, 14)) : null);
             line.setForeground(c.getDrawable(ripple(c, false)));
             line.setContentDescription(s + (under.isEmpty() ? "" : ", " + under));
             line.setStateDescription(c.getString((live ? host.liveShown() : opened) ? R.string.work_details_open : R.string.work_details_closed));
@@ -511,7 +557,7 @@ final class WorkUi {
         private void paintPanel(Work w) {
             boolean pic = livePicture(w) || picture(w) != null;
             if (work == null) {
-                work = new WorkView(c, false);
+                work = new WorkView(c, false, st);
                 // (finished: from its start; running: its end as it comes, and it stays so when it ends: no jump)
                 work.tapped = !w.running;
                 box.removeAllViews();
@@ -553,24 +599,31 @@ final class WorkUi {
         private final LinearLayout slim, panel;
 
         Live(Activity c, Runnable tap, Runnable full) {
+            this(c, tap, full, null);
+        }
+
+        Live(Activity c, Runnable tap, Runnable full, MayaChatStyle st) {
             view = column(c);
             slim = row(c);
             slim.setGravity(Gravity.CENTER_VERTICAL);
-            slim.setMinimumHeight(dp(c, 44));
+            slim.setMinimumHeight(dp(c, st != null ? 48 : 44));
             slim.setPaddingRelative(dp(c, 12), 0, dp(c, 12), 0);
-            slim.setBackground(rounded(c, 0xFF0B0A09, 12));
-            slim.addView(spinner(c, 16), new LinearLayout.LayoutParams(dp(c, 16), dp(c, 16)));
-            TextView t = text(c, c.getString(R.string.work_getting_screen), 13, 0xFFA39D93);
+            slim.setBackground(rounded(c, st != null ? st.code : 0xFF0B0A09, 12));
+            android.widget.ProgressBar sp0 = spinner(c, 16);
+            if (st != null) sp0.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(st.accent));
+            slim.addView(sp0, new LinearLayout.LayoutParams(dp(c, 16), dp(c, 16)));
+            TextView t = st != null ? st.text(c, c.getString(R.string.work_getting_screen), 14f, 400, st.text2)
+                    : text(c, c.getString(R.string.work_getting_screen), 13, 0xFFA39D93);
             t.setPaddingRelative(dp(c, 10), 0, 0, 0);
             slim.addView(t, weight1());
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             view.addView(slim, sp);
             panel = column(c);
-            panel.setBackground(rounded(c, 0xFF0B0A09, 12));
+            panel.setBackground(rounded(c, st != null ? st.code : 0xFF0B0A09, 12));
             panel.setClipToOutline(true);
             box = new Box(c);
             box.max = dp(c, TEXT_DP);
-            work = new WorkView(c, false);
+            work = new WorkView(c, false, st);
             work.setOnClickListener(v -> tap.run());
             work.setContentDescription(c.getString(R.string.work_see_big));
             box.addView(work, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -578,18 +631,20 @@ final class WorkUi {
             LinearLayout foot = row(c);
             foot.setGravity(Gravity.CENTER_VERTICAL);
             View rule = new View(c);
-            rule.setBackgroundColor(0xFF22201E);
+            rule.setBackgroundColor(st != null ? st.line : 0xFF22201E);
             panel.addView(rule, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 1))));
-            TextView follow = single(text(c, c.getString(R.string.work_follow_full), 13, 0xFF8AB4F8));
+            TextView follow = single(st != null ? st.text(c, c.getString(R.string.work_follow_full), 14f, 500, st.accentText)
+                    : text(c, c.getString(R.string.work_follow_full), 13, 0xFF8AB4F8));
             follow.setGravity(Gravity.CENTER_VERTICAL);
             follow.setPaddingRelative(dp(c, 12), 0, dp(c, 12), 0);
-            follow.setMinHeight(dp(c, 44));
+            follow.setMinHeight(dp(c, st != null ? 48 : 44));
             follow.setBackgroundResource(ripple(c, false));
             follow.setOnClickListener(v -> full.run());
             foot.addView(follow, weight1());
-            android.widget.ImageButton big = iconButton(c, R.drawable.ms_open_in_full, c.getString(R.string.work_full_screen), 0xFFC9C3B9);
+            android.widget.ImageButton big = iconButton(c, R.drawable.ms_open_in_full, c.getString(R.string.work_full_screen),
+                    st != null ? st.text2 : 0xFFC9C3B9);
             big.setOnClickListener(v -> full.run());
-            foot.addView(big, new LinearLayout.LayoutParams(dp(c, 48), dp(c, 44)));
+            foot.addView(big, new LinearLayout.LayoutParams(dp(c, 48), dp(c, st != null ? 48 : 44)));
             panel.addView(foot, full());
             view.addView(panel, full());
             LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -660,24 +715,30 @@ final class WorkUi {
         private boolean owns, on = true;
 
         Full(Activity a, Sessions.Msg m, WorkPane live, Host host, Runnable closed) {
+            this(a, m, live, host, closed, null);
+        }
+
+        Full(Activity a, Sessions.Msg m, WorkPane live, Host host, Runnable closed, MayaChatStyle st) {
             this.w = m.work;
             this.live = live;
             d = new android.app.Dialog(a, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
             LinearLayout col = column(a);
-            col.setBackgroundColor(0xFF0B0A09);
+            col.setBackgroundColor(st != null ? st.code : 0xFF0B0A09);
             LinearLayout bar = row(a);
             bar.setGravity(Gravity.CENTER_VERTICAL);
             bar.setMinimumHeight(dp(a, 56));
             bar.setPaddingRelative(dp(a, 4), 0, dp(a, 12), 0);
-            bar.setBackgroundColor(0xFF1C1B19);
-            android.widget.ImageButton back = iconButton(a, R.drawable.ms_arrow_back, a.getString(R.string.chat_back), 0xFFF3EFE8);
+            bar.setBackgroundColor(st != null ? st.card : 0xFF1C1B19);
+            android.widget.ImageButton back = iconButton(a, R.drawable.ms_arrow_back, a.getString(R.string.chat_back),
+                    st != null ? st.text : 0xFFF3EFE8);
             back.setOnClickListener(x -> d.dismiss());
             bar.addView(back, new LinearLayout.LayoutParams(dp(a, 48), dp(a, 48)));
-            TextView t = single(text(a, bare(w.title()), 16, 0xFFF3EFE8));
+            TextView t = single(st != null ? st.text(a, bare(w.title()), 17f, 600, st.text)
+                    : text(a, bare(w.title()), 16, 0xFFF3EFE8));
             t.setPaddingRelative(dp(a, 4), 0, 0, 0);
             bar.addView(t, weight1());
             col.addView(bar, full());
-            v = new WorkView(a, false);
+            v = new WorkView(a, false, st);
             v.tapped = !w.running;
             v.all = true;
             col.addView(v, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -751,8 +812,12 @@ final class WorkUi {
         private boolean live, whole;
 
         Thought(Context c, Sessions.Msg msg, Runnable copied) {
+            this(c, msg, copied, null);
+        }
+
+        Thought(Context c, Sessions.Msg msg, Runnable copied, MayaChatStyle st) {
             this.msg = msg;
-            view = text(c, "", 15, MUTED);
+            view = st != null ? st.text(c, "", 16f, 400, st.muted) : text(c, "", 15, MUTED);
             view.setLineSpacing(0, 1.15f);
             view.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
             view.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -832,9 +897,13 @@ final class WorkUi {
     }
 
     static View done(Context a, List<Sessions.Msg> steps, boolean open, Runnable all) {
+        return done(a, steps, open, all, null);
+    }
+
+    static View done(Context a, List<Sessions.Msg> steps, boolean open, Runnable all, MayaChatStyle st) {
         Summary summary = new Summary(a, steps);
         String head = summary.head, many = summary.many;
-        TextView t = text(a, "", 14, MUTED);
+        TextView t = st != null ? st.text(a, "", 15f, 500, st.muted) : text(a, "", 14, MUTED);
         LinearLayout card = new LinearLayout(a) {
             @Override
             protected void onMeasure(int ws, int hs) {
@@ -850,13 +919,14 @@ final class WorkUi {
             }
         };
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(rounded(a, CARD, 16));
-        card.setMinimumHeight(dp(a, 44));
+        card.setBackground(st != null ? st.outlined(a, st.card, 22, st.line, 1) : rounded(a, CARD, 16));
+        card.setMinimumHeight(dp(a, st != null ? 52 : 44));
         card.setPaddingRelative(dp(a, 12), dp(a, 4), dp(a, 10), dp(a, 4));
         boolean bad = summary.bad, stopped = summary.stopped;
-        card.addView(icon(a, bad ? R.drawable.ms_error : stopped ? R.drawable.ms_close : R.drawable.ms_check, bad ? ERR : stopped ? MUTED : OK, 18));
+        card.addView(icon(a, bad ? R.drawable.ms_error : stopped ? R.drawable.ms_close : R.drawable.ms_check,
+                bad ? (st != null ? st.err : ERR) : stopped ? (st != null ? st.muted : MUTED) : (st != null ? st.ok : OK), 18));
         android.text.SpannableStringBuilder line = new android.text.SpannableStringBuilder(head);
-        line.setSpan(new android.text.style.ForegroundColorSpan(TEXT), 0, line.length(), 0);
+        line.setSpan(new android.text.style.ForegroundColorSpan(st != null ? st.text : TEXT), 0, line.length(), 0);
         if (!many.isEmpty()) line.append(" · ").append(many);
         t.setText(line);
         t.setPaddingRelative(dp(a, 10), 0, dp(a, 8), 0);
@@ -864,12 +934,13 @@ final class WorkUi {
         int shown = 0;
         for (int k : summary.kinds) {
             if (shown++ == 4) break;
-            ImageView i = icon(a, symbol(k), tint(k, false)[1], 16);
+            ImageView i = icon(a, symbol(k), tint(k, false, st)[1], 16);
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(a, 16), dp(a, 16));
             ip.setMarginStart(dp(a, 4));
             card.addView(i, ip);
         }
-        ImageView arrow = icon(a, open ? R.drawable.ms_expand_less : R.drawable.ms_expand_more, MUTED, 20);
+        ImageView arrow = icon(a, open ? R.drawable.ms_expand_less : R.drawable.ms_expand_more,
+                st != null ? st.muted : MUTED, 20);
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(a, 20), dp(a, 20));
         ap.setMarginStart(dp(a, 8));
         card.addView(arrow, ap);

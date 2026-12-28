@@ -158,4 +158,51 @@ public class MayaChatStyleTest {
                         && read("src/main/java/app/maya/ModelTroubleCard.java").contains("return build(c, bodyText, tryAgain, chooseModel, null, null);")
                         && read("src/main/java/app/maya/FreeLimitCard.java").contains("return build(c, hub, ses, bodyText, null);"));
     }
+
+    @Test
+    public void workRowsStepsAndStripUseMayaStyleWhenPassedAndKeepBuddyDefault() throws Exception {
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        String workUi = read("src/main/java/app/maya/WorkUi.java");
+        String workLine = read("src/main/java/app/maya/WorkLine.java");
+        String workView = read("src/main/java/app/maya/WorkView.java");
+        String turns = read("src/main/java/app/maya/Turns.java");
+        assertTrue("work rows keep a Buddy constructor and take Maya style explicitly",
+                workUi.contains("Row(Context c, Sessions.Msg msg, Host host) {")
+                        && workUi.contains("Row(Context c, Sessions.Msg msg, Host host, java.util.Map<Sessions.Msg, Integer> state, MayaChatStyle st)")
+                        && workUi.contains("Repeats(Context c, Sessions.Msg first, Runnable changed) {")
+                        && workUi.contains("Live(Activity c, Runnable tap, Runnable full) {")
+                        && workUi.contains("Thought(Context c, Sessions.Msg msg, Runnable copied) {")
+                        && workUi.contains("Full(Activity a, Sessions.Msg m, WorkPane live, Host host, Runnable closed) {"));
+        assertTrue("step rows, thoughts, live panel, full view and done card use the explicit Maya style",
+                workUi.contains("tint(w == null ? Work.OTHER : w.kind, failed, st)")
+                        && workUi.contains("st.text(c, \"\", 15f, 500, st.text)")
+                        && workUi.contains("new WorkView(c, false, st)")
+                        && workUi.contains("st.outlined(c, st.card, 20, st.line, 1)")
+                        && workUi.contains("static View done(Context a, List<Sessions.Msg> steps, boolean open, Runnable all, MayaChatStyle st)")
+                        && workUi.contains("st.outlined(a, st.card, 22, st.line, 1)"));
+        assertTrue("working strip keeps Buddy pill for the bubble and uses Maya palette when passed",
+                workLine.contains("WorkLine(Activity a, ChatHub hub, Sessions.Session ses, Host host) {")
+                        && workLine.contains("WorkLine(Activity a, ChatHub hub, Sessions.Session ses, Host host, MayaChatStyle st)")
+                        && workLine.contains("buttonPill(a.getString(R.string.chat_stop)")
+                        && workLine.contains("st.pillButton(a, s, ink, fill)"));
+        assertTrue("Turns asks the chat for its style and defaults to Buddy",
+                turns.contains("default MayaChatStyle style()")
+                        && turns.contains("new WorkUi.Thought(c, m, host::copied, st)")
+                        && turns.contains("new WorkUi.Row(c, m, host.rows(), host.rowState(), st)")
+                        && turns.contains("host.style()")
+                        && chat.contains("public MayaChatStyle style()")
+                        && chat.contains("return chatStyle;"));
+        assertTrue("chat passes its style into its work and steps views",
+                chat.contains("}, chatStyle);")
+                        && chat.contains("new WorkView(this, false, chatStyle)")
+                        && chat.contains("new WorkUi.Full(ChatActivity.this, m, livePane, this, () -> {")
+                        && chat.contains("}, chatStyle);")
+                        && chat.contains("livePanel = new WorkUi.Live(this, () -> {"));
+        assertTrue("code and terminal keep the mono typeface in Maya style",
+                workView.contains("private TextView mono(int sp, int color)")
+                        && workView.contains("monoText(c, \"\", sp, color)")
+                        && read("src/main/java/app/maya/ThoughtRow.java").contains("Ui.mono(c, 500)"));
+        assertTrue("work style never mutates the shared Ui palette",
+                !workUi.contains("Ui.BG =") && !workLine.contains("Ui.ACCENT =") && !workView.contains("Ui.CARD ="));
+    }
 }

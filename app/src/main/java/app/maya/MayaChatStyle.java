@@ -153,6 +153,13 @@ final class MayaChatStyle {
         return styledButton(c, label, 0x00000000, accentText, 48, 24, 0, 0);
     }
 
+    /** A soft pill like Stop or Next in the working strip: 48 high, rounded 24, its own ink and tint. */
+    Button pillButton(Context c, String label, int ink, int fill) {
+        Button b = styledButton(c, label, fill, ink, 48, 24, 0, 0);
+        b.setPaddingRelative(MayaLook.dp(c, 16), 0, MayaLook.dp(c, 16), 0);
+        return b;
+    }
+
     /** A full-width answer choice in a question card: outlined, left aligned and wrapping at large text. */
     Button optionButton(Context c, String label) {
         Button b = outlinedButton(c, label, text);

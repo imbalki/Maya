@@ -25,6 +25,7 @@ final class ThoughtRow {
     final Sessions.Msg msg;
     final LinearLayout view;
     private final Context c;
+    private final MayaChatStyle st;
     private final FrameLayout mark;
     private final TextView label, body;
     private final ImageView chevron;
@@ -35,22 +36,28 @@ final class ThoughtRow {
 
     /** copied: says the text was copied (each screen has its own way). */
     ThoughtRow(Context c, Sessions.Msg msg, Runnable copied) {
+        this(c, msg, copied, null);
+    }
+
+    ThoughtRow(Context c, Sessions.Msg msg, Runnable copied, MayaChatStyle st) {
         this.c = c;
         this.msg = msg;
+        this.st = st;
         view = column(c);
         view.setPaddingRelative(0, dp(c, 4), 0, dp(c, 4));
         LinearLayout head = row(c);
         head.setGravity(Gravity.CENTER_VERTICAL);
         mark = new FrameLayout(c);
         head.addView(mark, new LinearLayout.LayoutParams(dp(c, 16), dp(c, 16)));
-        label = monoText(c, "", 12, TEXT);
+        label = st != null ? st.text(c, "", 14f, 500, st.text) : monoText(c, "", 12, TEXT);
+        if (st != null) label.setTypeface(Ui.mono(c, 500));
         label.setPaddingRelative(dp(c, 8), 0, 0, 0);
         head.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        chevron = icon(c, R.drawable.ms_expand_more, MUTED, 16);
+        chevron = icon(c, R.drawable.ms_expand_more, st != null ? st.muted : MUTED, 16);
         head.addView(chevron);
         view.addView(head, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        body = text(c, "", 13, MUTED);
+        body = st != null ? st.text(c, "", 15f, 400, st.muted) : text(c, "", 13, MUTED);
         body.setLineSpacing(0, 1.2f);
         body.setPaddingRelative(dp(c, 24), dp(c, 4), 0, 0); // (under the label, past the mark)
         view.addView(body, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -83,9 +90,11 @@ final class ThoughtRow {
         if (state != drawn) {
             mark.removeAllViews();
             if (state == 0) {
-                mark.addView(spinner(c, 14), new FrameLayout.LayoutParams(dp(c, 14), dp(c, 14), Gravity.CENTER));
+                android.widget.ProgressBar sp = spinner(c, 14);
+                if (st != null) sp.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(st.accent));
+                mark.addView(sp, new FrameLayout.LayoutParams(dp(c, 14), dp(c, 14), Gravity.CENTER));
             } else {
-                mark.addView(icon(c, R.drawable.ms_auto_awesome, MUTED, 16),
+                mark.addView(icon(c, R.drawable.ms_auto_awesome, st != null ? st.muted : MUTED, 16),
                         new FrameLayout.LayoutParams(dp(c, 16), dp(c, 16), Gravity.CENTER));
             }
             chevron.setVisibility(state == 0 ? View.GONE : View.VISIBLE);

@@ -40,6 +40,11 @@ final class Turns {
         default java.util.Map<Sessions.Msg, Integer> rowState() {
             return null;
         }
+
+        /** Maya's chat style, or null for Buddy's own look (the bubble). */
+        default MayaChatStyle style() {
+            return null;
+        }
     }
 
     static boolean folds(Sessions.Msg m) {
@@ -212,12 +217,13 @@ final class Turns {
         private void rows(Part p) {
             for (int i = p.rows.size(); i < p.steps.size(); i++) {
                 final Sessions.Msg m = p.steps.get(i);
+                MayaChatStyle st = host.style();
                 if (m.thought != null) {
-                    WorkUi.Thought t = new WorkUi.Thought(c, m, host::copied);
+                    WorkUi.Thought t = new WorkUi.Thought(c, m, host::copied, st);
                     p.rows.add(t);
                     p.box.addView(t.view, full());
                 } else {
-                    WorkUi.Row r = new WorkUi.Row(c, m, host.rows(), host.rowState());
+                    WorkUi.Row r = new WorkUi.Row(c, m, host.rows(), host.rowState(), st);
                     host.longPress(r.line, () -> m.text); // (one still being written changes)
                     p.rows.add(r);
                     p.box.addView(r.view, full());
@@ -252,7 +258,7 @@ final class Turns {
                                 group = new WorkUi.Repeats(c, r.msg, () -> {
                                     host.rows().toggled();
                                     sync();
-                                });
+                                }, host.style());
                                 group.open = r.opened();
                                 p.groups.put(r, group);
                                 p.box.addView(group.view, p.box.indexOfChild(r.view), full());
@@ -322,19 +328,21 @@ final class Turns {
             top.removeAllViews();
             top.setVisibility(View.VISIBLE);
             if (!worked) { // it only thought: that, in a line
-                for (Sessions.Msg m : all) top.addView(new ThoughtRow(c, m, host::copied).view, full());
+                for (Sessions.Msg m : all) top.addView(new ThoughtRow(c, m, host::copied, host.style()).view, full());
                 return;
             }
             top.addView(WorkUi.done(c, all, open, () -> {
                 open = !open;
                 fold();
-            }), full());
+            }, host.style()), full());
             Sessions.Session ses = host.ses();
             boolean known = ses.incognito;
             for (Sessions.Msg m : all) known |= m.work != null;
             if (!known && open && StepLog.dir(c, ses.id).isDirectory()) {
                 // a run from before its steps were kept here (2.9.0 and older): their pictures are on a page of their own
-                TextView v = text(c, c.getString(R.string.steps_view), 15, ACCENT_TEXT);
+                MayaChatStyle st = host.style();
+                TextView v = st != null ? st.text(c, c.getString(R.string.steps_view), 16f, 500, st.accentText)
+                        : text(c, c.getString(R.string.steps_view), 15, ACCENT_TEXT);
                 v.setGravity(Gravity.CENTER_VERTICAL);
                 v.setMinHeight(dp(c, 48));
                 v.setPaddingRelative(dp(c, 16), 0, dp(c, 16), 0);
