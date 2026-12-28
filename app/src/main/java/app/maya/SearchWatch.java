@@ -33,6 +33,13 @@ final class SearchWatch {
     private static final Pattern SEARCH_HOST = Pattern.compile("(?i)^(?:www\\.|m\\.)?(?:google\\.[a-z.]+|bing\\.com|"
             + "duckduckgo\\.com|search\\.yahoo\\.com|yahoo\\.com|yandex\\.[a-z.]+|search\\.brave\\.com|brave\\.com|"
             + "ecosia\\.org|startpage\\.com|baidu\\.com|qwant\\.com)$");
+    /** A short reply that only says what the agent will do next is not an answer. */
+    private static final Pattern NEXT_STEP = Pattern.compile("(?iu)"
+            + "(?:^\\s*(?:let me|let's|i'?ll|i will|i'?m going to|i am going to|i'?m checking|i am checking"
+            + "|checking|looking|searching|trying)\\b)"
+            + "|\\b(?:let me|let's|i'?ll|i will|i'?m going to|i am going to)\\b[^.!?\\n]{0,60}"
+            + "\\b(?:check|checking|look|looking|search|searching|try|trying|open|opening|visit|visiting"
+            + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
     private final boolean watch;
@@ -82,9 +89,29 @@ final class SearchWatch {
         if (saysKeepLooking(text)) keepLooking = true;
     }
 
-    /** The agent gave a reply: the search has its answer. */
+    /** Any reply used to count as the answer; kept for callers with no words. */
     void answered() {
         answered = true;
+    }
+
+    /** The agent replied: only a real answer ends the watch, not a short remark about checking next. */
+    void answered(String text) {
+        if (realAnswer(text)) answered = true;
+    }
+
+    /**
+     * A reply is real enough to end the search watch when it is at least about 120 characters, or has a price or
+     * number and is not only saying what the agent will do next.
+     */
+    static boolean realAnswer(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        if (t.isEmpty()) return false;
+        if (t.length() >= 120) return true;
+        boolean number = false;
+        for (int i = 0; i < t.length(); i++) if (Character.isDigit(t.charAt(i))) { number = true; break; }
+        if (!number) return false;
+        return !NEXT_STEP.matcher(t).find();
     }
 
     boolean due(long now) {

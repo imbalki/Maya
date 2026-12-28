@@ -37,8 +37,26 @@ public class SearchWatchTest {
     public void anAnswerOrKeepLookingStopsIt() {
         SearchWatch w = new SearchWatch("Look up the price of a tablet", T0);
         w.sawSearch();
-        w.answered();
+        w.answered("The cheapest tablet is 12,999 at Example Store.");
         assertFalse("it gave an answer", w.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch remark = new SearchWatch("Find the cheapest price for a printer", T0);
+        remark.sawSearch();
+        remark.answered("Let me check a few shops.");
+        assertTrue("a short remark about checking next is not an answer", remark.due(T0 + SearchWatch.LIMIT_MS));
+        remark.answered("I'll check the top 5 shops next.");
+        assertTrue("a plan with a number is still not an answer", remark.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch shortPrice = new SearchWatch("Find the cheapest price for a printer", T0);
+        shortPrice.sawSearch();
+        shortPrice.answered("It costs 4,999 at Example Shop.");
+        assertFalse("a short real answer with a price counts", shortPrice.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch longAnswer = new SearchWatch("Find the cheapest price for a printer", T0);
+        longAnswer.sawSearch();
+        longAnswer.answered("Example Shop has the printer you asked about in stock today, and the page says "
+                + "it can be delivered to most nearby areas within a couple of days, with a choice of pickup too.");
+        assertFalse("a long answer counts even without a number", longAnswer.due(T0 + SearchWatch.LIMIT_MS));
 
         SearchWatch k = new SearchWatch("Search for a cheap kettle", T0);
         k.sawSearch();

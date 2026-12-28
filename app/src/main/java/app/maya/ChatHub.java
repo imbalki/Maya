@@ -4667,7 +4667,7 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
-            if (ses.search != null) ses.search.answered();
+            if (ses.search != null) ses.search.answered(text);
         }
         sessions.add(ses, kind, text, files);
         if (ses.team != null && ses.parent.isEmpty() && (kind == Bubble.Kind.USER || kind == Bubble.Kind.MAYA)) {
