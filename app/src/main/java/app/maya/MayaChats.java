@@ -1683,6 +1683,7 @@ final class MayaChats {
         ChatHub h = hub(context);
         if (h == null) return 0;
         int running = h.runningCount();
+        CodexLive.stopSpeech();
         if (running > 0) h.stopAll();
         return running;
     }

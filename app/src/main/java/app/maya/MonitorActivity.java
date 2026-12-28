@@ -379,6 +379,7 @@ public class MonitorActivity extends Screen implements ChatHub.MonitorListener {
                     chat != null ? where : getString(background ? R.string.monitor_stop_background_body
                             : R.string.monitor_stop_terminal_body),
                     getString(R.string.monitor_stop), true, () -> {
+                        CodexLive.stopSpeech();
                         if (chat != null) hub.stop(chat);
                         else request("kill", String.valueOf(p.optLong("pid")));
                         Toast.makeText(this, R.string.monitor_stopping, Toast.LENGTH_SHORT).show();

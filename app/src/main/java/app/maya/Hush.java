@@ -1,5 +1,6 @@
 package app.maya;
 
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -12,6 +13,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class Hush {
     private static final AtomicInteger STOPS = new AtomicInteger();
 
+    /** A chat reply's own ticket (negative): also stale once a newer reply of that chat is asked for. */
+    private static final ConcurrentHashMap<Integer, Integer> REPLIES = new ConcurrentHashMap<>(); // ticket to stops
+    private static final ConcurrentHashMap<String, Integer> LATEST = new ConcurrentHashMap<>(); // chat to ticket
+    private static final AtomicInteger TICKETS = new AtomicInteger();
+
     private Hush() {
     }
 
@@ -22,11 +28,28 @@ final class Hush {
 
     /** A stop now: everything asked for under an older count must not begin. */
     static int stop() {
-        return STOPS.incrementAndGet();
+        int n = STOPS.incrementAndGet();
+        REPLIES.clear(); // (every ticket given out before this is stale)
+        LATEST.clear();
+        return n;
+    }
+
+    /**
+     * The ticket of a new reply of this chat: it makes the older replies of the same chat stale, and nothing else
+     * (not another chat's reading, a card question or the listening after it).
+     */
+    static int reply(String chat) {
+        int ticket = -TICKETS.incrementAndGet();
+        REPLIES.put(ticket, STOPS.get());
+        Integer older = LATEST.put(chat, ticket);
+        if (older != null) REPLIES.remove(older);
+        return ticket;
     }
 
     /** True when a reading that took this count before a stop is now stale. */
     static boolean stale(int seen) {
-        return seen != STOPS.get();
+        if (seen >= 0) return seen != STOPS.get();
+        Integer stops = REPLIES.get(seen);
+        return stops == null || stops != STOPS.get();
     }
 }

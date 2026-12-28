@@ -2629,7 +2629,6 @@ final class ChatHub {
 
     /** Stop every chat that is working (the bubble's stop button). */
     void stopAll() {
-        CodexLive.stopSpeech();
         for (Sessions.Session s : new java.util.ArrayList<>(sessions.all)) {
             if (!s.running) continue;
             if (!s.member.isEmpty()) { // (its team's leader doesn't carry on by itself after it: until the user writes)
@@ -2648,11 +2647,12 @@ final class ChatHub {
     void skip(Sessions.Session ses) {
         if (!ses.running || !ses.autoRun || ses.team != null) return;
         ses.autoSkip = true;
+        CodexLive.stopSpeech(); // (the person's Skip)
         stop(ses);
     }
 
+    /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
-        CodexLive.stopSpeech();
         if (ses.parent.isEmpty()) { // a stopped task's helpers stop with it, and its team's members
             Helpers.stop(this, ses.id);
             Team.stop(this, ses.id);

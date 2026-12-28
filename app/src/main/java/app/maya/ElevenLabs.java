@@ -427,6 +427,12 @@ final class ElevenLabs {
         synchronized (done) {
             while (!over[0] && gen == generation && !Hush.stale(stop)) done.wait(500);
         }
+        if (!over[0] && gen == generation) { // (a newer reply of its chat: this one goes quiet)
+            main.post(() -> finish(player, done, over));
+            synchronized (done) {
+                while (!over[0] && gen == generation) done.wait(500);
+            }
+        }
     }
 
     private static void finish(MediaPlayer m, Object done, boolean[] over) {

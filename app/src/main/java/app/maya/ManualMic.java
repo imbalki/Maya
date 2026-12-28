@@ -792,6 +792,11 @@ final class ManualMic {
     private final java.util.ArrayList<Edit> edits = new java.util.ArrayList<>();
     /** The box is being written by Maya (words heard, Undo), not by the user. */
     private boolean self;
+
+    /** Maya is writing in the box right now: not the person's typing. */
+    boolean mayaWriting() {
+        return self;
+    }
     private android.widget.EditText watched;
     private String beforeChange = "";
     private int selBeforeChange;

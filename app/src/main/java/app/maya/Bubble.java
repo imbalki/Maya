@@ -799,7 +799,6 @@ final class Bubble implements ChatHub.Listener {
         input.setPaddingRelative(dp(12), dp(10), dp(12), dp(4));
         input.setBackground(null);
         input.setOnFocusChangeListener((v, has) -> {
-            if (has) CodexLive.stopSpeech(); // focusing the message box is the person acting
             refit();
             updatePaste();
         });
@@ -887,7 +886,8 @@ final class Bubble implements ChatHub.Listener {
 
             @Override
             public void afterTextChanged(android.text.Editable e) {
-                if (!settingInput) CodexLive.stopSpeech(); // the person's own typing (not Maya's restored draft)
+                // the person's own typing (not Maya's restored draft, dictated words or dots)
+                if (!settingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech();
                 paintSend.run();
             }
         });

@@ -203,8 +203,12 @@ final class CodexSpeech {
         @Override
         public void run() {
             if (web == null) return;
-            if (current != null && Hush.stale(currentStop)) {
-                stop(); // (stopped while ChatGPT was getting ready: never let it begin)
+            if (reading && Hush.stale(currentStop)) {
+                // stopped, or a newer reply of its chat: hang up, and only what is still wanted is read
+                close();
+                for (java.util.Iterator<Line> it = queue.iterator(); it.hasNext(); )
+                    if (Hush.stale(it.next().stop)) it.remove();
+                if (!queue.isEmpty()) open();
                 return;
             }
             long now = System.currentTimeMillis();
@@ -242,7 +246,7 @@ final class CodexSpeech {
             if (!Hush.stale(line.stop)) rest.append(rest.length() > 0 ? "\n" : "").append(line.text);
         queue.clear();
         close();
-        if (!stale && rest.length() > 0 && fallback != null) fallback.say(rest.toString());
+        if (rest.length() > 0 && fallback != null) fallback.say(rest.toString()); // (stale lines were left out)
     }
 
     private static void close() {

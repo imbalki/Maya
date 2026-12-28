@@ -363,7 +363,6 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(icon("plus", R.string.maya_home_add_label, look.p.ink, this::showAdd));
         input = MayaLook.input(this, look, getString(R.string.maya_home_type), draft, 3);
-        input.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
         input.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
             return false;

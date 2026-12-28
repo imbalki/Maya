@@ -199,6 +199,7 @@ final class CodexLive {
      */
     static void stopSpeech() {
         Voice.stopSpeaking();
+        pending.clear(); // (lines still waiting for ChatGPT's voice to connect)
         if (ses == null) return;
         if (phone) {
             LiveTalk.hush();
@@ -217,12 +218,9 @@ final class CodexLive {
 
     /**
      * A person's message box (a dialog or screen box whose text only the person writes, after any
-     * initial draft is put in): touching, focusing or typing in it stops speech at once.
+     * initial draft is put in): touching or typing in it stops speech (not focus: Maya focuses boxes too).
      */
     static void watchPersonBox(final android.widget.EditText box) {
-        box.setOnFocusChangeListener((v, has) -> {
-            if (has) stopSpeech();
-        });
         box.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) stopSpeech();
             return false;

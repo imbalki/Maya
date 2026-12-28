@@ -82,6 +82,7 @@ public final class HiddenNotice extends BroadcastReceiver {
             return;
         }
         if (WorkNotice.ACTION_STOP.equals(intent.getAction())) { // Stop on "working in the background"
+            CodexLive.stopSpeech();
             // only the outside sessions when they were all it named (a chat on the real screen has its own Stop)
             if (!intent.getBooleanExtra(WorkNotice.EXTRA_OUTSIDE_ONLY, false)) ChatHub.get(c).stopAll();
             MayaService s = MayaService.get(); // and the sessions from outside Maya working on the phone

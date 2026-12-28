@@ -102,7 +102,10 @@ final class WorkLine {
         head.addView(skip, kp);
         stop = buttonPill(a.getString(R.string.chat_stop), st != null ? st.err : ERR,
                 st != null ? st.errSoft : ERR_SOFT);
-        stop.setOnClickListener(v -> hub.stop(ses));
+        stop.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
+            hub.stop(ses);
+        });
         head.addView(stop, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                 st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(a, 44)));
         head.setBackgroundResource(ripple(a, false));
@@ -113,7 +116,10 @@ final class WorkLine {
         });
         view.addView(head, full());
         final EngineUi.ChatCard[] card = new EngineUi.ChatCard[1];
-        engine = card[0] = new EngineUi.ChatCard(a, () -> hub.stop(ses), () -> {
+        engine = card[0] = new EngineUi.ChatCard(a, () -> {
+            CodexLive.stopSpeech();
+            hub.stop(ses);
+        }, () -> {
             EngineUi.toggle(ses.id);
             card[0].fold(EngineUi.folded(ses.id));
         });

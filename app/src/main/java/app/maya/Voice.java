@@ -1022,50 +1022,25 @@ final class Voice {
         speakFor(c, null, text);
     }
 
-    /** Per-chat order of replies asked to be read: an older reply arriving late is dropped. */
-    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
-            chatOrder = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private static int nextOrder(String chat) {
-        return chatOrder.computeIfAbsent(chat, k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
-    }
-
-    private static boolean latestOrder(String chat, int order) {
-        java.util.concurrent.atomic.AtomicInteger a = chatOrder.get(chat);
-        return a != null && a.get() == order;
-    }
-
     /** A reply of this chat (chat may be null: a card or question): a newer reply replaces an older one still queued. */
     static void speakFor(Context c, String chat, String text) {
-        final int stop = Hush.count(); // (before any post: a stop while this waits drops it)
-        final int order = chat == null ? 0 : nextOrder(chat);
+        // (taken before any post: a stop while this waits drops it)
+        final int stop = chat == null ? Hush.count() : Hush.reply(chat);
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             // (a reply on a chat's worker thread: whether Maya listens is known on the main thread)
             final Context app = c.getApplicationContext();
             ends.post(() -> {
                 if (Hush.stale(stop)) return;
-                speakForOnMain(app, chat, text, stop, order);
+                speakForOnMain(app, chat, text, stop);
             });
             return;
         }
-        speakForOnMain(c, chat, text, stop, order);
+        speakForOnMain(c, chat, text, stop);
     }
 
-    /** The chat whose reading is playing or queued last. */
-    private static String speakingChat;
-
-    private static void speakForOnMain(Context c, String chat, String text, int stop, int order) {
+    private static void speakForOnMain(Context c, String chat, String text, int stop) {
         if (Hush.stale(stop)) return;
-        if (chat != null) {
-            if (!latestOrder(chat, order)) return; // (a newer reply of this chat was already asked for)
-            // a newer reply of the same chat: what is still queued from the older one is dropped
-            if (chat.equals(speakingChat) && isSpeaking()) {
-                stopSpeaking(); // (the stop count goes up; the new reply takes the new count)
-                speakForOnMain(c, chat, text, Hush.count(), order);
-                return;
-            }
-            speakingChat = chat;
-        }
+        if (chat != null) dropSuperseded(); // (the older reply of this chat, waiting or being read)
         if (LiveTalk.on()) { // (Read aloud during live voice: in its turn, never over the microphone)
             LiveTalk.say(text);
             return;
@@ -1150,6 +1125,7 @@ final class Voice {
 
         @Override
         public void onDone(String id) {
+            ends.post(() -> queuedSaid.remove(id));
             on(id, () -> {
                 if (id.equals(spokenLast)) spokenEnded(true);
             });
@@ -1227,8 +1203,7 @@ final class Voice {
         }
         if (tts == null) {
             boundEngine = wanted;
-            pending = clean;
-            pendingStop = stop;
+            waiting(clean, stop);
             final boolean pinned = !Prefs.ttsEngine(app).isEmpty();
             final int gen = ++ttsGen;
             tts = wanted == null
@@ -1237,9 +1212,36 @@ final class Voice {
         } else if (ttsReady) {
             say(clean, stop);
         } else {
-            pending = clean;
-            pendingStop = stop;
+            waiting(clean, stop);
         }
+    }
+
+    /** Text waiting for the engine to start: an older reply of the same chat gives way, nothing else does. */
+    private static void waiting(String clean, int stop) {
+        if (pending != null && !Hush.stale(pendingStop)) {
+            clean = pending + "\n" + clean;
+            if (pendingStop < 0) stop = pendingStop;
+        }
+        pending = clean;
+        pendingStop = stop;
+    }
+
+    /** Parts handed to the phone's voice and not yet heard to the end: utterance id to {text, ticket}. */
+    private static final java.util.LinkedHashMap<String, Object[]> queuedSaid = new java.util.LinkedHashMap<>();
+
+    /**
+     * A newer reply made an older one stale: the phone's voice can't take one out of its queue, so it is emptied and
+     * what is still wanted goes back in. (ElevenLabs and ChatGPT's voice skip stale readings themselves.) Main thread.
+     */
+    private static void dropSuperseded() {
+        boolean old = false;
+        for (Object[] q : queuedSaid.values()) old |= Hush.stale((int) q[1]);
+        if (!old || tts == null) return;
+        java.util.List<Object[]> keep = new ArrayList<>();
+        for (Object[] q : queuedSaid.values()) if (!Hush.stale((int) q[1])) keep.add(q);
+        queuedSaid.clear();
+        tts.stop();
+        for (Object[] q : keep) say((String) q[0], (int) q[1]);
     }
 
     /** The stop count the pending text was asked under (checked when the engine starts). */
@@ -1596,8 +1598,9 @@ final class Voice {
             java.util.Locale loc = c == null ? null : detectLanguage(c, text);
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 // (stopped while its language was being found: it doesn't come after all, and Stop counted it out)
-                if (gen != sayGen || Hush.stale(stop)) return;
-                sayPending--;
+                if (gen != sayGen) return;
+                sayPending--; // (a superseded reply was counted in too)
+                if (Hush.stale(stop)) return;
                 // (listening began while the language was being found, or the engine started: not over the user)
                 if (tts == null || !ttsReady || listening() || liveRun || Hush.stale(stop)) {
                     spokenEnded(false);
@@ -1652,6 +1655,7 @@ final class Voice {
                 for (int i = 0; i < parts.size() && taken; i++) {
                     if (Hush.stale(stop)) return;
                     taken = tts.speak(parts.get(i), TextToSpeech.QUEUE_ADD, new Bundle(), id + i) == TextToSpeech.SUCCESS;
+                    if (taken) queuedSaid.put(id + i, new Object[]{parts.get(i), stop});
                 }
                 if (!taken) spokenEnded(false);
             });
@@ -1728,6 +1732,7 @@ final class Voice {
         sayPending = 0; // (the ones still finding their language belong to the stopped reading)
         pending = null;
         pendingStop = 0;
+        queuedSaid.clear();
         CodexSpeech.stop();
         ElevenLabs.stop();
         if (tts != null && ttsReady) tts.stop();

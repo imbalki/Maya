@@ -141,27 +141,33 @@ public class SpeechHushTest {
     }
 
     @Test
-    public void aNewerReplyOfTheSameChatDropsTheOlderQueuedOne() throws Exception {
-        String voice = src("Voice.java");
-        String onMain = method(voice, "private static void speakForOnMain(");
-        has("newer reply wins", onMain, "if (!latestOrder(chat, order)) return;");
-        has("same chat check", onMain, "chat.equals(speakingChat) && isSpeaking()");
-        has("drop older", onMain, "stopSpeaking();");
-        has("new count", onMain, "speakForOnMain(c, chat, text, Hush.count(), order);");
-        String hub = src("ChatHub.java");
-        has("reply speaks for its chat", hub, "Voice.speakFor(app, ses.id, text);");
+    public void aNewerReplyDropsOnlyTheSameChatsOlderReading() throws Exception {
+        int card = Hush.count();
+        int other = Hush.reply("b");
+        int older = Hush.reply("a");
+        int newer = Hush.reply("a");
+        assertTrue("older reply of the chat", Hush.stale(older));
+        assertFalse(Hush.stale(newer));
+        assertFalse("another chat's reading", Hush.stale(other));
+        assertFalse("a card question and its listening", Hush.stale(card));
+        Hush.stop(); // a card picked while a second line waits: nothing left over starts
+        assertTrue(Hush.stale(newer));
+        assertTrue(Hush.stale(other));
+        assertTrue(Hush.stale(card));
+        has("live lines waiting", method(src("CodexLive.java"), "static void stopSpeech() {"), "pending.clear()");
+        has("reply speaks for its chat", src("ChatHub.java"), "Voice.speakFor(app, ses.id, text);");
     }
 
     @Test
     public void everyTalkBoxAndMicStartInTheAppStopsSpeech() throws Exception {
         String bubble = src("Bubble.java");
         String build = bubble.substring(at(bubble, "input = field;"), at(bubble, "input.addTextChangedListener("));
-        has("bubble box focus", build, "if (has) CodexLive.stopSpeech()");
+        assertFalse("focus Maya sets itself", build.contains("CodexLive.stopSpeech(); // focusing"));
         has("bubble box touch", build, "if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech()");
         has("bubble own typing", method(bubble, "private void send() {"), "CodexLive.stopSpeech()");
         String bubbleText = bubble.substring(at(bubble, "input.addTextChangedListener(new android.text.TextWatcher()"),
                 at(bubble, "box.addView(inputRow"));
-        has("bubble typing guard", bubbleText, "if (!settingInput) CodexLive.stopSpeech()");
+        has("bubble typing guard", bubbleText, "if (!settingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech()");
         has("bubble dictate mic", method(bubble, "private void dictateNote() {"), "CodexLive.stopSpeech()");
         has("bubble talk mic", method(bubble, "private void talk(final boolean assist) {"), "CodexLive.stopSpeech()");
         has("bubble mic button", method(bubble, "private void toggleMic() {"), "CodexLive.stopSpeech()");
@@ -197,7 +203,7 @@ public class SpeechHushTest {
 
         String home = src("MayaHomeActivity.java");
         String homeBox = home.substring(at(home, "input = MayaLook.input("), at(home, "row.addView(input"));
-        has("home box focus", homeBox, "if (has) CodexLive.stopSpeech()");
+        assertFalse("home focus", homeBox.contains("setOnFocusChangeListener"));
         has("home box touch", homeBox, "if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech()");
         String homeWatch = home.substring(at(home, "input.addTextChangedListener"), at(home, "return area;"));
         has("home box typing guard", homeWatch, "if (!changingDraft)");
@@ -230,7 +236,7 @@ public class SpeechHushTest {
         has("live bar tap", method(codex, "static void tapped() {"), "stopSpeech()");
         has("live resume tap", method(codex, "static void resumedByTap() {"), "stopSpeech()");
         String helper = method(codex, "static void watchPersonBox(final android.widget.EditText box) {");
-        has("box focus", helper, "if (has) stopSpeech()");
+        assertFalse("box focus", helper.contains("setOnFocusChangeListener"));
         has("box touch", helper, "if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) stopSpeech()");
         has("box typing", helper, "stopSpeech();");
 
@@ -246,8 +252,10 @@ public class SpeechHushTest {
 
         String hub = src("ChatHub.java");
         has("hub send", method(hub, "String sendFromUser("), "CodexLive.stopSpeech()");
-        has("hub stop", method(hub, "void stop(Sessions.Session ses) {"), "CodexLive.stopSpeech()");
-        has("hub stop all", method(hub, "void stopAll() {"), "CodexLive.stopSpeech()");
+        assertFalse("a guard's stop", method(hub, "void stop(Sessions.Session ses) {").contains("stopSpeech"));
+        has("skip", method(hub, "void skip(Sessions.Session ses) {"), "CodexLive.stopSpeech()");
+        has("work line stop", src("WorkLine.java"), "CodexLive.stopSpeech();\n            hub.stop(ses);");
+        has("stop all", method(src("MayaChats.java"), "static int stopAll(Context context) {"), "CodexLive.stopSpeech()");
         has("chats stop", method(src("MayaChats.java"), "static boolean stop(Context context, String chatId) {"),
                 "CodexLive.stopSpeech()");
         String engine = src("EngineUi.java");
