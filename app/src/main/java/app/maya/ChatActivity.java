@@ -632,6 +632,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         input.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 14), dp(this, 4));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        input.setOnEditorActionListener((v, id, e) -> {
+            if (id == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+                send();
+                return true;
+            }
+            return false;
+        });
         input.setOnFocusChangeListener((v, has) -> {
             if (has) CodexLive.stopSpeech(); // focusing the message box is the person acting
         });
@@ -1418,6 +1428,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
+        hideComposerKeyboard();
         puttingInput = true;
         try {
             input.setText("");
