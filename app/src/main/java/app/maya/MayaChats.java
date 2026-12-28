@@ -2056,7 +2056,8 @@ final class MayaChats {
     private static Sessions.Session reusableEmptyChat(Context app, ChatHub h) {
         Sessions.Session cur = h.sessions.current;
         if (cur == null || !cur.parent.isEmpty() || cur.incognito || cur.archived || cur.running) return null;
-        if (!cur.messages.isEmpty() || cur.userPickedModel || ChatActivity.hasUnsent(cur.id)) return null; // (touched)
+        if (!cur.messages.isEmpty() || cur.userPickedModel || !cur.model.isEmpty() || !cur.folder.isEmpty()
+                || ChatActivity.hasUnsent(cur.id)) return null; // (set up by the person for something)
         if (!SetupState.signedIn(app, cur.backend)) return null;
         if (AgentUpdates.updating(cur.backend)) return null;
         return cur;

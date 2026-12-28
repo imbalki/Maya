@@ -316,15 +316,29 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                             go(MayaFirstRunLogic.BRAIN);
                         }));
             case MayaFirstRunLogic.BRAIN:
-                boolean own = false;
+                boolean own = !Providers.all().isEmpty(); // a key of their own
                 for (Account a : Account.ALL) own |= SetupState.signedIn(this, a.agent);
+                View.OnClickListener free = v -> {
+                    prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
+                    go(MayaFirstRunLogic.DOWNLOAD);
+                };
+                View.OnClickListener onlyFree = v -> { // (after a key was picked here: free again, the key stays saved)
+                    if (!Prefs.onboarded(this) && Providers.of(Prefs.agentDefault(this, "opencode")) != null) {
+                        Prefs.setAgentDefault(this, "opencode", "");
+                        ChatHub.get(this).changed();
+                    }
+                    free.onClick(v);
+                };
+                String startFree = getString(R.string.maya_first_start_free);
                 return MayaLook.actions(this, s,
                         own ? MayaLook.mainButton(this, s, getString(R.string.maya_first_carry_on),
-                                v -> go(MayaFirstRunLogic.ACCESS)) : null,
-                        MayaLook.mainButton(this, s, getString(R.string.maya_first_start_free), v -> {
-                            prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
-                            go(MayaFirstRunLogic.DOWNLOAD);
-                        }),
+                                v -> {
+                                    if (!useOwnKey()) return;
+                                    if (Linux.installed(this)) go(MayaFirstRunLogic.ACCESS);
+                                    else free.onClick(v); // (a key needs the same download)
+                                }) : null,
+                        own ? MayaLook.secondaryButton(this, s, startFree, onlyFree)
+                                : MayaLook.mainButton(this, s, startFree, onlyFree),
                         MayaLook.quietButton(this, s, getString(R.string.maya_first_own_account), v -> {
                             prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false).apply();
                             startActivity(new Intent(this, AddConnectionActivity.class)
@@ -370,7 +384,8 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
             case MayaFirstRunLogic.STYLE:
                 return MayaLook.actions(this, s, MayaLook.mainButton(this, s,
                         getString(R.string.maya_first_done), v -> {
-                            if (!Prefs.autonomousChosen(this)) Prefs.setAutonomousDefault(this, true);
+                            // (the guide again on a phone already set up: what it does now stays)
+                            if (!Prefs.onboarded(this) && !Prefs.autonomousChosen(this)) Prefs.setAutonomousDefault(this, true);
                             go(MayaFirstRunLogic.FIRST);
                         }));
             default:
@@ -392,6 +407,31 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                         v -> finishGuide()));
                 return bar;
         }
+    }
+
+    /** A key added in the guide is what new chats use, as in Buddy's guide; false: its model is being picked first. */
+    private boolean useOwnKey() {
+        // already set up, or "Start free" was the last choice: nothing changes
+        if (Prefs.onboarded(this) || prefs().getBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false)) return true;
+        for (Account a : Account.ALL) { // (OpenCode is there after "Start free" too, so it doesn't count here)
+            if ("opencode".equals(a.agent) || !SetupState.signedIn(this, a.agent)) continue;
+            Prefs.setBackend(this, a.agent);
+            return true;
+        }
+        if (Providers.of(Prefs.agentDefault(this, "opencode")) != null) return true;
+        for (Providers.P p : Providers.forAgent("opencode")) {
+            if (p.off) continue;
+            String model = p.defaultModel();
+            if (model == null || model.isEmpty()) {
+                startActivity(new Intent(this, ConnectionActivity.class).putExtra("id", p.id));
+                return false;
+            }
+            Prefs.setAgentDefault(this, "opencode", Providers.ref(p, model));
+            Prefs.setBackend(this, "opencode");
+            ChatHub.get(this).changed();
+            return true;
+        }
+        return true;
     }
 
     private void openTask(String words) {
