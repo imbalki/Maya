@@ -31,6 +31,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     static final String EXTRA_HOME_TEAM = "maya_home_team";
     private ChatHub hub;
     private Sessions.Session ses;
+    /** Maya's look for this chat only; Ui's shared Buddy palette is never changed. */
+    private MayaChatStyle chatStyle;
     private static final Kept KEPT = new Kept();
 
     /**
@@ -220,34 +222,37 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             finish();
             return;
         }
+        chatStyle = MayaChatStyle.of(this);
+        MayaLook.apply(this);
         pendingLinux = LINUX_CHIPS.computeIfAbsent(ses.id, k -> new java.util.ArrayList<>());
         SCREENS.put(ses.id, this);
         maxBubble = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f);
 
         LinearLayout root = column(this);
-        root.setBackgroundColor(BG);
+        root.setBackgroundColor(chatStyle.bg);
 
         // app bar
         LinearLayout top = row(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 4));
-        ImageButton back = iconButton(this, R.drawable.ms_arrow_back, getString(R.string.chat_back));
-        back.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
+        ImageButton back = chatStyle.iconButton(this, R.drawable.ms_arrow_back, getString(R.string.chat_back), chatStyle.text);
+        back.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         back.setOnClickListener(v -> finish());
         top.addView(back);
         LinearLayout titles = column(this);
         titles.setPaddingRelative(dp(this, 4), 0, dp(this, 4), 0);
-        title = single(title(this, ses.label(), 16));
+        title = single(MayaLook.heading(this, chatStyle.look, ses.label(), 20f));
         titles.addView(title);
         // the model chip, then Linux tools: in a row only as wide as its chips, the weight just lets the model chip
         // shrink (its text cut short) when a narrow screen has no room for both
         LinearLayout chips = row(this);
         // this chat's agent, by name: a tap hands the chat to another signed-in one (only the user does; issue #32)
-        agentChip = protect(chip(this, ses.brainName()));
+        agentChip = protect(chatStyle.chip(this, ses.brainName()));
         agentChip.setPaddingRelative(dp(this, 7), dp(this, 3), dp(this, 3), dp(this, 3));
         agentName = (TextView) agentChip.getChildAt(0);
         agentMore = agentChip.getChildAt(1);
         // a name, not a model id: in the title's own font, which is also narrower ("Claude Code" then fits whole)
-        agentName.setTypeface(sans(this, 500));
+        agentName.setTypeface(chatStyle.sans(this, 500));
         agentRing = new UpdateSheet.Ring(this);
         agentRing.setVisibility(View.GONE);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(dp(this, 14), dp(this, 14));
@@ -269,15 +274,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         acp.setMarginEnd(dp(this, 5));
         chips.addView(agentChip, acp);
-        linux = protect(linuxChip(this)); // agents never switch it, even when they may tap Maya's screens
+        linux = protect(chatStyle.linuxChip(this)); // agents never switch it, even when they may tap Maya's screens
         linux.setOnClickListener(v -> switchLinuxTools());
         chips.addView(linux, wrap()); // (the model chip sits in the message box, by the buttons)
         // background mode at a glance: a dot says whether its helper is connected; a tap connects or sets it up from here
         bgChip = protect(row(this)); // only the user connects, pairs or switches it
         bgChip.setGravity(Gravity.CENTER_VERTICAL);
         bgChip.setPaddingRelative(dp(this, 7), dp(this, 4), dp(this, 7), dp(this, 4));
-        bgChip.addView(dot(this, MUTED, 7));
-        ImageView bgIcon = icon(this, R.drawable.ms_layers, MUTED, 14);
+        bgChip.addView(dot(this, chatStyle.muted, 7));
+        ImageView bgIcon = icon(this, R.drawable.ms_layers, chatStyle.muted, 14);
         LinearLayout.LayoutParams bip = new LinearLayout.LayoutParams(dp(this, 14), dp(this, 14));
         bip.setMarginStart(dp(this, 4));
         bgChip.addView(bgIcon, bip);
@@ -297,12 +302,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         usage.setOnClickListener(v -> ChatUsage.sheet(this, ses));
         top.addView(usage);
         // agents never change these, even when they may tap Maya's screens
-        options = protect(iconButton(this, R.drawable.ms_tune, getString(R.string.chat_options), MUTED));
-        options.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
+        options = protect(chatStyle.iconButton(this, R.drawable.ms_tune, getString(R.string.chat_options), chatStyle.muted));
+        options.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         options.setOnClickListener(v -> chatOptions());
         top.addView(options);
-        speaker = iconButton(this, R.drawable.ms_volume_off, getString(R.string.chat_read_aloud), MUTED);
-        speaker.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 44), dp(this, 44)));
+        speaker = chatStyle.iconButton(this, R.drawable.ms_volume_off, getString(R.string.chat_read_aloud), chatStyle.muted);
+        speaker.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         speaker.setOnClickListener(v -> {
             if (CodexLive.on()) {
                 boolean on = !CodexLive.liveSound(this);
@@ -332,7 +337,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         root.addView(updateLine, full());
         // how this chat asks before the agent's actions, always in sight; only the user changes it (not for a
         // sub-agent, which only looks things up, nor a notification rule's chat, which has its own stricter rules)
-        approvals = protect(approvalsLine(this));
+        approvals = protect(chatStyle.approvalsLine(this));
         approvals.setOnClickListener(v -> approvalsSheet());
         root.addView(approvals, full());
 
@@ -519,13 +524,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout bar = row(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 4));
-        ImageButton attach = iconButton(this, R.drawable.ms_attach_file, getString(R.string.chat_attach_description), MUTED);
-        attach.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)));
+        ImageButton attach = chatStyle.iconButton(this, R.drawable.ms_attach_file, getString(R.string.chat_attach_description), chatStyle.text2);
+        attach.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         attach.setOnClickListener(v -> attachSheet());
+        attachButton = attach;
         // a chat with a team: who the message goes to (the leader alone unless more are ticked), a tap to pick
         toChip = row(this);
         toChip.setGravity(Gravity.CENTER_VERTICAL);
-        toChip.setBackground(rounded(this, CARD2, 18));
+        toChip.setBackground(rounded(this, chatStyle.card2, 18));
         toChip.setForeground(getDrawable(ripple(this, false)));
         toChip.setPaddingRelative(dp(this, 6), 0, dp(this, 8), 0);
         toChip.setVisibility(View.GONE);
@@ -541,7 +547,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         tcp.setMarginStart(dp(this, 2));
         bar.addView(toChip, tcp);
         // agent · model · effort: tap to change (it shortens its text when the bar has little room)
-        LinearLayout chip = chip(this, "");
+        LinearLayout chip = chatStyle.chip(this, "");
         chipText = (TextView) chip.getChildAt(0);
         chip.setOnClickListener(v -> { // (a chat on Auto: its agents and where each stands)
             if (Auto.applies(this, ses)) autoSheet();
@@ -557,22 +563,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         heldBox = chipBox;
         modelChipView = chip;
         bar.addView(chipBox, cbp);
-        bar.addView(attach); // Right of the model chip
-        attachButton = attach;
         ManualMic.animateRow(bar); // (Send comes and goes smoothly)
-        pill.setBackground(outlined(this, CARD, 28, LINE, 1));
+        pill.setBackground(chatStyle.outlined(this, chatStyle.card, 30, chatStyle.line, 1));
         RichEditText field = new RichEditText(this);
         Ui.caret(field);
         field.onImages(this::addFiles); // pasted, or from the keyboard's clipboard (issue #6)
         input = field;
-        input.setHint(getString(R.string.chat_input_hint, hintName()));
-        input.setHintTextColor(MUTED);
-        input.setTextColor(TEXT);
-        input.setTextSize(15);
-        input.setTypeface(sans(this, 400));
+        input.setHint(boxHint());
+        chatStyle.field(input, this, 17f, 500, chatStyle.text, chatStyle.text2);
         input.setMaxLines(6);
         input.setBackground(null);
-        input.setPaddingRelative(dp(this, 14), dp(this, 12), dp(this, 14), dp(this, 4));
+        input.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 14), dp(this, 4));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         // a quoted message waits above the text, in a box of its own, until sent or taken away
@@ -580,23 +581,28 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout.LayoutParams qbp = full();
         qbp.setMargins(dp(this, 8), dp(this, 6), dp(this, 6), 0);
         pill.addView(quoting.view, qbp);
-        pill.addView(input, full());
-        live = iconButton(this, R.drawable.ms_graphic_eq, getString(R.string.live_option), MUTED);
-        live.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)));
+        LinearLayout inputRow = row(this);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.addView(attach, new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        pill.addView(inputRow, full());
+        live = chatStyle.iconButton(this, R.drawable.ms_graphic_eq, getString(R.string.live_option), chatStyle.muted);
+        live.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         live.setOnClickListener(v -> startLive());
         live.setVisibility(CodexLive.available(this, ses) ? View.VISIBLE : View.GONE);
         bar.addView(live);
         // The language the mic listens for, beside it (a tap: the language sheet), with two or more;
         // holding the mic records now (ManualMic)
-        langChip = monoText(this, "", 10, MUTED);
+        langChip = MayaLook.text(this, chatStyle.look, "", 11f, 600, chatStyle.muted);
+        langChip.setTypeface(Ui.mono(this, 400));
         langChip.setGravity(Gravity.CENTER);
         langChip.setPaddingRelative(dp(this, 4), 0, dp(this, 2), 0);
-        langChip.setMinWidth(dp(this, 40)); // (as wide as the row's other buttons, for the finger)
+        langChip.setMinWidth(dp(this, 44)); // (as wide as the row's other buttons, for the finger)
         langChip.setBackgroundResource(ripple(this, true));
         langChip.setOnClickListener(v -> languageSheet());
-        LinearLayout.LayoutParams lcp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 40));
+        LinearLayout.LayoutParams lcp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(this, 48));
         bar.addView(langChip, lcp);
-        mic = button(this, "", false);
+        mic = chatStyle.button(this, "", false);
         mic.setContentDescription(getString(R.string.chat_talk));
         mic.setOnClickListener(v -> manualMic.tap());
         // Chats deleted meanwhile: their mics, parked when their screens went, and their kept boxes go
@@ -613,7 +619,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         MICS.put(ses.id, manualMic);
         micHost = manualMic.host(); // (this screen's, now)
         manualMic.attach(mic);
-        LinearLayout.LayoutParams mcp = new LinearLayout.LayoutParams(dp(this, 46), dp(this, 46)); // a bit bigger than Send
+        LinearLayout.LayoutParams mcp = new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)); // a bit bigger than Send
         mcp.setMarginEnd(dp(this, 4));
         bar.addView(mic, mcp);
         micIdle();
@@ -622,7 +628,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         send.setContentDescription(getString(R.string.chat_send));
         send.setScaleType(ImageView.ScaleType.CENTER);
         send.setOnClickListener(v -> send());
-        LinearLayout.LayoutParams snp = new LinearLayout.LayoutParams(dp(this, 46), dp(this, 46)); // (in the mic's place)
+        LinearLayout.LayoutParams snp = new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)); // (in the mic's place)
         snp.setMarginEnd(dp(this, 4));
         bar.addView(send, snp);
         pill.addView(bar, full());
@@ -647,8 +653,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         pp.leftMargin = pp.rightMargin = dp(this, 12);
         pp.bottomMargin = dp(this, 10);
         pp.topMargin = dp(this, 4);
-        liveHint = text(this, getString(R.string.live_hint, ses.brainName()), 13, ACCENT_TEXT);
-        liveHint.setBackground(rounded(this, ACCENT_SOFT, 12));
+        liveHint = chatStyle.text(this, getString(R.string.live_hint, ses.brainName()), 14f, 500, chatStyle.accentText);
+        liveHint.setBackground(chatStyle.rounded(this, chatStyle.accentSoft, 12));
         liveHint.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 12), dp(this, 6));
         liveHint.setOnClickListener(v -> liveHint.setVisibility(View.GONE));
         liveHint.setVisibility(View.GONE);
@@ -703,7 +709,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         // the outer frame takes the system-bar insets
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(BG);
+        frame.setBackgroundColor(chatStyle.bg);
         frame.setFitsSystemWindows(true);
         frame.addView(root);
         setContentView(frame);
@@ -1179,8 +1185,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private View divider() {
         View v = new View(this);
-        v.setBackgroundColor(LINE);
+        v.setBackgroundColor(chatStyle.line);
         return v;
+    }
+
+    /** The message box's hint: Maya's wording, and while it works the same instruction wording as before. */
+    private String boxHint() {
+        return ses != null && ses.running ? getString(R.string.chat_input_hint_running)
+                : getString(R.string.maya_chat_hint);
     }
 
     /** What the send button was last drawn as (null: not yet), so a keystroke that changes nothing redraws nothing. */
@@ -1191,8 +1203,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 && !manualMic.active(); // Recording, no Send by the mic (it would move under the thumb)
         if (sendHas == null || sendHas != has) {
             sendHas = has;
-            send.setBackground(oval(has ? ACCENT : CARD2));
-            send.setImageTintList(ColorStateList.valueOf(has ? ManualMic.symbol() : MUTED));
+            send.setBackground(chatStyle.oval(has ? chatStyle.accent : chatStyle.card2));
+            send.setImageTintList(ColorStateList.valueOf(has ? chatStyle.onAccent : chatStyle.muted));
         }
         // With nothing to send, only the mic; with something (typed, attached), Send beside it, and the mic stays (a
         // dictation goes after the text, with the attachments). Recording, Send keeps its place unseen: nothing moves
@@ -1354,14 +1366,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         boolean done = own && !busy && AgentUpdates.justDone(ses.backend);
         boolean newer = own && !busy && !done && AgentUpdates.newer(this, ses.backend) && !AgentUpdates.showing(ses.backend);
         agentChip.setVisibility(own && (agents().size() > 1 || newer || busy || done) ? View.VISIBLE : View.GONE);
-        int fill = busy ? ACCENT_SOFT : done ? Theme.withAlpha(OK, 0x24) : CARD;
+        int fill = busy ? chatStyle.accentSoft : done ? Theme.withAlpha(chatStyle.ok, 0x24) : chatStyle.card;
         if (fill != chipFill) {
             chipFill = fill;
             paintChipPill();
         }
         agentRing.setVisibility(busy ? View.VISIBLE : View.GONE);
         agentMore.setVisibility(busy || done ? View.GONE : View.VISIBLE);
-        agentName.setTextColor(busy ? ACCENT_TEXT : TEXT2);
+        agentName.setTextColor(busy ? chatStyle.accentText : chatStyle.text2);
         if (busy) {
             agentRing.set(UpdateSheet.progress(acc));
             agentName.setText(getString(R.string.agent_updating_chip, acc.name(), UpdateSheet.elapsed(acc)));
@@ -1382,7 +1394,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void paintChipPill() {
         int h = agentChip.getHeight(), pill = agentName.getHeight() + dp(this, 8);
         int in = h > pill ? (h - pill) / 2 : 0;
-        agentChip.setBackground(new android.graphics.drawable.InsetDrawable(rounded(this, chipFill, 14), 0, in, 0, in));
+        agentChip.setBackground(new android.graphics.drawable.InsetDrawable(chatStyle.rounded(this, chipFill, 14), 0, in, 0, in));
         if (agentChip.getForeground() != null) agentChip.setForeground(updateDot()); // (at the pill's corner)
     }
 
@@ -1390,8 +1402,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private android.graphics.drawable.Drawable updateDot() {
         android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
         dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        dot.setColor(ACCENT);
-        dot.setStroke(dp(this, 2), BG);
+        dot.setColor(chatStyle.accent);
+        dot.setStroke(dp(this, 2), chatStyle.bg);
         dot.setSize(dp(this, 10), dp(this, 10));
         android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{dot});
         l.setLayerGravity(0, Gravity.TOP | Gravity.END);
@@ -3956,7 +3968,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         boolean live = CodexLive.on();
         boolean speak = live ? CodexLive.liveSound(this) : Prefs.speakReplies(this);
         speaker.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
-        speaker.setImageTintList(ColorStateList.valueOf(speak ? ACCENT : MUTED));
+        speaker.setImageTintList(ColorStateList.valueOf(speak ? chatStyle.accentText : chatStyle.muted));
         speaker.setContentDescription(getString(live ? R.string.live_sound : R.string.chat_read_aloud));
     }
 
@@ -4031,12 +4043,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (send != null) paintSend(); // (with something to send, Send stands there instead)
         mic.setText("");
         mic.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ms_mic_fill, 0, 0, 0); // (filled, as on WhatsApp)
-        mic.setCompoundDrawableTintList(ColorStateList.valueOf(ManualMic.symbol()));
+        mic.setCompoundDrawableTintList(ColorStateList.valueOf(chatStyle.onAccent));
         mic.setCompoundDrawablePadding(0);
-        mic.setPaddingRelative(dp(this, 11), 0, dp(this, 11), 0); // (the icon centred in 46 dp)
-        mic.setBackground(ManualMic.idleCircle()); // A circle as big as Send's, the theme's colour
+        mic.setPaddingRelative(dp(this, 11), 0, dp(this, 11), 0); // (the icon centred in 48 dp)
+        mic.setBackground(chatStyle.oval(chatStyle.accent)); // gold, as the send button
         mic.setForeground(getDrawable(ripple(this, true)));
-        input.setHint(getString(R.string.chat_input_hint, hintName()));
+        input.setHint(boxHint());
     }
 
     /** This chat's model runs on this phone. */
@@ -4164,10 +4176,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             });
         }
         usageRan = ses.running;
-        if (linux != null) paintLinuxChip(this, linux, ses.dev);
+        if (linux != null) chatStyle.paintLinuxChip(this, linux, ses.dev);
         if (approvals != null) {
             approvals.setVisibility(hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
-            paintApprovals(this, approvals, ses.approvals);
+            chatStyle.paintApprovals(this, approvals, ses.approvals);
         }
         paintBackgroundChip();
         checkBackground(false);
@@ -4178,11 +4190,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             draft.shown = true; // (once here; the page shows it until it is started there or here, or dismissed)
             if (ses.team == null) teamSetup(draft);
         }
-        options.setImageTintList(ColorStateList.valueOf(ses.awake || ses.schedule != null || !ses.allowed.isEmpty() ? ACCENT : MUTED));
+        options.setImageTintList(ColorStateList.valueOf(ses.awake || ses.schedule != null || !ses.allowed.isEmpty()
+                ? chatStyle.accentText : chatStyle.muted));
         if (hint != null) hint.setText(hintText());
         // (a team's members can work while the chat's own agent doesn't: the line and its Stop are theirs then)
         Sessions.Session busy = WorkLine.busyMember(hub, ses);
-        input.setHint(inputHint(this, ses));
+        input.setHint(boxHint());
         paintSkip(busy);
         paintEngineCard(busy);
         strip.removeCallbacks(stripTick);

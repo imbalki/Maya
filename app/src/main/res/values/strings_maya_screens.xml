@@ -368,6 +368,7 @@
     <string name="maya_home_prompt_do_screen">"On my screen, "</string>
     <string name="maya_home_app_settings">Open app settings</string>
     <string name="maya_home_language_settings">Open voice settings</string>
+    <string name="maya_chat_hint">Message Maya</string>
 
     <!-- Maya's brain, models and free-busy screens (N7) -->
     <string name="maya_brain_title">Maya\'s brain</string>

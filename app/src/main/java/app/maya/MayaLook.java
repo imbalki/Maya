@@ -235,7 +235,7 @@ final class MayaLook {
 
     private static final Map<String, Typeface> TYPEFACES = new HashMap<>();
 
-    private static Typeface typeface(Context c, boolean heading, int weight) {
+    static Typeface typeface(Context c, boolean heading, int weight) {
         int w = weight >= 700 ? 700 : weight >= 600 ? 600 : weight >= 500 ? 500 : 400;
         String key = (heading ? "h" : "b") + w;
         Typeface cached = TYPEFACES.get(key);
