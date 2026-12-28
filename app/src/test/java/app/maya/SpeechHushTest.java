@@ -88,7 +88,7 @@ public class SpeechHushTest {
 
         String say = method(voice, "private static void say(String text, int stop) {");
         has("language wait entry", say, "if (Hush.stale(stop)) return;");
-        has("language wait after thread", say, "if (gen != sayGen || Hush.stale(stop)) return;");
+        has("language wait after thread", say, "sayPending--; // (a superseded reply was counted in too)\n                if (Hush.stale(stop)) return;");
         has("before the engine speaks", say, "if (Hush.stale(stop)) return;");
         has("before each part", say, "tts.speak(parts.get(i)");
         assertTrue("text inside the main post checks the stop counter before speaking",
