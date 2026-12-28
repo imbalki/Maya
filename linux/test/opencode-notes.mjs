@@ -15,7 +15,7 @@ function check(name, ok) {
   if (ok) console.log("ok   opencode-notes " + name);
   else { console.log("FAIL opencode-notes " + name); failed++; }
 }
-let hook;
+let hook, sessionCalls = 0, failSession = null;
 const ctx = {
   tool: {
     async hook(name, fn) {
@@ -25,6 +25,8 @@ const ctx = {
   },
   session: {
     async get({ sessionID }) {
+      sessionCalls++;
+      if (sessionID === failSession) throw new Error("session lookup failed");
       return { id: sessionID, parentID: sessionID === "child" ? "main" : undefined };
     },
   },
@@ -102,6 +104,25 @@ try {
   event = { tool: "shell", sessionID: "main", status: "error", error: { message: "failed" } };
   await hook(event);
   check("failed step skipped", calls.length === 0);
+
+  // 6b. failed session lookup: take nothing this time and don't remember it; next step asks again
+  calls = [];
+  let before = sessionCalls;
+  failSession = "flaky";
+  setFetch(async (url, opts = {}) => {
+    calls.push({ url: String(url), method: opts.method || "GET" });
+    if ((opts.method || "GET") === "GET") return respond(200, "jkl012\nAfter retry");
+    return respond(204, "");
+  });
+  event = { tool: "read", sessionID: "flaky", status: "completed", result: { content: "first" } };
+  await hook(event);
+  check("failed lookup takes nothing", calls.length === 0 && event.result.content === "first"
+    && sessionCalls === before + 1);
+  failSession = null;
+  event = { tool: "read", sessionID: "flaky", status: "completed", result: { content: "second" } };
+  await hook(event);
+  check("next step asks again and gets the note", calls.length === 2 && event.result.content === "second\n\nAfter retry"
+    && sessionCalls === before + 2);
 
   // 7. no env: no request, no error
   calls = [];

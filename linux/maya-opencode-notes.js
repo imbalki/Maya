@@ -75,16 +75,18 @@ async function takeNotes() {
   return acked ? text : "";
 }
 
+// true: a sub-agent; false: lookup worked and it has no parent; null: unknown this time (not cached, so asked again)
 async function isSubagent(ctx, sessionID, cache) {
-  if (!sessionID) return false;
+  if (!sessionID) return null;
   if (cache.has(sessionID)) return cache.get(sessionID);
-  let child = false;
+  let child;
   try {
     const got = await ctx.session.get({ sessionID });
     const info = got && typeof got === "object" && got.data ? got.data : got;
-    child = !!(info && info.parentID);
+    if (!info || typeof info !== "object") return null;
+    child = !!info.parentID;
   } catch (e) {
-    child = false;
+    return null;
   }
   cache.set(sessionID, child);
   return child;
@@ -92,7 +94,8 @@ async function isSubagent(ctx, sessionID, cache) {
 
 async function after(ctx, event, cache) {
   if (!event || event.status !== "completed" || !event.result) return;
-  if (await isSubagent(ctx, event.sessionID, cache)) return;
+  const sub = await isSubagent(ctx, event.sessionID, cache);
+  if (sub !== false) return; // sub-agent, or the lookup failed this time: take nothing
   const text = await takeNotes();
   if (text) append(event.result, text);
 }

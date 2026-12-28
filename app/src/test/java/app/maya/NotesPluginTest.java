@@ -18,6 +18,7 @@ public class NotesPluginTest {
         assertTrue("bearer token as the hook sends it", js.contains("\"Bearer \" + ep.token"));
         assertTrue("taken first, then acknowledged before adding", js.contains("ack=") && js.contains("r.status === 204"));
         assertTrue("sub-agent sessions have a parent", js.contains("info.parentID"));
+        assertTrue("a failed lookup is unknown and not cached", js.contains("return null;") && js.contains("if (sub !== false) return;"));
         assertTrue("adds to the result the model sees", js.contains("result.content"));
         assertFalse("never writes the run's token to a file", js.contains("writeFile") || js.contains("appendFile"));
         assertFalse("silent in OpenCode's logs", js.contains("console."));
