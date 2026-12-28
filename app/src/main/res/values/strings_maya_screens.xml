@@ -404,6 +404,7 @@
     <string name="maya_models_no_match">No model matches your search.</string>
     <string name="maya_models_try_again">Try again</string>
     <string name="maya_models_add_connection">Add a connection</string>
+    <string name="maya_models_show_more">Show more</string>
     <string name="maya_models_prices_note">Prices come from each service\'s model list. Missing prices are left out.</string>
     <string name="maya_models_current">Current</string>
     <string name="maya_models_paid_title">Use a paid model?</string>

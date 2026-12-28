@@ -353,7 +353,7 @@ final class FreeModels {
                 if (contextNumber == null) contextNumber = asDouble(m.get("context"));
                 if (contextNumber != null) context = contextNumber.longValue();
                 String released = "";
-                for (String key : new String[]{"release_date", "released", "created", "last_updated"}) {
+                for (String key : new String[]{"release_date", "released", "created"}) {
                     Object value = m.get(key);
                     if (value instanceof String && !((String) value).trim().isEmpty()) {
                         released = ((String) value).trim();

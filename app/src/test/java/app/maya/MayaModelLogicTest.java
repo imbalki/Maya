@@ -114,6 +114,69 @@ public class MayaModelLogicTest {
     }
 
     @Test
+    public void longListsBuildInPagesAndSearchWaitsAboutTwoHundredMs() {
+        assertEquals(40, MayaModelLogic.PAGE_SIZE);
+        assertEquals(0, MayaModelLogic.initialShown(0));
+        assertEquals(10, MayaModelLogic.initialShown(10));
+        assertEquals(40, MayaModelLogic.initialShown(300));
+        assertEquals(80, MayaModelLogic.moreShown(40, 300));
+        assertEquals(120, MayaModelLogic.moreShown(80, 300));
+        assertEquals(300, MayaModelLogic.moreShown(280, 300));
+        assertEquals(300, MayaModelLogic.moreShown(300, 300));
+        assertTrue(MayaModelLogic.hasMore(40, 300));
+        assertFalse(MayaModelLogic.hasMore(300, 300));
+        assertFalse(MayaModelLogic.hasMore(0, 0));
+        assertEquals(0, MayaModelLogic.clampShown(80, 0));
+        assertEquals(40, MayaModelLogic.clampShown(0, 300));
+        assertEquals(80, MayaModelLogic.clampShown(80, 300));
+        assertEquals(15, MayaModelLogic.clampShown(80, 15));
+        assertEquals(200L, MayaModelLogic.SEARCH_DEBOUNCE_MS);
+    }
+
+    @Test
+    public void modelInUseIsFirstInEveryFilterWhenSearchIsEmpty() {
+        MayaModelLogic.Model current = model("openrouter/strong-model", "Strong model for long tasks",
+                "openrouter", false, true, true, true, false, true, true, 1.10, 4.40,
+                256_000, "2026-05-01", true);
+        List<MayaModelLogic.Model> all = new ArrayList<>(sample());
+        all.set(2, current);
+        for (MayaModelLogic.Filter f : MayaModelLogic.Filter.values()) {
+            List<MayaModelLogic.Model> shown = MayaModelLogic.visible(all, f, "");
+            assertFalse("empty list for " + f, shown.isEmpty());
+            assertEquals("current model first for " + f, "openrouter/strong-model", shown.get(0).id);
+            assertTrue(shown.get(0).current);
+            List<MayaModelLogic.Model> spaced = MayaModelLogic.visible(all, f, "   ");
+            assertEquals("blank search still pins the current model for " + f,
+                    "openrouter/strong-model", spaced.get(0).id);
+            int currentCount = 0;
+            for (MayaModelLogic.Model m : shown) if ("openrouter/strong-model".equals(m.id)) currentCount++;
+            assertEquals("current card appears once for " + f, 1, currentCount);
+        }
+        List<MayaModelLogic.Model> searched = MayaModelLogic.visible(all,
+                MayaModelLogic.Filter.ALL, "deepseek");
+        assertFalse(searched.isEmpty());
+        for (MayaModelLogic.Model m : searched) {
+            assertFalse("search does not force a non-matching current model first", m.current);
+        }
+        List<MayaModelLogic.Model> noCurrent = new ArrayList<>(sample());
+        assertEquals("openrouter/deepseek-v4.1-flash",
+                MayaModelLogic.visible(noCurrent, MayaModelLogic.Filter.ALL, "").get(0).id);
+    }
+
+    @Test
+    public void lastUpdatedIsNotTreatedAsReleaseDate() {
+        String json = "{\"opencode\":{\"models\":{\"updated-model\":{"
+                + "\"name\":\"Updated Model\",\"cost\":{\"input\":0,\"output\":0},"
+                + "\"attachment\":true,\"tool_call\":true,\"last_updated\":\"2026-12-27\"}}}}";
+        List<FreeModels.CatalogEntry> parsed = FreeModels.parseCatalogueJson(json);
+        assertEquals(1, parsed.size());
+        assertEquals("last_updated is not a release date", "", parsed.get(0).released);
+        assertEquals("", MayaModelLogic.releaseText(new MayaModelLogic.Model(
+                "opencode/updated-model", "Updated Model", "OpenCode", true, true,
+                true, true, false, true, true, 0, 0, 0, parsed.get(0).released, false)));
+    }
+
+    @Test
     public void paidOrUnknownModelsAskBeforeTakingOverNewChats() {
         assertFalse(MayaModelLogic.requiresPaidConfirm(freeSafe("a", "A")));
         assertTrue(MayaModelLogic.requiresPaidConfirm(paidCheap("b", "B")));

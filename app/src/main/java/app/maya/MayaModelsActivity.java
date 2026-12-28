@@ -27,20 +27,26 @@ import java.util.Map;
 public class MayaModelsActivity extends Activity {
     static final String EXTRA_FILTER = "filter";
     private static final String STATE_QUERY = "query", STATE_FILTER = "filter",
-            STATE_LOADING = "loading", STATE_SCROLL = "scroll_y";
+            STATE_LOADING = "loading", STATE_SCROLL = "scroll_y", STATE_VISIBLE = "visible";
 
     private MayaLook.Style look;
     private LinearLayout results;
     private FrameLayout filterBar;
     private EditText search;
     private final List<MayaModelLogic.Model> models = new ArrayList<>();
+    private final List<MayaModelLogic.Model> shownModels = new ArrayList<>();
     private String query = "";
     private MayaModelLogic.Filter filter = MayaModelLogic.Filter.RECOMMENDED;
     private boolean loading = true;
     private boolean built = false;
     private boolean changingSearch = false;
+    private int visible = 0;
     private int scrollY = 0;
     private int generation = 0;
+    private View showMore;
+    private final Runnable searchLater = () -> {
+        if (results != null) renderResults();
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -50,6 +56,7 @@ public class MayaModelsActivity extends Activity {
             filter = MayaModelLogic.Filter.fromKey(state.getString(STATE_FILTER, null));
             loading = state.getBoolean(STATE_LOADING, true);
             scrollY = state.getInt(STATE_SCROLL, 0);
+            visible = state.getInt(STATE_VISIBLE, 0);
         } else {
             filter = MayaModelLogic.Filter.fromKey(getIntent() == null ? null
                     : getIntent().getStringExtra(EXTRA_FILTER));
@@ -65,6 +72,13 @@ public class MayaModelsActivity extends Activity {
         out.putString(STATE_FILTER, filter.key);
         out.putBoolean(STATE_LOADING, loading);
         out.putInt(STATE_SCROLL, scrollY);
+        out.putInt(STATE_VISIBLE, visible);
+    }
+
+    @Override
+    protected void onPause() {
+        if (results != null) results.removeCallbacks(searchLater);
+        super.onPause();
     }
 
     @Override
@@ -107,7 +121,9 @@ public class MayaModelsActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {
                 if (changingSearch) return;
                 query = s.toString();
-                renderResults();
+                visible = 0;
+                results.removeCallbacks(searchLater);
+                results.postDelayed(searchLater, MayaModelLogic.SEARCH_DEBOUNCE_MS);
             }
         });
         content.addView(search);
@@ -143,6 +159,7 @@ public class MayaModelsActivity extends Activity {
             MayaModelLogic.Filter[] values = MayaModelLogic.Filter.values();
             if (index < 0 || index >= values.length) return;
             filter = values[index];
+            visible = 0;
             renderFilters();
             renderResults();
         });
@@ -248,6 +265,8 @@ public class MayaModelsActivity extends Activity {
     private void renderResults() {
         if (results == null || look == null) return;
         results.removeAllViews();
+        showMore = null;
+        shownModels.clear();
         if (loading && models.isEmpty()) {
             results.addView(MayaLook.secondary(this, look, getString(R.string.maya_models_loading), 17f));
             return;
@@ -269,12 +288,31 @@ public class MayaModelsActivity extends Activity {
             results.addView(card);
             return;
         }
-        List<MayaModelLogic.Model> shown = MayaModelLogic.filtered(models, filter, query);
-        if (shown.isEmpty()) {
+        shownModels.addAll(MayaModelLogic.visible(models, filter, query));
+        if (shownModels.isEmpty()) {
             results.addView(MayaLook.secondary(this, look, getString(R.string.maya_models_no_match), 17f));
             return;
         }
-        for (MayaModelLogic.Model model : shown) results.addView(modelCard(model));
+        visible = MayaModelLogic.clampShown(visible, shownModels.size());
+        for (int i = 0; i < visible; i++) results.addView(modelCard(shownModels.get(i)));
+        addShowMore();
+    }
+
+    private void addShowMore() {
+        if (showMore != null && showMore.getParent() == results) results.removeView(showMore);
+        showMore = null;
+        if (!MayaModelLogic.hasMore(visible, shownModels.size())) return;
+        showMore = button(R.string.maya_models_show_more, v -> {
+            int from = visible;
+            visible = MayaModelLogic.moreShown(visible, shownModels.size());
+            if (showMore != null && showMore.getParent() == results) results.removeView(showMore);
+            showMore = null;
+            for (int i = from; i < visible && i < shownModels.size(); i++) {
+                results.addView(modelCard(shownModels.get(i)));
+            }
+            addShowMore();
+        });
+        results.addView(showMore);
     }
 
     private View button(int text, View.OnClickListener click) {

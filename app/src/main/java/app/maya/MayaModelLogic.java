@@ -30,6 +30,10 @@ final class MayaModelLogic {
     /** A listed price counts as cheap up to this many US dollars per million tokens in and out. */
     static final double CHEAP_IN = 0.50;
     static final double CHEAP_OUT = 1.50;
+    /** At most this many model cards are built at once; Show more adds the same number again. */
+    static final int PAGE_SIZE = 40;
+    /** Wait this long after the last typed letter before filtering and redrawing the list. */
+    static final long SEARCH_DEBOUNCE_MS = 200L;
 
     /** One model as the screen shows it; every fact comes from the existing model lists. */
     static final class Model {
@@ -120,6 +124,52 @@ final class MayaModelLogic {
             if (m != null && matchesFilter(m, filter) && matchesQuery(m, query)) out.add(m);
         }
         return out;
+    }
+
+    /**
+     * What the screen shows: filtered matches, except that with an empty search box the model in use is
+     * always the first card, in every filter, even when it does not match that filter.
+     */
+    static List<Model> visible(List<Model> all, Filter filter, String query) {
+        List<Model> out = new ArrayList<>(filtered(all, filter, query));
+        if (query != null && !query.trim().isEmpty()) return out;
+        Model current = null;
+        if (all != null) {
+            for (Model m : all) {
+                if (m != null && m.current) {
+                    current = m;
+                    break;
+                }
+            }
+        }
+        if (current == null) return out;
+        for (int i = out.size() - 1; i >= 0; i--) {
+            if (out.get(i).current) out.remove(i);
+        }
+        out.add(0, current);
+        return out;
+    }
+
+    /** How many cards the first page shows. */
+    static int initialShown(int total) {
+        return Math.min(PAGE_SIZE, Math.max(0, total));
+    }
+
+    /** How many cards Show more shows next. */
+    static int moreShown(int shown, int total) {
+        int safeTotal = Math.max(0, total);
+        return Math.min(safeTotal, Math.max(0, shown) + PAGE_SIZE);
+    }
+
+    static boolean hasMore(int shown, int total) {
+        return shown < total;
+    }
+
+    /** Keep a saved count valid for a freshly loaded list. */
+    static int clampShown(int shown, int total) {
+        if (total <= 0) return 0;
+        if (shown <= 0) return initialShown(total);
+        return Math.min(shown, total);
     }
 
     /** Real listed price, plain words; empty when the list did not say; never an example number. */
