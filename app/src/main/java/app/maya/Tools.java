@@ -1636,9 +1636,12 @@ final class Tools {
     private void settle(String before, boolean open, long appear, boolean page) throws InterruptedException {
         long start = android.os.SystemClock.elapsedRealtime();
         Settle s = new Settle(before, open, appear);
-        while (true) {
+        long looking = 0;
+        for (int looks = 1; ; looks++) {
             boolean[] seen = new boolean[4];
+            final long from = android.os.SystemClock.elapsedRealtime();
             String print = screenPrint(seen);
+            looking += android.os.SystemClock.elapsedRealtime() - from;
             long t = android.os.SystemClock.elapsedRealtime() - start;
             boolean blank = open && t < 3000 && print != null && !seen[2]; // (an app's opening picture)
             blank |= page && !seen[1] && Guard.browser(svc, frontPkg()); // (only the browser's own bar so far)
@@ -1650,6 +1653,7 @@ final class Tools {
                 rest.moved = s.moved() || v == Settle.Verdict.WAIT; // (broken off: not known)
                 rest.print = print;
                 REST.set(rest);
+                android.util.Log.d("MayaPace", v + " after " + t + " ms: " + looks + " looks of " + looking / looks + " ms"); // (numbers only)
                 return;
             }
             Thread.sleep(Settle.POLL_MS);
