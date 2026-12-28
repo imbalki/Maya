@@ -285,6 +285,12 @@ final class Tools {
                         "Optional, instead of highlight: items in the background browser the user has to use (a "
                                 + "sign-in, a captcha, their details). Maya opens the browser full screen with them "
                                 + "marked, and closes it once the user answers."));
+        t.put(tool("request_linux_tools",
+                "Ask the user to turn on Linux tools for this chat, when a job needs them (making files, pages or code, "
+                        + "building an app, running commands). Use it BEFORE starting such a job while Linux tools are off. "
+                        + "It shows them a card with Turn on and Not now; only their tap turns them on. Returns at once: "
+                        + "end your turn and wait, and if they turn them on Maya sends you a message to carry on.",
+                props()));
         t.put(tool("point_out",
                 "Show the user where to look or what to do on the screen: a box, circle or arrow with a short label "
                         + "around up to 6 elements, drawn over the app without blocking their touches. When the user does "
@@ -647,7 +653,7 @@ final class Tools {
             for (int k = 0; k < cut.length; k++) safe.append(k > 0 ? mark : "").append(Untrusted.defuse(cut[k]));
             if (!safe.toString().equals(t)) part.put("text", safe.toString());
         }
-        if ("confirm".equals(name) || "ask".equals(name)) return r;
+        if ("confirm".equals(name) || "ask".equals(name) || "request_linux_tools".equals(name)) return r;
         // (the agent gave up on this call: nobody reads its result, so what the user added waits for the next one)
         // (asked only where there is something to hand over: the look at the caller's connection takes a moment)
         ChatHub hub = ChatHub.get(svc);
@@ -819,8 +825,8 @@ final class Tools {
             if (held != null) return text(held);
             return text("phone_shell".equals(name) ? phoneShell(a) : runOnComputer(a));
         }
-        if (!"confirm".equals(name) && !"ask".equals(name) && !"notify".equals(name) && !"reply_notification".equals(name)
-                && !"point_out".equals(name) && !SCHEDULING.contains(name) && !background()) {
+        if (!"confirm".equals(name) && !"ask".equals(name) && !"request_linux_tools".equals(name) && !"notify".equals(name)
+                && !"reply_notification".equals(name) && !"point_out".equals(name) && !SCHEDULING.contains(name) && !background()) {
             long before = HandBack.takeovers();
             boolean waited = HandBack.taken();
             String held = svc.awaitResume(name);
@@ -991,6 +997,8 @@ final class Tools {
                     if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().clear());
                 }
             }
+            case "request_linux_tools":
+                return text(requestLinuxTools());
             case "phone_shell":
                 return text(phoneShell(a));
             case "point_out":
@@ -1014,6 +1022,41 @@ final class Tools {
             default:
                 throw new IllegalArgumentException("Unknown tool " + name);
         }
+    }
+
+    /**
+     * The AI asks for Linux tools before a job that needs them. A card with Turn on and Not now shows; only the
+     * person's tap turns them on (ChatHub.setDev), and then Maya sends the AI its own carry-on message.
+     */
+    private String requestLinuxTools() {
+        String chat = McpServer.CALLER_CHAT.get();
+        ChatHub hub = ChatHub.get(svc);
+        Sessions.Session ses = chat == null ? null : hub.sessions.find(chat);
+        if (ses == null) return "Only a Maya chat can turn on Linux tools.";
+        if (ses.dev) return "Linux tools are already on in this chat.";
+        if (ruleRun()) return "Not available in a notification rule's run. Tell the user what's needed instead.";
+        if (!Linux.installed(svc)) return "Maya's Linux isn't installed on this phone, so Linux tools can't be turned on. Tell the user.";
+        final String turnOn = svc.getString(R.string.chat_linux_tools_turn_on);
+        final java.util.List<String> options = new java.util.ArrayList<>();
+        options.add(turnOn);
+        options.add(svc.getString(R.string.chat_linux_tools_not_now));
+        final String question = svc.getString(R.string.chat_linux_tools_title) + "\n\n"
+                + svc.getString(R.string.chat_linux_tools_what) + "\n\n" + svc.getString(R.string.chat_linux_tools_risk);
+        final String cardId = CardAnswer.newCardId();
+        svc.runOnMain(() -> {
+            hub.linuxToolsAsked(ses, cardId);
+            Bubble b = svc.bubble();
+            if (b == null) {
+                hub.linuxToolsDeclined(ses);
+                return;
+            }
+            b.askQuestion(cardId, question, options, chat, false, ans -> {
+                if (LinuxToolsAsk.turnsOn(ans, turnOn)) hub.setDev(ses, true);
+                else hub.linuxToolsDeclined(ses);
+            }, null, null, MayaCards.Action.QUESTION, null);
+        });
+        return "Asked the user to turn on Linux tools for this chat. End your turn now and wait: if they tap Turn on, "
+                + "Maya sends you a message to carry on.";
     }
 
     /**

@@ -74,12 +74,12 @@ public class MayaToolsLogicTest {
     @Test
     public void toolSwitchGroupsHasRealCount() {
         MayaToolsLogic.ToolCounts allOn = MayaToolsLogic.countTools(ToolSwitch.GROUPS, t -> true);
-        assertEquals(60, allOn.total);
-        assertEquals(60, allOn.on);
+        assertEquals(61, allOn.total);
+        assertEquals(61, allOn.on);
         MayaToolsLogic.ToolCounts defaults = MayaToolsLogic.countTools(ToolSwitch.GROUPS,
                 t -> !"call_log".equals(t) && !"sms_list".equals(t));
-        assertEquals(58, defaults.on);
-        assertEquals(60, defaults.total);
+        assertEquals(59, defaults.on);
+        assertEquals(61, defaults.total);
         assertEquals(MayaToolsLogic.SummaryKey.COUNT, MayaToolsLogic.toolsSummaryKey(true, defaults));
     }
 

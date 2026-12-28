@@ -908,9 +908,10 @@ $DEVNOTE"
 git and the GitHub CLI (gh) are signed in to the user's GitHub account: you can clone, commit, push and open pull requests.
 Pushing, creating a repository, and opening an issue or pull request are outward-facing: call confirm first with what you will do."
 elif [ "$DEV" = 0 ]; then
-  DEVNOTE="Linux tools are off in this chat: no shell commands or file edits. If the user asks for something that needs them
-(building an app, running commands), tell them to turn on Linux tools with the chip under this chat's title; they start
-with the user's next message, so ask them to send that request again then."
+  DEVNOTE="Linux tools are off in this chat: no shell commands or file edits. When a job needs them (making files,
+pages or code, building an app, running commands), call request_linux_tools BEFORE starting it: it asks the user to turn
+them on, and only their tap turns them on. End your turn after asking; if they turn them on, Maya sends you a message
+to carry on. Do not start the job until they are on."
   SYSTEM="$SYSTEM
 
 $DEVNOTE"
@@ -1305,7 +1306,7 @@ run_opencode() {
   # OpenCode names MCP tools <server>_<tool>; small models otherwise call "read_screen" and give up
   printf '%s\n\n%s\n' "$SYSTEM" "In this app the phone tools are named with a phone_ prefix: phone_read_screen, phone_tap, \
 phone_long_press, phone_type_text, phone_scroll, phone_swipe, phone_press, phone_open_app, phone_list_apps, phone_open_url, \
-phone_find, phone_do_steps, phone_wait_for, phone_screenshot, phone_wait, phone_confirm, phone_ask, phone_notify, phone_reply_notification, phone_schedule_message, phone_list_scheduled, phone_cancel_scheduled, phone_update_maya, phone_install_apk and phone_wait_for_install\
+phone_find, phone_do_steps, phone_wait_for, phone_screenshot, phone_wait, phone_confirm, phone_ask, phone_request_linux_tools, phone_notify, phone_reply_notification, phone_schedule_message, phone_list_scheduled, phone_cancel_scheduled, phone_update_maya, phone_install_apk and phone_wait_for_install\
 $([ "$BROWSER" = 1 ] && printf '%s' ", and for the background browser phone_browser_open, phone_browser_read, phone_browser_click, \
 phone_browser_type, phone_browser_scroll, phone_browser_screenshot, phone_browser_back and phone_browser_tabs"). Always call them by \
 these exact names. Right at the start of a chat they can still be connecting: if one answers that there is no such \

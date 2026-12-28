@@ -3696,6 +3696,19 @@ final class Bubble implements ChatHub.Listener {
         return expanded;
     }
 
+    /** Take down one card by its id (the Linux tools ask, once the person turned them on another way). */
+    void cancelCardById(String cardId) {
+        if (cardId == null) return;
+        if (shownCard != null && cardId.equals(shownCard.id) && pendingConfirm != null) {
+            cancelConfirm(pendingConfirm);
+            return;
+        }
+        if (queued.removeIf(c -> cardId.equals(c.id))) {
+            paintCardLabel();
+            hub.changed();
+        }
+    }
+
     /** The agent stopped waiting for this card (timed out, stopped or stale): take it down, or out of the queue. */
     void cancelConfirm(ConfirmCallback cb) {
         if (pendingConfirm != cb) {

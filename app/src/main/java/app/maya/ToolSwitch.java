@@ -15,7 +15,7 @@ import java.util.Set;
  */
 final class ToolSwitch {
     /** Always on: the approval cards. Without them an agent couldn't ask the user before a risky step. */
-    static final Set<String> LOCKED = new HashSet<>(Arrays.asList("confirm", "ask"));
+    static final Set<String> LOCKED = new HashSet<>(Arrays.asList("confirm", "ask", "request_linux_tools"));
 
     /** Off until the user turns them on. */
     private static final Set<String> DEFAULT_OFF = new HashSet<>(Arrays.asList("call_log", "sms_list"));
@@ -32,7 +32,7 @@ final class ToolSwitch {
             {"info", "device_status", "notifications", "reply_notification", "location", "calendar_events",
                     "add_calendar_event", "media", "clipboard_read", "clipboard_write", "call_log", "sms_list"},
             {"quick", DirectPhone.TEXT, DirectPhone.CALL, "set_alarm", "set_timer", "take_photo", "notify"},
-            {"talk", "confirm", "ask"},
+            {"talk", "confirm", "ask", "request_linux_tools"},
             {"browser", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll",
                     "browser_back", "browser_screenshot", "browser_tabs"},
             {"schedule", "schedule_message", "list_scheduled", "cancel_scheduled", "add_notification_rule"},

@@ -2135,16 +2135,63 @@ final class ChatHub {
         changed();
     }
 
+    /** Chats where the AI asked for Linux tools before a job, until the person answers or turns them on. */
+    private final java.util.Map<String, String> linuxAsked = new java.util.HashMap<>();
+    /** Chats whose turn ended after the person turned Linux tools on for an asked job: one carry-on message is owed. */
+    private final java.util.Set<String> linuxCarry = new java.util.HashSet<>();
+
+    /** The agent asked for Linux tools before starting a job (see Tools.requestLinuxTools): show the Turn on card. */
+    void linuxToolsAsked(Sessions.Session ses, String cardId) {
+        synchronized (linuxAsked) {
+            linuxAsked.put(ses.id, cardId);
+        }
+    }
+
+    /** The person said Not now (or closed the card): no waiting job any more. */
+    void linuxToolsDeclined(Sessions.Session ses) {
+        synchronized (linuxAsked) {
+            linuxAsked.remove(ses.id);
+        }
+        synchronized (linuxCarry) {
+            linuxCarry.remove(ses.id);
+        }
+    }
+
     /** Turn a chat's Linux tools on or off; the next message uses them (a running one keeps what it started with). */
     void setDev(Sessions.Session ses, boolean on) {
-        boolean was = ses.dev;
+        boolean was = ses.dev, wasRunning = ses.running;
         ses.dev = on;
         sessions.save(ses);
-        if (was != on && ses.running && ses.parent.isEmpty()) { // say when the change begins while a task runs
+        String cardId;
+        synchronized (linuxAsked) {
+            cardId = linuxAsked.remove(ses.id);
+        }
+        if (was != on && LinuxToolsAsk.shouldCarryOn(cardId != null, was, on)) {
+            MayaService svc = MayaService.get();
+            if (cardId != null && svc != null && svc.bubble() != null) svc.bubble().cancelCardById(cardId);
+            if (LinuxToolsAsk.sendNow(wasRunning)) {
+                carryOnLinux(ses);
+            } else {
+                synchronized (linuxCarry) {
+                    linuxCarry.add(ses.id); // (the running turn ends first, then Maya's own carry-on message goes)
+                }
+            }
+        } else if (!on) {
+            synchronized (linuxCarry) {
+                linuxCarry.remove(ses.id);
+            }
+        }
+        if (was != on && wasRunning && ses.parent.isEmpty()) { // say when the change begins while a task runs
             add(ses, Bubble.Kind.NOTE, app.getString(on ? R.string.chat_linux_tools_on_next
                     : R.string.chat_linux_tools_off_next));
         }
         changed();
+    }
+
+    /** Maya sends the AI one message of its own so the waiting job goes on now that Linux tools are on. */
+    private void carryOnLinux(Sessions.Session ses) {
+        if (ses.running || !ses.dev) return;
+        carryOn(ses, app.getString(R.string.chat_linux_tools_carry), LinuxToolsAsk.PROMPT);
     }
 
     /**
@@ -4202,6 +4249,13 @@ final class ChatHub {
         ses.quietRun = false;
         ses.quietSaid = false;
         ses.oneTimeCheck = false;
+        boolean linuxGo;
+        synchronized (linuxCarry) {
+            linuxGo = linuxCarry.remove(ses.id);
+        }
+        // the person turned Linux tools on while this turn ran: after it ended cleanly, Maya's own message carries
+        // the waiting job on (once; not after Stop or a failure)
+        if (linuxGo && !handed && LinuxToolsAsk.sendAfterRun(ses.outcome) && ses.parent.isEmpty()) carryOnLinux(ses);
     }
 
     void add(Sessions.Session ses, Bubble.Kind kind, String text) {
