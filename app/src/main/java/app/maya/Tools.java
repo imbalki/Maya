@@ -4314,8 +4314,14 @@ final class Tools {
         return sb.toString();
     }
 
+    /** An http(s) link opened in the user's browser, kept in Maya's own tabs (never the person's own tabs). */
+    static boolean webUrl(String url) {
+        return url != null && (url.regionMatches(true, 0, "http://", 0, 7) || url.regionMatches(true, 0, "https://", 0, 8));
+    }
+
     private String openUrl(String url) throws InterruptedException {
         boolean mail = MailFlow.isMailto(url);
+        boolean web = !mail && webUrl(url);
         Intent i;
         if (mail) {
             MailFlow.Mailto m = MailFlow.parseMailto(url);
@@ -4329,6 +4335,7 @@ final class Tools {
             }
         } else {
             i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            if (web) i.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, svc.getPackageName());
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ResolveInfo to = svc.getPackageManager().resolveActivity(i, 0);
@@ -4340,7 +4347,8 @@ final class Tools {
             if (url.indexOf('\t') >= 0 || url.indexOf('\n') >= 0) return "That's not a link.";
             String before = beforeAction();
             try {
-                Background.call(svc, "view\t" + screenKey() + "\t" + url);
+                // Maya's app id when Android accepts it: the hidden display's browser keeps its own tabs too
+                Background.call(svc, "view\t" + screenKey() + "\t" + url + "\t\t" + (web ? svc.getPackageName() : ""));
             } catch (java.io.IOException e) {
                 return "Could not open " + label + " in the background: " + e.getMessage();
             }

@@ -57,7 +57,7 @@ import java.util.Map;
  */
 public final class Shell {
     /** Raised when the protocol changes: Maya restarts a helper that answers another number. */
-    static final int VERSION = 14; // (14: no change of its own; started by the earlier one, issue #79)
+    static final int VERSION = 15; // (15: view takes Maya's app id for the browser's own tabs)
     /** A chat's display goes when nothing was asked of it for this long (Maya keeps the ones in use alive). */
     private static final long IDLE_MS = 10 * 60_000;
 
@@ -310,7 +310,7 @@ public final class Shell {
                 return am("start", "--display", String.valueOf(s.id), "-n", a[2], "-a", "android.intent.action.MAIN",
                         "-c", "android.intent.category.LAUNCHER");
             }
-            case "view": { // view <chat> <uri> [package]: a link, opened on the chat's display
+            case "view": { // view <chat> <uri> [package] [app id]: a link, opened on the chat's display
                 Screen s = awake(a[1]);
                 List<String> c = new ArrayList<>(java.util.Arrays.asList("start", "--display", String.valueOf(s.id),
                         "-a", "android.intent.action.VIEW", "-d", a[2]));
@@ -318,6 +318,19 @@ public final class Shell {
                     pkg(a[3]);
                     c.add("-p");
                     c.add(a[3]);
+                }
+                boolean ownTabs = a.length > 4 && !a[4].isEmpty();
+                if (ownTabs) {
+                    pkg(a[4]);
+                    List<String> with = new ArrayList<>(c);
+                    with.add("--es");
+                    with.add("com.android.browser.application_id"); // Browser.EXTRA_APPLICATION_ID's value
+                    with.add(a[4]);
+                    try {
+                        return am(with.toArray(new String[0])); // the browser's own tabs for Maya
+                    } catch (IllegalStateException e) {
+                        // Android didn't allow that extra: open it as plain ACTION_VIEW, never touching the person's tabs
+                    }
                 }
                 return am(c.toArray(new String[0]));
             }
