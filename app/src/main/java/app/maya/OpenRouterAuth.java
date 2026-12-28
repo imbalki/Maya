@@ -93,16 +93,15 @@ final class OpenRouterAuth {
     }
 
     /**
-     * Saves the key as the OpenRouter service: the one there is gets the new key (no second OpenRouter), or a new one
+     * Saves the key as the OpenRouter service: the one being signed in again gets the new key, or a new one is made
      * with the preset's addresses. From "OpenRouter's free models", the pickers show only the free ones (":free"),
      * and a free model is picked for OpenCode when it had no default yet. go: asked once, just before anything is kept.
-     * target: the connection being signed in again, or null for the one there is.
+     * target: the connection being signed in again, or null for a new one.
      * The key is kept before the model list is asked for: a list that doesn't load comes later (loadModels).
      */
     static Providers.P save(Context c, String key, boolean free, String target, java.util.function.BooleanSupplier go) throws Exception {
         noFree = false;
         Providers.P p = null;
-        for (Providers.P q : Providers.all()) if (onlyOpenRouter(q)) p = q;
         if (target != null) { // that one and no other: if it was removed meanwhile, a new one is made
             Providers.P t = Providers.find(target);
             p = t != null && onlyOpenRouter(t) ? t : null;
