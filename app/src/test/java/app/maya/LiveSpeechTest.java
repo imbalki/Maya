@@ -95,5 +95,63 @@ public class LiveSpeechTest {
         assertTrue(live.contains("sendSpokenByVoice(s, words)"));
         assertTrue(live.contains("maya_live_read_more_offer"));
         assertTrue(prompt.contains("[Live voice call]"));
+        assertTrue("live voice tracks prompt and card order", live.contains("new LiveSpeech.Order()"));
+        assertTrue("read more only for the last prompt before speech", live.contains("order.readMore(reading.promptAt)"));
+        assertTrue("card answers only when speech began after the card prompt", live.contains("order.answersCard(cardShownAt, cardPromptAt)"));
+        assertTrue("a card that shows ends the offer even without agentWaiting", live.contains("syncCardState(ses);") && live.contains("if (cardUp) reading = null;"));
+        assertTrue("late final transcript of a used utterance does nothing", live.contains("lateTranscript"));
+        assertTrue("phone voice records its card prompt", TestFiles.read("src/main/java/app/maya/LiveTalk.java").contains("CodexLive.cardPromptSpoken(card);"));
+    }
+
+    @Test
+    public void oneFinishedUtteranceIsUsedOnceForThePromptLastBeforeItBegan() {
+        LiveSpeech.Order o = new LiveSpeech.Order();
+        long offer = o.promptSpoken();
+        o.begin();
+        assertTrue(o.take());
+        assertTrue("yes reads the next part of the offer", o.readMore(offer));
+        assertFalse("late final of the same utterance does nothing", o.take());
+        long next = o.promptSpoken();
+        o.begin();
+        assertFalse("an old offer is not read after a newer prompt", o.readMore(offer));
+        assertTrue(o.readMore(next));
+        LiveSpeech.Order before = new LiveSpeech.Order();
+        long old = before.promptSpoken();
+        before.begin();
+        before.promptSpoken(); // a newer prompt while the person speaks
+        assertTrue(before.take());
+        assertFalse("an utterance begun before a newer prompt acts on the old one", before.readMore(old));
+    }
+
+    @Test
+    public void aYesThatBeganBeforeACardOrQuestionNeverAnswersIt() {
+        LiveSpeech.Order o = new LiveSpeech.Order();
+        long offer = o.promptSpoken();
+        o.begin(); // the person starts saying yes to the read-more offer
+        long card = o.cardShown();
+        long question = o.promptSpoken(); // the card appears and its question is spoken meanwhile
+        assertTrue(o.take());
+        assertFalse("the old yes does not read more after the card", o.readMore(offer));
+        assertFalse("the old yes never answers the card", o.answersCard(card, question));
+        o.begin(); // the card asks as usual, then the person answers
+        assertTrue(o.take());
+        assertTrue(o.answersCard(card, question));
+    }
+
+    @Test
+    public void aCardThatShowsEndsTheOfferWithoutAgentWaiting() {
+        LiveSpeech.Order o = new LiveSpeech.Order();
+        long offer = o.promptSpoken();
+        long card = o.cardShown(); // no promptSpoken: no agentWaiting event came
+        o.begin();
+        assertTrue(o.take());
+        assertFalse("the shown card ended the offer", o.readMore(offer));
+        assertTrue("a card shown before speech began may be answered", o.answersCard(card, 0));
+        LiveSpeech.Order old = new LiveSpeech.Order();
+        old.promptSpoken();
+        old.begin();
+        long shown = old.cardShown();
+        assertTrue(old.take());
+        assertFalse("a card shown after speech began is not answered by it", old.answersCard(shown, 0));
     }
 }

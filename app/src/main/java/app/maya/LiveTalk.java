@@ -298,6 +298,7 @@ final class LiveTalk {
         if (!CodexLive.liveSound(c)) return; // silent: the card is still shown and waits for a tap
         String said = options == null ? c.getString(R.string.voice_card_approval, ask)
                 : c.getString(R.string.voice_card_question, ask, android.text.TextUtils.join(", ", options));
+        CodexLive.cardPromptSpoken(card);
         speak(c, said + " " + c.getString(CodexLive.questionOptions(b) == null ? R.string.maya_live_card_tap : R.string.ask_say_or_tap));
     }
 

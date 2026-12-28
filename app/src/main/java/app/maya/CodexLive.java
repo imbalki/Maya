@@ -102,6 +102,16 @@ final class CodexLive {
     private static LiveProgress progress = new LiveProgress();
     /** A long answer's remaining parts while its "read more" offer is fresh. */
     private static LiveSpeech.Reading reading;
+    /** Prompt/card/utterance order for read-more and spoken card answers. */
+    private static final LiveSpeech.Order order = new LiveSpeech.Order();
+    /** A user utterance has begun (its prompt and card are snapshotted) and was not used yet. */
+    private static boolean speechOpen;
+    /** The watchdog already used a partial utterance; its late final transcript does nothing. */
+    private static boolean lateTranscript;
+    /** The card showing in this chat, and when it appeared and its question was spoken. */
+    private static String cardSeen;
+    private static long cardShownAt, cardPromptAt;
+    private static boolean cardPromptPending;
     /** When the ChatGPT call was placed (its page opened): only once the chat has the focus. */
     private static long placed;
     /** The user's words not yet sent to the chat; the voice's current line. */
@@ -279,6 +289,8 @@ final class CodexLive {
         if (on) {
             keepHeard();
             reading = null;
+            speechOpen = false;
+            lateTranscript = false;
             held = true;
             saying.setLength(0);
             audible = false;
@@ -307,7 +319,12 @@ final class CodexLive {
                 MayaService svc = MayaService.get();
                 Bubble b = svc == null ? null : svc.bubble();
                 if (b != null && b.pendingChat() == ses && b.pendingConfirmText() != null) {
-                    tell(AGENT + "I'm waiting for your answer: " + b.pendingConfirmText());
+                    syncCardState(ses);
+                    long seq = tell(AGENT + "I'm waiting for your answer: " + b.pendingConfirmText());
+                    if (cardSeen != null) {
+                        cardPromptAt = seq;
+                        cardPromptPending = false;
+                    }
                 }
             }
         }
@@ -440,6 +457,7 @@ final class CodexLive {
         }
         taskPaused = true;
         reading = null;
+        speechOpen = lateTranscript = false;
         log("task paused: live voice stays on");
         heard.setLength(0);
         if (app != null) {
@@ -458,6 +476,7 @@ final class CodexLive {
     private static void clearTaskPaused() {
         if (!taskPaused) return;
         taskPaused = muted = false;
+        speechOpen = lateTranscript = false;
         HandBackEars.stop();
         byTaskPkg = byTaskPrev = null; // (the person may have gone to another app: that one is the task's now)
         log("task resumed: live voice goes on");
@@ -647,6 +666,10 @@ final class CodexLive {
         progress = new LiveProgress();
         progress.start(started);
         reading = null;
+        order.reset();
+        speechOpen = lateTranscript = cardPromptPending = false;
+        cardSeen = null;
+        cardShownAt = cardPromptAt = 0;
         Voice.screenHold(); // the screen stays on from live voice's start until it ends
         heard.setLength(0);
         saying.setLength(0);
@@ -705,6 +728,10 @@ final class CodexLive {
         awaitingSince = 0;
         progress = new LiveProgress();
         reading = null;
+        order.reset();
+        speechOpen = lateTranscript = cardPromptPending = false;
+        cardSeen = null;
+        cardShownAt = cardPromptAt = 0;
         byTaskPkg = byTaskPrev = null;
         opensChat = null;
         opensAt = 0;
@@ -788,6 +815,7 @@ final class CodexLive {
         @Override
         public void run() {
             if (endIfBlocked()) return; // (both providers, a few times a second)
+            if (ses != null) syncCardState(ses); // a card that shows ends the read-more offer
             if (taskSwitchedAway()) {
                 end(app.getString(R.string.maya_live_ended_left));
                 return;
@@ -901,6 +929,7 @@ final class CodexLive {
         if (!on(s) || text == null || text.trim().isEmpty()) return;
         clearAwaiting();
         reading = null;
+        lateTranscript = false;
         if (!liveSound(app)) {
             status();
             return;
@@ -911,8 +940,10 @@ final class CodexLive {
         } else if (parts.size() == 1) {
             tell(AGENT + parts.get(0));
         } else {
-            reading = new LiveSpeech.Reading(parts, SystemClock.elapsedRealtime() + LiveSpeech.FOLLOW_UP_MS);
-            tell(AGENT + parts.get(0) + " " + app.getString(R.string.maya_live_read_more_offer));
+            LiveSpeech.Reading r = new LiveSpeech.Reading(parts, SystemClock.elapsedRealtime() + LiveSpeech.FOLLOW_UP_MS);
+            long seq = tell(AGENT + parts.get(0) + " " + app.getString(R.string.maya_live_read_more_offer));
+            r.promptAt = seq;
+            reading = r;
         }
         status();
     }
@@ -920,17 +951,67 @@ final class CodexLive {
     /** The agent waits for the user (an approval or a question; main thread): input is its confirm or ask call's. */
     static void agentWaiting(Sessions.Session s, String what, JSONObject input) {
         if (!on(s)) return;
-        reading = null;
+        syncCardState(s);
+        reading = null; // a card ends any read-more offer
+        cardPromptPending = true;
         if (phone || held) return; // (held: hold says it once the chat is back; LiveTalk reads the card itself out once it shows)
         org.json.JSONArray o = input == null ? null : input.optJSONArray("options");
+        long seq;
         if (o != null && o.length() > 0) {
             StringBuilder b = new StringBuilder();
             for (int i = 0; i < o.length(); i++) b.append(i == 0 ? "" : " / ").append(o.optString(i));
-            tell(AGENT + "I'm asking you: " + input.optString("question") + " Choices: " + b + ". Answer out loud or on the screen.");
+            seq = tell(AGENT + "I'm asking you: " + input.optString("question") + " Choices: " + b + ". Answer out loud or on the screen.");
         } else if (input != null && input.has("summary")) {
-            tell(AGENT + "I need your OK for: " + input.optString("summary") + ". Say yes or no, or answer on the screen.");
+            seq = tell(AGENT + "I need your OK for: " + input.optString("summary") + ". Say yes or no, or answer on the screen.");
         } else {
-            tell(AGENT + "I'm waiting for your answer: " + what);
+            seq = tell(AGENT + "I'm waiting for your answer: " + what);
+        }
+        cardPromptAt = seq;
+        if (cardSeen != null) cardPromptPending = false;
+    }
+
+    /** The phone's voice read out this card's question. */
+    static void cardPromptSpoken(String card) {
+        if (ses == null) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post(() -> cardPromptSpoken(card));
+            return;
+        }
+        syncCardState(ses);
+        if (card != null && !card.equals(cardSeen)) {
+            cardSeen = card;
+            cardShownAt = order.cardShown();
+            reading = null;
+            cardPromptPending = false;
+        }
+        if (card == null || card.equals(cardSeen)) {
+            cardPromptAt = order.promptSpoken();
+            cardPromptPending = false;
+        }
+    }
+
+    /** Track the card showing for this chat: its appearance ends the read-more offer even without agentWaiting. */
+    private static void syncCardState(Sessions.Session s) {
+        if (s == null) return;
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        String id = b != null && b.pendingChat() == s ? b.pendingCardId() : null;
+        if (id == null) {
+            if (cardSeen != null) {
+                cardSeen = null;
+                cardShownAt = 0;
+                cardPromptAt = 0;
+                cardPromptPending = false;
+            }
+            return;
+        }
+        if (!id.equals(cardSeen)) {
+            cardSeen = id;
+            cardShownAt = order.cardShown();
+            if (!cardPromptPending) cardPromptAt = 0;
+            cardPromptPending = false;
+            reading = null;
+            log("a card shows: read-more offer ends");
         }
     }
 
@@ -1003,22 +1084,28 @@ final class CodexLive {
         return out;
     }
 
-    private static void tell(String text) {
+    private static long tell(String text) {
         long now = SystemClock.elapsedRealtime();
         lastActivity = now;
+        long seq = 0;
         if (phone) {
             LiveTalk.say(text.startsWith(AGENT) ? text.substring(AGENT.length()) : text);
-            if (liveSound(app)) progress.spoke(now);
-            return;
+            if (liveSound(app)) {
+                progress.spoke(now);
+                seq = order.promptSpoken();
+            }
+            return seq;
         }
-        if (text.startsWith(AGENT) && !liveSound(app)) return; // silent live voice: the answer is in the chat
+        if (text.startsWith(AGENT) && !liveSound(app)) return 0; // silent live voice: the answer is in the chat
         progress.spoke(now);
+        seq = order.promptSpoken();
+        final long toldSeq = seq;
         final String voiceText = text;
         if (!connected || thread == null || held) {
             log("to voice: queued");
             if (held) pending.clear(); // (only the latest is said later; all of it is in the chat)
             pending.add(voiceText);
-            return;
+            return toldSeq;
         }
         log("to voice");
         toldAt = lastActivity;
@@ -1036,6 +1123,20 @@ final class CodexLive {
                 });
             }
         }, "codex-live-text").start();
+        return toldSeq;
+    }
+
+    /** The user's speech began: snapshot the prompt and card that came last before it (once per utterance). */
+    private static void speechBegins() {
+        if (!speechOpen) {
+            order.begin();
+            speechOpen = true;
+        }
+    }
+
+    /** Whether this utterance may answer the card showing now (not one shown or spoken after it began). */
+    private static boolean cardAllowed() {
+        return order.answersCard(cardShownAt, cardPromptAt);
     }
 
     // ------------------------------------------------------------------ the voice → the chat
@@ -1072,10 +1173,13 @@ final class CodexLive {
                     long now = SystemClock.elapsedRealtime();
                     lastActivity = now;
                     if (user) {
+                        if (lateTranscript) return; // late words of an utterance the watchdog already used
                         if (sent) { // a new utterance
                             sent = false;
                             heard.setLength(0);
+                            speechOpen = false;
                         }
+                        speechBegins();
                         heard.append(d);
                         lastHeard = now;
                     } else {
@@ -1096,7 +1200,15 @@ final class CodexLive {
                 main.post(() -> {
                     if (ses == null) return;
                     if (user) {
+                        if (lateTranscript) { // the watchdog already used this utterance: its late final does nothing
+                            lateTranscript = false;
+                            heard.setLength(0);
+                            line("");
+                            status();
+                            return;
+                        }
                         if (!sent && !held && !taskPaused) {
+                            speechBegins();
                             if (heard.length() == 0) heard.append(text);
                             utterance("turn done");
                         }
@@ -1142,6 +1254,8 @@ final class CodexLive {
         heard.setLength(0);
         heard.append(text);
         sent = false;
+        if (text == null || text.isEmpty()) speechOpen = false;
+        else speechBegins();
         lastHeard = SystemClock.elapsedRealtime();
         if (!text.isEmpty()) lastActivity = lastHeard;
         line(clean(text));
@@ -1192,25 +1306,42 @@ final class CodexLive {
         String words = clean(heard);
         if (s == null || held || sent || words.isEmpty() || !LiveTurns.sendsWordsWhilePaused(taskPaused)) return;
         if (endIfBlocked()) return;
+        speechBegins();
+        if (!order.take()) return; // one finished utterance is used once
+        speechOpen = false;
         long now = SystemClock.elapsedRealtime();
         progress.active(now);
-        if (reading != null) {
-            if (reading.active(now) && LiveSpeech.wantsMore(words)) {
-                log("voice reads the next part");
-                lastActivity = now;
+        syncCardState(s);
+        boolean cardUp = cardSeen != null;
+        if (cardUp) reading = null; // a card that shows ends the read-more offer
+        if (reading != null && !cardUp && LiveSpeech.wantsMore(words) && reading.active(now)
+                && order.readMore(reading.promptAt)) {
+            log("voice reads the next part");
+            lastActivity = now;
+            sent = true; // this utterance is used: a late final transcript does nothing
+            lateTranscript = !phone && "pause".equals(why);
+            heard.setLength(0);
+            line("");
+            reading.fresh(now);
+            String part = reading.nextPart();
+            String offer = reading.hasMore() ? " " + app.getString(R.string.maya_live_read_more_offer) : "";
+            long seq = tell(AGENT + part + offer);
+            if (seq > 0) reading.promptAt = seq;
+            status();
+            return;
+        }
+        reading = null; // anything else is a normal message
+        if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
+            if (!cardAllowed()) {
+                log("voice words began before the question: not an answer");
+                sent = true;
                 heard.setLength(0);
                 line("");
-                reading.fresh(now);
-                String part = reading.nextPart();
-                String offer = reading.hasMore() ? " " + app.getString(R.string.maya_live_read_more_offer) : "";
-                tell(AGENT + part + offer);
                 status();
                 return;
             }
-            reading = null; // anything else is a normal message
-        }
-        if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
             lastActivity = SystemClock.elapsedRealtime();
+            sent = true;
             heard.setLength(0);
             line("");
             answerQuestion(s, words);
@@ -1220,22 +1351,33 @@ final class CodexLive {
         if (phone && LiveTalk.card(app, s) != null) { // a card came up meanwhile: only a tap answers it
             log("a card waits: the words stay in the box");
             keepHeard();
+            sent = true;
             line("");
             status();
             return;
         }
         sent = awaiting = true;
         awaitingSince = SystemClock.elapsedRealtime();
-        heard.setLength(0);
         lastActivity = awaitingSince;
         log("to chat (" + why + ")");
         for (Ui u : new ArrayList<>(uis)) u.onLine("");
-        if (!phone && answerCard(s, words)) {
+        if (!phone && cardUp && !cardAllowed()) {
+            log("voice words began before the card: not an answer");
+            sent = true;
+            heard.setLength(0);
+            clearAwaiting();
+            status();
+            return;
+        }
+        if (!phone && cardUp && answerCard(s, words)) {
+            sent = true;
+            heard.setLength(0);
             clearAwaiting();
             status();
             return;
         }
         // a new task, or a note for the one under way; cards and Guard work as always
+        heard.setLength(0);
         String err = ChatHub.get(app).sendSpokenByVoice(s, words);
         if (err != null) {
             log("to chat failed");
