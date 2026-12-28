@@ -17,7 +17,7 @@ final class LiveHold {
     /** Words that usually leave a sentence unfinished: articles, conjunctions, prepositions, possessives. */
     private static final Set<String> HANGING = new HashSet<>(Arrays.asList(
             "for", "to", "and", "the", "a", "an", "with", "from", "of", "in", "on", "at", "by", "or", "but",
-            "that", "my", "your", "our", "their", "his", "her", "its", "this", "these", "those", "than", "then",
+            "my", "your", "our", "their", "his", "its", "than", "then",
             "as", "about", "into", "onto", "over", "under", "between", "without", "through", "during", "before",
             "after", "until", "while", "if", "because",
             // verb phrases that want an object
@@ -25,12 +25,20 @@ final class LiveHold {
             "need", "needs", "needed", "need to", "needs to", "going to", "going", "have to", "has to", "had to",
             "used to", "able to", "trying to", "try to", "trying", "like to", "would like", "would like to",
             "plan to", "planning to", "looking for", "look for", "find", "scout for", "search for",
-            "could you", "can you", "would you", "please", "let's", "lets",
+            "could you", "can you", "would you", "let's", "lets",
             // a few obvious Hindi and Tamil endings
             "ke liye", "aur", "ko", "se", "mein", "ka", "ki", "mera", "meri",
             "ku", "kku", "matrum", "en", "enoda",
             "और", "के लिए", "को", "से", "में", "का", "की", "मेरा", "मेरी",
             "மற்றும்", "க்கு", "கு", "என்", "எனது"));
+
+    private static final Set<String> ON_IN_VERBS = new HashSet<>(Arrays.asList(
+            "turn", "turns", "turned", "turning", "switch", "switches", "switched", "switching", "put", "puts", "putting"));
+    private static final Set<String> PREPOSITIONS = new HashSet<>(Arrays.asList(
+            "to", "for", "with", "from", "of", "in", "on", "at", "by", "about", "into", "onto", "over", "under",
+            "between", "without", "through", "during", "before", "after", "until"));
+    private static final Set<String> QUESTION_STARTS = new HashSet<>(Arrays.asList(
+            "what", "whats", "who", "whos", "where"));
 
     private LiveHold() {
     }
@@ -40,6 +48,11 @@ final class LiveHold {
         String s = normalize(words);
         if (s.isEmpty()) return false;
         String[] w = s.split(" ");
+        String last = w[w.length - 1];
+        // "what is it for", "who is it from", "where are you from": a question ending in a preposition is whole
+        if (QUESTION_STARTS.contains(w[0]) && PREPOSITIONS.contains(last)) return false;
+        // "turn it on", "turn the light on", "switch it on", "put it in": the on/in finishes the verb phrase
+        if (("on".equals(last) || "in".equals(last)) && hasVerbBefore(w, ON_IN_VERBS)) return false;
         for (int n = Math.min(4, w.length); n >= 1; n--) {
             StringBuilder tail = new StringBuilder();
             for (int i = w.length - n; i < w.length; i++) {
@@ -48,6 +61,11 @@ final class LiveHold {
             }
             if (HANGING.contains(tail.toString())) return true;
         }
+        return false;
+    }
+
+    private static boolean hasVerbBefore(String[] w, Set<String> verbs) {
+        for (int i = 0; i < w.length - 1; i++) if (verbs.contains(w[i])) return true;
         return false;
     }
 

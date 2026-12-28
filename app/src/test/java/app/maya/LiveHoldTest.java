@@ -20,8 +20,14 @@ public class LiveHoldTest {
             assertTrue(w, LiveHold.clearlyUnfinished(w));
         }
         for (String w : new String[]{"open the clock", "yes", "two", "I want to book a train",
-                "find tickets for the morning", "send it now", "remind me at seven", "set an alarm for 7 am"}) {
+                "find tickets for the morning", "send it now", "remind me at seven", "set an alarm for 7 am",
+                "open Settings please", "do this", "open that", "call her", "turn it on", "turn the light on",
+                "switch it on", "put it in", "what is it for", "who is it from", "where are you from"}) {
             assertFalse(w, LiveHold.clearlyUnfinished(w));
+        }
+        for (String w : new String[]{"open the door to", "look for", "wait for", "the", "a", "my",
+                "open the", "what is the"}) {
+            assertTrue(w, LiveHold.clearlyUnfinished(w));
         }
         assertTrue(LiveHold.clearlyUnfinished("I want you to find tickets for."));
         assertFalse(LiveHold.clearlyUnfinished(""));
