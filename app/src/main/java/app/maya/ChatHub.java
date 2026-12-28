@@ -3474,6 +3474,7 @@ final class ChatHub {
                     }
                     sessions.save(s);
                     changed();
+                    CodexLive.voiceSendFailed(chatId);
                 }
 
                 @Override

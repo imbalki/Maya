@@ -50,4 +50,22 @@ public class LivePauseTest {
                 LivePause.clearSharedPhonePause(true));
         assertTrue("no other task waits: the shared pause clears", LivePause.clearSharedPhonePause(false));
     }
+
+    @Test
+    public void aWaitingSendHasItsOwnSixtySecondLimitAndAFailedSendStopsWaiting() throws Exception {
+        long t0 = 5_000;
+        assertFalse(LivePause.awaitingExpired(true, false, t0, t0 + LivePause.AWAIT_LIMIT_MS));
+        assertTrue(LivePause.awaitingExpired(true, false, t0, t0 + LivePause.AWAIT_LIMIT_MS + 1));
+        assertFalse("a run that started is not waiting any more", LivePause.awaitingExpired(true, true, t0, t0 + 120_000));
+        assertFalse("no start time: nothing to expire", LivePause.awaitingExpired(true, false, 0, t0 + 120_000));
+        assertFalse("not awaiting", LivePause.awaitingExpired(false, false, t0, t0 + 120_000));
+        String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
+        assertTrue("the watchdog gives awaiting its own start time",
+                live.contains("LivePause.awaitingExpired(awaiting, ses.running, awaitingSince, now)"));
+        assertFalse("lastActivity no longer expires awaiting", live.contains("awaiting && !ses.running && now - lastActivity > 60_000"));
+        assertTrue("waiting starts with its own clock", live.contains("awaitingSince = SystemClock.elapsedRealtime();"));
+        assertTrue("a failed send clears awaiting", live.contains("static void voiceSendFailed(String chat)") && live.contains("clearAwaiting();"));
+        assertTrue("ChatHub tells live voice when a user send fails",
+                TestFiles.read("src/main/java/app/maya/ChatHub.java").contains("CodexLive.voiceSendFailed(chatId);"));
+    }
 }

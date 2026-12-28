@@ -109,6 +109,8 @@ final class CodexLive {
     private static long lastHeard;
     /** What the user said last was sent (a new word starts the next utterance); a reply to it is awaited. */
     private static boolean sent, awaiting;
+    /** When the current awaiting send started: its own limit, not lastActivity (which work refreshes). */
+    private static long awaitingSince;
     /** The voice's audio is audible (the page measures it). */
     private static boolean audible;
     /** For the voice, waiting for the call to connect. */
@@ -640,6 +642,7 @@ final class CodexLive {
         ses = s;
         taskPaused = muted = false;
         connected = sent = awaiting = audible = false;
+        awaitingSince = 0;
         started = lastActivity = SystemClock.elapsedRealtime();
         progress = new LiveProgress();
         progress.start(started);
@@ -699,6 +702,7 @@ final class CodexLive {
         log(why == null ? "end" : "end, with a reason shown in the chat");
         ses = null;
         connected = held = byTask = taskPaused = muted = false;
+        awaitingSince = 0;
         progress = new LiveProgress();
         reading = null;
         byTaskPkg = byTaskPrev = null;
@@ -798,8 +802,11 @@ final class CodexLive {
                 return;
             }
             if (!phone && !held && !sent && heard.length() > 0 && now - lastHeard > PAUSE_MS) utterance("pause");
-            // (sent, but no run ever began: not waited for any longer)
-            if (phone && awaiting && !ses.running && now - lastActivity > 60_000) awaiting = false;
+            // (sent, but no run ever began: its own start time, not lastActivity which work refreshes)
+            if (LivePause.awaitingExpired(awaiting, ses.running, awaitingSince, now)) {
+                clearAwaiting();
+                status();
+            }
             boolean speaking = phone ? LiveTalk.speaking() : audible || saying.length() > 0
                     || now - lastAudible < SPEAKING_HOLD_MS;
             boolean working = ses.running || awaiting;
@@ -892,7 +899,7 @@ final class CodexLive {
     /** Something the chat's agent said (main thread): the voice says its start, and offers to read the rest. */
     static void agentSaid(Sessions.Session s, String text) {
         if (!on(s) || text == null || text.trim().isEmpty()) return;
-        awaiting = false;
+        clearAwaiting();
         reading = null;
         if (!liveSound(app)) {
             status();
@@ -932,11 +939,29 @@ final class CodexLive {
         if (!on(s)) return;
         log("agent done: " + outcome + (said ? "" : ", said nothing"));
         lastActivity = SystemClock.elapsedRealtime();
-        awaiting = false;
+        clearAwaiting();
         if (LivePause.clearOnRunEnd(taskPaused, muted, HandBack.taken())) clearPauseForRunEnd();
         if ("stopped".equals(outcome)) tell(AGENT + "I stopped.");
         else if ("failed".equals(outcome)) tell(AGENT + "That didn't work.");
         else if (!said) tell(AGENT + "Done.");
+        status();
+    }
+
+    private static void clearAwaiting() {
+        awaiting = false;
+        awaitingSince = 0;
+    }
+
+    /** A spoken request's send failed before its run started (e.g. the free model check): stop waiting on it. */
+    static void voiceSendFailed(String chat) {
+        if (ses == null || chat == null || !ses.id.equals(chat)) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post(() -> voiceSendFailed(chat));
+            return;
+        }
+        if (!awaiting) return;
+        clearAwaiting();
+        log("voice send failed before a run started");
         status();
     }
 
@@ -1200,12 +1225,13 @@ final class CodexLive {
             return;
         }
         sent = awaiting = true;
+        awaitingSince = SystemClock.elapsedRealtime();
         heard.setLength(0);
-        lastActivity = SystemClock.elapsedRealtime();
+        lastActivity = awaitingSince;
         log("to chat (" + why + ")");
         for (Ui u : new ArrayList<>(uis)) u.onLine("");
         if (!phone && answerCard(s, words)) {
-            awaiting = false;
+            clearAwaiting();
             status();
             return;
         }
@@ -1213,7 +1239,7 @@ final class CodexLive {
         String err = ChatHub.get(app).sendSpokenByVoice(s, words);
         if (err != null) {
             log("to chat failed");
-            awaiting = false;
+            clearAwaiting();
             // (what was said isn't lost: it waits in the chat's message box, as typed words would)
             keep(s, words);
             ChatHub.get(app).note(s, Bubble.Kind.ERROR, err);

@@ -35,4 +35,12 @@ final class LivePause {
     static boolean clearSharedPhonePause(boolean otherTaskWaiting) {
         return !otherTaskWaiting;
     }
+
+    /** How long a spoken request may wait for a run to start when its send has not failed loudly. */
+    static final long AWAIT_LIMIT_MS = 60_000;
+
+    /** A waiting send that still has no run after its own limit stops being waited for. */
+    static boolean awaitingExpired(boolean awaiting, boolean running, long awaitingSince, long now) {
+        return awaiting && !running && awaitingSince > 0 && now - awaitingSince > AWAIT_LIMIT_MS;
+    }
 }
