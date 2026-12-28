@@ -316,7 +316,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                             go(MayaFirstRunLogic.BRAIN);
                         }));
             case MayaFirstRunLogic.BRAIN:
-                boolean own = false;
+                boolean own = !Providers.all().isEmpty(); // a key of their own
                 for (Account a : Account.ALL) own |= SetupState.signedIn(this, a.agent);
                 View.OnClickListener free = v -> {
                     prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
@@ -325,7 +325,10 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                 String startFree = getString(R.string.maya_first_start_free);
                 return MayaLook.actions(this, s,
                         own ? MayaLook.mainButton(this, s, getString(R.string.maya_first_carry_on),
-                                v -> go(MayaFirstRunLogic.ACCESS)) : null,
+                                v -> {
+                                    if (Linux.installed(this)) go(MayaFirstRunLogic.ACCESS);
+                                    else free.onClick(v); // (a key needs the same download)
+                                }) : null,
                         own ? MayaLook.secondaryButton(this, s, startFree, free)
                                 : MayaLook.mainButton(this, s, startFree, free),
                         MayaLook.quietButton(this, s, getString(R.string.maya_first_own_account), v -> {
@@ -373,7 +376,8 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
             case MayaFirstRunLogic.STYLE:
                 return MayaLook.actions(this, s, MayaLook.mainButton(this, s,
                         getString(R.string.maya_first_done), v -> {
-                            if (!Prefs.autonomousChosen(this)) Prefs.setAutonomousDefault(this, true);
+                            // (the guide again on a phone already set up: what it does now stays)
+                            if (!Prefs.onboarded(this) && !Prefs.autonomousChosen(this)) Prefs.setAutonomousDefault(this, true);
                             go(MayaFirstRunLogic.FIRST);
                         }));
             default:

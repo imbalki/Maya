@@ -100,9 +100,14 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             draftTarget = state.getString("draft_target");
         }
         homeStyle = readStyle();
-        if (state == null && homeStyle == MayaHomeLogic.Style.CHAT) chooseCurrentChat();
         SharedPreferences kept = getSharedPreferences(DRAFT, MODE_PRIVATE);
-        if (state == null) draftTarget = kept.getString(DRAFT_TARGET, null);
+        if (state == null && !kept.getString(DRAFT, "").isEmpty()) {
+            // words kept from before go where they were meant to: the chat they answer is shown, or they start a new one
+            draftTarget = kept.getString(DRAFT_TARGET, null);
+            chatId = draftTarget;
+            freshChat = draftTarget == null;
+        }
+        if (state == null && homeStyle == MayaHomeLogic.Style.CHAT) chooseCurrentChat();
         build(state == null ? kept.getString(DRAFT, "") : state.getString("draft", ""));
         switch (MayaFirstRunLogic.firstRunGate(Prefs.onboarded(this), new SetupState(this).count())) {
             case MARK_ONBOARDED:
@@ -127,8 +132,10 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         String sent = intent == null ? null : intent.getStringExtra(EXTRA_SENT);
         if (sent != null) {
             lastSentId = sent;
-            chatId = sent;
-            freshChat = false;
+            if (draft().isEmpty()) { // (else the chat those words are for stays shown)
+                chatId = sent;
+                freshChat = false;
+            }
         }
         if (intent == null) return;
         if (intent.getBooleanExtra("update", false)) Updates.showSheet(this);
