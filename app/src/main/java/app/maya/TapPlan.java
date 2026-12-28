@@ -45,6 +45,15 @@ final class TapPlan {
     }
 
     /**
+     * A page's round button or tick box and its own label lie over each other, and a click without a finger does nothing
+     * there: a finger then, once it is out from under the page's bar. (Only these: at the top of a page, pulling it down
+     * loads it again.)
+     */
+    static Way round(int y, int height, boolean cleared) {
+        return !cleared && underBar(y, height, true) ? Way.CLEAR : Way.FINGER;
+    }
+
+    /**
      * Scrolling to it left it where a page's fixed bar can hide it: near the top after going down (the page's bar comes
      * under the browser's), near the bottom after going up.
      */

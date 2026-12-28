@@ -421,6 +421,13 @@ public class SmoothStepsTest {
     }
 
     @Test
+    public void aPagesRoundButtonIsPressedWithAFingerInTheClear() {
+        assertEquals(TapPlan.Way.CLEAR, TapPlan.round(525, 2340, false));
+        assertEquals(TapPlan.Way.FINGER, TapPlan.round(525, 2340, true));
+        assertEquals(TapPlan.Way.FINGER, TapPlan.round(1170, 2340, false));
+    }
+
+    @Test
     public void onlyAWideBoxFromAboveIsLookedInto() {
         assertTrue("Wikipedia's article", FreshTree.around(255, 1080, 2206, 1080));
         assertFalse("a link above", FreshTree.around(255, 115, 2206, 1080));

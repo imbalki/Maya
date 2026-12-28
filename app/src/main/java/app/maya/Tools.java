@@ -3025,6 +3025,8 @@ final class Tools {
         /** What a finger there would press; what its own click would press (null: it has none); what lies over it. */
         AccessibilityNodeInfo hit, own, cover;
         TapPlan.Over over = TapPlan.Over.NOTHING;
+        /** A round button or a tick box, or its label. */
+        boolean check;
     }
 
     /**
@@ -3096,6 +3098,8 @@ final class Tools {
     }
 
     private static TapPlan.Way way(Aim a, boolean cleared, TapMemory.Verdict before, boolean finger) {
+        if (a.over == TapPlan.Over.MAYBE && a.check && before == TapMemory.Verdict.GO)
+            return TapPlan.round(a.y, android.content.res.Resources.getSystem().getDisplayMetrics().heightPixels, cleared);
         if (a.hidden || a.keyboard) return a.own == null || before == TapMemory.Verdict.REFUSE ? TapPlan.Way.REFUSE : TapPlan.Way.CLICK;
         return TapPlan.choose(a.over, a.own != null, cleared, before, finger);
     }
@@ -3131,6 +3135,9 @@ final class Tools {
         String done = (ok ? (longPress ? "Long-pressed" : "Tapped") : "Gesture was cancelled at") + " (" + x + ", " + y + ").";
         if (!ok) return done + " Call read_screen to see the result.";
         String after = afterAction(print, 1200);
+        if (after.contains(NOTHING_CHANGED) && inWeb(REC_NODE.get())
+                && TapPlan.underBar(y, svc.getResources().getDisplayMetrics().heightPixels, true))
+            after += " It may lie under a bar that stays at the top of this page: scroll up a little, then tap it.";
         keepTap(key, cx, cy, screen, print, true);
         return done + (after.isEmpty() ? " Call read_screen to see the result." : after);
     }
@@ -3191,6 +3198,7 @@ final class Tools {
         } else if (control != null) {
             a.cover = control;
             a.over = inWeb(n) && !Guard.careful(control) ? TapPlan.Over.MAYBE : TapPlan.Over.CONTROL;
+            a.check = n.isCheckable() || mine.isCheckable() || control.isCheckable();
         } else if (a.cover != null) a.over = TapPlan.Over.PLAIN;
         return a;
     }
