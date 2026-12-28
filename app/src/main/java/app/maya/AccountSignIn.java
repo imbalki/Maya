@@ -25,6 +25,8 @@ final class AccountSignIn {
     static final class Attempt {
         final String provider;
         final boolean free;
+        /** The connection being signed in again (its id), or null. */
+        final String target;
         volatile MayaAccountLogic.Step step = MayaAccountLogic.Step.PREPARING;
         /** The service's page, once there is one, and the code it shows (OpenCode), to compare. */
         volatile String url, userCode;
@@ -42,9 +44,10 @@ final class AccountSignIn {
         /** OpenCode's: it was seen waiting for the page, and it said the page was approved. */
         private boolean began, approved;
 
-        private Attempt(String provider, boolean free) {
+        private Attempt(String provider, boolean free, String target) {
             this.provider = provider;
             this.free = free;
+            this.target = target;
         }
 
         boolean active() {
@@ -87,13 +90,13 @@ final class AccountSignIn {
     }
 
     /** Starts a sign-in (a new one replaces the one waiting). False when it can't start here. Main thread. */
-    static boolean start(Context context, String provider, boolean free) {
+    static boolean start(Context context, String provider, boolean free, String target) {
         if (context == null || !MayaAccountLogic.known(provider)) return false;
         app = context.getApplicationContext();
         if (!cancel() && now != null && now.active()) return false; // the one before is being saved right now
         boolean openCode = MayaAccountLogic.OPENCODE.equals(provider);
         if (openCode && !Account.OPENCODE.signsInOpencode()) return false;
-        Attempt a = new Attempt(provider, free);
+        Attempt a = new Attempt(provider, free, target);
         synchronized (AccountSignIn.class) {
             now = a;
         }
@@ -182,7 +185,7 @@ final class AccountSignIn {
 
     private static void finish(Attempt a, String code) {
         try {
-            Providers.P p = OpenRouterAuth.save(app, OpenRouterAuth.trade(code, a.verifier), a.free, () -> commit(a));
+            Providers.P p = OpenRouterAuth.save(app, OpenRouterAuth.trade(code, a.verifier), a.free, a.target, () -> commit(a));
             final Providers.P service = p;
             a.serviceId = service.id;
             main.post(() -> Connections.signedInNow(app, service));
@@ -206,7 +209,7 @@ final class AccountSignIn {
         if (now != a || !a.active()) return;
         Account oc = Account.OPENCODE;
         if (!oc.busy()) oc.startLogin(app, false);
-        if (oc.step == Account.Step.WAITING_BROWSER) {
+        if (oc.step == Account.Step.WAITING_BROWSER && !oc.closing()) { // (not the cancelled one's page and code)
             a.began = true;
             openCodeChanged();
         } else if (tries > 0) {
@@ -220,6 +223,7 @@ final class AccountSignIn {
         Attempt a = now;
         if (a == null || !MayaAccountLogic.OPENCODE.equals(a.provider) || !a.active()) return;
         Account oc = Account.OPENCODE;
+        if (oc.closing()) return; // (still the cancelled one's page and code)
         MayaAccountLogic.Step step = MayaAccountLogic.openCodeStep(oc.step.name(), oc.url != null && oc.userCode != null,
                 a.began, a.approved || oc.consoleIn);
         if (step == MayaAccountLogic.Step.DONE || step == MayaAccountLogic.Step.FAILED) {

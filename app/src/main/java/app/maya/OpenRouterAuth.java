@@ -93,18 +93,22 @@ final class OpenRouterAuth {
     }
 
     /**
-     * Saves the key as the OpenRouter service: the one there is gets the new key (no second OpenRouter), or a new one
+     * Saves the key as the OpenRouter service: the one being signed in again gets the new key, or a new one is made
      * with the preset's addresses. From "OpenRouter's free models", the pickers show only the free ones (":free"),
      * and a free model is picked for OpenCode when it had no default yet. go: asked once, just before anything is kept.
+     * target: the connection being signed in again, or null for a new one.
+     * The key is kept before the model list is asked for: a list that doesn't load comes later (loadModels).
      */
-    static Providers.P save(Context c, String key, boolean free, java.util.function.BooleanSupplier go) throws Exception {
+    static Providers.P save(Context c, String key, boolean free, String target, java.util.function.BooleanSupplier go) throws Exception {
         noFree = false;
         Providers.P p = null;
-        for (Providers.P q : Providers.all()) if (Connections.isOpenRouter(q)) p = q;
+        if (target != null) { // that one and no other: if it was removed meanwhile, a new one is made
+            Providers.P t = Providers.find(target);
+            p = t != null && onlyOpenRouter(t) ? t : null;
+        }
         String[] preset = null;
         for (String[] pr : Providers.PRESETS) if ("OpenRouter".equals(pr[0])) preset = pr;
         String an = p != null ? p.anthropic : preset[1], oa = p != null ? p.openai : preset[2];
-        JSONArray models = Providers.list(key, an, oa);
         if (!go.getAsBoolean()) throw new Exception("cancelled");
         boolean adding = p == null;
         if (adding) {
@@ -113,25 +117,69 @@ final class OpenRouterAuth {
             p.anthropic = an;
             p.openai = oa;
         }
+        Providers.save(c, p, key);
+        Connections.setSignedIn(c, p.id, true);
+        JSONArray models;
+        try {
+            models = Providers.list(key, an, oa);
+        } catch (Exception e) {
+            models = p.models;
+        }
         p.models = models;
         if (free && adding) { // (an OpenRouter already there keeps the models the user picked)
             p.shown.clear();
             for (String m : Providers.chatModels(models)) if (m.endsWith(":free")) p.shown.add(m);
             // none listed (none today, or past the 300 Maya keeps): a normal connection, and the user is told so
-            if (p.shown.isEmpty()) noFree = true;
+            if (p.shown.isEmpty() && models.length() > 0) noFree = true;
         }
         if (p.model.isEmpty()) {
             // pick a free model that sees pictures and uses tools; leave it empty when there is none
             String pick = p.defaultModel();
             if (!pick.isEmpty()) p.model = pick;
         }
-        Providers.save(c, p, key);
-        Connections.setSignedIn(c, p.id, true);
+        if (Providers.find(p.id) == p) Providers.save(c, p, null); // (unless it was removed meanwhile)
         // the free models were picked for OpenCode (the tag on that row): its chats use them, unless it had a default
         // (only a free model: an OpenRouter saved before keeps its own choice, which may be a paid one)
         if (free && !p.model.isEmpty() && p.model.endsWith(":free") && Prefs.agentDefault(c, "opencode").isEmpty()) {
             Prefs.setAgentDefault(c, "opencode", Providers.ref(p, p.model));
         }
         return p;
+    }
+
+    /** Every address it has is OpenRouter's: a browser sign-in's key goes nowhere else. */
+    static boolean onlyOpenRouter(Providers.P p) {
+        return ours(p.openai) && ours(p.anthropic) && !(p.openai + p.anthropic).isEmpty();
+    }
+
+    private static boolean ours(String address) {
+        return address.isEmpty() || address.matches("(?i)https://openrouter\\.ai(/.*)?");
+    }
+
+    private static final java.util.Set<String> loading = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    static boolean loading(String id) {
+        return loading.contains(id);
+    }
+
+    /** The model list of an OpenRouter saved without one (the internet dropped just then). True while it is loading. */
+    static boolean loadModels(Context c, Providers.P p) {
+        if (!onlyOpenRouter(p) || p.off || p.models.length() > 0) return false;
+        if (!loading.add(p.id)) return true;
+        final Context app = c.getApplicationContext();
+        new Thread(() -> {
+            try {
+                JSONArray models = Providers.list(Secrets.get(app, Providers.secretName(p.id)), p.anthropic, p.openai);
+                if (models.length() > 0 && Providers.find(p.id) == p) {
+                    p.models = models;
+                    if (p.model.isEmpty()) p.model = p.defaultModel(); // (only ever a free one)
+                    Providers.save(app, p, null);
+                }
+            } catch (Exception ignored) { // asked again the next time its screen opens
+            } finally {
+                loading.remove(p.id);
+                Connections.changed();
+            }
+        }, "openrouter-models").start();
+        return true;
     }
 }

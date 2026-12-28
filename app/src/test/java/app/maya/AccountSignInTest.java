@@ -50,8 +50,41 @@ public class AccountSignInTest {
     }
 
     @Test
+    public void aBrowserKeyOnlyGoesToAConnectionThatIsAllOpenRouter() {
+        Providers.P p = new Providers.P("made-up");
+        assertFalse(OpenRouterAuth.onlyOpenRouter(p));
+        p.openai = "https://openrouter.ai/api/v1";
+        assertTrue(OpenRouterAuth.onlyOpenRouter(p));
+        p.anthropic = "https://openrouter.ai/api";
+        assertTrue(OpenRouterAuth.onlyOpenRouter(p));
+        for (String other : new String[]{"http://192.168.1.20:11434", "https://openrouter.ai.example.com/api",
+                "http://openrouter.ai/api", "https://example.com/openrouter.ai"}) {
+            p.anthropic = other;
+            assertFalse(other, OpenRouterAuth.onlyOpenRouter(p));
+        }
+    }
+
+    @Test
+    public void signingInAgainChangesOnlyThatConnectionAndKeepsTheKeyFirst() throws Exception {
+        assertTrue(source("MayaAccountActivity").contains("MayaAccountLogic.OPENROUTER.equals(provider) ? id : null"));
+        String auth = source("OpenRouterAuth");
+        assertTrue(auth.contains("Providers.P t = Providers.find(target);"));
+        int kept = auth.indexOf("Providers.save(c, p, key);");
+        assertTrue("the key is kept before the list is asked for", kept > auth.indexOf("go.getAsBoolean()")
+                && kept < auth.indexOf("models = Providers.list(key, an, oa);"));
+    }
+
+    @Test
+    public void aCancelledOpenCodeSignInIsNotTakenForTheNextOne() throws Exception {
+        String s = source("AccountSignIn");
+        assertTrue(s.contains("oc.step == Account.Step.WAITING_BROWSER && !oc.closing()"));
+        assertTrue(s.contains("if (oc.closing()) return;"));
+        assertTrue(source("Account").contains("if (opencode() && loginCancelled) Linux.killTree(p);"));
+    }
+
+    @Test
     public void nothingStartsWithoutAScreenOrAKnownService() {
-        assertFalse(AccountSignIn.start(null, MayaAccountLogic.OPENROUTER, false));
+        assertFalse(AccountSignIn.start(null, MayaAccountLogic.OPENROUTER, false, null));
         assertFalse(MayaAccountLogic.known("someone-else"));
         assertFalse(MayaAccountLogic.known(null));
     }
@@ -144,8 +177,8 @@ public class AccountSignInTest {
         assertTrue("old values are read by splitting at the colon",
                 secrets.contains("s.substring(0, s.indexOf(':'))") && secrets.contains("s.substring(s.indexOf(':') + 1)"));
         String auth = source("OpenRouterAuth");
-        assertTrue("sign-in updates the existing OpenRouter service, never a second one",
-                auth.contains("for (Providers.P q : Providers.all()) if (Connections.isOpenRouter(q)) p = q;"));
+        assertFalse("a sign-in never picks a connection to overwrite by itself",
+                auth.contains("Providers.all()"));
         assertTrue("an existing model default is kept", auth.contains("if (p.model.isEmpty())"));
         assertTrue("free filtering applies only when adding a new service",
                 auth.contains("if (free && adding)"));
