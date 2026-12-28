@@ -25,7 +25,7 @@ public class LiveTurnsTest {
 
     @Test
     public void aWholeTurnSpeaksThenListensAgain() {
-        assertEquals(LiveTurns.Do.NOTHING, next(0, false, false, false));
+        assertEquals(LiveTurns.Do.LISTEN, next(0, false, false, false));
         assertEquals(LiveTurns.Do.LISTEN, next(GAP, false, false, false));
         assertEquals(LiveTurns.Do.NOTHING, next(GAP + 250, true, false, false));
         t.heard();
@@ -70,6 +70,42 @@ public class LiveTurnsTest {
         assertNull("what was still to be read is dropped", t.take());
         assertEquals(LiveTurns.Do.NOTHING, next(1000, false, false, true));
         assertEquals("the person's turn, though the agent works", LiveTurns.Do.LISTEN, next(1000 + GAP, false, false, true));
+    }
+
+    @Test
+    public void answeringCardOrEndingStopsSpeechAndDropsQueuedLines() throws Exception {
+        t.say("reading the card");
+        t.say("still queued");
+        assertEquals("reading the card", t.take());
+        t.dropQueued();
+        assertNull("answered card: queued speech is dropped", t.take());
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        for (String method : new String[]{"private void startChange()", "private boolean answerChange(",
+                "private boolean answerOption(", "private boolean answerConfirm("}) {
+            int at = bubble.indexOf(method);
+            assertTrue("missing " + method, at >= 0);
+            int bodyEnd = bubble.indexOf("\n    }", at);
+            assertTrue("card answer method must stop speech: " + method,
+                    bubble.substring(at, bodyEnd).contains("CodexLive.stopSpeech()"));
+        }
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        int at = chat.indexOf("private void askChange(LinearLayout card, LinearLayout btns, boolean answering");
+        assertTrue(at >= 0);
+        assertTrue("typing my own answer stops speech at once",
+                chat.substring(at, chat.indexOf("\n    }", at)).contains("CodexLive.stopSpeech()"));
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        at = hub.indexOf("void stop(Sessions.Session ses) {");
+        assertTrue(at >= 0 && hub.substring(at, at + 120).contains("CodexLive.stopSpeech()"));
+        String codex = TestFiles.read("src/main/java/app/maya/CodexLive.java");
+        at = codex.indexOf("private static void finish(String why, String reason) {");
+        assertTrue(at >= 0 && codex.substring(at, at + 500).contains("Voice.stopSpeaking()"));
+        assertTrue(codex.contains("static void stopSpeech()"));
+        assertTrue(codex.contains("function hush()"));
+        String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
+        at = talk.indexOf("static void hush() {");
+        assertTrue(at >= 0 && talk.substring(at, at + 150).contains("stopVoice()")
+                && talk.substring(at, at + 150).contains("turns.dropQueued()"));
     }
 
     @Test
@@ -279,8 +315,8 @@ public class LiveTurnsTest {
         assertTrue(t.paused());
         t.paused(false);
         assertFalse(t.paused());
-        assertEquals(LiveTurns.Do.NOTHING, next(0, false, false, false));
-        assertEquals("it listens again once the echo gap has passed", LiveTurns.Do.LISTEN, next(GAP, false, false, false));
+        assertEquals(LiveTurns.Do.LISTEN, next(0, false, false, false));
+        assertEquals("it goes on listening", LiveTurns.Do.LISTEN, next(GAP, false, false, false));
     }
 
     @Test

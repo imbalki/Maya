@@ -254,7 +254,9 @@ final class Tools {
                         + "somewhere else, needs a new confirm first; never upload full content as a test. "
                         + "Show the exact text or action. Returns APPROVED, DENIED, or CHANGES REQUESTED with "
                         + "what the user wants changed: then make those changes and call confirm again.",
-                props().put("summary", strProp("Exactly what you are about to do, including any text to be sent")),
+                props().put("summary", strProp("Exactly what you are about to do, including any text to be sent"))
+                        .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
+                                + "what to tap is added.")),
                 "summary"));
         t.put(tool("ask",
                 "Ask the user a question in the Maya bubble and wait for the answer: 2 to 4 answer buttons, and "
@@ -273,6 +275,8 @@ final class Tools {
                         + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
                         + "When a name sounds misheard, offer the 2 or 3 likely meanings.",
                 props().put("question", strProp("The question, short and clear"))
+                        .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
+                                + "how to answer is added."))
                         .put("options", new JSONObject().put("type", "array").put("minItems", 2).put("maxItems", 4)
                                 .put("items", new JSONObject().put("type", "string"))
                                 .put("description", "2 to 4 short answers, one per button"))
@@ -960,13 +964,14 @@ final class Tools {
                 }
                 Guard.Must about = Guard.mustIn(summary);
                 MayaCards.next(about == null ? MayaCards.Action.QUESTION : Guard.cardKind(about));
-                String answer = ask(summary, true, summary);
+                String answer = ask(summary, true, summary, a.optString("say", "").trim());
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
                 if (answer.startsWith("APPROVED")) Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
                 return text(answer);
             }
             case "ask": {
                 MayaCards.next(MayaCards.Action.QUESTION);
+                String say = a.optString("say", "").trim();
                 JSONArray o = a.optJSONArray("options");
                 java.util.List<String> options = new java.util.ArrayList<>();
                 for (int i = 0; o != null && i < o.length(); i++) {
@@ -980,11 +985,12 @@ final class Tools {
                 String fallback = a.optString("if_no_answer", "").trim();
                 boolean handsOn = a.optJSONArray("highlight") != null || a.optJSONArray("browser_highlight") != null;
                 if (!fallback.isEmpty() && AskRules.mayGoOn(a.getString("question"), options, fallback, handsOn)) {
-                    String said = svc.askWithFallback(a.getString("question"), options, fallback);
+                    String said = svc.askWithFallback(a.getString("question"), options, fallback, say);
                     return text(said.startsWith("NO ANSWER") ? said : DirectPhone.heard(svc, said, options));
                 } // (any other question waits, as without it)
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
-                if (inBrowser != null && inBrowser.length() > 0) return text(askInBrowser(a.getString("question"), options, inBrowser));
+                if (inBrowser != null && inBrowser.length() > 0)
+                    return text(askInBrowser(a.getString("question"), options, inBrowser, say));
                 JSONArray hl = a.optJSONArray("highlight");
                 if (hl != null && hl.length() > 0 && Background.onFor(svc, screenKey())
                         && Background.displayOf(screenKey()) != Display.DEFAULT_DISPLAY)
@@ -1000,7 +1006,7 @@ final class Tools {
                     if (auto && r.startsWith("DONE")) stepDone.set(r);
                 }));
                 try {
-                    return text(DirectPhone.heard(svc, svc.askQuestion(a.getString("question"), options, !marks.isEmpty(), stepDone::get), options));
+                    return text(DirectPhone.heard(svc, svc.askQuestion(a.getString("question"), options, !marks.isEmpty(), stepDone::get, say), options));
                 } finally {
                     if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().clear());
                 }
@@ -1071,7 +1077,7 @@ final class Tools {
      * ask with browser_highlight: the background browser opens full screen with the items marked, the question waits
      * next to the bubble, and the browser closes again once the user answers.
      */
-    private String askInBrowser(String question, List<String> options, JSONArray items) throws Exception {
+    private String askInBrowser(String question, List<String> options, JSONArray items, String say) throws Exception {
         String key = Browser.key(McpServer.CALLER_CHAT.get());
         if (!Browser.available(svc) || !Browser.running() || !Browser.hasTab(key)) {
             return "The background browser has no page open for you: use browser_open first, or highlight instead.";
@@ -1094,7 +1100,7 @@ final class Tools {
                 .putExtra("guided", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         String answer;
         try {
-            answer = svc.askQuestion(question, options, true, null);
+            answer = svc.askQuestion(question, options, true, null, say);
         } finally {
             Browser.setMarks(key, null); // closes the browser Maya opened for it
         }
@@ -3531,9 +3537,13 @@ final class Tools {
      * answered on the phone only, never from a paired browser (see WebDevices).
      */
     private String ask(String summary, boolean canAuto, String what) throws InterruptedException {
+        return ask(summary, canAuto, what, null);
+    }
+
+    private String ask(String summary, boolean canAuto, String what, String say) throws InterruptedException {
         String pkg = frontPkg();
         boolean money = (pkg != null && Guard.moneyApp(svc, pkg)) || WebDevices.money(what) || WebDevices.money(summary);
-        return money ? WebDevices.askOnPhone(svc, summary, canAuto) : svc.askConfirm(summary, canAuto);
+        return money ? WebDevices.askOnPhone(svc, summary, canAuto, say) : svc.askConfirm(summary, canAuto, say);
     }
 
     /**

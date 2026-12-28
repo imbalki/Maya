@@ -165,7 +165,7 @@ public class HandBackTest {
         assertTrue(live.contains("svc.endControlOnRunEnd(otherTaskWaiting);"));
         assertTrue(live.contains("LiveTalk.resumeAfterTask();"));
         assertTrue("the task-opened app is kept for the front rule", live.contains("String taskOpened = byTaskPkg;"));
-        assertTrue("another app in front uses held", live.contains("hold(true); // the person went to another app"));
+        assertTrue("another app in front uses held", live.contains("hold(true, \"task ended elsewhere\"); // the person went to another app"));
         assertTrue("tapping while held wakes live voice", live.contains("if (held) { // a tap on the bubble or live bar listens again"));
         String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
         assertTrue(talk.contains("turns.paused(false);"));

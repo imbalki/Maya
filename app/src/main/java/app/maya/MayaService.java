@@ -1426,6 +1426,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * after its countdown, and not at all while the phone is locked: then the answer is NOT_NOW.
      */
     String askConfirm(final String summary, boolean canAuto) throws InterruptedException {
+        return askConfirm(summary, canAuto, null);
+    }
+
+    String askConfirm(final String summary, boolean canAuto, final String say) throws InterruptedException {
         final String chat = McpServer.CALLER_CHAT.get();
         // a helper only looks things up: no card for it, whatever the step
         if (Helpers.lookOnly(this, chat)) return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
@@ -1449,7 +1453,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (rule && cd == 0 && Triggers.locked(this)) return NOT_NOW;
         // (a team member's or a working sub-agent's: in the chat the user talks to, saying who wants it)
         String answer = card(Helpers.cardText(this, chat, shown), Helpers.cardChat(this, chat), cd,
-                rule ? (cd + 60) * 1000L : Math.max(5 * 60_000L, (cd + 60) * 1000L), null);
+                rule ? (cd + 60) * 1000L : Math.max(5 * 60_000L, (cd + 60) * 1000L), null, say);
         if (!TIMED_OUT.equals(answer)) return answer;
         return rule ? NOT_NOW : "DENIED: the user did not answer within 5 minutes. Do not do it.";
     }
@@ -1481,7 +1485,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             return RULE_APPROVED;
         }
         if (cd == 0 && Triggers.locked(this)) return LATER + why;
-        String answer = card(shown, chat, cd, (cd + 60) * 1000L, stale);
+        String answer = card(shown, chat, cd, (cd + 60) * 1000L, stale, null);
         if (TIMED_OUT.equals(answer)) return LATER + why;
         return answer;
     }
@@ -1491,8 +1495,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * waiting) or until stale turns true (STALE); the card is then taken down. countdown: seconds after which it
      * approves itself (0: none).
      */
-    private String card(String text, String chat, int countdown, long waitMs, java.util.function.BooleanSupplier stale)
-            throws InterruptedException {
+    private String card(String text, String chat, int countdown, long waitMs, java.util.function.BooleanSupplier stale,
+                        String say) throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> answer = new AtomicReference<>();
         final AtomicReference<String> change = new AtomicReference<>();
@@ -1521,7 +1525,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final MayaCards.Action action = MayaCards.takeNext();
         final int cd = VoiceAnswers.countdownMayApprove(action, countdown, Triggers.ruleRun(chat)) ? countdown : 0;
         final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
-        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless));
+        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless, say));
         Triggers.approvalShown(this, cardId, chat, text, cd,
                 VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), null, from, action);
         cardsOpen(chat, 1);
@@ -1578,7 +1582,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     String askQuestion(final String question, final java.util.List<String> options, boolean handsOn,
                        java.util.function.Supplier<String> stepDone) throws InterruptedException {
-        return askQuestionWithOrigin(question, options, handsOn, stepDone).text;
+        return askQuestion(question, options, handsOn, stepDone, null);
+    }
+
+    String askQuestion(final String question, final java.util.List<String> options, boolean handsOn,
+                       java.util.function.Supplier<String> stepDone, String say) throws InterruptedException {
+        return askQuestionWithOrigin(question, options, handsOn, stepDone, say).text;
     }
 
     private static final String UNANSWERED = "NO ANSWER: the user did not answer. Don't guess; stop and ask in your reply.";
@@ -1589,6 +1598,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     String askWithFallback(final String question, final java.util.List<String> options, final String fallback)
             throws InterruptedException {
+        return askWithFallback(question, options, fallback, null);
+    }
+
+    String askWithFallback(final String question, final java.util.List<String> options, final String fallback,
+                           final String say) throws InterruptedException {
         final AskRules.Clock clock = new AskRules.Clock();
         final java.util.concurrent.atomic.AtomicBoolean held = new java.util.concurrent.atomic.AtomicBoolean(true);
         final java.util.concurrent.atomic.AtomicBoolean over = new java.util.concurrent.atomic.AtomicBoolean();
@@ -1614,7 +1628,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                     return "";
                 }
                 return null;
-            }, card);
+            }, card, say);
             if (!over.get() || !UNANSWERED.equals(a.text)) return a.text; // (answered, or closed, at the last moment)
             Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
             return "NO ANSWER in " + AskRules.NO_ANSWER_MS / 1000 + " seconds: go on with \u201c" + fallback + "\u201d and tell the "
@@ -1630,10 +1644,15 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return askQuestionWithOrigin(question, options, handsOn, stepDone, null);
     }
 
+    QuestionAnswer askQuestionWithOrigin(final String question, final java.util.List<String> options, boolean handsOn,
+                                         java.util.function.Supplier<String> stepDone, String say) throws InterruptedException {
+        return askQuestionWithOrigin(question, options, handsOn, stepDone, null, say);
+    }
+
     /** card (may be null) gets the card's identity before it shows. */
     private QuestionAnswer askQuestionWithOrigin(final String question, final java.util.List<String> options, boolean handsOn,
-                                                 java.util.function.Supplier<String> stepDone, AtomicReference<String> card)
-            throws InterruptedException {
+                                                 java.util.function.Supplier<String> stepDone, AtomicReference<String> card,
+                                                 String say) throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> picked = new AtomicReference<>();
         final AtomicReference<String> answer = new AtomicReference<>();
@@ -1657,7 +1676,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final MayaCards.Action action = MayaCards.takeNext();
         final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
         if (card != null) card.set(cardId);
-        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless));
+        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless, say));
         Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options, from, action);
         cardsOpen(chat, 1);
         boolean answered;

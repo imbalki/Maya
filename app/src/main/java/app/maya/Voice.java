@@ -55,6 +55,8 @@ final class Voice {
     private static Listener current;
     /** The recognizer runs for live voice (LiveTalk): not dictation, so no screen takes it for its own or ends it. */
     private static boolean liveRun;
+    /** The live run ended by itself: keep its SpeechRecognizer bound for the next run at once. */
+    private static boolean liveIdle;
     private static TextToSpeech tts;
     private static boolean ttsReady;
     /** The engine package {@link #tts} was created with: when the phone's default changes, it is recreated. */
@@ -187,6 +189,14 @@ final class Voice {
 
         /** Cancelled externally (for example by CodexLive starting or Voice.stopListening()). */
         void onCancelled();
+
+        /** A final segment of a segmented session (Android 13+); listening stays open. */
+        default void onSegment(String text) {
+        }
+
+        /** The segmented session ended (stop was asked, or the recogniser ended it). */
+        default void onEndSegmented() {
+        }
     }
 
     /** Gentle pause hints for tap-to-talk (recognizers may ignore them, per Android docs). */
@@ -337,13 +347,13 @@ final class Voice {
      * Returns a typed {@link StartResult} distinguishing missing service from busy/error/denied. Main thread.
      */
     static StartResult startTapToTalkDetailed(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
-        return startRun(c, lang, langs, tap, false, false, null);
+        return startRun(c, lang, langs, tap, false, false, null, false);
     }
 
     /** Starts listening on the same SpeechRecognizer already used for the support probe, so nothing destroys it between. */
     static StartResult startTapToTalkDetailedOn(Context c, SpeechRecognizer existing, String lang, ArrayList<String> langs,
                                                  final TapListener tap) {
-        return startRun(c, lang, langs, tap, false, false, existing);
+        return startRun(c, lang, langs, tap, false, false, existing, false);
     }
 
     private static void destroyExisting(SpeechRecognizer r) {
@@ -364,7 +374,12 @@ final class Voice {
 
     /** onDevice: with the recogniser that works on the phone itself (only where {@link #onDevice} says there is one). */
     static StartResult listenLive(Context c, TapListener tap, boolean onDevice) {
-        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true, onDevice, null);
+        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true, onDevice, null, false);
+    }
+
+    /** Live voice on Android 13+: one long segmented session that stays open over pauses (falls back if unsupported). */
+    static StartResult listenLiveSegmented(Context c, TapListener tap) {
+        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true, false, null, true);
     }
 
     static boolean onDevice(Context c) {
@@ -372,7 +387,7 @@ final class Voice {
     }
 
     private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live,
-                                        boolean onDevice, SpeechRecognizer existing) {
+                                        boolean onDevice, SpeechRecognizer existing, final boolean segmented) {
         if (c == null || tap == null) {
             destroyExisting(existing);
             return new StartResult(null, StartStatus.ERROR, "no context");
@@ -389,7 +404,12 @@ final class Voice {
             destroyExisting(existing);
             return new StartResult(null, StartStatus.NO_SERVICE, "not available");
         }
-        stopListening();
+        boolean reuse = live && existing == null && liveIdle && recognizer != null;
+        if (reuse) {
+            liveIdle = false; // same SpeechRecognizer, new run/listener below
+        } else {
+            stopListening();
+        }
         stopSpeaking();
         final Context app = c.getApplicationContext();
         final Object run = new Object();
@@ -410,10 +430,12 @@ final class Voice {
         SpeechPause.listen(app);
         if (existing != null) {
             recognizer = existing;
-        } else {
+            liveIdle = false;
+        } else if (!reuse) {
             try {
                 recognizer = onDevice && onDevice(app) ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
                         : SpeechRecognizer.createSpeechRecognizer(app);
+                liveIdle = false;
             } catch (Exception e) {
                 finish();
                 screenHold();
@@ -443,7 +465,7 @@ final class Voice {
             public void onResults(Bundle b) {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
                 String t = best(b);
-                finish();
+                finish(live);
                 screenHold();
                 tap.onFinal(t == null ? "" : t.trim());
             }
@@ -451,7 +473,7 @@ final class Voice {
             @Override
             public void onError(int error) {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
-                finish();
+                finish(live);
                 screenHold();
                 tap.onError(error);
             }
@@ -466,13 +488,33 @@ final class Voice {
             @Override public void onBufferReceived(byte[] buf) {}
             @Override
             public void onEndOfSpeech() {
+                if (segmented) return; // the session stays open over pauses
                 if (!tapGate.onEndOfSpeech(run)) return;
                 tap.onEndOfSpeech();
+            }
+            @Override
+            public void onSegmentResults(Bundle b) {
+                if (!tapGate.acceptsTerminalCallback(run)) return;
+                String t = best(b);
+                if (t != null) tap.onSegment(t.trim());
+            }
+            @Override
+            public void onEndOfSegmentedSession() {
+                if (!tapGate.acceptsTerminalCallback(run)) return;
+                finish(live);
+                screenHold();
+                tap.onEndSegmented();
             }
             @Override public void onEvent(int type, Bundle b) {}
         });
         try {
-            recognizer.startListening(SpeechHints.withHints(buildSpeechIntent(lang, langs, !live), c));
+            android.content.Intent intent = SpeechHints.withHints(buildSpeechIntent(lang, langs, !live), c);
+            if (live && segmented && android.os.Build.VERSION.SDK_INT >= 33) {
+                intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                        RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS);
+                intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_000);
+            }
+            recognizer.startListening(intent);
             return new StartResult(run, StartStatus.STARTED, "");
         } catch (Exception e) {
             finish();
@@ -917,6 +959,12 @@ final class Voice {
     }
 
     private static void finish() {
+        finish(false);
+    }
+
+    /** Keep a live recognizer bound for the next run at once; every other finish destroys it. */
+    private static void finish(boolean keepForLive) {
+        boolean keep = keepForLive && liveRun && recognizer != null;
         tapGate.closeAll();
         phoneRun = null;
         current = null;
@@ -933,8 +981,29 @@ final class Voice {
             phoneIn = null;
         }
         if (recognizer != null) {
-            SpeechRecognizer r = recognizer;
-            recognizer = null;
+            if (keep) {
+                liveIdle = true;
+            } else {
+                SpeechRecognizer r = recognizer;
+                recognizer = null;
+                liveIdle = false;
+                try {
+                    r.destroy();
+                } catch (Exception ignored) {
+                }
+            }
+        } else {
+            liveIdle = false;
+        }
+    }
+
+    /** Live voice stopped: let go of a kept recognizer too. */
+    static void dropLiveRecognizer() {
+        if (!liveIdle) return;
+        liveIdle = false;
+        SpeechRecognizer r = recognizer;
+        recognizer = null;
+        if (r != null) {
             try {
                 r.destroy();
             } catch (Exception ignored) {
@@ -1244,7 +1313,35 @@ final class Voice {
         String engine = actualEngine(tts);
         String defName = def == null ? null : def.getName();
         String chosen = voiceChoice(engine, savedEngine, savedName, savedDefault, byName.keySet(), defName);
-        android.speech.tts.Voice pick = chosen == null ? null : byName.get(chosen);
+        String explicit = chosen != null && !chosen.equals(defName) ? chosen : null;
+        java.util.List<TtsVoices.Voice> facts = new java.util.ArrayList<>();
+        if (voices != null) {
+            for (android.speech.tts.Voice v : voices) {
+                if (v == null || v.getName() == null) continue;
+                java.util.Locale l = v.getLocale();
+                java.util.Set<String> f = null;
+                try {
+                    f = v.getFeatures();
+                } catch (Exception ignored) {
+                }
+                boolean notInstalled = f != null && (f.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                        || f.contains("notInstalled"));
+                boolean network = false;
+                try {
+                    network = v.isNetworkConnectionRequired();
+                } catch (Exception ignored) {
+                }
+                facts.add(new TtsVoices.Voice(v.getName(), l == null ? "" : l.getLanguage(),
+                        l == null ? "" : l.getCountry(), v.getQuality(), network, notInstalled,
+                        v.getName().equals(defName)));
+            }
+        }
+        java.util.Locale baseLocaleHint = def != null && def.getLocale() != null ? def.getLocale()
+                : tts.getLanguage();
+        String language = baseLocaleHint == null ? java.util.Locale.getDefault().getLanguage() : baseLocaleHint.getLanguage();
+        String country = personCountry(language);
+        String pickedName = TtsVoices.pickVoice(facts, language, country, explicit, defName);
+        android.speech.tts.Voice pick = pickedName == null ? null : byName.get(pickedName);
         if (pick == null) pick = def;
         if (pick == null) return; // no voice could be selected: speak with the engine's own voice
         boolean ok = setVoiceResult(pick);
@@ -1326,14 +1423,42 @@ final class Voice {
         });
     }
 
-    /** The engine Maya should speak with: the one pinned in Settings, else the phone's default. */
+    /** The person's own country for the language (phone locale first, then the engine's default voice). */
+    private static String personCountry(String language) {
+        try {
+            android.os.LocaleList phone = android.os.LocaleList.getDefault();
+            for (int i = 0; i < phone.size(); i++) {
+                java.util.Locale l = phone.get(i);
+                if (language.equals(l.getLanguage()) && !l.getCountry().isEmpty()) return l.getCountry();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            android.speech.tts.Voice def = tts.getDefaultVoice();
+            if (def != null && def.getLocale() != null && language.equals(def.getLocale().getLanguage())) {
+                return def.getLocale().getCountry();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    /** The engine Maya should speak with: a bindable pinned engine, else the phone's default if bindable, else Google. */
     static String wantedEngine(Context c) {
         String pinned = Prefs.ttsEngine(c);
         if (pinned != null && !pinned.isEmpty()) {
-            if (engineInstalled(c, pinned)) return pinned;
-            Prefs.setTtsEngine(c, ""); // (uninstalled since it was pinned)
+            if (!engineInstalled(c, pinned) || !TtsVoices.bindableEngine(pinned)) {
+                Prefs.setTtsEngine(c, ""); // (uninstalled, or an engine this app can't bind)
+                pinned = "";
+            }
         }
-        return systemEngine(c);
+        return TtsVoices.pickEngine(pinned, systemEngine(c), enginePackages(c));
+    }
+
+    private static java.util.List<String> enginePackages(Context c) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String[] e : engines(c)) if (e != null && e.length > 0) out.add(e[0]);
+        return out;
     }
 
     private static boolean engineInstalled(Context c, String pkg) {
@@ -1366,7 +1491,7 @@ final class Voice {
             for (android.content.pm.ResolveInfo ri : found) {
                 if (ri.serviceInfo == null) continue;
                 String pkg = ri.serviceInfo.packageName;
-                if (pkg != null && seen.add(pkg)) out.add(new String[]{pkg, engineLabel(c, pkg)});
+                if (pkg != null && TtsVoices.bindableEngine(pkg) && seen.add(pkg)) out.add(new String[]{pkg, engineLabel(c, pkg)});
             }
         } catch (Exception ignored) {
         }

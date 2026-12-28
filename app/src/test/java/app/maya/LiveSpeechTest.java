@@ -92,7 +92,7 @@ public class LiveSpeechTest {
         assertTrue(chat.contains("[Live voice call]"));
         assertTrue(live.contains("LiveSpeech.chunks(text)"));
         assertTrue(live.contains("LiveSpeech.wantsMore(words)"));
-        assertTrue(live.contains("sendSpokenByVoice(s, words)"));
+        assertTrue(live.contains("sendSpokenByVoice(s, words, wasCut ? lastCut : null)"));
         assertTrue(live.contains("maya_live_read_more_offer"));
         assertTrue(prompt.contains("[Live voice call]"));
         assertTrue("live voice tracks prompt and card order", live.contains("new LiveSpeech.Order()"));

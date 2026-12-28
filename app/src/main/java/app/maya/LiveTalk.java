@@ -16,11 +16,16 @@ final class LiveTalk {
 
     /** Null: no call through the phone's voice. */
     private static LiveTurns turns;
+    private static LiveRunner flow = new LiveRunner();
     private static Object run;
     /** Counts the recogniser's runs: an old one's callback changes nothing. */
     private static int runs;
-    private static long runAt, readyAt, wordsAt, finishAt;
-    private static String partial = "", spoken = "", line = "";
+    private static long runAt, readyAt, finishAt;
+    private static String spoken = "", line = "";
+    /** This run asked Android for a segmented session (one long microphone open over pauses). */
+    private static boolean segmentedRun;
+    /** The segmented session failed or wasn't really supported: single runs for the rest of this call. */
+    private static boolean segmentedFailed;
     /** The card last read out. */
     private static String cardRead;
     /** The question this run of the recogniser listens for an answer to, or null. */
@@ -47,7 +52,9 @@ final class LiveTalk {
         if (c == null) return false;
         turns = new LiveTurns();
         run = null;
-        partial = spoken = line = "";
+        flow.reset();
+        segmentedRun = segmentedFailed = false;
+        spoken = line = "";
         cardRead = null;
         asking = voiceOn = false;
         Voice.screenHold(); // (the screen going off would end it)
@@ -65,6 +72,7 @@ final class LiveTalk {
         asking = false;
         try {
             closeMic();
+            flow.clearWords();
         } finally {
             stopVoice();
             Voice.screenHold();
@@ -75,6 +83,7 @@ final class LiveTalk {
     static void pause() {
         if (turns == null) return;
         closeMic();
+        flow.clearWords();
         stopVoice();
         line = "";
         asking = false; // (a card still waiting is looked for again once the chat is back)
@@ -89,7 +98,7 @@ final class LiveTalk {
     /** The bar was tapped: the person's turn (over the voice, or while the agent works), or they have finished. */
     static void tap(Context c, Sessions.Session s, boolean awaiting) {
         if (turns == null) return;
-        LiveTurns.Do d = turns.tap(run != null, voiceOn, !partial.isEmpty());
+        LiveTurns.Do d = turns.tap(run != null, voiceOn, flow.hasWords());
         if (d == LiveTurns.Do.STOP_SPEAKING) stopVoice();
         else if (d == LiveTurns.Do.FINISH) finishRun();
         tick(c, s, awaiting);
@@ -107,6 +116,11 @@ final class LiveTalk {
         return run != null;
     }
 
+    /** Words are held (or being heard now), so no progress line or agent answer may cut in. */
+    static boolean holding() {
+        return turns != null && flow.hasWords();
+    }
+
     /** The waiting card of this chat, or null; not while the phone is locked (it waits for the unlock, as by hand). */
     static String card(Context c, Sessions.Session s) {
         MayaService svc = MayaService.get();
@@ -117,13 +131,15 @@ final class LiveTalk {
     /** The waiting card is the agent's own question and was read out: what the person says answers it. */
     static boolean answerable(Context c, Sessions.Session s) {
         String card = card(c, s);
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
         return card != null && card.equals(cardRead) && !CodexLive.taskPaused()
-                && CodexLive.questionOptions(MayaService.get().bubble()) != null;
+                && b != null && CodexLive.questionOptions(b) != null;
     }
 
-    /** The person is saying something. */
+    /** The person is saying something, or their words are held. */
     static boolean hears() {
-        return run != null && !partial.isEmpty();
+        return turns != null && flow.hasWords();
     }
 
     /** The speaker button turned live voice off: silent at once, while listening goes on. */
@@ -131,11 +147,19 @@ final class LiveTalk {
         if (turns != null) stopVoice();
     }
 
+    /** A card was answered or the task stopped: stop the voice now and drop what was queued after it. */
+    static void hush() {
+        if (turns == null) return;
+        stopVoice();
+        turns.dropQueued();
+        line = "";
+    }
+
     /** The task paused: close the microphone and drop half-heard words; say the paused line once. */
     static void pauseForTask() {
         if (turns == null) return;
         closeMic();
-        partial = "";
+        flow.clearWords();
         line = "";
         turns.paused(true);
     }
@@ -144,7 +168,7 @@ final class LiveTalk {
     static void resumeAfterTask() {
         if (turns == null) return;
         closeMic();
-        partial = "";
+        flow.clearWords();
         line = "";
         turns.paused(false);
     }
@@ -153,7 +177,7 @@ final class LiveTalk {
     static void resumeFromTap() {
         if (turns == null) return;
         closeMic();
-        partial = "";
+        flow.clearWords();
         line = "";
         LiveTurns.Do d = turns.tap(false, voiceOn, false);
         if (d == LiveTurns.Do.STOP_SPEAKING) stopVoice();
@@ -165,7 +189,7 @@ final class LiveTalk {
         boolean pausedTask = CodexLive.taskPaused();
         if (pausedTask && run != null) {
             closeMic();
-            partial = "";
+            flow.clearWords();
             CodexLive.hearing(""); // drop half-heard words: nothing said while paused is sent
         }
         long now = SystemClock.elapsedRealtime();
@@ -182,6 +206,7 @@ final class LiveTalk {
         boolean question = answerable(c, s);
         if (run != null && runCard != null && !runCard.equals(card)) { // answered by hand, or gone: half-heard words too
             closeMic();
+            flow.clearWords();
             CodexLive.hearing("");
         }
         if (run != null && (card == null || question)) {
@@ -190,23 +215,42 @@ final class LiveTalk {
                     closeMic();
                     nothing(c, TapToTalk.ERR_CLIENT, now);
                     return;
-                case OVER: // the final words never came: those heard so far stand
-                    String had = partial;
-                    closeMic();
-                    result("", had, c);
+                case OVER: // the final words never came: hold or send what was heard so far by the same rule
+                    Object token = run;
+                    run = null;
+                    runs++;
+                    finishAt = 0;
+                    if (token != null) Voice.cancelTapToTalk(token);
+                    long waitUsed = flow.wordsAt() > 0 ? now - flow.wordsAt() : 0;
+                    boolean quick = shortQuestionAnswer(c, s, flow.shown());
+                    LiveRunner.Result r = flow.onFinal(now, "", Prefs.voicePauseMs(c), quick);
+                    CodexLive.log("run ended: timeout");
+                    handleResult(c, s, r, waitUsed);
                     return;
                 case FINISH:
-                    finishRun();
+                    rollover(c, s); // 60 s of listening: keep talking in a fresh run, words joined
                     return;
                 default:
                     if (finishAt != 0) return; // waiting for the final words
             }
         }
-        switch (turns.next(now, run != null, voiceOn, !partial.isEmpty(), now - wordsAt, Prefs.voicePauseMs(c),
+        String shown = flow.shown();
+        boolean hasWords = !shown.isEmpty();
+        if (question && run != null && finishAt == 0 && hasWords) {
+            MayaService svc = MayaService.get();
+            Bubble b = svc == null ? null : svc.bubble();
+            if (LiveHold.shortAnswer(shown, CodexLive.questionOptions(b))) {
+                finishRun(); // a short answer to a question goes at once
+                return;
+            }
+        }
+        long pauseSetting = Prefs.voicePauseMs(c);
+        switch (turns.next(now, run != null, voiceOn, hasWords, shown, now - flow.wordsAt(), pauseSetting,
                 working && !question, isNew, asking && !question)) {
             case STOP_LISTENING:
                 CodexLive.keepHeard(); // (a card came up over the person's words: they wait in the message box)
                 closeMic();
+                flow.clearWords();
                 break;
             case SPEAK:
                 speak(c, turns.take());
@@ -224,10 +268,12 @@ final class LiveTalk {
                 break;
         }
         if (turns != null && run == null) {
-            show(voiceOn && !spoken.isEmpty() ? CodexLive.VOICE_MARK + spoken + "\n" + c.getString(R.string.maya_live_tap_interrupt)
+            String status = voiceOn && !spoken.isEmpty() ? CodexLive.VOICE_MARK + spoken + "\n" + c.getString(R.string.maya_live_tap_interrupt)
                     : asking ? c.getString(question ? R.string.ask_say_or_tap : R.string.maya_live_card_tap)
                     : pausedTask ? CodexLive.pausedText(R.string.maya_live_task_paused_status)
-                    : !voiceOn && (s.running || awaiting) ? c.getString(R.string.maya_live_tap_more) : "");
+                    : !voiceOn && (s.running || awaiting) ? c.getString(R.string.maya_live_tap_more) : "";
+            if (status.isEmpty() && !flow.held().isEmpty()) status = flow.held();
+            show(status);
         }
         CodexLive.refresh();
     }
@@ -275,7 +321,7 @@ final class LiveTalk {
                 break;
             case GIVE_UP:
                 CodexLive.log("phone voice failed again");
-                CodexLive.end(c.getString(R.string.maya_live_ended_voice));
+                CodexLive.end(c.getString(R.string.maya_live_ended_voice), "phone voice failed");
                 break;
             default:
                 break;
@@ -283,74 +329,88 @@ final class LiveTalk {
     }
 
     private static void stopVoice() {
+        boolean hadVoice = voiceOn;
         says++;
         voiceOn = false;
+        if (hadVoice && turns != null) turns.voiceStopped();
         Voice.stopSpeaking();
     }
 
-    /** What the card asks, and that it takes a tap: live voice with the phone's voice never answers a card. */
+    /** What the card asks in one short line, and that it takes a tap: live voice never reads a whole card. */
     private static void readCard(Context c, String card) {
-        Bubble b = MayaService.get().bubble();
-        String ask = b.pendingConfirmText();
-        java.util.List<String> options = b.pendingOptions();
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
         cardRead = card;
-        if (ask == null) return;
+        String said = CodexLive.cardLine(b, c);
+        if (said == null) return;
         if (!CodexLive.liveSound(c)) return; // silent: the card is still shown and waits for a tap
-        String said = options == null ? c.getString(R.string.voice_card_approval, ask)
-                : c.getString(R.string.voice_card_question, ask, android.text.TextUtils.join(", ", options));
         CodexLive.cardPromptSpoken(card);
-        speak(c, said + " " + c.getString(CodexLive.questionOptions(b) == null ? R.string.maya_live_card_tap : R.string.ask_say_or_tap));
+        speak(c, said);
     }
 
     // ------------------------------------------------------------------ the recogniser
 
     private static void listen(final Context c, final Sessions.Session s) {
         final int id = ++runs;
-        partial = "";
+        boolean wantSegmented = !segmentedFailed && android.os.Build.VERSION.SDK_INT >= 33;
         runCard = answerable(c, s) ? cardRead : null;
         readyAt = finishAt = 0;
-        runAt = SystemClock.elapsedRealtime();
-        show("");
-        Voice.StartResult r = Voice.listenLive(c, new Voice.TapListener() {
+        long startedAt = SystemClock.elapsedRealtime();
+        runAt = startedAt;
+        flow.startRun(startedAt);
+        segmentedRun = wantSegmented;
+        String heldWords = flow.held();
+        if (!heldWords.isEmpty()) {
+            CodexLive.hearing(heldWords);
+            line = heldWords;
+            show(heldWords);
+        } else {
+            show("");
+        }
+        Voice.StartResult r = wantSegmented ? Voice.listenLiveSegmented(c, new Voice.TapListener() {
             private boolean mine() {
                 return turns != null && id == runs && run != null;
             }
 
             @Override
             public void onReady() {
-                if (mine()) readyAt = SystemClock.elapsedRealtime();
+                if (!mine()) return;
+                readyAt = SystemClock.elapsedRealtime();
+                long waited = flow.onReady(readyAt);
+                CodexLive.log(waited >= 0 ? "ready after " + waited + " ms" : "ready");
             }
 
             @Override
             public void onPartial(String text) {
-                if (!mine() || text.trim().isEmpty() || text.equals(partial)) return;
-                partial = text;
-                wordsAt = SystemClock.elapsedRealtime();
-                CodexLive.hearing(text);
-                line = text;
+                if (!mine()) return;
+                String all = flow.onPartial(SystemClock.elapsedRealtime(), text);
+                if (all == null) return;
+                CodexLive.hearing(all);
+                line = all;
+            }
+
+            @Override
+            public void onSegment(String text) {
+                if (!mine()) return;
+                String all = flow.onSegment(SystemClock.elapsedRealtime(), text);
+                CodexLive.hearing(all);
+                line = all;
+                CodexLive.log("segment joined");
             }
 
             @Override
             public void onFinal(String text) {
-                if (!mine()) return;
-                String had = partial;
-                run = null;
-                result(text, had, c);
+                if (mine()) finishWithFinal(c, s, text);
             }
 
             @Override
             public void onError(int error) {
-                if (!mine()) return;
-                String had = partial;
-                run = null;
-                int said = TapToTalk.mapError(error).state == TapToTalk.State.NOTHING_HEARD ? 0 : error;
-                if (said == 0 && !had.isEmpty()) result("", had, c);
-                else nothing(c, error, SystemClock.elapsedRealtime());
+                if (mine()) finishWithError(c, s, error);
             }
 
             @Override
             public void onEndOfSpeech() {
-                if (mine()) finishAt = SystemClock.elapsedRealtime();
+                if (mine() && !segmentedRun) finishAt = SystemClock.elapsedRealtime();
             }
 
             @Override
@@ -359,16 +419,71 @@ final class LiveTalk {
             }
 
             @Override
-            public void onCancelled() { // something else took the recogniser: the next tick listens again
+            public void onCancelled() {
+                if (mine()) finishCancelled(c, s);
+            }
+
+            @Override
+            public void onEndSegmented() {
+                if (mine()) finishSegmentedEnd(c, s);
+            }
+        }) : Voice.listenLive(c, new Voice.TapListener() {
+            private boolean mine() {
+                return turns != null && id == runs && run != null;
+            }
+
+            @Override
+            public void onReady() {
                 if (!mine()) return;
-                run = null;
-                partial = "";
-                CodexLive.hearing("");
+                readyAt = SystemClock.elapsedRealtime();
+                long waited = flow.onReady(readyAt);
+                CodexLive.log(waited >= 0 ? "ready after " + waited + " ms" : "ready");
+            }
+
+            @Override
+            public void onPartial(String text) {
+                if (!mine()) return;
+                String all = flow.onPartial(SystemClock.elapsedRealtime(), text);
+                if (all == null) return;
+                CodexLive.hearing(all);
+                line = all;
+            }
+
+            @Override
+            public void onFinal(String text) {
+                if (mine()) finishWithFinal(c, s, text);
+            }
+
+            @Override
+            public void onError(int error) {
+                if (mine()) finishWithError(c, s, error);
+            }
+
+            @Override
+            public void onEndOfSpeech() {
+                if (mine() && !segmentedRun) finishAt = SystemClock.elapsedRealtime();
+            }
+
+            @Override
+            public void onLevel(float level) {
+                if (mine()) CodexLive.level(level);
+            }
+
+            @Override
+            public void onCancelled() {
+                if (mine()) finishCancelled(c, s);
             }
         });
         if (r.started()) {
             run = r.token;
-            CodexLive.log("listening (" + Prefs.voiceLang(c) + ")");
+            CodexLive.log("listening (" + Prefs.voiceLang(c) + (wantSegmented ? ", segmented" : "") + ")");
+            return;
+        }
+        if (wantSegmented) {
+            segmentedFailed = true;
+            segmentedRun = false;
+            CodexLive.log("segmented listen didn't start: " + r.status);
+            listen(c, s);
             return;
         }
         CodexLive.log("listening didn't start: " + r.status);
@@ -378,9 +493,135 @@ final class LiveTalk {
                 SystemClock.elapsedRealtime());
     }
 
+    private static boolean shortQuestionAnswer(Context c, Sessions.Session s, String candidate) {
+        if (!answerable(c, s)) return false;
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        return LiveHold.shortAnswer(candidate, CodexLive.questionOptions(b));
+    }
+
+    private static void finishWithFinal(Context c, Sessions.Session s, String text) {
+        long now = SystemClock.elapsedRealtime();
+        long waitUsed = flow.wordsAt() > 0 ? now - flow.wordsAt() : 0;
+        String candidate = LiveHold.join(flow.held(), LiveTurns.words(text, flow.partial()));
+        boolean quick = shortQuestionAnswer(c, s, candidate);
+        LiveRunner.Result r = flow.onFinal(now, text, Prefs.voicePauseMs(c), quick);
+        run = null;
+        finishAt = 0;
+        CodexLive.log("run ended: final");
+        handleResult(c, s, r, waitUsed);
+    }
+
+    private static void finishWithError(Context c, Sessions.Session s, int error) {
+        long now = SystemClock.elapsedRealtime();
+        boolean silent = TapToTalk.mapError(error).state == TapToTalk.State.NOTHING_HEARD;
+        if (segmentedRun) {
+            // This recogniser didn't really do a segmented session: keep the words and use single runs for this call.
+            LiveRunner.Result r = flow.onError(now, false, Prefs.voicePauseMs(c), false);
+            run = null;
+            finishAt = 0;
+            segmentedFailed = true;
+            segmentedRun = false;
+            CodexLive.log("run ended: error " + error + " (fallback)");
+            if (!r.words.isEmpty()) {
+                CodexLive.hearing(r.words);
+                line = r.words;
+            }
+            if (canListenAgain(c, s)) listen(c, s);
+            return;
+        }
+        long waitUsed = flow.wordsAt() > 0 ? now - flow.wordsAt() : 0;
+        boolean quick = shortQuestionAnswer(c, s, flow.shown());
+        LiveRunner.Result r = silent ? flow.onSilent(now, Prefs.voicePauseMs(c), quick)
+                : flow.onError(now, false, Prefs.voicePauseMs(c), quick);
+        run = null;
+        finishAt = 0;
+        CodexLive.log(silent ? "run ended: silence" : "run ended: error " + error);
+        if (silent) {
+            handleResult(c, s, r, waitUsed);
+            return;
+        }
+        if (!r.words.isEmpty()) {
+            CodexLive.hearing(r.words);
+            line = r.words;
+        }
+        nothing(c, error, now);
+    }
+
+    private static void finishCancelled(Context c, Sessions.Session s) {
+        long now = SystemClock.elapsedRealtime();
+        LiveRunner.Result r = flow.onCancelled(now);
+        run = null;
+        finishAt = 0;
+        if (segmentedRun) {
+            segmentedFailed = true;
+            segmentedRun = false;
+        }
+        CodexLive.log("run ended: cancelled");
+        if (!r.words.isEmpty()) {
+            CodexLive.hearing(r.words);
+            line = r.words;
+        } else {
+            CodexLive.hearing("");
+            line = "";
+        }
+        if (canListenAgain(c, s)) listen(c, s);
+    }
+
+    private static void finishSegmentedEnd(Context c, Sessions.Session s) {
+        long now = SystemClock.elapsedRealtime();
+        boolean asked = flow.finishAsked();
+        long waitUsed = flow.wordsAt() > 0 ? now - flow.wordsAt() : 0;
+        boolean quick = shortQuestionAnswer(c, s, flow.shown());
+        LiveRunner.Result r = flow.onFinal(now, "", Prefs.voicePauseMs(c), quick);
+        run = null;
+        finishAt = 0;
+        if (!asked) segmentedFailed = true; // it ended by itself: single runs from now on
+        segmentedRun = false;
+        CodexLive.log("run ended: segmented end");
+        handleResult(c, s, r, waitUsed);
+    }
+
+    private static void handleResult(Context c, Sessions.Session s, LiveRunner.Result r, long waitUsed) {
+        if (r.send()) {
+            CodexLive.log("sent after " + waitUsed + " ms hold");
+            result(r.words, c);
+            return;
+        }
+        if (!r.words.isEmpty()) {
+            CodexLive.log("held, wait " + waitUsed + " ms");
+            CodexLive.hearing(r.words);
+            line = r.words;
+        } else {
+            CodexLive.hearing("");
+            line = "";
+        }
+        if (r.restart() && canListenAgain(c, s)) listen(c, s);
+    }
+
+    private static void rollover(Context c, Sessions.Session s) {
+        long now = SystemClock.elapsedRealtime();
+        String words = flow.rollover(now);
+        run = null;
+        finishAt = 0;
+        CodexLive.log("run ended: max");
+        if (!words.isEmpty()) {
+            CodexLive.hearing(words);
+            line = words;
+        }
+        if (canListenAgain(c, s)) listen(c, s);
+    }
+
+    private static boolean canListenAgain(Context c, Sessions.Session s) {
+        if (turns == null || CodexLive.held() || CodexLive.taskPaused()) return false;
+        String card = card(c, s);
+        return card == null || answerable(c, s);
+    }
+
     private static void finishRun() {
         if (run == null || finishAt != 0) return;
         finishAt = SystemClock.elapsedRealtime();
+        flow.markFinishAsked();
         Voice.finishTapToTalk(run);
     }
 
@@ -388,15 +629,17 @@ final class LiveTalk {
         Object r = run;
         run = null;
         runs++;
-        partial = "";
         finishAt = 0;
+        flow.endRun();
         if (r != null) Voice.cancelTapToTalk(r);
+        Voice.dropLiveRecognizer();
     }
 
-    private static void result(String last, String had, Context c) {
-        partial = "";
+    private static void result(String words, Context c) {
+        flow.clearWords();
         finishAt = 0;
-        String words = LiveTurns.words(last, had);
+        Voice.dropLiveRecognizer();
+        words = words == null ? "" : words.trim();
         if (words.isEmpty()) {
             nothing(c, 0, SystemClock.elapsedRealtime());
             return;
@@ -407,18 +650,19 @@ final class LiveTalk {
     }
 
     private static void nothing(Context c, int error, long now) {
-        partial = "";
+        flow.endRun();
         finishAt = 0;
-        CodexLive.hearing("");
-        line = "";
+        String keep = flow.held();
+        CodexLive.hearing(keep);
+        line = keep;
         LiveTurns.After a = turns.nothingHeard(error, now - runAt, now, Voice.micAllowed(c));
         if (a != LiveTurns.After.AGAIN) CodexLive.log("recogniser: error " + error + ", " + a);
         switch (a) {
             case FIX_MICROPHONE: fix(c, MICROPHONE); break;
-            case MIC_UNAVAILABLE: CodexLive.end(c.getString(R.string.maya_live_ended_mic)); break;
+            case MIC_UNAVAILABLE: CodexLive.end(c.getString(R.string.maya_live_ended_mic), "mic unavailable"); break;
             case FIX_LANGUAGE: fix(c, LANGUAGE); break;
-            case NO_INTERNET: CodexLive.end(c.getString(R.string.maya_live_ended_internet)); break;
-            case GIVE_UP: CodexLive.end(c.getString(R.string.maya_live_ended_trouble)); break;
+            case NO_INTERNET: CodexLive.end(c.getString(R.string.maya_live_ended_internet), "no internet"); break;
+            case GIVE_UP: CodexLive.end(c.getString(R.string.maya_live_ended_trouble), "recogniser gave up"); break;
             default: break;
         }
     }
@@ -426,7 +670,12 @@ final class LiveTalk {
     /** It can't go on without this: the call ends, saying why, and the way to fix it opens. */
     private static void fix(Context c, String need) {
         Sessions.Session s = CodexLive.session();
-        CodexLive.end(LiveFixActivity.text(c, need));
+        logEndFix(need);
+        CodexLive.end(LiveFixActivity.text(c, need), "fix " + need);
         LiveFixActivity.show(c, need, s == null ? null : s.id); // (fixed, it starts again in the same chat)
+    }
+
+    private static void logEndFix(String need) {
+        CodexLive.log("run ended: fix " + need);
     }
 }

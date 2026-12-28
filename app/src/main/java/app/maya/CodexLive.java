@@ -54,7 +54,7 @@ final class CodexLive {
     private static final int NOTIFICATION_ID = 8; // (7 is the control chip's: sharing it, each took the other's down)
     private static final long CONNECT_MS = 30_000, IDLE_MS = 5 * 60_000;
     /** No new words for this long after the user spoke: they're done, even if the call hasn't said so yet. */
-    private static final long PAUSE_MS = 2_500;
+    private static final long PAUSE_MS = LiveTurns.PAUSE_MS;
     private static final String PROMPT = "You are only the voice of Maya, an assistant that operates the user's "
             + "Android phone. You don't decide or do anything yourself: everything the user says goes to Maya's phone "
             + "agent automatically, and the agent does the work and gives the answers. So when the user asks for "
@@ -62,8 +62,8 @@ final class CodexLive {
             + "acknowledgement such as \"On it\" or \"Okay\". Messages starting with " + AGENT.trim() + " are the agent "
             + "speaking to the user through you: say them to the user naturally and briefly, in the user's language, "
             + "keeping the meaning exactly; don't read out long lists, code or links, and never add anything the agent "
-            + "didn't say. Don't read phone numbers aloud when the contact's name was said. When the agent waits for the user to approve something or to answer a question, say what it "
-            + "is in a sentence and ask them to answer out loud (yes or no, or one of the choices) or on the screen. "
+            + "didn't say. Don't read phone numbers aloud when the contact's name was said. When the agent waits for the user to approve something, say only the short line it gives you "
+            + "and ask them to tap Approve on the screen: a spoken yes never approves one. When it asks a question, say the short line and ask them to answer out loud or on the screen. "
             + "Maya takes their spoken answer itself: never say something is approved or chosen unless a "
             + AGENT.trim() + " message says so. When a message ends with a question asking whether to read more, "
             + "ask it exactly as written; if the user says read more, yes or go on right after it, call remain_silent, "
@@ -117,6 +117,10 @@ final class CodexLive {
     /** The user's words not yet sent to the chat; the voice's current line. */
     private static final StringBuilder heard = new StringBuilder(), saying = new StringBuilder();
     private static long lastHeard;
+    /** ChatGPT voice finished this user transcript: kept held until the pause rule sends it. */
+    private static boolean heardDone;
+    /** The unfinished request just sent, so the next words join it as added words. */
+    private static String lastCut;
     /** What the user said last was sent (a new word starts the next utterance); a reply to it is awaited. */
     private static boolean sent, awaiting;
     /** When the current awaiting send started: its own limit, not lastActivity (which work refreshes). */
@@ -145,6 +149,9 @@ final class CodexLive {
     private static boolean focused;
     /** The call waits, microphone closed, until its chat is back in front. */
     private static volatile boolean held;
+    /** A short focus loss (keyboard, shade, a system window or Maya's own card) waits this long before muting. */
+    private static final long FOCUS_GRACE_MS = 2_000;
+    private static long focusLostAt;
     /** The task is paused because the person used the phone: live voice stays on and listens for "go on". */
     private static volatile boolean taskPaused;
     /** The chat's own task opened another app over it. */
@@ -185,36 +192,71 @@ final class CodexLive {
         status();
     }
 
+    /** Card answered or task stopped: stop the phone voice, ChatGPT voice, or chat read-aloud at once. */
+    static void stopSpeech() {
+        Voice.stopSpeaking();
+        if (ses == null) return;
+        if (phone) {
+            LiveTalk.hush();
+        } else if (web != null) {
+            try {
+                web.evaluateJavascript("hush()", null);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** A chat's screen is in front (main thread): its call goes on; one in another chat ends. */
     static void shown(Object owner, Sessions.Session s, boolean hasFocus) {
         screen = owner;
         screenChat = s;
         visible = true;
         focused = hasFocus;
+        focusLostAt = 0;
         byTask = false;
         byTaskPkg = byTaskPrev = null;
         if (ses == null) return;
-        if (ses != s) end(app.getString(R.string.maya_live_ended_left));
-        else if (!endIfBlocked()) hold(!LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask));
+        if (ses != s) {
+            log("end: another chat");
+            end(app.getString(R.string.maya_live_ended_left), "other chat");
+        } else if (!endIfBlocked()) {
+            if (LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask)) {
+                hold(false, "screen");
+            } else if (!focused) {
+                focusLostAt = SystemClock.elapsedRealtime(); // focus usually arrives right after resume
+            } else {
+                hold(true, "screen");
+            }
+        }
     }
 
-    /** That screen got or lost the focus (main thread): without it the call waits, microphone closed, though it still shows. */
+    /** That screen got or lost the focus (main thread): a short focus loss doesn't mute or end the call. */
     static void focus(Object owner, boolean hasFocus) {
         if (screen != owner) return;
         focused = hasFocus;
         if (ses == null || endIfBlocked()) return;
-        hold(!LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask || HandBack.taken()));
+        boolean canRun = LiveTurns.carriesOn(LiveTurns.inFront(visible, focused), byTask || HandBack.taken());
+        if (canRun) {
+            focusLostAt = 0;
+            hold(false, "focus back");
+        } else if (!held) {
+            focusLostAt = SystemClock.elapsedRealtime();
+        }
     }
 
     /** That screen isn't in front any more (main thread): the microphone closes at once. closing: it won't be back. */
     static void covered(Object owner, boolean closing) {
         if (screen != owner) return;
         visible = false;
+        focusLostAt = 0;
         if (ses == null) return;
         if (taskLeft()) useTaskOpen(); // (the app the task opened comes to the front next)
-        else if (HandBack.taken()) hold(false); // keep byTaskPkg: the person's screen is not the task's app
-        else hold(!LiveTurns.carriesOn(false, byTask));
-        if (closing && !byTask && !HandBack.taken()) end(app.getString(R.string.maya_live_ended_left));
+        else if (HandBack.taken()) hold(false, "handback"); // keep byTaskPkg: the person's screen is not the task's app
+        else hold(!LiveTurns.carriesOn(false, byTask), closing ? "left chat" : "covered");
+        if (closing && !byTask && !HandBack.taken()) {
+            log("end: left chat");
+            end(app.getString(R.string.maya_live_ended_left), "left chat");
+        }
     }
 
     /** That screen can't be seen any more (main thread): the call ends, unless the task opened another app. */
@@ -223,7 +265,11 @@ final class CodexLive {
         screen = null;
         screenChat = null;
         visible = false;
-        if (ses != null && !byTask && !HandBack.taken() && !taskLeft()) end(app.getString(R.string.maya_live_ended_left));
+        focusLostAt = 0;
+        if (ses != null && !byTask && !HandBack.taken() && !taskLeft()) {
+            log("end: screen gone");
+            end(app.getString(R.string.maya_live_ended_left), "screen gone");
+        }
     }
 
     /** A chat's tool is about to open another app on the phone's screen (any thread). */
@@ -237,7 +283,7 @@ final class CodexLive {
         if (byTask && byTaskPkg != null) byTaskPrev = byTaskPkg;
         byTask = true;
         byTaskPkg = null;
-        hold(false);
+        hold(false, "task opened app");
     }
 
     private static boolean taskLeft() {
@@ -282,15 +328,16 @@ final class CodexLive {
     }
 
     /** The chat isn't in front: neither provider hears or speaks until it is again. */
-    private static void hold(boolean on) {
+    private static void hold(boolean on, String reason) {
         if (ses == null || held == on) return;
-        log(on ? "waits: the chat isn't in front" : "goes on: the chat is back");
+        log(on ? "waits: " + reason : "goes on: " + reason);
         lastActivity = SystemClock.elapsedRealtime();
         if (on) {
             keepHeard();
             reading = null;
             speechOpen = false;
             lateTranscript = false;
+            heardDone = false;
             held = true;
             saying.setLength(0);
             audible = false;
@@ -308,7 +355,7 @@ final class CodexLive {
                     openPage();
                 } catch (Exception e) {
                     log("start failed: " + e.getClass().getSimpleName());
-                    end(app.getString(R.string.dictation_chatgpt_start_failed, e.getMessage()));
+                    end(app.getString(R.string.dictation_chatgpt_start_failed, e.getMessage()), "start failed");
                     return;
                 }
             }
@@ -320,7 +367,7 @@ final class CodexLive {
                 Bubble b = svc == null ? null : svc.bubble();
                 if (b != null && b.pendingChat() == ses && b.pendingConfirmText() != null) {
                     syncCardState(ses);
-                    long seq = tell(AGENT + "I'm waiting for your answer: " + b.pendingConfirmText());
+                    long seq = tell(AGENT + cardLine(b, app));
                     if (cardSeen != null) {
                         cardPromptAt = seq;
                         cardPromptPending = false;
@@ -399,7 +446,8 @@ final class CodexLive {
         }
         if (LiveTurns.endsCall(b)) {
             log("blocked: " + b);
-            finish(app.getString(b == LiveTurns.Block.SCREEN ? R.string.live_ended_screen_off : R.string.maya_live_ended_call));
+            finish(app.getString(b == LiveTurns.Block.SCREEN ? R.string.live_ended_screen_off : R.string.maya_live_ended_call),
+                    b == LiveTurns.Block.SCREEN ? "locked/screen off" : "phone call");
             return true;
         }
         if (b == LiveTurns.Block.PAUSED && chatRunning()) markTaskPaused();
@@ -460,6 +508,8 @@ final class CodexLive {
         speechOpen = lateTranscript = false;
         log("task paused: live voice stays on");
         heard.setLength(0);
+        heardDone = false;
+        lastCut = null;
         if (app != null) {
             String msg = pausedText(R.string.maya_live_task_paused);
             if (phone) {
@@ -523,12 +573,12 @@ final class CodexLive {
                 byTask = false;
                 byTaskPkg = byTaskPrev = null;
             }
-            hold(false);
+            hold(false, "task ended");
             log("task ended: pause cleared, live voice goes on");
         } else {
             byTask = false;
             byTaskPkg = byTaskPrev = null;
-            hold(true); // the person went to another app: microphone closed, waiting; tapping the bar wakes it
+            hold(true, "task ended elsewhere"); // the person went to another app: microphone closed, waiting; tapping the bar wakes it
             log("task ended: pause cleared, live voice waits (another app in front)");
         }
         status();
@@ -550,6 +600,7 @@ final class CodexLive {
         if (svc != null && svc.paused()) svc.resume();
         clearTaskPaused();
         heard.setLength(0);
+        heardDone = false;
         saying.setLength(0);
         line("");
         if (phone) LiveTalk.resumeFromTap();
@@ -644,7 +695,8 @@ final class CodexLive {
         String cannot = cannotStart(c);
         if (cannot != null) return cannot;
         if (!visible || screenChat != s) return c.getString(R.string.maya_live_open_chat);
-        if (ses != null) end(null);
+        if (ses != null) end(null, "restart call");
+        focusLostAt = 0;
         held = !LiveTurns.inFront(visible, focused); // (from a sheet still closing: it listens once the chat has the focus)
         byTask = false;
         byTaskPkg = byTaskPrev = null;
@@ -672,6 +724,8 @@ final class CodexLive {
         cardShownAt = cardPromptAt = 0;
         Voice.screenHold(); // the screen stays on from live voice's start until it ends
         heard.setLength(0);
+        heardDone = false;
+        lastCut = null;
         saying.setLength(0);
         pending.clear();
         try {
@@ -686,7 +740,7 @@ final class CodexLive {
             @Override
             public void onReceive(Context x, Intent i) {
                 log("screen off");
-                end(app.getString(R.string.live_ended_screen_off));
+                end(app.getString(R.string.live_ended_screen_off), "screen off");
             }
         };
         app.registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
@@ -702,6 +756,10 @@ final class CodexLive {
      * on instead, unless the service also stopped the task.
      */
     static void end(String why) {
+        end(why, null);
+    }
+
+    static void end(String why, String reason) {
         if (ses == null) return;
         if (app != null && why != null && why.equals(app.getString(R.string.live_ended_paused))) {
             final Sessions.Session s = ses;
@@ -712,17 +770,25 @@ final class CodexLive {
                     markTaskPaused();
                     return;
                 }
-                finish(why);
+                finish(why, reason);
             });
             return;
         }
-        finish(why);
+        finish(why, reason);
     }
 
-    private static void finish(String why) {
+    private static void finish(String why, String reason) {
         final Sessions.Session s = ses;
         if (s == null) return;
-        log(why == null ? "end" : "end, with a reason shown in the chat");
+        log("end: " + (reason != null ? reason : (why == null ? "person" : "reason shown")));
+        focusLostAt = 0;
+        Voice.stopSpeaking();
+        if (web != null) {
+            try {
+                web.evaluateJavascript("hush()", null);
+            } catch (Exception ignored) {
+            }
+        }
         ses = null;
         connected = held = byTask = taskPaused = muted = false;
         awaitingSince = 0;
@@ -798,11 +864,13 @@ final class CodexLive {
         } catch (Exception ignored) {
         }
         pending.clear();
-        String left = clean(heard); // said but never sent: shown, not sent
+        String left = clean(heard); // said but never sent: kept in the message box
         heard.setLength(0);
+        heardDone = false;
+        lastCut = null;
         try {
             if (hub.sessions.find(s.id) != null) {
-                if (!left.isEmpty()) hub.note(s, Bubble.Kind.USER, left);
+                if (!left.isEmpty()) keep(s, left);
                 hub.note(s, Bubble.Kind.NOTE, why == null ? app.getString(R.string.live_ended) : app.getString(R.string.live_ended_why, why));
             }
         } catch (Exception e) {
@@ -817,19 +885,31 @@ final class CodexLive {
             if (endIfBlocked()) return; // (both providers, a few times a second)
             if (ses != null) syncCardState(ses); // a card that shows ends the read-more offer
             if (taskSwitchedAway()) {
-                end(app.getString(R.string.maya_live_ended_left));
+                log("end: task app left");
+                end(app.getString(R.string.maya_live_ended_left), "task app left");
                 return;
             }
             long now = SystemClock.elapsedRealtime();
+            if (focusLostAt > 0 && now - focusLostAt >= FOCUS_GRACE_MS) {
+                focusLostAt = 0;
+                hold(true, "focus lost");
+                if (ses == null) return;
+            }
             if (LiveTurns.focusLate(phone, web != null, now - started, CONNECT_MS)) {
-                end(app.getString(R.string.maya_live_ended_waited));
+                log("end: waited for focus");
+                end(app.getString(R.string.maya_live_ended_waited), "focus wait");
                 return;
             }
             if (web != null && !connected && now - placed > CONNECT_MS) {
-                end(app.getString(R.string.dictation_chatgpt_no_connect, app.getString(R.string.dictation_stage_connecting)));
+                log("end: connect wait");
+                end(app.getString(R.string.dictation_chatgpt_no_connect, app.getString(R.string.dictation_stage_connecting)),
+                        "connect wait");
                 return;
             }
-            if (!phone && !held && !sent && heard.length() > 0 && now - lastHeard > PAUSE_MS) utterance("pause");
+            if (!phone && !held && !sent && heard.length() > 0
+                    && LiveHold.due(heard.toString(), now - lastHeard, Prefs.voicePauseMs(app))) {
+                utterance(heardDone ? "turn done" : "pause");
+            }
             // (sent, but no run ever began: its own start time, not lastActivity which work refreshes)
             if (LivePause.awaitingExpired(awaiting, ses.running, awaitingSince, now)) {
                 clearAwaiting();
@@ -843,7 +923,8 @@ final class CodexLive {
             // silence counts only while really listening: paused, held, speaking or working never count
             if (!LivePause.countsSilence(listening, taskPaused, held, speaking, working, cardWaiting)) lastActivity = now;
             if (now - lastActivity > (phone ? LiveTurns.IDLE_MS : IDLE_MS)) {
-                end(app.getString(phone ? R.string.maya_live_ended_idle : R.string.live_ended_idle));
+                log("end: idle");
+                end(app.getString(phone ? R.string.maya_live_ended_idle : R.string.live_ended_idle), "idle");
                 return;
             }
             if (phone) LiveTalk.tick(app, ses, awaiting);
@@ -956,18 +1037,29 @@ final class CodexLive {
         cardPromptPending = true;
         if (phone || held) return; // (held: hold says it once the chat is back; LiveTalk reads the card itself out once it shows)
         org.json.JSONArray o = input == null ? null : input.optJSONArray("options");
+        String say = input == null ? null : input.optString("say", "");
         long seq;
         if (o != null && o.length() > 0) {
-            StringBuilder b = new StringBuilder();
-            for (int i = 0; i < o.length(); i++) b.append(i == 0 ? "" : " / ").append(o.optString(i));
-            seq = tell(AGENT + "I'm asking you: " + input.optString("question") + " Choices: " + b + ". Answer out loud or on the screen.");
+            List<String> options = new ArrayList<>();
+            for (int i = 0; i < o.length(); i++) options.add(o.optString(i));
+            seq = tell(AGENT + LiveCard.question(input.optString("question"), options, say, app.getString(R.string.ask_say_or_tap)));
         } else if (input != null && input.has("summary")) {
-            seq = tell(AGENT + "I need your OK for: " + input.optString("summary") + ". Say yes or no, or answer on the screen.");
+            seq = tell(AGENT + LiveCard.approval(input.optString("summary"), say, app.getString(R.string.chat_approve)));
         } else {
-            seq = tell(AGENT + "I'm waiting for your answer: " + what);
+            seq = tell(AGENT + LiveCard.approval(what, say, app.getString(R.string.chat_approve)));
         }
         cardPromptAt = seq;
         if (cardSeen != null) cardPromptPending = false;
+    }
+
+    /** One short spoken line for the waiting card in b, or null when none waits. */
+    static String cardLine(Bubble b, Context c) {
+        if (b == null) return null;
+        String ask = b.pendingConfirmText();
+        if (ask == null) return null;
+        return questionOptions(b) != null
+                ? LiveCard.question(ask, b.pendingOptions(), b.pendingSay(), c.getString(R.string.ask_say_or_tap))
+                : LiveCard.approval(ask, b.pendingSay(), c.getString(R.string.chat_approve));
     }
 
     /** The phone's voice read out this card's question. */
@@ -1055,7 +1147,7 @@ final class CodexLive {
             if (reading.active(now)) return;
             reading = null;
         }
-        boolean voiceBusy = midTurn() || (phone && LiveTalk.listening()) || (!phone && saying.length() > 0);
+        boolean voiceBusy = midTurn() || (phone && (LiveTalk.listening() || LiveTalk.holding())) || (!phone && saying.length() > 0);
         if (voiceBusy) {
             progress.active(now); // the quiet spell starts again once speech (or the person) ends
             return;
@@ -1063,7 +1155,7 @@ final class CodexLive {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         boolean card = b != null && b.pendingCardId() != null;
-        if (!progress.due(now, ses.running, taskPaused, card, false, liveSound(app))) return;
+        if (!progress.due(now, ses.running, taskPaused, card, midTurn(), liveSound(app))) return;
         String line = progress.next(liveSteps(ses));
         if (!line.isEmpty()) tell(AGENT + line);
     }
@@ -1099,6 +1191,7 @@ final class CodexLive {
         if (text.startsWith(AGENT) && !liveSound(app)) return 0; // silent live voice: the answer is in the chat
         progress.spoke(now);
         seq = order.promptSpoken();
+        if (web != null) web.evaluateJavascript("sound(" + liveSound(app) + ")", null); // after hush: next answer is audible
         final long toldSeq = seq;
         final String voiceText = text;
         if (!connected || thread == null || held) {
@@ -1119,7 +1212,7 @@ final class CodexLive {
                 final String msg = e.getMessage();
                 log("to voice failed");
                 main.post(() -> {
-                    if (owns(t)) end(app.getString(R.string.dictation_chatgpt_error, msg));
+                    if (owns(t)) end(app.getString(R.string.dictation_chatgpt_error, msg), "voice send");
                 });
             }
         }, "codex-live-text").start();
@@ -1177,10 +1270,15 @@ final class CodexLive {
                         if (sent) { // a new utterance
                             sent = false;
                             heard.setLength(0);
+                            heardDone = false;
                             speechOpen = false;
+                        }
+                        if (heardDone && heard.length() > 0 && !d.isEmpty() && !Character.isWhitespace(d.charAt(0))) {
+                            heard.append(' '); // new words after the recogniser ended first join the held words
                         }
                         speechBegins();
                         heard.append(d);
+                        heardDone = false;
                         lastHeard = now;
                     } else {
                         saying.append(d);
@@ -1210,7 +1308,9 @@ final class CodexLive {
                         if (!sent && !held && !taskPaused) {
                             speechBegins();
                             if (heard.length() == 0) heard.append(text);
-                            utterance("turn done");
+                            if (!heardDone) lastHeard = SystemClock.elapsedRealtime();
+                            heardDone = true;
+                            if (shortQuestionAnswer(clean(heard))) utterance("turn done");
                         }
                         return;
                     }
@@ -1225,13 +1325,13 @@ final class CodexLive {
             case "thread/realtime/error": {
                 final String msg = p.optString("message");
                 main.post(() -> {
-                    if (ses != null) end(CodexDictation.voiceError(app, msg));
+                    if (ses != null) end(CodexDictation.voiceError(app, msg), "voice error");
                 });
                 break;
             }
             case "thread/realtime/closed":
                 main.post(() -> {
-                    if (ses != null) end(null);
+                    if (ses != null) end(null, "call closed");
                 });
                 break;
         }
@@ -1253,6 +1353,7 @@ final class CodexLive {
         if (ses == null) return;
         heard.setLength(0);
         heard.append(text);
+        heardDone = false;
         sent = false;
         if (text == null || text.isEmpty()) speechOpen = false;
         else speechBegins();
@@ -1260,6 +1361,15 @@ final class CodexLive {
         if (!text.isEmpty()) lastActivity = lastHeard;
         line(clean(text));
         status();
+    }
+
+    /** A short complete answer to the waiting question goes at once, without the hold. */
+    private static boolean shortQuestionAnswer(String words) {
+        if (ses == null) return false;
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        if (b == null || b.pendingChat() != ses || questionOptions(b) == null) return false;
+        return LiveHold.shortAnswer(words, b.pendingOptions());
     }
 
     /** All the person said this turn: to the chat, or the card's answer. */
@@ -1293,7 +1403,7 @@ final class CodexLive {
             return;
         }
         if (held) { // a tap on the bubble or live bar listens again
-            hold(false);
+            hold(false, "tap");
             return;
         }
         if (!phone) return;
@@ -1309,6 +1419,7 @@ final class CodexLive {
         speechBegins();
         if (!order.take()) return; // one finished utterance is used once
         speechOpen = false;
+        heardDone = false;
         long now = SystemClock.elapsedRealtime();
         progress.active(now);
         syncCardState(s);
@@ -1378,7 +1489,9 @@ final class CodexLive {
         }
         // a new task, or a note for the one under way; cards and Guard work as always
         heard.setLength(0);
-        String err = ChatHub.get(app).sendSpokenByVoice(s, words);
+        boolean wasCut = lastCut != null && !lastCut.isEmpty();
+        boolean cutNow = LiveHold.clearlyUnfinished(words);
+        String err = ChatHub.get(app).sendSpokenByVoice(s, words, wasCut ? lastCut : null);
         if (err != null) {
             log("to chat failed");
             clearAwaiting();
@@ -1386,6 +1499,10 @@ final class CodexLive {
             keep(s, words);
             ChatHub.get(app).note(s, Bubble.Kind.ERROR, err);
             tell(AGENT + "That didn't start: " + err);
+        } else if (wasCut) {
+            lastCut = cutNow ? LiveHold.join(lastCut, words) : null;
+        } else if (cutNow) {
+            lastCut = words;
         }
         status();
     }
@@ -1417,11 +1534,8 @@ final class CodexLive {
     }
 
     /**
-     * ChatGPT's voice only (with the phone's voice a card always takes a tap, see utterance).
-     * The user said something while this chat's approval or question waits (main thread): a clear answer answers it,
-     * as a tap on the card would. One check only: {@link VoiceAnswers} decides whether a spoken yes may approve.
-     * Maya never says "Approved" when the card refused. A question still takes a named or ordinal choice, or the
-     * user's own words. Returns whether the words were taken (or the user is asked again), so they don't go to the chat.
+     * ChatGPT's voice only: a question can be answered by speaking, but every approval card still takes a tap.
+     * Returns whether the words were taken (or the user is asked to tap), so they don't go to the chat.
      */
     private static boolean answerCard(Sessions.Session s, String words) {
         MayaService svc = MayaService.get();
@@ -1433,65 +1547,8 @@ final class CodexLive {
             answerQuestion(s, words);
             return true;
         }
-        List<String> options = b.pendingOptions();
-        final MayaCards.Action kind = b.pendingAction();
-        VoiceAnswers.Result r = VoiceAnswers.decide(kind, options, words);
-        if (r == VoiceAnswers.Result.TAP_REQUIRED) {
-            log("voice tap required");
-            tell(AGENT + VoiceAnswers.TAP_PLEASE);
-            return true;
-        }
-        if (r == VoiceAnswers.Result.DENY) {
-            log("voice denied");
-            if (options != null) {
-                String deny = VoiceAnswers.denyOption(options, words);
-                if (deny != null && b.pickFromLive(cardId, deny)) tell(AGENT + "Okay, I won't.");
-                else if (deny == null && b.answerFromLive(cardId, false)) tell(AGENT + "Okay, I won't.");
-                else tell(AGENT + "That card isn't waiting any more.");
-            } else if (b.answerFromLive(cardId, false)) {
-                tell(AGENT + "Okay, I won't.");
-            } else {
-                tell(AGENT + "That card isn't waiting any more.");
-            }
-            return true;
-        }
-        if (r == VoiceAnswers.Result.PICK_THIS_TIME) {
-            String once = VoiceAnswers.thisTimeOption(options);
-            log("voice this time");
-            if (once != null && b.pickFromLive(cardId, once)) tell(AGENT + "Got it: " + once + ".");
-            else tell(AGENT + VoiceAnswers.TAP_PLEASE);
-            return true;
-        }
-        if (r == VoiceAnswers.Result.APPROVE_ONCE) {
-            log("voice approved once");
-            if (b.answerFromLive(cardId, true)) tell(AGENT + "Approved.");
-            else tell(AGENT + VoiceAnswers.TAP_PLEASE);
-            return true;
-        }
-        String cleaned = VoiceAnswers.clean(words);
-        int count = cleaned.isEmpty() ? 0 : cleaned.split(" ").length;
-        if (options != null) {
-            String pick = VoiceAnswers.matchingOption(options, words);
-            if (pick != null) {
-                log("voice picked a choice");
-                if (b.pickFromLive(cardId, pick)) tell(AGENT + (VoiceAnswers.onlyOnCard(kind, false) ? "Got it." : "Got it: " + pick + ".")); // (a contact's number isn't said)
-                else tell(AGENT + "That card isn't waiting any more.");
-            } else if (count >= 2) {
-                log("voice answered in words");
-                if (b.changeFromLive(cardId, words)) tell(AGENT + "Got it.");
-                else tell(AGENT + "That card isn't waiting any more.");
-            } else {
-                tell(AGENT + "I didn't catch which one. Say one of the choices again, or answer on the screen.");
-            }
-            return true;
-        }
-        if (count >= 4) {
-            log("voice change");
-            if (b.changeFromLive(cardId, words)) tell(AGENT + "Okay, I'll change that first.");
-            else tell(AGENT + "That card isn't waiting any more.");
-        } else {
-            tell(AGENT + "I didn't catch a clear yes or no. Say yes or no, or answer on the screen.");
-        }
+        log("voice tap required");
+        tell(AGENT + VoiceAnswers.TAP_PLEASE);
         return true;
     }
 
@@ -1589,9 +1646,10 @@ final class CodexLive {
                 main.post(() -> {
                     if (web != mine) return;
                     if ("microphone".equals(why)) end(app.getString(Voice.micAllowed(app)
-                            ? R.string.maya_live_ended_mic : R.string.maya_live_needs_mic));
+                            ? R.string.maya_live_ended_mic : R.string.maya_live_needs_mic), "page microphone");
                     else end(app.getString(R.string.dictation_chatgpt_error,
-                            "the connection failed".equals(why) ? app.getString(R.string.dictation_connection_failed) : why));
+                            "the connection failed".equals(why) ? app.getString(R.string.dictation_connection_failed) : why),
+                            "page failed");
                 });
             }
         }, "Maya");
@@ -1628,7 +1686,8 @@ final class CodexLive {
             final String msg = e.getMessage();
             log("call failed: " + e.getClass().getSimpleName());
             main.post(() -> {
-                if (web == page) end(app.getString(R.string.dictation_chatgpt_start_failed, msg) + CodexDictation.about404(app, msg));
+                if (web == page) end(app.getString(R.string.dictation_chatgpt_start_failed, msg)
+                        + CodexDictation.about404(app, msg), "call start failed");
             });
         }
     }
@@ -1725,7 +1784,7 @@ final class CodexLive {
      * It logs its states and the data channel's events through Maya.log.
      */
     private static final String PAGE = "<!doctype html><html><body><audio id=out autoplay></audio><script>\n"
-            + "let pc, ctx, mic, timer, stats, sender, own = false, held = false, taskOff = false, soundOn = __SOUND__, heard = () => 0;\n"
+            + "let pc, dc, ctx, mic, timer, stats, sender, own = false, held = false, taskOff = false, soundOn = __SOUND__, heard = () => 0;\n"
             + "const MIC = {audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}};\n"
             + "const L = s => { try { Maya.log(s); } catch (e) {} };\n"
             + "function meter(stream) {\n"
@@ -1774,7 +1833,7 @@ final class CodexLive {
             + "    let said = () => 0, wasVoice = false;\n"
             + "    pc = new RTCPeerConnection();\n"
             + "    sender = pc.addTrack(stream.getAudioTracks()[0], stream);\n"
-            + "    const dc = pc.createDataChannel('oai-events');\n"
+            + "    dc = pc.createDataChannel('oai-events');\n"
             + "    dc.onopen = () => { L('data channel open'); Maya.connected(); }; dc.onclose = () => L('data channel closed');\n"
             + "    dc.onmessage = m => { try { const j = JSON.parse(m.data), ty = j.type || '?';\n"
             + "      if (/delta|transcript\\.added|audio/.test(ty) && !/error/.test(ty)) return;\n"
@@ -1810,6 +1869,7 @@ final class CodexLive {
             + "}\n"
             + "function answer(sdp) { L('answer received'); pc.setRemoteDescription({type: 'answer', sdp}).catch(e => Maya.failed(String(e.message || e))); }\n"
             + "function sound(on) { soundOn = on; const out = document.getElementById('out'); if (out) out.muted = held || !soundOn; }\n"
+            + "function hush() { try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify({type: 'response.cancel'})); } catch (e) {} const out = document.getElementById('out'); if (out) out.muted = true; }\n"
             + "async function micOpen() {\n"
             + "  if (own) { if (!Maya.ownMic()) Maya.failed('microphone'); return; }\n"
             + "  if (!mic || !sender) return;\n" // (still starting)

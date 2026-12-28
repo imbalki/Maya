@@ -4635,6 +4635,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** answering: the same box types an answer to a question instead; words: a text's new words (nothing is sent yet). */
     private void askChange(LinearLayout card, LinearLayout btns, boolean answering, boolean words, String cardId) {
+        CodexLive.stopSpeech();
         MayaService bs = MayaService.get();
         if (bs != null && bs.bubble() != null) bs.bubble().stopCountdown(); // no approving itself while the user writes
         btns.setVisibility(View.GONE);

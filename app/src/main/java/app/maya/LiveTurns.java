@@ -50,14 +50,17 @@ final class LiveTurns {
     /** The loudspeaker's last sound has died away before the microphone opens. */
     static final long ECHO_GAP_MS = 500;
     /** No new words for this long: the person has finished, even if noise keeps the recogniser listening. */
-    static final long PAUSE_MS = 2_500;
+    static final long PAUSE_MS = 3_500;
+    /** The longer wait when the sentence is clearly unfinished. */
+    static final long UNFINISHED_MS = LiveHold.UNFINISHED_MS;
     /** The conversation ends after this long with nothing said by anyone. */
     static final long IDLE_MS = 2 * 60_000;
     private static final long AGAIN_MS = 300, AFTER_ERROR_MS = 1_000;
 
     private final ArrayDeque<String> toSay = new ArrayDeque<>();
     private final MicRules.Retries retries = new MicRules.Retries();
-    private long quietSince = -1, notBefore;
+    private long echoUntil = 0, notBefore;
+    private boolean wasSpeaking;
     private boolean tapped;
     private long voiceAsked, voiceBegan;
     private int letters, voiceFails;
@@ -183,6 +186,11 @@ final class LiveTurns {
         return toSay.poll();
     }
 
+    /** Card answered or call stopped: drop anything still queued to be read aloud. */
+    void dropQueued() {
+        toSay.clear();
+    }
+
     /**
      * What to do now. micOpen: the recogniser runs. speaking: something is being read aloud. words: it has heard some
      * in this run, sinceWordsMs ago. working: the agent is at work (or was just sent the words). cardNew: a card waits
@@ -190,23 +198,33 @@ final class LiveTurns {
      */
     Do next(long now, boolean micOpen, boolean speaking, boolean words, long sinceWordsMs, long pauseMs,
             boolean working, boolean cardNew, boolean cardWaiting) {
+        return next(now, micOpen, speaking, words, "", sinceWordsMs, pauseMs, working, cardNew, cardWaiting);
+    }
+
+    /** heard: the words held so far, used to wait longer for a clearly unfinished sentence. */
+    Do next(long now, boolean micOpen, boolean speaking, boolean words, String heard, long sinceWordsMs, long pauseMs,
+            boolean working, boolean cardNew, boolean cardWaiting) {
         if (speaking) {
-            quietSince = -1;
+            wasSpeaking = true;
             return micOpen ? Do.STOP_LISTENING : Do.NOTHING;
         }
-        if (quietSince < 0) quietSince = now;
+        if (wasSpeaking) { // echo gap only after Maya's own voice, never after the person's words ended
+            wasSpeaking = false;
+            echoUntil = now + ECHO_GAP_MS;
+        }
         if (cardNew || cardWaiting) {
             tapped = false;
-            if (micOpen) return Do.STOP_LISTENING; // (also over the person's words: those are kept in the box)
+            if (micOpen || words) return Do.STOP_LISTENING; // (also over the person's words: those are kept in the box)
             if (!toSay.isEmpty()) return Do.SPEAK; // (what the agent said before its card comes before it)
             return cardNew ? Do.READ_CARD : Do.NOTHING;
         }
         if (micOpen) {
-            if (words) return sinceWordsMs >= (pauseMs > 0 ? pauseMs : PAUSE_MS) ? Do.FINISH : Do.NOTHING;
+            if (words) return LiveHold.due(heard, sinceWordsMs, pauseMs) ? Do.FINISH : Do.NOTHING;
             return !toSay.isEmpty() ? Do.STOP_LISTENING : Do.NOTHING;
         }
-        if (!toSay.isEmpty()) return Do.SPEAK;
-        if (now - quietSince < ECHO_GAP_MS || now < notBefore) return Do.NOTHING;
+        if (words) return now < echoUntil || now < notBefore ? Do.NOTHING : Do.LISTEN;
+        if (now < echoUntil || now < notBefore) return Do.NOTHING;
+        if (!toSay.isEmpty()) return Do.SPEAK; // (an agent answer waits while words are held or heard)
         return tapped || !working ? Do.LISTEN : Do.NOTHING;
     }
 
@@ -219,7 +237,8 @@ final class LiveTurns {
             paused = false;
             tapped = false;
             notBefore = 0;
-            quietSince = -1;
+            echoUntil = 0;
+            wasSpeaking = false;
         }
     }
 
@@ -233,8 +252,14 @@ final class LiveTurns {
         tapped = true;
         notBefore = 0;
         boolean cut = speaking || !toSay.isEmpty();
+        if (speaking) wasSpeaking = true;
         toSay.clear(); // (all of it is in the chat)
         return cut ? Do.STOP_SPEAKING : Do.NOTHING;
+    }
+
+    /** Maya's voice was stopped between ticks: keep the short echo gap before listening again. */
+    void voiceStopped() {
+        wasSpeaking = true;
     }
 
     /** The recogniser's run brought words. */
@@ -253,8 +278,13 @@ final class LiveTurns {
         if (s == TapToTalk.State.MIC_DENIED && !micAllowed) return After.FIX_MICROPHONE;
         if (s == TapToTalk.State.LANGUAGE_MISSING) return After.FIX_LANGUAGE;
         boolean silent = s == TapToTalk.State.NOTHING_HEARD;
-        notBefore = now + (silent ? AGAIN_MS : AFTER_ERROR_MS);
-        if (retries.again(silent, ranMs)) return After.AGAIN;
+        if (silent) { // a plain silent end is not a failure: reopen at once, with no back-off
+            retries.reset();
+            notBefore = 0;
+            return After.AGAIN;
+        }
+        notBefore = now + AFTER_ERROR_MS; // real errors keep their back-off
+        if (retries.again(false, ranMs)) return After.AGAIN;
         return s == TapToTalk.State.NO_INTERNET ? After.NO_INTERNET
                 : s == TapToTalk.State.MIC_DENIED ? After.MIC_UNAVAILABLE : After.GIVE_UP;
     }

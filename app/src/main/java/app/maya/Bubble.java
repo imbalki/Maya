@@ -133,12 +133,13 @@ final class Bubble implements ChatHub.Listener {
         final boolean open;
         final int countdown;
         final MayaCards.Action action;
+        final String say;
         long shownAt;
         /** Not shown any more if this says so when its turn comes (see MayaCards.unless), or null. */
         java.util.function.BooleanSupplier unless;
 
         Card(String id, String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open,
-             int countdown, MayaCards.Action action) {
+             int countdown, MayaCards.Action action, String say) {
             this.id = id;
             this.text = text;
             this.options = options;
@@ -147,6 +148,7 @@ final class Bubble implements ChatHub.Listener {
             this.open = open;
             this.countdown = countdown;
             this.action = MayaCards.orUnclear(action);
+            this.say = say;
         }
     }
 
@@ -3139,6 +3141,11 @@ final class Bubble implements ChatHub.Listener {
         return pendingConfirm != null && asking ? askOptions : null;
     }
 
+    /** The optional short spoken line the agent gave for this card, or null. */
+    String pendingSay() {
+        return pendingConfirm == null || shownCard == null ? null : shownCard.say;
+    }
+
     /** The question comes with a step the person does on the screen first. */
     boolean pendingHandsOn() {
         return pendingConfirm != null && handsOn;
@@ -3214,6 +3221,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void startChange() {
         if (pendingConfirm == null) return;
+        CodexLive.stopSpeech();
         stopCountdown();
         changing = true;
         // the answer buttons make the card too tall to leave the text field above the keyboard
@@ -3252,6 +3260,7 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerChange(String cardId, String change, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
@@ -3277,7 +3286,12 @@ final class Bubble implements ChatHub.Listener {
      */
     void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
                     MayaCards.Action action, java.util.function.BooleanSupplier unless) {
-        Card c = new Card(cardId, summary, null, chat, cb, true, countdown, action);
+        askConfirm(cardId, summary, chat, countdown, cb, key, from, action, unless, null);
+    }
+
+    void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
+                    MayaCards.Action action, java.util.function.BooleanSupplier unless, String say) {
+        Card c = new Card(cardId, summary, null, chat, cb, true, countdown, action, say);
         c.unless = unless;
         showFrom(c, key, from);
     }
@@ -3395,8 +3409,14 @@ final class Bubble implements ChatHub.Listener {
     void askQuestion(String cardId, String question, java.util.List<String> options, String chat, boolean handsOn,
                      ConfirmCallback cb, String key, String from, MayaCards.Action action,
                      java.util.function.BooleanSupplier unless) {
+        askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless, null);
+    }
+
+    void askQuestion(String cardId, String question, java.util.List<String> options, String chat, boolean handsOn,
+                     ConfirmCallback cb, String key, String from, MayaCards.Action action,
+                     java.util.function.BooleanSupplier unless, String say) {
         boolean open = !handsOn;
-        Card c = new Card(cardId, question, options, chat, cb, open, 0, action);
+        Card c = new Card(cardId, question, options, chat, cb, open, 0, action, say);
         c.unless = unless;
         showFrom(c, key, from);
     }
@@ -3761,6 +3781,7 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerOption(String cardId, String option, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
@@ -3807,6 +3828,7 @@ final class Bubble implements ChatHub.Listener {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
         if (!VoiceAnswers.originMayApprove(card.action, origin, approved)) return false;
+        CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         pendingConfirm = null;
         endCountdown();
