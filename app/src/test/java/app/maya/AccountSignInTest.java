@@ -167,8 +167,8 @@ public class AccountSignInTest {
         assertTrue("old values are read by splitting at the colon",
                 secrets.contains("s.substring(0, s.indexOf(':'))") && secrets.contains("s.substring(s.indexOf(':') + 1)"));
         String auth = source("OpenRouterAuth");
-        assertTrue("sign-in updates the existing OpenRouter service, never a second one",
-                auth.contains("for (Providers.P q : Providers.all()) if (Connections.isOpenRouter(q)) p = q;"));
+        assertTrue("sign-in updates the existing OpenRouter service, when all its addresses are OpenRouter's",
+                auth.contains("for (Providers.P q : Providers.all()) if (onlyOpenRouter(q)) p = q;"));
         assertTrue("an existing model default is kept", auth.contains("if (p.model.isEmpty())"));
         assertTrue("free filtering applies only when adding a new service",
                 auth.contains("if (free && adding)"));
