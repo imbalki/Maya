@@ -4,4 +4,6 @@
     <color name="control_strip_border">#FF39FF88</color>
     <!-- Slightly see-through dark fill behind the white words. -->
     <color name="control_strip_bg">#CC101214</color>
+    <!-- Solid dark behind Stop so status icons never show through the word. -->
+    <color name="control_strip_stop_bg">#FF101214</color>
 </resources>

@@ -42,7 +42,7 @@ final class ControlStrip {
     private FrameLayout stripWindow, stopWindow;
     private StripView stripView;
     private TextView label, stop;
-    private boolean showing, registered;
+    private boolean showing, registered, shortTitle;
     private String shownStep;
     private int height, safeLeft, safeRight, stopWidth;
     private WindowManager.LayoutParams stopLp;
@@ -81,7 +81,8 @@ final class ControlStrip {
         shownStep = step;
         if (!showing) add();
         showing = true;
-        String text = ControlStripRules.text(svc.getString(R.string.control_title), step);
+        String text = shortTitle ? svc.getString(R.string.control_title_short)
+                : ControlStripRules.text(svc.getString(R.string.control_title), step);
         if (label != null && !text.equals(label.getText().toString())) label.setText(text);
         updateAnim();
     }
@@ -157,15 +158,21 @@ final class ControlStrip {
         safeLeft = 0;
         safeRight = 0;
         DisplayCutout dc = wi.getDisplayCutout();
+        int[][] rects = null;
         if (dc != null) {
-            for (Rect r : dc.getBoundingRects()) {
-                if (r == null || r.isEmpty() || r.top > height) continue;
-                if (r.centerX() < width / 2) safeLeft = Math.max(safeLeft, r.right);
-                else safeRight = Math.max(safeRight, width - r.left);
+            java.util.List<Rect> rs = dc.getBoundingRects();
+            rects = new int[rs == null ? 0 : rs.size()][];
+            for (int i = 0; rects != null && i < rects.length; i++) {
+                Rect r = rs.get(i);
+                rects[i] = r == null ? null : new int[]{r.left, r.top, r.right, r.bottom};
             }
-            safeLeft = Math.max(safeLeft, dc.getSafeInsetLeft());
-            safeRight = Math.max(safeRight, dc.getSafeInsetRight());
         }
+        stopWidth = dp(72);
+        ControlStripRules.Place where = ControlStripRules.place(width, height, rects,
+                dc == null ? 0 : dc.getSafeInsetLeft(), dc == null ? 0 : dc.getSafeInsetRight(), stopWidth, dp(8));
+        safeLeft = where.safeLeft;
+        safeRight = where.safeRight;
+        shortTitle = where.shortTitle;
         int textPx = (int) Math.min(sp(12f), height * 0.62f);
 
         stripView = new StripView(svc, height, width);
@@ -180,9 +187,9 @@ final class ControlStrip {
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         label.setIncludeFontPadding(false);
-        stopWidth = dp(72);
-        label.setPaddingRelative(dp(10) + safeLeft, 0, stopWidth + dp(8) + safeRight, 0);
-        label.setText(ControlStripRules.text(svc.getString(R.string.control_title), shownStep));
+        label.setPaddingRelative(Math.max(0, where.labelLeft), 0, Math.max(0, width - where.labelRight), 0);
+        label.setText(shortTitle ? svc.getString(R.string.control_title_short)
+                : ControlStripRules.text(svc.getString(R.string.control_title), shownStep));
         stripWindow.addView(label, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         WindowManager.LayoutParams slp = new WindowManager.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, height,
@@ -216,6 +223,10 @@ final class ControlStrip {
         stop.setClickable(true);
         stop.setFocusable(false);
         stop.setOnClickListener(v -> svc.takeBackControl());
+        android.graphics.drawable.GradientDrawable stopBg = new android.graphics.drawable.GradientDrawable();
+        stopBg.setColor(svc.getColor(R.color.control_strip_stop_bg));
+        stopBg.setStroke(Math.max(1, dp(1.5f)), svc.getColor(R.color.control_strip_border));
+        stop.setBackground(stopBg);
         stopWindow.addView(stop, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         stopLp = new WindowManager.LayoutParams(stopWidth, height,
@@ -225,7 +236,7 @@ final class ControlStrip {
                         | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0),
                 PixelFormat.TRANSLUCENT);
         stopLp.gravity = Gravity.TOP | Gravity.START;
-        stopLp.x = Math.max(0, width - stopWidth - safeRight);
+        stopLp.x = where.stopX;
         stopLp.y = 0;
         stopLp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         try {

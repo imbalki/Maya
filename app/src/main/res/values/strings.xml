@@ -452,6 +452,8 @@
     <string name="control_channel_name">Maya is using your phone</string>
     <string name="control_channel_description">Shows in the status bar while an agent operates the phone.</string>
     <string name="control_title">Maya is using your phone</string>
+    <!-- Shorter title when a camera hole sits in the top middle of the strip (C7). Keep short. -->
+    <string name="control_title_short">Maya is working</string>
     <!-- "Stop" is the notification's button (control_stop): use the same word. -->
     <string name="control_text">To use it yourself, touch the screen or tap Take control.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->

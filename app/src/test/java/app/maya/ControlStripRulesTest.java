@@ -37,6 +37,49 @@ public class ControlStripRulesTest {
     }
 
     @Test
+    public void middleHoleKeepsStopAtTheRightAndShortensTheLabelBeforeTheHole() {
+        int w = 1080, stop = 190, pad = 20;
+        ControlStripRules.Place p = ControlStripRules.place(w, 72, new int[][]{{492, 0, 610, 72}}, 0, 0, stop, pad);
+        assertTrue("middle hole uses the short title", p.shortTitle);
+        assertTrue("Stop stays at the far right", p.stopX == w - stop);
+        assertTrue("no right safe inset from a middle hole", p.safeRight == 0);
+        assertTrue("label starts at the left", p.labelLeft == pad);
+        assertTrue("label ends before the hole", p.labelRight == 492 - pad);
+    }
+
+    @Test
+    public void cornerHolesKeepSafeInsetsAndTheLongTitle() {
+        int w = 1080, stop = 190, pad = 20;
+        ControlStripRules.Place left = ControlStripRules.place(w, 72, new int[][]{{0, 0, 90, 72}}, 0, 0, stop, pad);
+        assertFalse("left corner keeps the full title", left.shortTitle);
+        assertTrue(left.safeLeft == 90 && left.safeRight == 0);
+        assertTrue(left.stopX == w - stop);
+        assertTrue(left.labelLeft == pad + 90);
+        assertTrue(left.labelRight == w - stop - pad);
+
+        ControlStripRules.Place right = ControlStripRules.place(w, 72, new int[][]{{990, 0, 1080, 72}}, 0, 0, stop, pad);
+        assertFalse("right corner keeps the full title", right.shortTitle);
+        assertTrue(right.safeLeft == 0 && right.safeRight == 90);
+        assertTrue("Stop sits beside a right corner cutout", right.stopX == w - stop - 90);
+        assertTrue(right.labelRight == right.stopX - pad);
+    }
+
+    @Test
+    public void noCutoutAndSidewaysWorkAtAnyWidth() {
+        ControlStripRules.Place none = ControlStripRules.place(1080, 72, null, 0, 0, 190, 20);
+        assertFalse(none.shortTitle);
+        assertTrue(none.stopX == 1080 - 190 && none.safeLeft == 0 && none.safeRight == 0);
+        assertTrue(none.labelLeft == 20 && none.labelRight == 1080 - 190 - 20);
+
+        // sideways: wide screen, a hole in the top middle, and another at the left edge
+        ControlStripRules.Place middle = ControlStripRules.place(2400, 96, new int[][]{{1092, 0, 1210, 96}}, 0, 0, 190, 20);
+        assertTrue(middle.shortTitle && middle.stopX == 2400 - 190 && middle.labelRight == 1092 - 20);
+        ControlStripRules.Place edge = ControlStripRules.place(2400, 96, new int[][]{{0, 0, 130, 96}}, 0, 0, 190, 20);
+        assertFalse(edge.shortTitle);
+        assertTrue(edge.safeLeft == 130 && edge.labelLeft == 150 && edge.stopX == 2400 - 190);
+    }
+
+    @Test
     public void colourAndOverlayPropertiesHold() throws Exception {
         String colors = read("src/main/res/values/colors.xml");
         assertTrue(colors.contains("name=\"control_strip_border\""));
