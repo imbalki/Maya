@@ -4929,7 +4929,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 if (bird) {
                     LinearLayout withBird = row(this);
                     withBird.setGravity(Gravity.TOP);
-                    withBird.addView(card, new LinearLayout.LayoutParams(0, WRAP, 1f));
+                    withBird.addView(card, new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                     ImageView b = MayaLook.birdie(this, 34, MayaLook.POSE_HELLO);
                     LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34));
                     bp.setMarginStart(dp(this, 6));
