@@ -4565,7 +4565,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 col.addView(lv, fp);
             }
             if (!m.text.isEmpty()) {
-                View tv = Ui.userBubble(this, m.text, maxBubble, null, ChatActivity::links);
+                View tv = chatStyle.userBubble(this, m.text, maxBubble, null, this::links);
                 swipeToQuote(tv, m.text);
                 messageMenuOnLongPress(tv, m);
                 LinearLayout.LayoutParams tp = wrap();
@@ -4863,7 +4863,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         View v;
         switch (kind) {
             case USER: {
-                View tv = Ui.userBubble(this, text, maxBubble, null, ChatActivity::links);
+                View tv = chatStyle.userBubble(this, text, maxBubble, null, this::links);
                 swipeToQuote(tv, text);
                 if (m != null) {
                     messageMenuOnLongPress(tv, m); // copy, quote, edit, fork (issue #44)
@@ -4882,7 +4882,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 v = tv;
                 break;
             }
-            case MAYA: { // Maya 3: replies read as plain text on the page, no bubble
+            case MAYA: { // Maya's words: left, white card with a thin line, corners 20/20/20/6, small bird by the last
                 java.util.List<String[]> parts = Ui.tableParts(text);
                 if (parts.size() == 1 && "text".equals(parts.get(0)[0])) {
                     v = replyText(text);
@@ -4896,7 +4896,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                             if (shown.toString().matches("(?s).*(://|www\\.|@).*")) links(cell);
                             if (shown instanceof android.text.Spanned && ((android.text.Spanned) shown)
                                     .getSpans(0, shown.length(), Ui.LinkSpan.class).length > 0) {
-                                cell.setLinkTextColor(ACCENT_TEXT);
+                                cell.setLinkTextColor(chatStyle.accentText);
                                 cell.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                             }
                             copyOnLongPress(cell, part[1]);
@@ -4920,9 +4920,26 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 whole.addView(Ui.replyActions(this, text,
                         () -> Toast.makeText(this, R.string.chat_copied, Toast.LENGTH_SHORT).show(), () -> quote(text),
                         reply != null && ses.parent.isEmpty() ? () -> fork(reply) : null), wrap());
-                v = whole;
+                LinearLayout card = column(this);
+                card.setBackground(chatStyle.cornersOutlined(this, chatStyle.card, 20, 20, 20, 6,
+                        chatStyle.line, 1));
+                card.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 4));
+                card.addView(whole, full());
+                boolean bird = m == null || lastMayaInTurn(m);
+                if (bird) {
+                    LinearLayout withBird = row(this);
+                    withBird.setGravity(Gravity.TOP);
+                    withBird.addView(card, new LinearLayout.LayoutParams(0, WRAP, 1f));
+                    ImageView b = MayaLook.birdie(this, 34, MayaLook.POSE_HELLO);
+                    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34));
+                    bp.setMarginStart(dp(this, 6));
+                    withBird.addView(b, bp);
+                    v = withBird;
+                } else {
+                    v = card;
+                }
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;
-                p.topMargin = dp(this, 14);
+                p.topMargin = dp(this, 12);
                 break;
             }
             case NOTE: { // something that changed in the chat itself (its agent), not a step of a run
@@ -4950,8 +4967,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             default: { // ERROR
                 LinearLayout r = row(this);
                 r.setGravity(Gravity.TOP);
-                r.addView(icon(this, R.drawable.ms_error, ERR, 18));
-                TextView tv = text(this, text, 13, ERR);
+                r.addView(icon(this, R.drawable.ms_error, chatStyle.err, 18));
+                TextView tv = chatStyle.text(this, text, 14f, 400, chatStyle.err);
                 tv.setPaddingRelative(dp(this, 8), 0, 0, 0);
                 r.addView(tv, weight1());
                 copyOnLongPress(r, text);
@@ -4977,7 +4994,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** A reply's text (or the text between its tables): Markdown, selectable, links tappable. */
     private TextView replyText(String text) {
-        TextView tv = text(this, text, 15, TEXT);
+        TextView tv = chatStyle.text(this, text, 17f, 400, chatStyle.text);
         tv.setTextIsSelectable(true);
         tv.setText(Ui.markdown(text, null)); // **bold**, lists, `code`, [text](url) as a link…
         links(tv);
@@ -4988,10 +5005,22 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         return tv;
     }
 
+    /** Whether this Maya message is the last of its turn: the little bird sits beside that one. */
+    private boolean lastMayaInTurn(Sessions.Msg m) {
+        int at = ses.messages.indexOf(m);
+        if (at < 0) return true;
+        for (int i = at + 1; i < ses.messages.size(); i++) {
+            Sessions.Msg next = ses.messages.get(i);
+            if (next.kind == Bubble.Kind.USER || next.turn) return true;
+            if (next.kind == Bubble.Kind.MAYA) return false;
+        }
+        return true;
+    }
+
     /** Web links and email addresses become tappable (selectable text stays selectable). */
-    private static void links(TextView tv) {
+    private void links(TextView tv) {
         tv.setAutoLinkMask(android.text.util.Linkify.WEB_URLS | android.text.util.Linkify.EMAIL_ADDRESSES);
-        tv.setLinkTextColor(ACCENT_TEXT);
+        tv.setLinkTextColor(chatStyle.accentText);
         tv.setText(tv.getText()); // the mask applies on setText
         // (a file's name isn't a web address, though its ending may be a country's: answers.md)
         if (tv.getText() instanceof android.text.Spannable) Ui.dropFileLinks((android.text.Spannable) tv.getText());
@@ -5153,7 +5182,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         et.setMaxLines(10);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         et.setPaddingRelative(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
-        et.setBackground(outlined(this, USER, 18, ACCENT, 2)); // (your bubble, marked as being edited)
+        et.setBackground(chatStyle.cornersOutlined(this, chatStyle.userBubble, 20, 20, 6, 20,
+                chatStyle.accentText, 2)); // (your bubble, marked as being edited)
         et.setContentDescription(getString(R.string.chat_edit_title));
         box.addView(et, full());
         TextView info = text(this, getString(R.string.chat_edit_info), 12, MUTED);

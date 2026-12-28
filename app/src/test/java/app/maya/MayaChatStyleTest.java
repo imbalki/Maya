@@ -107,5 +107,10 @@ public class MayaChatStyleTest {
                         || style.contains("Ui.DARK ="));
         assertTrue("chat message box uses the approved hint", read("src/main/res/values/strings_maya_screens.xml")
                 .contains("name=\"maya_chat_hint\">Message Maya<"));
+        assertTrue("person's bubble uses Maya's soft gold corners", style.contains("corners(c, userBubble, 20, 20, 6, 20)"));
+        assertTrue("Maya reply uses the white card with thin line and bird",
+                chat.contains("chatStyle.cornersOutlined(this, chatStyle.card, 20, 20, 20, 6")
+                        && chat.contains("lastMayaInTurn(m)")
+                        && chat.contains("chatStyle.userBubble(this, text, maxBubble, null, this::links)"));
     }
 }

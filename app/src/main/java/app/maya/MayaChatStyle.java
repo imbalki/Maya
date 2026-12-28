@@ -253,4 +253,55 @@ final class MayaChatStyle {
         Drawable d = c.getDrawable(Ui.ripple(c, borderless));
         return d == null ? null : d.mutate();
     }
+
+    // ------------------------------------------------------------------ bubbles
+
+    /** The person's message: right, soft gold bubble, corners 20/20/6/20; quotes stay in their box on top. */
+    View userBubble(Context c, String text, int maxWidth, Runnable then,
+                    java.util.function.Consumer<TextView> links) {
+        String[] q = Ui.splitQuote(text);
+        TextView tv = text(c, q != null ? q[1] : text, 17f, 400, userText);
+        tv.setText(Ui.markdown(q != null ? q[1] : text, then));
+        links.accept(tv);
+        MathRender.track(tv);
+        if (q == null) {
+            if (maxWidth > 0) tv.setMaxWidth(maxWidth);
+            tv.setBackground(corners(c, userBubble, 20, 20, 6, 20));
+            tv.setPaddingRelative(MayaLook.dp(c, 14), MayaLook.dp(c, 10), MayaLook.dp(c, 14), MayaLook.dp(c, 10));
+            return tv;
+        }
+        LinearLayout b = Ui.column(c);
+        b.setBackground(corners(c, userBubble, 20, 20, 6, 20));
+        b.setPaddingRelative(MayaLook.dp(c, 8), MayaLook.dp(c, 8), MayaLook.dp(c, 8), MayaLook.dp(c, 10));
+        TextView qt = quoteLine(c, b, q[0]);
+        if (maxWidth > 0) {
+            qt.setMaxWidth(maxWidth - MayaLook.dp(c, 40));
+            tv.setMaxWidth(maxWidth - MayaLook.dp(c, 16));
+        }
+        tv.setPaddingRelative(MayaLook.dp(c, 6), MayaLook.dp(c, 8), MayaLook.dp(c, 6), 0);
+        if (!q[1].isEmpty()) b.addView(tv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        b.setLongClickable(true);
+        return b;
+    }
+
+    private TextView quoteLine(Context c, LinearLayout parent, String q) {
+        LinearLayout box = Ui.row(c);
+        box.setBackground(rounded(c, card2, 10));
+        View bar = new View(c);
+        bar.setBackground(rounded(c, accent, 2));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(MayaLook.dp(c, 3), LinearLayout.LayoutParams.MATCH_PARENT);
+        bp.setMargins(MayaLook.dp(c, 6), MayaLook.dp(c, 6), 0, MayaLook.dp(c, 6));
+        box.addView(bar, bp);
+        TextView t = text(c, q, 14f, 400, muted);
+        t.setMaxLines(4);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setPaddingRelative(MayaLook.dp(c, 8), MayaLook.dp(c, 6), MayaLook.dp(c, 10), MayaLook.dp(c, 6));
+        boolean inRow = parent.getOrientation() == LinearLayout.HORIZONTAL;
+        box.addView(t, inRow ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
+                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        parent.addView(box, inRow ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1)
+                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return t;
+    }
 }
