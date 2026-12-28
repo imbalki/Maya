@@ -1282,10 +1282,19 @@ final class Ui {
      * (bare addresses are left to Linkify). Then runs before a link opens (e.g. to fold the panel).
      */
     static CharSequence markdown(String text, Runnable then) {
-        return markdown(text, then, FORMATTED);
+        return markdown(text, then, FORMATTED, null);
+    }
+
+    /** Markdown in Maya's chat colours for tables, code, quotes and formula fallbacks. */
+    static CharSequence markdown(String text, Runnable then, MayaChatStyle st) {
+        return markdown(text, then, FORMATTED, st);
     }
 
     private static CharSequence markdown(String text, Runnable then, int plain) {
+        return markdown(text, then, plain, null);
+    }
+
+    private static CharSequence markdown(String text, Runnable then, int plain, MayaChatStyle st) {
         android.text.SpannableStringBuilder out = new android.text.SpannableStringBuilder();
         String[] lines = text.split("\n", -1);
         int code = -1; // where the open code block started
@@ -1301,7 +1310,7 @@ final class Ui {
                     continue;
                 }
                 if (out.length() > code && out.charAt(out.length() - 1) == '\n') out.delete(out.length() - 1, out.length());
-                monospace(out, code, out.length());
+                monospace(out, code, out.length(), st);
                 code = -1;
             } else if (code >= 0) {
                 out.append(l);
@@ -1309,7 +1318,7 @@ final class Ui {
                     && (tex = MathText.forEngine(block[1])) != null) {
                 // a formula on lines of its own, where it can't have a strip (Ui.mathBlock): in the text, made to fit
                 out.append(block[2]);
-                math(out, start, block[1], tex, true, false);
+                math(out, start, block[1], tex, true, false, st);
                 i = Integer.parseInt(block[0]);
             } else if (plain == PLAIN && (block = MathText.block(lines, i)) != null
                     && MathText.forEngine(block[1]) != null) {
@@ -1317,35 +1326,35 @@ final class Ui {
                 out.append(MathText.readable(block[1]));
                 i = Integer.parseInt(block[0]);
             } else if ((m = MD_HEADING.matcher(l)).matches()) {
-                inline(out, m.group(1), then, plain);
+                inline(out, m.group(1), then, plain, st);
                 int level = l.indexOf(' ');
                 set(out, new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start);
                 set(out, new android.text.style.RelativeSizeSpan(level == 1 ? 1.25f : level == 2 ? 1.15f : 1.05f), start);
             } else if (MD_RULE.matcher(l).matches()) {
                 out.append("――――――");
-                set(out, new android.text.style.ForegroundColorSpan(MUTED), start);
+                set(out, new android.text.style.ForegroundColorSpan(st != null ? st.muted : MUTED), start);
             } else if ((m = MD_BULLET.matcher(l)).matches()) {
                 indent(out, m.group(1));
                 out.append("•  ");
-                inline(out, m.group(2), then, plain);
+                inline(out, m.group(2), then, plain, st);
             } else if ((m = MD_NUMBER.matcher(l)).matches()) {
                 indent(out, m.group(1));
                 out.append(m.group(2)).append(' ');
-                inline(out, m.group(3), then, plain);
+                inline(out, m.group(3), then, plain, st);
             } else if (l.startsWith(">")) {
-                inline(out, l.replaceFirst(">\\s?", ""), then, plain);
-                set(out, new android.text.style.QuoteSpan(MUTED), start);
+                inline(out, l.replaceFirst(">\\s?", ""), then, plain, st);
+                set(out, new android.text.style.QuoteSpan(st != null ? st.muted : MUTED), start);
             } else if (tableLine(l)) {
                 int j = i;
                 while (j + 1 < lines.length && tableLine(lines[j + 1])) j++;
-                table(out, lines, i, j, then, plain);
+                table(out, lines, i, j, then, plain, st);
                 i = j;
             } else {
-                inline(out, l, then, plain);
+                inline(out, l, then, plain, st);
             }
             if (i < lines.length - 1) out.append('\n');
         }
-        if (code >= 0) monospace(out, code, out.length()); // never closed
+        if (code >= 0) monospace(out, code, out.length(), st); // never closed
         return out;
     }
 
@@ -1404,16 +1413,20 @@ final class Ui {
      * that copies the quote alone, as plain text.
      */
     static View quoteBox(Context c, View body, String quote, Runnable copied) {
+        return quoteBox(c, body, quote, copied, null);
+    }
+
+    static View quoteBox(Context c, View body, String quote, Runnable copied, MayaChatStyle st) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.HORIZONTAL);
-        GradientDrawable bg = rounded(c, CARD, 12);
-        bg.setStroke(dp(c, 1), OUTLINE);
+        GradientDrawable bg = rounded(c, st != null ? st.card2 : CARD, 12);
+        bg.setStroke(dp(c, 1), st != null ? st.line : OUTLINE);
         box.setBackground(bg);
         box.setPaddingRelative(dp(c, 14), dp(c, 10), dp(c, 4), dp(c, 10));
         box.addView(body, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         android.widget.ImageButton copy = new android.widget.ImageButton(c);
         copy.setImageResource(R.drawable.ms_content_copy);
-        copy.setImageTintList(android.content.res.ColorStateList.valueOf(MUTED));
+        copy.setImageTintList(android.content.res.ColorStateList.valueOf(st != null ? st.muted : MUTED));
         copy.setContentDescription(c.getString(R.string.chat_copy_quote));
         copy.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         copy.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
@@ -1625,12 +1638,18 @@ final class Ui {
      * Each cell's text is given to "each" for what the caller does with a reply's text (links, copying).
      */
     static View tableView(Context c, String table, Runnable then, java.util.function.Consumer<TextView> each) {
+        return tableView(c, table, then, each, null);
+    }
+
+    /** As tableView, in Maya's chat colours when st is given. */
+    static View tableView(Context c, String table, Runnable then, java.util.function.Consumer<TextView> each,
+                          MayaChatStyle st) {
         String[] lines = table.split("\n");
         String[] align = tableCells(lines[1]);
         int cols = 0;
         for (int i = 0; i < lines.length; i++) if (i != 1) cols = Math.max(cols, tableCells(lines[i]).length);
         android.widget.TableLayout t = new android.widget.TableLayout(c);
-        t.setBackground(rounded(c, OUTLINE, 10)); // shows between the cells and around them as the lines
+        t.setBackground(rounded(c, st != null ? st.line : OUTLINE, 10)); // shows between the cells and around them
         t.setClipToOutline(true);
         int line = Math.max(1, dp(c, 1));
         t.setPadding(line, line, 0, 0);
@@ -1639,10 +1658,10 @@ final class Ui {
             String[] cells = tableCells(lines[i]);
             android.widget.TableRow row = new android.widget.TableRow(c);
             for (int k = 0; k < cols; k++) {
-                TextView tv = text(c, "", 14, TEXT);
-                tv.setText(inlineMarkdown(k < cells.length ? cells[k] : "", then));
+                TextView tv = text(c, "", 14, st != null ? st.text : TEXT);
+                tv.setText(inlineMarkdown(k < cells.length ? cells[k] : "", then, st));
                 if (i == 0) tv.setTypeface(sans(c, 600));
-                tv.setBackgroundColor(i == 0 ? CARD2 : BG);
+                tv.setBackgroundColor(i == 0 ? (st != null ? st.card2 : CARD2) : (st != null ? st.bg : BG));
                 tv.setPaddingRelative(dp(c, 10), dp(c, 7), dp(c, 10), dp(c, 7));
                 tv.setMaxWidth(dp(c, 240));
                 String a = k < align.length ? align[k] : "";
@@ -1677,10 +1696,15 @@ final class Ui {
      * a long press that copies it). TalkBack reads "Formula:" and the tex.
      */
     static View mathBlock(Context c, String source, String tex, java.util.function.Consumer<TextView> each) {
+        return mathBlock(c, source, tex, each, null);
+    }
+
+    static View mathBlock(Context c, String source, String tex, java.util.function.Consumer<TextView> each,
+                          MayaChatStyle st) {
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(source);
         String forEngine = MathText.forEngine(tex);
-        MathRender.Mark mark = forEngine == null ? null : math(sb, 0, tex, forEngine, true, true);
-        TextView tv = text(c, "", 15, TEXT);
+        MathRender.Mark mark = forEngine == null ? null : math(sb, 0, tex, forEngine, true, true, st);
+        TextView tv = text(c, "", 15, st != null ? st.text : TEXT);
         tv.setText(sb);
         tv.setPadding(0, dp(c, 2), 0, dp(c, 2));
         tv.setContentDescription(c.getString(R.string.chat_formula, tex));
@@ -1688,7 +1712,7 @@ final class Ui {
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(sideways(c, tv), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView why = text(c, "", 12, MUTED);
+        TextView why = text(c, "", 12, st != null ? st.muted : MUTED);
         why.setVisibility(View.GONE);
         LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1705,8 +1729,12 @@ final class Ui {
 
     /** One line's Markdown (bold, italic, `code`, links) as formatted text. */
     static CharSequence inlineMarkdown(String s, Runnable then) {
+        return inlineMarkdown(s, then, null);
+    }
+
+    static CharSequence inlineMarkdown(String s, Runnable then, MayaChatStyle st) {
         android.text.SpannableStringBuilder out = new android.text.SpannableStringBuilder();
-        inline(out, s, then, FORMATTED);
+        inline(out, s, then, FORMATTED, st);
         return out;
     }
 
@@ -1722,7 +1750,7 @@ final class Ui {
      * each row's cells with " · " between.
      */
     private static void table(android.text.SpannableStringBuilder out, String[] lines, int from, int to, Runnable then,
-            int plain) {
+            int plain, MayaChatStyle st) {
         java.util.List<String[]> rows = new java.util.ArrayList<>();
         boolean header = false;
         for (int i = from; i <= to; i++) {
@@ -1737,7 +1765,7 @@ final class Ui {
                 int rowStart = out.length();
                 for (int k = 0; k < rows.get(r).length; k++) {
                     if (k > 0) out.append(" · ");
-                    inline(out, rows.get(r)[k].replace('\n', ' '), then, plain);
+                    inline(out, rows.get(r)[k].replace('\n', ' '), then, plain, st);
                 }
                 if (header && r == 0 && plain == FORMATTED) set(out, new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), rowStart);
                 if (r < rows.size() - 1) out.append('\n');
@@ -1748,18 +1776,18 @@ final class Ui {
         for (int r = 1; r < rows.size(); r++) {
             String[] row = rows.get(r);
             int rowStart = out.length();
-            if (row.length > 0) inline(out, row[0].replace('\n', ' '), then, plain);
+            if (row.length > 0) inline(out, row[0].replace('\n', ' '), then, plain, st);
             set(out, new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), rowStart);
             for (int k = 1; k < row.length; k++) {
                 if (row[k].isEmpty()) continue;
                 out.append('\n');
                 if (k < head.length && !head[k].isEmpty()) {
                     int h = out.length();
-                    inline(out, head[k].replace('\n', ' '), then, plain);
+                    inline(out, head[k].replace('\n', ' '), then, plain, st);
                     out.append(": ");
-                    set(out, new android.text.style.ForegroundColorSpan(MUTED), h);
+                    set(out, new android.text.style.ForegroundColorSpan(st != null ? st.muted : MUTED), h);
                 }
-                inline(out, row[k].replace('\n', ' '), then, plain);
+                inline(out, row[k].replace('\n', ' '), then, plain, st);
             }
             if (r < rows.size() - 1) out.append("\n\n");
         }
@@ -1769,7 +1797,8 @@ final class Ui {
      * One line's inline Markdown into out. Plain (one-line previews, notifications): the text only, formulas as
      * readable text (PLAIN; the ones the chat draws) or as written (PLAIN_TEX).
      */
-    private static void inline(android.text.SpannableStringBuilder out, String s, Runnable then, int plain) {
+    private static void inline(android.text.SpannableStringBuilder out, String s, Runnable then, int plain,
+                               MayaChatStyle st) {
         java.util.regex.Matcher m = MD_INLINE.matcher(s);
         int last = 0, at = 0;
         while (at <= s.length() && m.find(at)) {
@@ -1783,7 +1812,7 @@ final class Ui {
                     int a = out.length();
                     if (plain == PLAIN) out.append(MathText.readable(m.group(g))); // (nothing draws it there)
                     else out.append(m.group()); // the source as written, delimiters too: what a copy gives
-                    if (plain == FORMATTED) math(out, a, m.group(g), tex, g == 12, false);
+                    if (plain == FORMATTED) math(out, a, m.group(g), tex, g == 12, false, st);
                     last = at = m.end();
                 } else {
                     at = m.start() + 1; // not given to the engine: as written, and look again from the next character
@@ -1795,7 +1824,7 @@ final class Ui {
             at = m.end();
             if (m.group(1) != null) {
                 out.append(m.group(1));
-                monospace(out, a, out.length());
+                monospace(out, a, out.length(), st);
             } else if (m.group(3) != null) {
                 String alt = m.group(2).trim();
                 out.append(alt.isEmpty() ? m.group(3).substring(m.group(3).lastIndexOf('/') + 1) : alt);
@@ -1805,13 +1834,13 @@ final class Ui {
                         : m.group(5).startsWith("sandbox:") ? m.group(5).substring(8) : m.group(5);
                 set(out, new LinkSpan(to, then), a);
             } else if (m.group(6) != null || m.group(7) != null) {
-                inline(out, m.group(6) != null ? m.group(6) : m.group(7), then, plain);
+                inline(out, m.group(6) != null ? m.group(6) : m.group(7), then, plain, st);
                 set(out, new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), a);
             } else if (m.group(8) != null) {
-                inline(out, m.group(8), then, plain);
+                inline(out, m.group(8), then, plain, st);
                 set(out, new android.text.style.StrikethroughSpan(), a);
             } else {
-                inline(out, m.group(9) != null ? m.group(9) : m.group(10), then, plain);
+                inline(out, m.group(9) != null ? m.group(9) : m.group(10), then, plain, st);
                 set(out, new android.text.style.StyleSpan(android.graphics.Typeface.ITALIC), a);
             }
             last = m.end();
@@ -1824,10 +1853,14 @@ final class Ui {
      * the code style until MathRender draws it; TalkBack reads the tex without its $ signs.
      */
     private static MathRender.Mark math(android.text.SpannableStringBuilder out, int a, String tex, String forEngine,
-            boolean display, boolean strip) {
-        Object[] styles = {monoSpan(400), new android.text.style.BackgroundColorSpan(CARD2),
-                new android.text.style.RelativeSizeSpan(0.9f)};
-        for (Object st : styles) out.setSpan(st, a, out.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            boolean display, boolean strip, MayaChatStyle st) {
+        Object[] styles = st != null
+                ? new Object[]{monoSpan(400), new android.text.style.BackgroundColorSpan(st.code),
+                        new android.text.style.ForegroundColorSpan(st.codeText),
+                        new android.text.style.RelativeSizeSpan(0.9f)}
+                : new Object[]{monoSpan(400), new android.text.style.BackgroundColorSpan(CARD2),
+                        new android.text.style.RelativeSizeSpan(0.9f)};
+        for (Object style : styles) out.setSpan(style, a, out.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         MathRender.Mark mark = new MathRender.Mark(MathEngine.key(forEngine, display), styles, strip);
         out.setSpan(mark, a, out.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         out.setSpan(new android.text.style.TtsSpan.TextBuilder(tex.trim()).build(), a, out.length(),
@@ -1839,10 +1872,15 @@ final class Ui {
         for (int i = 0; i < Math.min(3, spaces.replace("\t", "  ").length() / 2); i++) out.append("    ");
     }
 
-    private static void monospace(android.text.SpannableStringBuilder out, int a, int b) {
+    private static void monospace(android.text.SpannableStringBuilder out, int a, int b, MayaChatStyle st) {
         if (b <= a) return;
         out.setSpan(monoSpan(400), a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        out.setSpan(new android.text.style.BackgroundColorSpan(CARD2), a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        out.setSpan(new android.text.style.BackgroundColorSpan(st != null ? st.code : CARD2),
+                a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (st != null) {
+            out.setSpan(new android.text.style.ForegroundColorSpan(st.codeText),
+                    a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         out.setSpan(new android.text.style.RelativeSizeSpan(0.9f), a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 

@@ -102,4 +102,66 @@ public class MayaChatWaysTest {
                         && workUi.contains("st.dark ? st.text2 : 0xFFC9C3B9")
                         && workUi.contains("st.dark ? st.text2 : 0xFFA39D93"));
     }
+
+    @Test
+    public void newIntentReopensTheSharedOrOtherChatAndUsesEachShareOnce() throws Exception {
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        int onNew = chat.indexOf("protected void onNewIntent(");
+        int save = chat.indexOf("private void saveCurrentDraft(");
+        assertTrue("onNewIntent handles another chat or a share", onNew >= 0 && save > onNew);
+        String body = chat.substring(onNew, save);
+        assertTrue("different chat or draft/files opens a fresh chat screen in this task",
+                body.contains("!nextId.equals(ses.id)")
+                        && body.contains("nextDraft != null && !nextDraft.isEmpty()")
+                        && body.contains("nextFiles != null && !nextFiles.isEmpty()")
+                        && body.contains("saveCurrentDraft();")
+                        && body.contains("fresh.setFlags(0);")
+                        && body.contains("startActivity(fresh);")
+                        && body.contains("finish();"));
+        assertTrue("choose_model still works as before", body.contains("intent.getBooleanExtra(\"choose_model\", false)"));
+        assertTrue("share extras are consumed once after use, so rotation does not add them again",
+                chat.contains("getIntent().removeExtra(\"draft\");")
+                        && chat.contains("getIntent().removeExtra(\"files\");"));
+        assertTrue("current draft is kept before leaving for the new screen",
+                chat.contains("KEPT.flush();"));
+    }
+
+    @Test
+    public void chatTablesAndCodeUseMayaChatStyleColoursInChatAndBubble() throws Exception {
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        String bubble = read("src/main/java/app/maya/Bubble.java");
+        String style = read("src/main/java/app/maya/MayaChatStyle.java");
+        String ui = read("src/main/java/app/maya/Ui.java");
+        assertTrue("chat passes its style to markdown, tables, quotes and formulas",
+                chat.contains("Ui.markdown(text, null, chatStyle)")
+                        && chat.contains("}, chatStyle)") && chat.contains("Ui.quoteBox(this, replyText(part[1]), part[1],")
+                        && chat.contains("f -> copyOnLongPress(f, part[1]), chatStyle)"));
+        assertTrue("bubble passes its style to markdown, tables, quotes and formulas",
+                bubble.contains("Ui.markdown(text, this::collapse, st)")
+                        && bubble.contains("}, st)") && bubble.contains("Toast.LENGTH_SHORT).show(), st)")
+                        && bubble.contains("f -> copyOnLongPress(f, part[1]), st)"));
+        assertTrue("user bubbles use Maya's markdown style",
+                style.contains("Ui.markdown(q != null ? q[1] : text, then, this)"));
+        assertTrue("code spans and blocks use the chat style's code background and ink",
+                ui.contains("new android.text.style.BackgroundColorSpan(st != null ? st.code : CARD2)")
+                        && ui.contains("new android.text.style.ForegroundColorSpan(st.codeText)"));
+        assertTrue("tables use the chat style's line, text and cell backgrounds",
+                ui.contains("rounded(c, st != null ? st.line : OUTLINE, 10)")
+                        && ui.contains("text(c, \"\", 14, st != null ? st.text : TEXT)")
+                        && ui.contains("st != null ? st.card2 : CARD2") && ui.contains("st != null ? st.bg : BG"));
+    }
+
+    @Test
+    public void piBadgeHintAndChosenRadioAreReadableInLightMode() throws Exception {
+        String style = read("src/main/java/app/maya/MayaChatStyle.java");
+        String chat = read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("PI badge uses ink on goldBg",
+                style.contains("\"pi\".equals(backend) ? p.ink : color")
+                        && style.contains("\"pi\".equals(backend) ? p.goldBg : Theme.withAlpha(color, 0x29)"));
+        assertTrue("default agent's composer hint says Maya; other agents keep their names",
+                chat.contains("Account.OPENCODE.name().equals(name) ? \"Maya\" : name"));
+        assertTrue("chosen radio ring uses blue in light mode, not pale gold",
+                style.contains("int chosen = dark ? accent : accentText;")
+                        && style.contains("on ? chosen : muted") && style.contains("oval(chosen)"));
+    }
 }

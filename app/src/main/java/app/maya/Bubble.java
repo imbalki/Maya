@@ -4739,9 +4739,9 @@ final class Bubble implements ChatHub.Listener {
                         View pv = table ? Ui.tableView(svc, part[1], this::collapse, cell -> {
                             Ui.linkifyForService(cell, this::collapse);
                             copyOnLongPress(cell, part[1]);
-                        }) : quote ? Ui.quoteBox(svc, replyText(part[1]), part[1], () -> android.widget.Toast
-                                .makeText(svc, R.string.chat_copied, android.widget.Toast.LENGTH_SHORT).show())
-                                : math ? Ui.mathBlock(svc, part[1], part[2], f -> copyOnLongPress(f, part[1]))
+                        }, st) : quote ? Ui.quoteBox(svc, replyText(part[1]), part[1], () -> android.widget.Toast
+                                .makeText(svc, R.string.chat_copied, android.widget.Toast.LENGTH_SHORT).show(), st)
+                                : math ? Ui.mathBlock(svc, part[1], part[2], f -> copyOnLongPress(f, part[1]), st)
                                 : replyText(part[1]);
                         // its text copies the whole reply, as one without tables does (no selection in an overlay)
                         if (!table && !math) copyOnLongPress(quote ? ((android.view.ViewGroup) pv).getChildAt(0) : pv, text);
@@ -4924,7 +4924,7 @@ final class Bubble implements ChatHub.Listener {
     /** A reply's text (or the text between its tables): Markdown, links tappable, a long press copies it. */
     private TextView replyText(String text) {
         TextView tv = st.text(svc, text, 15f, 400, st.text);
-        CharSequence md = Ui.markdown(text, this::collapse); // **bold**, lists, `code`, [text](url) as a link…
+        CharSequence md = Ui.markdown(text, this::collapse, st); // **bold**, lists, `code`, [text](url) as a link…
         tv.setText(md);
         tv.setLineSpacing(0, 1.25f);
         tv.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));

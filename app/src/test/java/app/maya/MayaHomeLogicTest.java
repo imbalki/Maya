@@ -432,7 +432,7 @@ public class MayaHomeLogicTest {
     }
 
     @Test
-    public void answerCardShowsPlainReadableTextWithoutRawMarks() {
+    public void answerCardShowsPlainReadableTextWithoutRawMarks() throws Exception {
         assertEquals("Here is bold and OpenRouter.",
                 MayaHomeLogic.plainAnswer("Here is **bold** and [OpenRouter](https://openrouter.ai)."));
         assertEquals("Title\nA \u00b7 B\n1 \u00b7 2",

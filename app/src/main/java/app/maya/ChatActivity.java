@@ -758,6 +758,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             input.setText(draft);
             input.setSelection(draft.length());
         }
+        // A share's draft is used once: rotation restores the box from saved state instead.
+        getIntent().removeExtra("draft");
         // made again by Android (a foldable opened or closed, the phone turned, a new text size): what was being
         // typed is put back, as the box is built in code and Android doesn't keep its text by itself (issue #130)
         String typed = state == null ? null : state.getString("typed");
@@ -817,6 +819,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             pending.addAll(files);
             renderTray();
         }
+        getIntent().removeExtra("files"); // each share's files attach once; rotation keeps them in saved state
         // from the Files screen, when it was opened by an upload's notification rather than from this chat
         if (state == null) mention(getIntent().getStringArrayListExtra(FilesActivity.EXTRA_MENTION));
         if (state == null && getIntent().getBooleanExtra("choose_model", false)) {
@@ -830,12 +833,39 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         if (intent == null) return;
+        String nextId = intent.getStringExtra("id");
+        String nextDraft = intent.getStringExtra("draft");
+        java.util.ArrayList<String> nextFiles = intent.getStringArrayListExtra("files");
+        boolean valid = ses != null && nextId != null && !nextId.isEmpty() && hub.sessions.find(nextId) != null;
+        boolean otherChat = valid && !nextId.equals(ses.id);
+        boolean carriesShare = (nextDraft != null && !nextDraft.isEmpty())
+                || (nextFiles != null && !nextFiles.isEmpty());
+        if (valid && (otherChat || carriesShare)) {
+            // ChatActivity was the task root (opened from the bubble): Android reused it, so open a fresh screen
+            // in this task with the shared draft/files instead of ignoring the new intent.
+            saveCurrentDraft();
+            android.content.Intent fresh = new android.content.Intent(intent);
+            fresh.setClass(this, ChatActivity.class);
+            fresh.setFlags(0);
+            startActivity(fresh);
+            finish();
+            return;
+        }
         setIntent(intent);
         if (input != null && intent.getBooleanExtra("choose_model", false)) {
             final boolean retry = intent.getBooleanExtra("retry_task", false);
             intent.removeExtra("retry_task");
             input.post(() -> { if (!isFinishing() && !isDestroyed()) chooseModel(retry); });
         }
+    }
+
+    /** Keeps the box's words for this chat before another chat or share takes over this screen. */
+    private void saveCurrentDraft() {
+        if (ses == null || input == null) return;
+        String text = input.getText().toString();
+        if (text.isEmpty()) KEPT.remove(ses.id);
+        else KEPT.put(ses.id, text);
+        KEPT.flush();
     }
 
     /** The chat's messages from scratch. */
@@ -4105,9 +4135,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     static String hintName(android.content.Context c, Sessions.Session ses) {
         if (!ses.running && Auto.applies(c, ses)) {
             AutoPlan.Route r = AutoPlan.next(Auto.routes(c, ses), Auto.marks(c), new java.util.HashSet<>(), System.currentTimeMillis());
-            if (r != null) return r.name;
+            if (r != null) return hintAgentName(r.name);
         }
-        return ses.brainName();
+        return hintAgentName(ses.brainName());
+    }
+
+    /** The app's default agent is Maya in the composer's words; other agents keep their own name. */
+    private static String hintAgentName(String name) {
+        return Account.OPENCODE.name().equals(name) ? "Maya" : name;
     }
 
     /** The message box's hint (the bubble's too): who gets the next message, or that it goes to the run at work. */
@@ -4941,10 +4976,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                                 cell.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
                             }
                             copyOnLongPress(cell, part[1]);
-                        }) : "quote".equals(part[0]) ? Ui.quoteBox(this, replyText(part[1]), part[1],
-                                () -> Toast.makeText(this, R.string.chat_copied, Toast.LENGTH_SHORT).show())
+                        }, chatStyle) : "quote".equals(part[0]) ? Ui.quoteBox(this, replyText(part[1]), part[1],
+                                () -> Toast.makeText(this, R.string.chat_copied, Toast.LENGTH_SHORT).show(), chatStyle)
                                 // a formula on lines of its own: a long press copies it as written, like a table
-                                : "math".equals(part[0]) ? Ui.mathBlock(this, part[1], part[2], f -> copyOnLongPress(f, part[1]))
+                                : "math".equals(part[0]) ? Ui.mathBlock(this, part[1], part[2],
+                                f -> copyOnLongPress(f, part[1]), chatStyle)
                                 : replyText(part[1]);
                         LinearLayout.LayoutParams pp = "table".equals(part[0]) ? wrap() : full();
                         if (col.getChildCount() > 0) pp.topMargin = dp(this, 10);
@@ -5038,7 +5074,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private TextView replyText(String text) {
         TextView tv = chatStyle.text(this, text, 17f, 400, chatStyle.text);
         tv.setTextIsSelectable(true);
-        tv.setText(Ui.markdown(text, null)); // **bold**, lists, `code`, [text](url) as a link…
+        tv.setText(Ui.markdown(text, null, chatStyle)); // **bold**, lists, `code`, [text](url) as a link…
         links(tv);
         MathRender.track(tv); // formulas, drawn as the engine has them (issue #110)
         Ui.copyWithLinks(tv);

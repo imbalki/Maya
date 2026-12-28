@@ -506,11 +506,12 @@ final class MayaChatStyle {
 
     /** A picker row's round mark, filled when it is the chat's. */
     View radio(Context c, boolean on) {
+        int chosen = dark ? accent : accentText; // in light mode gold is too pale on a white card
         FrameLayout f = new FrameLayout(c);
-        f.setBackground(outlined(c, 0x00000000, 11, on ? accent : muted, 2));
+        f.setBackground(outlined(c, 0x00000000, 11, on ? chosen : muted, 2));
         if (on) {
             View in = new View(c);
-            in.setBackground(oval(accent));
+            in.setBackground(oval(chosen));
             f.addView(in, new FrameLayout.LayoutParams(MayaLook.dp(c, 10), MayaLook.dp(c, 10), Gravity.CENTER));
         }
         f.setLayoutParams(new LinearLayout.LayoutParams(MayaLook.dp(c, 22), MayaLook.dp(c, 22)));
@@ -534,9 +535,10 @@ final class MayaChatStyle {
         TextView t = text(c, "codex".equals(backend) ? "CX" : "opencode".equals(backend) ? "OC"
                 : "agy".equals(backend) ? "AG" : "grok".equals(backend) ? "GK" : "copilot".equals(backend) ? "CP"
                 : "pi".equals(backend) ? "PI" : "vibe".equals(backend) ? "MV" : "muse".equals(backend) ? "MU"
-                : "hermes".equals(backend) ? "HE" : "CC", 13f, 700, color);
+                : "hermes".equals(backend) ? "HE" : "CC", 13f, 700,
+                "pi".equals(backend) ? p.ink : color);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(rounded(c, Theme.withAlpha(color, 0x29), 14));
+        t.setBackground(rounded(c, "pi".equals(backend) ? p.goldBg : Theme.withAlpha(color, 0x29), 14));
         t.setLayoutParams(new LinearLayout.LayoutParams(MayaLook.dp(c, 40), MayaLook.dp(c, 40)));
         return t;
     }
@@ -625,7 +627,7 @@ final class MayaChatStyle {
                     java.util.function.Consumer<TextView> links) {
         String[] q = Ui.splitQuote(text);
         TextView tv = text(c, q != null ? q[1] : text, 17f, 400, userText);
-        tv.setText(Ui.markdown(q != null ? q[1] : text, then));
+        tv.setText(Ui.markdown(q != null ? q[1] : text, then, this));
         links.accept(tv);
         MathRender.track(tv);
         if (q == null) {
