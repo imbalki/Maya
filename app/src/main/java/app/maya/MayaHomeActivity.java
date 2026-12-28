@@ -64,6 +64,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private String visibleTarget;
     private boolean changingDraft;
     private boolean freshChat;
+    /** The chat a request was just sent to (first run), so Home shows what comes of it. */
+    static final String EXTRA_SENT = "maya_sent";
     private String lastSentId;
     /** What came of the last request sent here, for the styles that don't show the chat itself. */
     private MayaChats.Message answer;
@@ -117,6 +119,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void handleIntent(Intent intent) {
+        String sent = intent == null ? null : intent.getStringExtra(EXTRA_SENT);
+        if (sent != null) lastSentId = sent;
         if (intent == null) return;
         if (intent.getBooleanExtra("update", false)) Updates.showSheet(this);
         if (intent.getBooleanExtra("newChat", false)) {
@@ -640,7 +644,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             kinds.add(m.kind);
             texts.add(m.isThought ? "" : m.text);
         }
-        int at = MayaHomeLogic.answerIndex(kinds, texts);
+        int at = MayaHomeLogic.answerIndex(kinds, texts, chat.running);
         return at < 0 ? null : all.get(at);
     }
 

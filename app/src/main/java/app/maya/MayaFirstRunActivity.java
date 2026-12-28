@@ -418,7 +418,8 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                     return;
                 }
                 Prefs.setOnboarded(this, true);
-                startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(MayaHomeActivity.EXTRA_SENT, result.chatId));
                 finish();
         }
     }

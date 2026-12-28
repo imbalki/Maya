@@ -151,13 +151,16 @@ final class MayaHomeLogic {
     }
 
     /** What Maya said last to the last request (its answer, or why it didn't work); -1: nothing yet. */
-    static int answerIndex(java.util.List<MayaChats.EntryKind> kinds, java.util.List<String> texts) {
+    static int answerIndex(java.util.List<MayaChats.EntryKind> kinds, java.util.List<String> texts, boolean running) {
+        int last = -1;
         for (int i = Math.min(kinds.size(), texts.size()) - 1; i >= 0; i--) {
             MayaChats.EntryKind k = kinds.get(i);
-            if (k == MayaChats.EntryKind.USER) return -1;
-            if (k != MayaChats.EntryKind.STEP && !texts.get(i).trim().isEmpty()) return i;
+            if (k == MayaChats.EntryKind.USER) break;
+            if (texts.get(i).trim().isEmpty()) continue;
+            if (k != MayaChats.EntryKind.STEP) return i;
+            if (last < 0) last = i;
         }
-        return -1;
+        return running ? -1 : last; // it ended without a word: its last step says how (stopped, cut off)
     }
 
     /** The chat Home currently shows, which should be marked viewed: only Chat style while resumed. */
