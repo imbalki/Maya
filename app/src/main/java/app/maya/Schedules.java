@@ -549,13 +549,18 @@ public final class Schedules extends BroadcastReceiver {
         boolean quiet = l != null ? l.quiet : s.schedule.quiet;
         if (quiet) {
             prompt.append("Only tell the user when there's news: if this run finds nothing they need to hear about ")
-                    .append("(nothing new or changed, nothing they must do), end your last reply with the line ")
-                    .append(ChatHub.QUIET).append(", and Maya won't notify them. Leave it out whenever there's news, ")
-                    .append("a problem, or something for them to do.\n");
+                    .append("(nothing new or changed, nothing they must do), put one short line saying what you found ")
+                    .append("before the line ").append(ChatHub.QUIET).append(" on its own (for example: Checked the ")
+                    .append("price; no change yet.\n").append(ChatHub.QUIET).append("). Maya shows that line in the chat. ")
+                    .append("Leave ").append(ChatHub.QUIET).append(" out whenever there's news, a problem, or something ")
+                    .append("for them to do. Never schedule another check by yourself: only if the user says yes to ")
+                    .append("checking again. A one-time check still notifies and offers \"Shall I check again?\".\n");
         }
         prompt.append('\n').append(text);
+        s.oneTimeCheck = l != null;
         String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString());
         if (err != null) {
+            s.oneTimeCheck = false;
             notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), err);
             return;
         }

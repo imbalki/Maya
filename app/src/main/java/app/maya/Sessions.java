@@ -176,6 +176,8 @@ final class Sessions {
         boolean incognito;
         /** This run may end quietly (a scheduled task's "only tell me when there's news"); quietSaid: it did. Runtime. */
         boolean quietRun, quietSaid;
+        /** This run is a one-time message scheduled with schedule_message: a quiet ending still notifies and offers a recheck. */
+        transient boolean oneTimeCheck;
         /** Linux tools: the agent may run commands and edit files in ~/.maya/work (maya-run's dev). Never on Play. */
         boolean dev;
         /** Long-task mode: the screen stays on while this chat works, and its end is a notification (see KeepAwake). */

@@ -2722,9 +2722,9 @@ final class ChatHub {
                             if (!c.optString("text").trim().isEmpty()) ownStepsOver(ses); // (it speaks: it has had their results)
                         }
                         String t = c.optString("text").trim();
-                        if (t.contains(QUIET)) { // the agent's "no news" for a quiet scheduled run: not shown
+                        if (t.contains(QUIET)) { // the agent's "no news": show its one short line (or the fallback)
                             ses.quietSaid = true;
-                            t = t.replace(QUIET, "").trim();
+                            t = QuietCheck.shown(t, ses.oneTimeCheck);
                         }
                         if (!t.isEmpty()) {
                             if (!commandRuns(ses)) ses.cmd = null; // it speaks again: the command it ran before is behind it
@@ -2838,10 +2838,11 @@ final class ChatHub {
                     if (said != null) CodexLive.agentSaid(ses, said);
                 } else if (r.contains(QUIET)) {
                     ses.quietSaid = true;
-                    r = r.replace(QUIET, "").trim();
+                    r = QuietCheck.shown(r, ses.oneTimeCheck);
                     if (!ses.gotText && !r.isEmpty()) {
                         add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
                         ses.lastReply = r;
+                        ses.gotText = true;
                     }
                 } else if (!ses.gotText && !r.isEmpty()) {
                     add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
@@ -4183,8 +4184,9 @@ final class ChatHub {
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
         if (!handed) CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
         if (!handed) switchSoon(ses);
-        // a quiet scheduled run that found nothing new ends without a notification (a failed one always says so)
-        boolean quiet = ses.quietRun && ses.quietSaid && ses.outcome == null;
+        // a repeating quiet scheduled run that found nothing new ends without a notification (a failed one, or a
+        // one-time check, always says so)
+        boolean quiet = QuietCheck.staysQuiet(ses.quietRun, ses.quietSaid, ses.outcome == null, ses.oneTimeCheck);
         // nobody is looking: the phone is locked, or the chat worked in the background and isn't the one on screen.
         // Then its end is a notification too, as for a long task's or a scheduled one's
         boolean away = Triggers.locked(app) || (ses.background && !viewing.contains(ses));
@@ -4198,6 +4200,7 @@ final class ChatHub {
         ses.scheduledRun = false;
         ses.quietRun = false;
         ses.quietSaid = false;
+        ses.oneTimeCheck = false;
     }
 
     void add(Sessions.Session ses, Bubble.Kind kind, String text) {

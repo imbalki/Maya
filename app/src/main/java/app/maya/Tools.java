@@ -394,7 +394,8 @@ final class Tools {
                         + "remind the user, or go on with a task later (\"check the price again tomorrow at 9\"). At its time "
                         + "Maya sends it into this chat as a new message to you, also with the phone locked, and you work "
                         + "as usual. The user sees it above the chat and can cancel it. For something every day, tell "
-                        + "the user about Chat options > Schedule instead.",
+                        + "the user about Chat options > Schedule instead. Never schedule another check by yourself "
+                        + "without the user saying yes to \"Shall I check again?\".",
                 props().put("message", strProp("What to do then, as a message to yourself with everything you'll need"))
                         .put("in_minutes", intProp("In this many minutes"))
                         .put("at", strProp("Or at this time, the phone's: \"2026-10-28 09:00\", or \"09:00\" for the next one"))
