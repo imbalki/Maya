@@ -136,13 +136,16 @@ public class MayaModelScreensTest {
 
     @Test
     public void newScreensUseMayaStringsAndNoMockupNumbers() throws Exception {
-        Document doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
-                .parse(repoFile("src/main/res/values/strings_maya_screens.xml"));
         Map<String, String> strings = new HashMap<>();
-        NodeList nodes = doc.getElementsByTagName("string");
-        for (int i = 0; i < nodes.getLength(); i++) {
-            Element el = (Element) nodes.item(i);
-            strings.put(el.getAttribute("name"), el.getTextContent());
+        for (String xml : new String[]{"src/main/res/values/strings_maya_screens.xml",
+                "src/main/res/values/strings.xml"}) {
+            Document doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                    .parse(repoFile(xml));
+            NodeList nodes = doc.getElementsByTagName("string");
+            for (int i = 0; i < nodes.getLength(); i++) {
+                Element el = (Element) nodes.item(i);
+                strings.put(el.getAttribute("name"), el.getTextContent());
+            }
         }
         Pattern ref = Pattern.compile("R\\.string\\.([a-z0-9_]+)");
         Set<String> missing = new HashSet<>();

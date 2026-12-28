@@ -146,7 +146,8 @@ public class MayaModelLogicTest {
                 + "\"completion\":\"0.000002\"}}]}", false);
         JSONObject stored = models.getJSONObject(0);
         assertEquals(1780272000L, stored.optLong("created"));
-        assertEquals("0.000001", stored.getJSONObject("pricing").optString("prompt"));
+        assertEquals(1.0, stored.optDouble("priceIn"), 0.0001);
+        assertEquals(2.0, stored.optDouble("priceOut"), 0.0001);
     }
 
     private static List<String> ids(List<MayaModelLogic.Model> models) {
