@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -120,9 +121,23 @@ public class TapToTalkFlowTest {
     private static final class FakeRecognizerHandle implements TapToTalk.RecognizerHandle {
         final Voice.TapGate gate = new Voice.TapGate();
         final Object run = gate.start();
+        final Object probe;
+        final Map<Object, Integer> probeDestroys;
         boolean finished;
         boolean destroyed;
         int destroyCount;
+
+        FakeRecognizerHandle(Object probe, Map<Object, Integer> probeDestroys) {
+            this.probe = probe;
+            this.probeDestroys = probeDestroys;
+        }
+
+        void destroyRecognizerNow() {
+            if (destroyed) return;
+            destroyed = true;
+            destroyCount++;
+            if (probe != null) probeDestroys.merge(probe, 1, Integer::sum);
+        }
 
         @Override
         public void finish() {
@@ -132,10 +147,7 @@ public class TapToTalkFlowTest {
 
         @Override
         public void destroy() {
-            if (gate.close(run)) {
-                destroyed = true;
-                destroyCount++;
-            }
+            if (gate.close(run)) destroyRecognizerNow();
         }
     }
 
@@ -169,16 +181,20 @@ public class TapToTalkFlowTest {
         boolean syncSupport = true;
         TapToTalk.LanguageSupport nextSupport = TapToTalk.LanguageSupport.READY;
         Object pendingProbeToken;
+        TapToTalk.SupportCallback pendingSupportCallback;
+        String pendingSupportLang;
+        final Map<Object, Integer> probeDestroys = new IdentityHashMap<>();
 
         final TapToTalk.Controller controller = new TapToTalk.Controller(
                 () -> scheduler.now,
                 scheduler,
-                (lang, langs, cb) -> {
+                (lang, langs, cb, probe) -> {
                     startCalls++;
                     if (nextStartStatus != Voice.StartStatus.STARTED) {
+                        if (probe != null) probeDestroys.merge(probe, 1, Integer::sum);
                         return new TapToTalk.RecognizerStartResult(null, nextStartStatus);
                     }
-                    FakeRecognizerHandle h = new FakeRecognizerHandle();
+                    FakeRecognizerHandle h = new FakeRecognizerHandle(probe, probeDestroys);
                     handles.add(h);
                     callbacks.add(cb);
                     return new TapToTalk.RecognizerStartResult(h, Voice.StartStatus.STARTED);
@@ -226,12 +242,16 @@ public class TapToTalkFlowTest {
                             return null;
                         }
                         pendingProbeToken = new Object();
+                        probeDestroys.put(pendingProbeToken, 0);
+                        pendingSupportCallback = cb;
+                        pendingSupportLang = lang;
                         return pendingProbeToken;
                     }
                     @Override
                     public void cancelSupport(Object handle) {
                         cancelledProbes++;
-                        pendingProbeToken = null;
+                        if (handle != null) probeDestroys.merge(handle, 1, Integer::sum);
+                        if (handle == pendingProbeToken) pendingProbeToken = null;
                     }
                     @Override public void onChanged(TapToTalk.Snapshot s) { emitted.add(s); }
                     @Override public boolean shouldPreflightSupport() { return preflightSupport; }
@@ -260,10 +280,7 @@ public class TapToTalkFlowTest {
             FakeRecognizerHandle h = handles.get(index);
             if (!h.gate.acceptsTerminalCallback(h.run)) return false;
             h.gate.closeAll();
-            if (!h.destroyed) {
-                h.destroyed = true;
-                h.destroyCount++;
-            }
+            h.destroyRecognizerNow();
             callbacks.get(index).onFinal(text);
             return true;
         }
@@ -273,10 +290,7 @@ public class TapToTalkFlowTest {
             FakeRecognizerHandle h = lastHandle();
             if (!h.gate.acceptsTerminalCallback(h.run)) return false;
             h.gate.closeAll();
-            if (!h.destroyed) {
-                h.destroyed = true;
-                h.destroyCount++;
-            }
+            h.destroyRecognizerNow();
             lastCb().onError(code);
             return true;
         }
@@ -294,12 +308,19 @@ public class TapToTalkFlowTest {
             FakeRecognizerHandle h = lastHandle();
             if (!h.gate.active()) return false;
             h.gate.closeAll();
-            if (!h.destroyed) {
-                h.destroyed = true;
-                h.destroyCount++;
-            }
+            h.destroyRecognizerNow();
             lastCb().onCancelled();
             return true;
+        }
+
+        int probeDestroyed(Object probe) {
+            Integer n = probeDestroys.get(probe);
+            return n == null ? 0 : n;
+        }
+
+        void answerPendingSupport(TapToTalk.LanguageSupport support) {
+            TapToTalk.SupportCallback cb = pendingSupportCallback;
+            if (cb != null) cb.onResult(pendingSupportLang, support);
         }
 
         void assertRecognizerStillActiveWaitingForFinal() {
@@ -603,10 +624,15 @@ public class TapToTalkFlowTest {
         rig.lastCb().onFinal("done");
         assertEquals(1, rig.supportProbes);
 
-        // Second tap hits cache -> no new probe.
+        // Second tap hits cache -> no new probe, and still listens and hands over its final.
         assertTrue(rig.controller.start(rig.owner));
         assertEquals(1, rig.supportProbes);
-        rig.controller.cancel(TapToTalk.StopReason.USER_TAP);
+        assertTrue(rig.controller.isListening());
+        rig.lastCb().onReady();
+        rig.lastCb().onPartial("second tap");
+        assertTrue(rig.deliverFromRecognizerFinal("second tap works"));
+        assertEquals("second tap works", rig.lastSnap().words);
+        rig.assertMicFullyReleased();
 
         // NOT_DOWNLOADED refuses listening and reports LANGUAGE_MISSING.
         TestRig missing = new TestRig();
@@ -623,12 +649,118 @@ public class TapToTalkFlowTest {
         timeout.syncSupport = false;
         assertFalse(timeout.controller.start(timeout.owner));
         assertTrue(timeout.controller.isProbing());
+        Object timedOutProbe = timeout.pendingProbeToken;
         timeout.scheduler.advanceBy(TapToTalk.SUPPORT_PROBE_TIMEOUT_MS);
-        assertEquals(1, timeout.cancelledProbes);
+        assertEquals("timeout hands the probe to listening, not destroy", 0, timeout.cancelledProbes);
+        assertEquals(0, timeout.probeDestroyed(timedOutProbe));
         assertTrue(timeout.controller.isListening());
         assertTrue(timeout.lastSnap().supportUnknown);
         timeout.owner.leave();
         timeout.assertMicFullyReleased();
+        assertEquals("owner leave destroys the handed-over probe once", 1, timeout.probeDestroyed(timedOutProbe));
+    }
+
+    @Test
+    public void preflightProbeIsHandedToListeningAndDestroyedOnlyAtTheEnd() {
+        TestRig rig = new TestRig();
+        rig.preflightSupport = true;
+        rig.syncSupport = false;
+        rig.nextSupport = TapToTalk.LanguageSupport.READY;
+        assertFalse(rig.controller.start(rig.owner));
+        assertTrue(rig.controller.isProbing());
+        Object probe = rig.pendingProbeToken;
+        assertNotNull(probe);
+        assertEquals(0, rig.startCalls);
+        assertEquals(0, rig.probeDestroyed(probe));
+
+        rig.answerPendingSupport(TapToTalk.LanguageSupport.READY);
+        assertEquals(1, rig.startCalls);
+        assertTrue(rig.controller.isListening());
+        assertEquals("no probe destroy when listening starts", 0, rig.cancelledProbes);
+        assertEquals(0, rig.probeDestroyed(probe));
+
+        rig.lastCb().onReady();
+        rig.lastCb().onPartial("check the calendar");
+        assertEquals("check the calendar", rig.lastSnap().words);
+        assertEquals("recognizer still alive before final", 0, rig.probeDestroyed(probe));
+
+        assertTrue(rig.deliverFromRecognizerFinal("check the calendar today"));
+        assertEquals("final destroys the shared recognizer once", 1, rig.probeDestroyed(probe));
+        assertEquals("check the calendar today", rig.lastSnap().words);
+        rig.controller.cancel(TapToTalk.StopReason.USER_TAP);
+        assertEquals("cancel after final never destroys twice", 1, rig.probeDestroyed(probe));
+    }
+
+    @Test
+    public void preflightEndingWithoutListeningDestroysProbeOnce() {
+        TestRig missing = new TestRig();
+        missing.preflightSupport = true;
+        missing.syncSupport = false;
+        assertFalse(missing.controller.start(missing.owner));
+        Object probe = missing.pendingProbeToken;
+        assertNotNull(probe);
+        missing.answerPendingSupport(TapToTalk.LanguageSupport.MISSING);
+        assertEquals(1, missing.probeDestroyed(probe));
+        assertFalse(missing.controller.isListening());
+        assertEquals(TapToTalk.State.LANGUAGE_MISSING, missing.lastSnap().state);
+
+        TestRig left = new TestRig();
+        left.preflightSupport = true;
+        left.syncSupport = false;
+        assertFalse(left.controller.start(left.owner));
+        Object leftProbe = left.pendingProbeToken;
+        left.owner.leave();
+        assertEquals(1, left.probeDestroyed(leftProbe));
+        assertEquals(0, left.startCalls);
+
+        TestRig locked = new TestRig();
+        locked.preflightSupport = true;
+        locked.syncSupport = false;
+        assertFalse(locked.controller.start(locked.owner));
+        Object lockedProbe = locked.pendingProbeToken;
+        Runnable lockCb = locked.lockCallbacks.get(locked.activeLockToken);
+        locked.phoneLocked = true;
+        lockCb.run();
+        assertEquals(1, locked.probeDestroyed(lockedProbe));
+        assertEquals(0, locked.startCalls);
+
+        // Listening itself refuses to start after handover: the port destroys the shared recognizer once.
+        TestRig failedStart = new TestRig();
+        failedStart.preflightSupport = true;
+        failedStart.syncSupport = false;
+        assertFalse(failedStart.controller.start(failedStart.owner));
+        Object failedProbe = failedStart.pendingProbeToken;
+        failedStart.nextStartStatus = Voice.StartStatus.BUSY;
+        failedStart.answerPendingSupport(TapToTalk.LanguageSupport.READY);
+        assertEquals(1, failedStart.probeDestroyed(failedProbe));
+        assertFalse(failedStart.controller.isListening());
+    }
+
+    @Test
+    public void preflightTimeoutThenLateSupportAnswerDoesNotTouchRunningSession() {
+        TestRig rig = new TestRig();
+        rig.preflightSupport = true;
+        rig.syncSupport = false;
+        assertFalse(rig.controller.start(rig.owner));
+        Object probe = rig.pendingProbeToken;
+        assertNotNull(probe);
+        rig.scheduler.advanceBy(TapToTalk.SUPPORT_PROBE_TIMEOUT_MS);
+        assertTrue(rig.controller.isListening());
+        assertEquals(1, rig.startCalls);
+        assertEquals(0, rig.probeDestroyed(probe));
+
+        rig.lastCb().onReady();
+        rig.lastCb().onPartial("still here");
+        int emitted = rig.emitted.size();
+        rig.answerPendingSupport(TapToTalk.LanguageSupport.MISSING);
+        assertTrue("late support answer must not stop the running session", rig.controller.isListening());
+        assertEquals("late support answer must not touch the session", emitted, rig.emitted.size());
+        assertEquals("still here", rig.lastSnap().words);
+        assertEquals(0, rig.probeDestroyed(probe));
+
+        assertTrue(rig.deliverFromRecognizerFinal("still here at the end"));
+        assertEquals("still here at the end", rig.lastSnap().words);
+        assertEquals(1, rig.probeDestroyed(probe));
     }
 
     @Test

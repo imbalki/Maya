@@ -1130,7 +1130,11 @@ final class TapToTalk {
     }
 
     interface RecognizerPort {
-        RecognizerStartResult start(String lang, List<String> langs, RecognizerCallbacks callbacks);
+        /**
+         * Starts listening. When probe is non-null, the port takes ownership of it: the listening session uses it
+         * and destroys it once on end, or the port destroys it once if starting fails.
+         */
+        RecognizerStartResult start(String lang, List<String> langs, RecognizerCallbacks callbacks, Object probe);
     }
 
     interface EnvPort {
@@ -1349,11 +1353,11 @@ final class TapToTalk {
                 long now = clock.nowMs();
                 if (cached != null && cached.support == LanguageSupport.READY
                         && now - cached.atMs < SUPPORT_CACHE_TTL_MS) {
-                    return proceedWithSupport(owner, lang, LanguageSupport.READY);
+                    return proceedWithSupport(owner, lang, LanguageSupport.READY, null);
                 }
                 return startSupportProbe(owner, lang);
             }
-            return proceedWithSupport(owner, lang, LanguageSupport.UNKNOWN);
+            return proceedWithSupport(owner, lang, LanguageSupport.UNKNOWN, null);
         }
 
         /**
@@ -1399,25 +1403,30 @@ final class TapToTalk {
             });
             probeTimer = scheduler.postDelayed(() -> {
                 if (gen != probeGeneration) return;
-                cancelProbe();
-                cacheSupport(lang, LanguageSupport.UNKNOWN);
-                if (owner.isActive() && !env.isPhoneLocked()) {
-                    proceedWithSupport(owner, lang, LanguageSupport.UNKNOWN);
-                }
+                finishProbe(owner, lang, LanguageSupport.UNKNOWN);
             }, SUPPORT_PROBE_TIMEOUT_MS);
             Object handle = env.checkSupport(lang, (tag, support) -> {
                 if (gen != probeGeneration) return;
-                cancelProbe();
-                cacheSupport(lang, support);
-                if (owner.isActive() && !env.isPhoneLocked()) {
-                    proceedWithSupport(owner, lang, support);
-                }
+                finishProbe(owner, lang, support);
             });
             if (gen == probeGeneration) {
                 activeProbeHandle = handle;
                 return false;
             }
+            // A synchronous answer already finished the probe before checkSupport returned its handle: it was not used.
+            if (handle != null) env.cancelSupport(handle);
             return isListening();
+        }
+
+        /** Support check finished: hand its recognizer to listening when it will start, else destroy it once. */
+        private void finishProbe(SessionOwner owner, String lang, LanguageSupport support) {
+            Object probe = releaseProbe();
+            cacheSupport(lang, support);
+            if (owner.isActive() && !env.isPhoneLocked()) {
+                proceedWithSupport(owner, lang, support, probe);
+            } else if (probe != null) {
+                env.cancelSupport(probe);
+            }
         }
 
         /** Finding 4: ONLY cache READY. Every other answer is re-checked on the next tap. */
@@ -1430,16 +1439,19 @@ final class TapToTalk {
         }
 
         private void cancelProbe() {
+            Object h = releaseProbe();
+            if (h != null) env.cancelSupport(h);
+        }
+
+        /** Releases probe tracking without destroying its recognizer (for handover or one explicit destroy). */
+        private Object releaseProbe() {
             probeGeneration++;
             if (probeTimer != null) {
                 scheduler.cancel(probeTimer);
                 probeTimer = null;
             }
-            if (activeProbeHandle != null) {
-                Object h = activeProbeHandle;
-                activeProbeHandle = null;
-                env.cancelSupport(h);
-            }
+            Object h = activeProbeHandle;
+            activeProbeHandle = null;
             SessionOwner po = probingOwnerRef == null ? null : probingOwnerRef.get();
             if (po != null && probingOwnerStop != null) {
                 po.removeStopListener(probingOwnerStop);
@@ -1450,35 +1462,47 @@ final class TapToTalk {
                 env.stopLockWatch(activeLockToken);
                 activeLockToken = 0;
             }
+            return h;
         }
 
-        private boolean proceedWithSupport(SessionOwner owner, String lang, LanguageSupport support) {
+        private boolean proceedWithSupport(SessionOwner owner, String lang, LanguageSupport support, Object probe) {
             machine.setLanguageSupport(support);
             if (support == LanguageSupport.DOWNLOADING || support == LanguageSupport.NOT_DOWNLOADED
                     || support == LanguageSupport.MISSING) {
+                if (probe != null) env.cancelSupport(probe);
                 Action act = support == LanguageSupport.DOWNLOADING ? Action.RETRY : Action.OPEN_LANGUAGE_SETTINGS;
                 machine.setPrecheckState(State.LANGUAGE_MISSING, act, null);
                 emit();
                 return false;
             }
-            return launchRecognizer(owner, lang, support == LanguageSupport.UNKNOWN);
+            return launchRecognizer(owner, lang, support == LanguageSupport.UNKNOWN, probe);
         }
 
-        private boolean launchRecognizer(final SessionOwner owner, String lang, boolean supportUnknown) {
+        private void discardProbe(Object probe) {
+            if (probe != null) env.cancelSupport(probe);
+        }
+
+        private boolean launchRecognizer(final SessionOwner owner, String lang, boolean supportUnknown, final Object probe) {
             if (!owner.isActive()) {
+                discardProbe(probe);
                 cancel(StopReason.SCREEN_LEFT);
                 return false;
             }
             if (env.isPhoneLocked()) {
+                discardProbe(probe);
                 cancel(StopReason.PHONE_LOCKED);
                 return false;
             }
             if (isCallAudioMode(env.audioMode())) {
+                discardProbe(probe);
                 machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.CALL);
                 emit();
                 return false;
             }
-            if (refuseBusyBeforeStart()) return false;
+            if (refuseBusyBeforeStart()) {
+                discardProbe(probe);
+                return false;
+            }
 
             List<String> langs = mixedLanguages(lang, env.mixedEnabled());
             final long id = machine.beginSession(lang, clock.nowMs(), supportUnknown);
@@ -1549,7 +1573,7 @@ final class TapToTalk {
                     teardownSession(true);
                     emit();
                 }
-            });
+            }, probe);
 
             if (!res.started()) {
                 switch (res.status) {
@@ -1846,18 +1870,21 @@ final class TapToTalk {
         }
     };
 
-    private static final RecognizerPort androidRecognizer = (lang, langs, callbacks) -> {
+    private static final RecognizerPort androidRecognizer = (lang, langs, callbacks, probe) -> {
         Context app = appCtx;
-        Voice.StartResult res = Voice.startTapToTalkDetailed(app, lang, new ArrayList<>(langs),
-                new Voice.TapListener() {
-                    @Override public void onReady() { callbacks.onReady(); }
-                    @Override public void onPartial(String text) { callbacks.onPartial(text); }
-                    @Override public void onFinal(String text) { callbacks.onFinal(text); }
-                    @Override public void onError(int errorCode) { callbacks.onError(errorCode); }
-                    @Override public void onEndOfSpeech() { callbacks.onEndOfSpeech(); }
-                    @Override public void onLevel(float level) {}
-                    @Override public void onCancelled() { callbacks.onCancelled(); }
-                });
+        Voice.TapListener listener = new Voice.TapListener() {
+            @Override public void onReady() { callbacks.onReady(); }
+            @Override public void onPartial(String text) { callbacks.onPartial(text); }
+            @Override public void onFinal(String text) { callbacks.onFinal(text); }
+            @Override public void onError(int errorCode) { callbacks.onError(errorCode); }
+            @Override public void onEndOfSpeech() { callbacks.onEndOfSpeech(); }
+            @Override public void onLevel(float level) {}
+            @Override public void onCancelled() { callbacks.onCancelled(); }
+        };
+        SpeechRecognizer existing = probe instanceof SpeechRecognizer ? (SpeechRecognizer) probe : null;
+        Voice.StartResult res = existing != null
+                ? Voice.startTapToTalkDetailedOn(app, existing, lang, new ArrayList<>(langs), listener)
+                : Voice.startTapToTalkDetailed(app, lang, new ArrayList<>(langs), listener);
         if (!res.started()) {
             return new RecognizerStartResult(null, res.status);
         }
@@ -2048,22 +2075,17 @@ final class TapToTalk {
                 probe.checkRecognitionSupport(intent, main::post, new RecognitionSupportCallback() {
                     @Override
                     public void onSupportResult(RecognitionSupport rs) {
-                        try {
-                            LanguageSupport result = classifyLanguageSupport(
-                                    lang, true,
-                                    rs.getOnlineLanguages(),
-                                    rs.getInstalledOnDeviceLanguages(),
-                                    rs.getSupportedOnDeviceLanguages(),
-                                    rs.getPendingOnDeviceLanguages());
-                            cb.onResult(lang, result);
-                        } finally {
-                            safeDestroy(probe);
-                        }
+                        LanguageSupport result = classifyLanguageSupport(
+                                lang, true,
+                                rs.getOnlineLanguages(),
+                                rs.getInstalledOnDeviceLanguages(),
+                                rs.getSupportedOnDeviceLanguages(),
+                                rs.getPendingOnDeviceLanguages());
+                        cb.onResult(lang, result);
                     }
 
                     @Override
                     public void onError(int error) {
-                        safeDestroy(probe);
                         cb.onResult(lang, LanguageSupport.UNKNOWN);
                     }
                 });

@@ -337,7 +337,21 @@ final class Voice {
      * Returns a typed {@link StartResult} distinguishing missing service from busy/error/denied. Main thread.
      */
     static StartResult startTapToTalkDetailed(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
-        return startRun(c, lang, langs, tap, false, false);
+        return startRun(c, lang, langs, tap, false, false, null);
+    }
+
+    /** Starts listening on the same SpeechRecognizer already used for the support probe, so nothing destroys it between. */
+    static StartResult startTapToTalkDetailedOn(Context c, SpeechRecognizer existing, String lang, ArrayList<String> langs,
+                                                 final TapListener tap) {
+        return startRun(c, lang, langs, tap, false, false, existing);
+    }
+
+    private static void destroyExisting(SpeechRecognizer r) {
+        if (r == null) return;
+        try {
+            r.destroy();
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -350,7 +364,7 @@ final class Voice {
 
     /** onDevice: with the recogniser that works on the phone itself (only where {@link #onDevice} says there is one). */
     static StartResult listenLive(Context c, TapListener tap, boolean onDevice) {
-        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true, onDevice);
+        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true, onDevice, null);
     }
 
     static boolean onDevice(Context c) {
@@ -358,11 +372,21 @@ final class Voice {
     }
 
     private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live,
-                                        boolean onDevice) {
-        if (c == null || tap == null) return new StartResult(null, StartStatus.ERROR, "no context");
-        if (!live && CodexLive.on()) return new StartResult(null, StartStatus.LIVE_VOICE_BUSY, "live voice active");
-        if (!micAllowed(c)) return new StartResult(null, StartStatus.MIC_DENIED, "no permission");
+                                        boolean onDevice, SpeechRecognizer existing) {
+        if (c == null || tap == null) {
+            destroyExisting(existing);
+            return new StartResult(null, StartStatus.ERROR, "no context");
+        }
+        if (!live && CodexLive.on()) {
+            destroyExisting(existing);
+            return new StartResult(null, StartStatus.LIVE_VOICE_BUSY, "live voice active");
+        }
+        if (!micAllowed(c)) {
+            destroyExisting(existing);
+            return new StartResult(null, StartStatus.MIC_DENIED, "no permission");
+        }
         if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(c)) {
+            destroyExisting(existing);
             return new StartResult(null, StartStatus.NO_SERVICE, "not available");
         }
         stopListening();
@@ -384,13 +408,17 @@ final class Voice {
         liveRun = live;
         screenHold();
         SpeechPause.listen(app);
-        try {
-            recognizer = onDevice && onDevice(app) ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
-                    : SpeechRecognizer.createSpeechRecognizer(app);
-        } catch (Exception e) {
-            finish();
-            screenHold();
-            return new StartResult(null, classifyStartException(e), e.getMessage());
+        if (existing != null) {
+            recognizer = existing;
+        } else {
+            try {
+                recognizer = onDevice && onDevice(app) ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
+                        : SpeechRecognizer.createSpeechRecognizer(app);
+            } catch (Exception e) {
+                finish();
+                screenHold();
+                return new StartResult(null, classifyStartException(e), e.getMessage());
+            }
         }
         if (recognizer == null) {
             finish();
