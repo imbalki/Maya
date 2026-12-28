@@ -404,7 +404,13 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
 
     /** A key added in the guide is what new chats use, as in Buddy's guide; false: its model is being picked first. */
     private boolean useOwnKey() {
-        for (Account a : Account.ALL) if (SetupState.signedIn(this, a.agent)) return true;
+        // already set up, or "Start free" was the last choice: nothing changes
+        if (Prefs.onboarded(this) || prefs().getBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false)) return true;
+        for (Account a : Account.ALL) { // (OpenCode is there after "Start free" too, so it doesn't count here)
+            if ("opencode".equals(a.agent) || !SetupState.signedIn(this, a.agent)) continue;
+            Prefs.setBackend(this, a.agent);
+            return true;
+        }
         if (Providers.of(Prefs.agentDefault(this, "opencode")) != null) return true;
         for (Providers.P p : Providers.forAgent("opencode")) {
             if (p.off) continue;
