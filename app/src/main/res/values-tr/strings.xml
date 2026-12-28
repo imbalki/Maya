@@ -1092,7 +1092,7 @@
     <string name="setup_read_aloud">Yazılan yanıtları sesli oku</string>
     <string name="setup_read_aloud_info">Kapalı: Maya yalnızca siz konuştuğunuzda konuşur. Açık: yazılan iletilerin yanıtlarını da okur.</string>
     <string name="setup_pause_media">Sesli okuma sırasında medyayı duraklat</string>
-    <string name="setup_pause_media_info">Çalan müzik veya video, Maya bir yanıtı okurken duraklatılır ve sonra devam eder. Maya yalnızca kendi duraklattığını devam ettirir; bu sırada oynatmayı değiştirdiyseniz dokunmaz. “Yanıtları sesli oku” ve bildirim erişimi gerekir.</string>
+    <string name="setup_pause_media_info">Maya bir yanıtı sesli okurken diğer ses duraklatılır.</string>
     <string name="setup_pause_listening">Dinlerken medyayı duraklat</string>
     <string name="setup_pause_listening_info">Maya sizi dinlerken çalan müzik veya video duraklatılır; böylece videoyu değil sesinizi duyar, sonra yeniden başlatılır. “Sesli okuma sırasında medyayı duraklat” da açıksa yanıt okunana kadar duraklatılmış kalır. Maya yalnızca kendi duraklattığını yeniden başlatır, bu arada oynatmayı değiştirdiyseniz başlatmaz. Bildirim erişimi gerekir.</string>
     <string name="setup_voice_cards">Kartları sesle yanıtla</string>

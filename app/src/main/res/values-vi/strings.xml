@@ -1466,7 +1466,7 @@
     <string name="setup_read_aloud">Đọc to câu trả lời đã gõ</string>
     <string name="setup_read_aloud_info">Tắt: Maya chỉ nói khi bạn đã nói với nó. Bật: Maya cũng đọc câu trả lời cho tin nhắn đã gõ.</string>
     <string name="setup_pause_media">Tạm dừng nội dung đang phát khi đọc to</string>
-    <string name="setup_pause_media_info">Nhạc hoặc video đang phát sẽ tạm dừng khi Maya đọc câu trả lời và phát tiếp sau đó. Maya chỉ phát tiếp những gì nó đã tạm dừng, và không làm vậy nếu bạn đã thay đổi việc phát trong lúc đó. Cần bật “Đọc to câu trả lời” và quyền truy cập thông báo.</string>
+    <string name="setup_pause_media_info">Khi Maya đọc to câu trả lời, các âm thanh khác sẽ tạm dừng.</string>
     <string name="setup_pause_listening">Tạm dừng phương tiện khi đang nghe</string>
     <string name="setup_pause_listening_info">Nhạc hoặc video đang phát sẽ tạm dừng khi Maya nghe bạn, để nó nghe giọng bạn chứ không phải video, rồi phát lại sau đó. Nếu “Tạm dừng nội dung đang phát khi đọc to” cũng bật, phương tiện sẽ dừng cho đến khi câu trả lời được đọc xong. Maya chỉ phát lại những gì nó đã dừng, và không phát lại nếu bạn đã thay đổi việc phát trong lúc đó. Cần quyền truy cập thông báo.</string>
     <string name="setup_voice_cards">Trả lời thẻ bằng giọng nói</string>

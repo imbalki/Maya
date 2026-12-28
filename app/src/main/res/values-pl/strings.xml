@@ -1112,7 +1112,7 @@
     <string name="setup_read_aloud">Czytaj na głos wpisane odpowiedzi</string>
     <string name="setup_read_aloud_info">Wyłączone: Maya mówi tylko wtedy, gdy do niej mówisz. Włączone: czyta też odpowiedzi na wpisane wiadomości.</string>
     <string name="setup_pause_media">Wstrzymuj multimedia podczas czytania na głos</string>
-    <string name="setup_pause_media_info">Odtwarzana muzyka lub film są wstrzymywane, gdy Maya czyta odpowiedź, a potem wznawiane. Maya wznawia tylko to, co sam wstrzymał, i nie robi tego, jeśli w międzyczasie zmieniono odtwarzanie. Wymaga opcji „Czytaj odpowiedzi na głos” i dostępu do powiadomień.</string>
+    <string name="setup_pause_media_info">Gdy Maya czyta odpowiedź na głos, inny dźwięk jest wstrzymywany.</string>
     <string name="setup_pause_listening">Wstrzymuj multimedia podczas słuchania</string>
     <string name="setup_pause_listening_info">Muzyka lub film są wstrzymywane, gdy Maya cię słucha, żeby słyszał twój głos, a nie film, a potem wznawiane. Jeśli włączone jest też „Wstrzymuj multimedia podczas czytania na głos”, pozostają wstrzymane, aż odpowiedź zostanie przeczytana. Maya wznawia tylko to, co sam wstrzymał, i nie robi tego, jeśli w międzyczasie zmieniłeś odtwarzanie. Wymaga dostępu do powiadomień.</string>
     <string name="setup_voice_cards">Odpowiadaj na karty głosem</string>

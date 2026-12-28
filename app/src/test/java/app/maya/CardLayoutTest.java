@@ -3,6 +3,7 @@ package app.maya;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /** The card's text and answers share the room: a long question scrolls and never pushes the answers out. */
@@ -57,12 +58,25 @@ public class CardLayoutTest {
 
     @Test
     public void cardAndMessageBoxFitAboveTheNavigationBar() {
-        // landscape, 200% text: a short window, a tall composer, a nav bar
-        int room = CardLayout.cardRoom(720, 48, 220, 16);
-        assertEquals(436, room);
-        assertTrue("card leaves the message box above the nav bar", room + 220 + 16 <= 720 - 48);
+        // sideways, 200% text: short window, status+nav padding, bars above, a tall email draft
+        int window = 720;
+        int padding = 24 + 48; // status + navigation bar
+        int barsAbove = 72 + 1 + 48 + 40; // top bar, divider, approvals line, working strip
+        int draft = 220; // long email draft in the message box
+        int taken = barsAbove + draft;
+        int other = 16; // card margins
+        int room = CardLayout.cardRoom(window, padding, taken, other);
+        assertEquals(window - padding - taken - other, room);
+        assertTrue("card plus bars, draft and padding stay in the window",
+                room + taken + other + padding <= window);
         int[] lim = CardLayout.fit(room, 9000, new int[]{110, 110, 110});
         assertTrue(lim[0] + lim[1] <= room);
         assertEquals(1, CardLayout.cardRoom(100, 80, 40, 20));
+        int tight = CardLayout.cardRoom(400, 72, 280, 16); // 32 px left
+        int shortest = 48 + 24 + 110; // header + shortest text + buttons
+        assertTrue("whole card scrolls when even the shortest text cannot fit",
+                CardLayout.wholeCardScrolls(tight, shortest));
+        assertTrue("message box stays whole", tight + 280 + 16 + 72 <= 400);
+        assertFalse(CardLayout.wholeCardScrolls(400, 200));
     }
 }

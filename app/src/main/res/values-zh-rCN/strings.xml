@@ -1400,7 +1400,7 @@
     <string name="setup_read_aloud">朗读输入的回复</string>
     <string name="setup_read_aloud_info">关闭：只有你开口说话时 Maya 才会开口。开启：也会朗读对输入消息的回复。</string>
     <string name="setup_pause_media">朗读时暂停媒体</string>
-    <string name="setup_pause_media_info">Maya 朗读回复时，会暂停正在播放的音乐或视频，读完后继续播放。Maya 只会恢复它自己暂停的内容；如果你在此期间更改了播放，则不会恢复。需要开启“朗读回复”和通知使用权。</string>
+    <string name="setup_pause_media_info">Maya 朗读回复时，其他声音会暂停。</string>
     <string name="setup_pause_listening">聆听时暂停媒体</string>
     <string name="setup_pause_listening_info">Maya 聆听你说话时，正在播放的音乐或视频会暂停，这样它听到的是你的声音而不是视频，之后再继续播放。如果同时开启了“朗读时暂停媒体”，会一直暂停到回复读完。Maya 只会恢复它自己暂停的内容；如果你在此期间更改过播放，则不会恢复。需要通知访问权限。</string>
     <string name="setup_voice_cards">用语音回答卡片</string>

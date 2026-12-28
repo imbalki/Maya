@@ -1589,7 +1589,7 @@
     <string name="setup_read_aloud">Read typed replies aloud</string>
     <string name="setup_read_aloud_info">Off: Maya speaks only when you spoke to it. On: it also reads out replies to typed messages.</string>
     <string name="setup_pause_media">Pause media while reading aloud</string>
-    <string name="setup_pause_media_info">Music or a video that\'s playing is paused while Maya reads a reply, and starts again afterwards. Maya only restarts what it paused, and not if you changed playback meanwhile. Needs “Read replies aloud” and notification access.</string>
+    <string name="setup_pause_media_info">While Maya reads a reply out loud, other sound pauses.</string>
     <string name="setup_pause_listening">Pause media while listening</string>
     <string name="setup_pause_listening_info">Music or a video that\'s playing is paused while Maya listens to you, so it hears your voice and not the video, and starts again afterwards. With “Pause media while reading aloud” on too, it stays paused until the reply has been read. Maya only restarts what it paused, and not if you changed playback meanwhile. Needs notification access.</string>
     <string name="setup_voice_cards">Answer cards by voice</string>

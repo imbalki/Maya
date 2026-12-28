@@ -1400,7 +1400,7 @@
     <string name="setup_read_aloud">Lire les réponses tapées à voix haute</string>
     <string name="setup_read_aloud_info">Désactivé : Maya parle seulement quand vous lui avez parlé. Activé : elle lit aussi les réponses aux messages tapés.</string>
     <string name="setup_pause_media">Mettre les médias en pause pendant la lecture</string>
-    <string name="setup_pause_media_info">La musique ou la vidéo en cours est mise en pause pendant que Maya lit une réponse, puis reprend. Maya ne relance que ce qu\'il a mis en pause, et pas si vous avez modifié la lecture entre-temps. Nécessite « Lire les réponses à voix haute » et l\'accès aux notifications.</string>
+    <string name="setup_pause_media_info">Pendant que Maya lit une réponse à voix haute, le reste du son se met en pause.</string>
     <string name="setup_pause_listening">Mettre les médias en pause pendant l\'écoute</string>
     <string name="setup_pause_listening_info">La musique ou la vidéo en cours est mise en pause pendant que Maya vous écoute, pour qu\'il entende votre voix et non la vidéo, puis reprend ensuite. Si « Mettre les médias en pause pendant la lecture » est aussi activé, elle reste en pause jusqu\'à ce que la réponse ait été lue. Maya ne relance que ce qu\'il a mis en pause, et pas si vous avez changé la lecture entre-temps. Nécessite l\'accès aux notifications.</string>
     <string name="setup_voice_cards">Répondre aux cartes à la voix</string>

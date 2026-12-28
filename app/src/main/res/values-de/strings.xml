@@ -1089,7 +1089,7 @@
     <string name="setup_read_aloud">Getippte Antworten vorlesen</string>
     <string name="setup_read_aloud_info">Aus: Maya spricht nur, wenn du zu ihr gesprochen hast. An: sie liest auch Antworten auf getippte Nachrichten vor.</string>
     <string name="setup_pause_media">Medien beim Vorlesen pausieren</string>
-    <string name="setup_pause_media_info">Laufende Musik oder ein Video wird pausiert, während Maya eine Antwort vorliest, und läuft danach weiter. Maya startet nur, was es selbst pausiert hat, und nicht, wenn du die Wiedergabe inzwischen geändert hast. Benötigt „Antworten vorlesen“ und den Benachrichtigungszugriff.</string>
+    <string name="setup_pause_media_info">Während Maya eine Antwort vorliest, wird anderer Ton pausiert.</string>
     <string name="setup_pause_listening">Medien beim Zuhören pausieren</string>
     <string name="setup_pause_listening_info">Musik oder ein Video wird pausiert, während Maya dir zuhört, damit es deine Stimme hört und nicht das Video, und danach fortgesetzt. Ist auch „Medien beim Vorlesen pausieren“ an, bleibt es pausiert, bis die Antwort vorgelesen ist. Maya setzt nur fort, was es selbst pausiert hat, und nicht, wenn du die Wiedergabe inzwischen geändert hast. Braucht Benachrichtigungszugriff.</string>
     <string name="setup_voice_cards">Karten per Stimme beantworten</string>

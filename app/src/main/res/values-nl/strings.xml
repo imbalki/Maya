@@ -1089,7 +1089,7 @@
     <string name="setup_read_aloud">Getypte antwoorden voorlezen</string>
     <string name="setup_read_aloud_info">Uit: Maya spreekt alleen als je tegen haar hebt gesproken. Aan: ze leest ook antwoorden op getypte berichten voor.</string>
     <string name="setup_pause_media">Media pauzeren tijdens het voorlezen</string>
-    <string name="setup_pause_media_info">Muziek of een video die speelt, wordt gepauzeerd terwijl Maya een antwoord voorleest en gaat daarna verder. Maya hervat alleen wat het zelf heeft gepauzeerd, en niet als je het afspelen intussen hebt gewijzigd. Vereist ‘Antwoorden voorlezen’ en toegang tot meldingen.</string>
+    <string name="setup_pause_media_info">Terwijl Maya een antwoord voorleest, pauzeert ander geluid.</string>
     <string name="setup_pause_listening">Media pauzeren tijdens luisteren</string>
     <string name="setup_pause_listening_info">Muziek of een video die speelt, wordt gepauzeerd terwijl Maya naar je luistert, zodat het je stem hoort en niet de video, en speelt daarna verder. Staat ook „Media pauzeren tijdens het voorlezen” aan, dan blijft het gepauzeerd tot het antwoord is voorgelezen. Maya hervat alleen wat het zelf pauzeerde, en niet als je het afspelen intussen hebt veranderd. Vereist toegang tot meldingen.</string>
     <string name="setup_voice_cards">Kaarten met je stem beantwoorden</string>

@@ -1399,7 +1399,7 @@
     <string name="setup_read_aloud">Leer en voz alta las respuestas escritas</string>
     <string name="setup_read_aloud_info">Apagado: Maya habla solo cuando le has hablado. Encendido: también lee las respuestas a mensajes escritos.</string>
     <string name="setup_pause_media">Pausar el contenido multimedia al leer en voz alta</string>
-    <string name="setup_pause_media_info">La música o el vídeo que se esté reproduciendo se pausa mientras Maya lee una respuesta y continúa después. Maya solo reanuda lo que él pausó, y no si cambiaste la reproducción mientras tanto. Requiere «Leer respuestas en voz alta» y el acceso a las notificaciones.</string>
+    <string name="setup_pause_media_info">Mientras Maya lee una respuesta en voz alta, el resto del sonido se pausa.</string>
     <string name="setup_pause_listening">Pausar contenido mientras escucha</string>
     <string name="setup_pause_listening_info">La música o el vídeo que suena se pausa mientras Maya te escucha, para que oiga tu voz y no el vídeo, y se reanuda después. Si también está activado «Pausar el contenido multimedia al leer en voz alta», sigue en pausa hasta que se haya leído la respuesta. Maya solo reanuda lo que pausó, y no si cambiaste la reproducción mientras tanto. Necesita acceso a las notificaciones.</string>
     <string name="setup_voice_cards">Responder a las tarjetas con la voz</string>

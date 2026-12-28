@@ -1078,7 +1078,7 @@
     <string name="setup_read_aloud">入力した返信を読み上げる</string>
     <string name="setup_read_aloud_info">オフ: 話しかけたときだけ Maya が話します。オン: 入力したメッセージへの返信も読み上げます。</string>
     <string name="setup_pause_media">読み上げ中はメディアを一時停止</string>
-    <string name="setup_pause_media_info">Maya が返信を読み上げている間、再生中の音楽や動画を一時停止し、終わったら再開します。再開するのは Maya が停止したものだけで、その間に再生を操作した場合は再開しません。「返信を読み上げる」と通知へのアクセスが必要です。</string>
+    <string name="setup_pause_media_info">Maya が返信を読み上げている間、ほかの音は一時停止します。</string>
     <string name="setup_pause_listening">聞き取り中はメディアを一時停止</string>
     <string name="setup_pause_listening_info">Maya があなたの声を聞いている間、再生中の音楽や動画を一時停止し、動画ではなくあなたの声を聞き取ってから再開します。「読み上げ中はメディアを一時停止」もオンなら、返答の読み上げが終わるまで停止したままです。Maya が再開するのは自分で止めたものだけで、その間にあなたが再生を変えた場合は再開しません。通知へのアクセスが必要です。</string>
     <string name="setup_voice_cards">カードに声で答える</string>
