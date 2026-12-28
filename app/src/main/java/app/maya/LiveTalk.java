@@ -140,6 +140,15 @@ final class LiveTalk {
         turns.paused(true);
     }
 
+    /** The run ended while the task waited: clear the pause, keeping any result still to be read, and listen again. */
+    static void resumeAfterTask() {
+        if (turns == null) return;
+        closeMic();
+        partial = "";
+        line = "";
+        turns.paused(false);
+    }
+
     /** A tap on the live bar or the bubble's resume wakes a paused task with a fresh turn. */
     static void resumeFromTap() {
         if (turns == null) return;

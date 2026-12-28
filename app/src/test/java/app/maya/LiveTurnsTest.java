@@ -274,6 +274,16 @@ public class LiveTurnsTest {
     }
 
     @Test
+    public void clearingAPausedTaskLetsItListenAgain() {
+        t.paused(true);
+        assertTrue(t.paused());
+        t.paused(false);
+        assertFalse(t.paused());
+        assertEquals(LiveTurns.Do.NOTHING, next(0, false, false, false));
+        assertEquals("it listens again once the echo gap has passed", LiveTurns.Do.LISTEN, next(GAP, false, false, false));
+    }
+
+    @Test
     public void aChatGptCallWaitsForTheFocusOnlySoLong() {
         assertFalse(LiveTurns.focusLate(false, false, 30_000, 30_000));
         assertTrue(LiveTurns.focusLate(false, false, 30_001, 30_000));

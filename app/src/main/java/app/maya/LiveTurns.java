@@ -61,6 +61,7 @@ final class LiveTurns {
     private boolean tapped;
     private long voiceAsked, voiceBegan;
     private int letters, voiceFails;
+    private boolean paused;
 
     /** The chat isn't in front: of what comes meanwhile only the latest is read out later (all of it is in the chat). */
     void sayLater(String text) {
@@ -209,9 +210,21 @@ final class LiveTurns {
         return tapped || !working ? Do.LISTEN : Do.NOTHING;
     }
 
-    /** The task was paused: close listening intent; only a later tap sets it again. */
+    /** The task was paused: close listening intent; only a later tap sets it again. False clears the pause anew. */
     void paused(boolean on) {
-        if (on) tapped = false;
+        if (on) {
+            paused = true;
+            tapped = false;
+        } else if (paused) {
+            paused = false;
+            tapped = false;
+            notBefore = 0;
+            quietSince = -1;
+        }
+    }
+
+    boolean paused() {
+        return paused;
     }
 
     /** The person tapped the bar: over the voice, it's their turn; while they talk, they're done; else Maya listens. */

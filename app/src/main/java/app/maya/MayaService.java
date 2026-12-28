@@ -1148,9 +1148,22 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         // (an outside session may be thinking between two taps: it doesn't get the phone back by itself)
         if (HandBack.taken() && Background.outsideOnRealScreenWithin(10 * 60_000)) return;
-        if (HandBack.taken()) CodexLive.muteUntilTap(); // (nobody said they are done: it doesn't listen by itself)
+        if (HandBack.taken() || CodexLive.taskPaused()) CodexLive.runEnded(); // clear the pause, speak the result and listen again
         endPause();
         owed.removeIf(k -> !Background.outside(k));
+    }
+
+    /** The live call's run ended while the person had control: hide the bar and end the pause (nothing continues by itself). */
+    void endControlOnRunEnd() {
+        if (paused) {
+            endPause();
+            return;
+        }
+        if (HandBack.taken()) {
+            handBackBar.hide();
+            autoPause.countTouches(false);
+            HandBack.set(false);
+        }
     }
 
     /** Resume (main thread): waiting phone actions go on, after the agent re-reads the screen. */

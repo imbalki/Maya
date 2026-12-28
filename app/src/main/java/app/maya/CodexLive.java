@@ -389,7 +389,17 @@ final class CodexLive {
     /** The person took control (MayaService.pause, main thread): the talk stays on, only for the words that hand back. */
     static void personTookControl() {
         if (ses == null || endIfBlocked()) return;
+        if (taskPaused) return;
+        if (!LivePause.pauseOnTakeover(chatRunning())) {
+            clearPauseForRunEnd(); // the run ended just before control was taken: nothing is paused
+            return;
+        }
         markTaskPaused();
+    }
+
+    /** Whether this live chat's run, or any chat's task, is still at work. */
+    private static boolean chatRunning() {
+        return ses != null && (ses.running || (app != null && ChatHub.get(app).runningCount() > 0));
     }
 
     /** The task ended while the person had control: the microphone stays closed until they tap the live bar. */
@@ -421,6 +431,10 @@ final class CodexLive {
 
     private static void markTaskPaused() {
         if (ses == null || taskPaused) return;
+        if (!LivePause.pauseOnTakeover(chatRunning())) {
+            clearPauseForRunEnd(); // the run already ended: don't leave the microphone closed
+            return;
+        }
         taskPaused = true;
         reading = null;
         log("task paused: live voice stays on");
@@ -444,6 +458,31 @@ final class CodexLive {
         HandBackEars.stop();
         byTaskPkg = byTaskPrev = null; // (the person may have gone to another app: that one is the task's now)
         log("task resumed: live voice goes on");
+        status();
+    }
+
+    /**
+     * A run ended (done, failed or stopped) while the task was paused (or control was taken just as it ended): clear
+     * the pause everywhere, remove the control bar, keep any result to be spoken, and listen again.
+     */
+    static void runEnded() {
+        if (ses == null) return;
+        if (!LivePause.clearOnRunEnd(taskPaused, muted, HandBack.taken())) return;
+        clearPauseForRunEnd();
+    }
+
+    private static void clearPauseForRunEnd() {
+        if (ses == null) return;
+        if (!LivePause.clearOnRunEnd(taskPaused, muted, HandBack.taken())) return;
+        taskPaused = muted = false;
+        byTaskPkg = byTaskPrev = null;
+        HandBackEars.stop();
+        MayaService svc = MayaService.get();
+        if (svc != null) svc.endControlOnRunEnd();
+        else HandBack.set(false);
+        if (phone) LiveTalk.resumeAfterTask();
+        else resumeCloudMic();
+        log("task ended: pause cleared, live voice goes on");
         status();
     }
 
@@ -734,7 +773,13 @@ final class CodexLive {
             if (!phone && !held && !sent && heard.length() > 0 && now - lastHeard > PAUSE_MS) utterance("pause");
             // (sent, but no run ever began: not waited for any longer)
             if (phone && awaiting && !ses.running && now - lastActivity > 60_000) awaiting = false;
-            if (ses.running && !LiveTalk.asking() || LiveTalk.speaking()) lastActivity = now; // the agent working counts: its reply is still to come
+            boolean speaking = phone ? LiveTalk.speaking() : audible || saying.length() > 0
+                    || now - lastAudible < SPEAKING_HOLD_MS;
+            boolean working = ses.running || awaiting;
+            boolean listening = phone ? LiveTalk.listening() : connected && web != null;
+            boolean cardWaiting = phone && LiveTalk.asking();
+            // silence counts only while really listening: paused, held, speaking or working never count
+            if (!LivePause.countsSilence(listening, taskPaused, held, speaking, working, cardWaiting)) lastActivity = now;
             if (now - lastActivity > (phone ? LiveTurns.IDLE_MS : IDLE_MS)) {
                 end(app.getString(phone ? R.string.maya_live_ended_idle : R.string.live_ended_idle));
                 return;
@@ -861,6 +906,7 @@ final class CodexLive {
         log("agent done: " + outcome + (said ? "" : ", said nothing"));
         lastActivity = SystemClock.elapsedRealtime();
         awaiting = false;
+        if (LivePause.clearOnRunEnd(taskPaused, muted, HandBack.taken())) clearPauseForRunEnd();
         if ("stopped".equals(outcome)) tell(AGENT + "I stopped.");
         else if ("failed".equals(outcome)) tell(AGENT + "That didn't work.");
         else if (!said) tell(AGENT + "Done.");
