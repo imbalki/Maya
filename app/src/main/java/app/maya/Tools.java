@@ -2836,13 +2836,16 @@ final class Tools {
                 // it came in at the edge a page's bar stays at, and the page doesn't tell what lies under the bar
                 if (i > 0 && inWeb(n) && TapPlan.underBar(r.centerY(), svc.getResources().getDisplayMetrics().heightPixels,
                         "down".equals(sc.getString("direction")))) {
+                    final String was = button(n);
                     Aim at = new Aim();
                     at.x = r.centerX();
                     at.y = r.centerY();
                     String blocked = scrollClear(n, at);
                     if (blocked != null) return blocked;
-                    AccessibilityNodeInfo now = findText(q);
-                    if (now != null) n = now;
+                    AccessibilityNodeInfo now = findText(q); // (the same thing, never the next one that contains the words)
+                    if (now == null || !button(now).equals(was)) return "NOT FOUND any more: \"" + clip(q) + "\" was there, but went out of view while Maya "
+                            + "brought it to the middle. Call read_screen to act on it.";
+                    n = now;
                     n.getBoundsInScreen(r);
                 }
                 String found = "FOUND after " + i + (i == 1 ? " scroll" : " scrolls") + ": \"" + clip(n.getText() != null ? n.getText()
@@ -3079,27 +3082,11 @@ final class Tools {
                     + ". Scroll it to the middle of the screen, or try another route.";
             passThrough(false);
             String after = afterAction(print, 1200);
-            // a page can't say which of two links lies on top: when the click did nothing, this one does, so a finger.
-            // Not when anyone was asked (that was for one press), and what may be pressed instead gets the same checks
-            if (!longPress && !WAITED.get() && aim.cover != null && aim.over == TapPlan.Over.CONTROL && after.contains(NOTHING_CHANGED) && inWeb(n)) {
-                keepTap(key, aim.x, aim.y, screen, print, false);
-                HandBack.look();
-                Aim top = aim(n, false, aim.place);
-                if (top != null && top.window == null && !top.hidden && !top.keyboard && top.cover != null
-                        && Guard.riskyLabel(top.cover) == null && Guard.riskyLabel(n) == null) {
-                    print = ready();
-                    blocked = guard(n, top.cover);
-                    if (blocked != null) return blocked;
-                    if (!WAITED.get() && (background() || !svc.paused())) {
-                        HandBack.act();
-                        return tapped(gesture(at(top.x, top.y), 60), false, top.x, top.y, print, key, top.x, top.y, screen);
-                    }
-                }
-            }
             keepTap(key, aim.x, aim.y, screen, print, false);
             return "Clicked it directly" + (aim.keyboard ? " (the keyboard is over it)" : aim.over != TapPlan.Over.NOTHING ? " (something lies over it)"
                     : aim.hidden ? " (it isn't in view)" : " (a finger tap didn't do it before)") + "."
-                    + (after.isEmpty() ? " Call read_screen to see the result." : after);
+                    + (after.isEmpty() ? " Call read_screen to see the result." : after)
+                    + (aim.over == TapPlan.Over.MAYBE && after.contains(NOTHING_CHANGED) ? " If it really did nothing, tap it once more: Maya then uses a finger." : "");
         }
         boolean ok = gesture(at(aim.x, aim.y), longPress ? 700 : 60);
         return tapped(ok, longPress, aim.x, aim.y, print, key, aim.x, aim.y, screen);
@@ -3199,7 +3186,7 @@ final class Tools {
             a.cover = null;
         } else if (control != null) {
             a.cover = control;
-            a.over = TapPlan.Over.CONTROL;
+            a.over = inWeb(n) && Guard.riskyLabel(control) == null ? TapPlan.Over.MAYBE : TapPlan.Over.CONTROL;
         } else if (a.cover != null) a.over = TapPlan.Over.PLAIN;
         return a;
     }
@@ -3625,7 +3612,7 @@ final class Tools {
             boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
             boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                     && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && (bar ? Guard.webAddress(value) : web ? Guard.pageSearch(target) : Guard.searchField(target));
+                    && (bar ? Guard.webAddress(value) : web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target));
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
             if (search) Guard.afterSearch();
             // the run rule covers Enter in a browser's own bar only: elsewhere it can send

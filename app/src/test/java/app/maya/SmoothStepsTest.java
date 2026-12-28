@@ -427,4 +427,13 @@ public class SmoothStepsTest {
         assertFalse("nothing sticks there going down", TapPlan.underBar(2100, 2340, true));
         assertTrue(TapPlan.underBar(2100, 2340, false));
     }
+
+    @Test
+    public void onAPageAFingerFollowsOnlyWhenTheAgentTapsAgain() {
+        assertEquals(TapPlan.Way.CLICK, TapPlan.choose(TapPlan.Over.MAYBE, true, false, TapMemory.Verdict.GO, true));
+        assertEquals(TapPlan.Way.FINGER, TapPlan.choose(TapPlan.Over.MAYBE, true, false, TapMemory.Verdict.OTHER_WAY, false));
+        assertEquals(TapPlan.Way.REFUSE, TapPlan.choose(TapPlan.Over.CONTROL, true, false, TapMemory.Verdict.OTHER_WAY, false));
+        assertEquals(TapPlan.Way.REFUSE, TapPlan.choose(TapPlan.Over.MAYBE, true, false, TapMemory.Verdict.REFUSE, false));
+        assertEquals("under a bar, with no click of its own", TapPlan.Way.CLEAR, TapPlan.choose(TapPlan.Over.MAYBE, false, false, TapMemory.Verdict.GO, true));
+    }
 }

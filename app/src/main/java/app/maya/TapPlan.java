@@ -13,7 +13,8 @@ final class TapPlan {
     enum Over {
         NOTHING,
         /** Something that takes no taps itself, as far as Maya can tell (a banner's blank part, a label). */ PLAIN,
-        /** Another control. */ CONTROL
+        /** Another control. */ CONTROL,
+        /** Another control of a web page, which doesn't say which of the two lies on top. */ MAYBE
     }
 
     private TapPlan() {
@@ -27,7 +28,7 @@ final class TapPlan {
         if (memory == TapMemory.Verdict.REFUSE) return Way.REFUSE;
         if (memory == TapMemory.Verdict.OTHER_WAY) {
             if (finger && click) return Way.CLICK;
-            if (!finger && over == Over.NOTHING) return Way.FINGER;
+            if (!finger && (over == Over.NOTHING || over == Over.MAYBE)) return Way.FINGER; // (its own click did nothing: it may be on top)
             if (!finger) return Way.REFUSE; // its own click did nothing, and a finger would press something else
         }
         if (over == Over.NOTHING) return Way.FINGER;

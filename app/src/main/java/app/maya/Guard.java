@@ -555,6 +555,28 @@ final class Guard {
         return false;
     }
 
+    /** Is a Send, Order, Pay or Delete button right by this field, in the same small part of the page? Enter could press it. */
+    static boolean sendsBeside(android.view.accessibility.AccessibilityNodeInfo n) {
+        android.graphics.Rect r = new android.graphics.Rect();
+        int most = android.content.res.Resources.getSystem().getDisplayMetrics().heightPixels * 2 / 5;
+        android.view.accessibility.AccessibilityNodeInfo around = n;
+        for (int i = 0; i < 6; i++) {
+            android.view.accessibility.AccessibilityNodeInfo p = around.getParent();
+            if (p == null) break;
+            p.getBoundsInScreen(r);
+            if (r.height() > most) break;
+            around = p;
+        }
+        return riskyIn(around, new int[]{200});
+    }
+
+    private static boolean riskyIn(android.view.accessibility.AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0]-- <= 0) return false;
+        if (n.isClickable() && !n.isEditable() && riskyLabel(n) != null) return true;
+        for (int i = 0; i < n.getChildCount(); i++) if (riskyIn(n.getChild(i), left)) return true;
+        return false;
+    }
+
     /**
      * A Compose search bar: the field has no id and, once it holds text, no hint; what it is sits on a node inside
      * it that covers the field and is named "Search" (F-Droid's). An icon in a corner of a message box
