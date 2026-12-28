@@ -322,6 +322,13 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                     prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
                     go(MayaFirstRunLogic.DOWNLOAD);
                 };
+                View.OnClickListener onlyFree = v -> { // (after a key was picked here: free again, the key stays saved)
+                    if (!Prefs.onboarded(this) && Providers.of(Prefs.agentDefault(this, "opencode")) != null) {
+                        Prefs.setAgentDefault(this, "opencode", "");
+                        ChatHub.get(this).changed();
+                    }
+                    free.onClick(v);
+                };
                 String startFree = getString(R.string.maya_first_start_free);
                 return MayaLook.actions(this, s,
                         own ? MayaLook.mainButton(this, s, getString(R.string.maya_first_carry_on),
@@ -330,8 +337,8 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                                     if (Linux.installed(this)) go(MayaFirstRunLogic.ACCESS);
                                     else free.onClick(v); // (a key needs the same download)
                                 }) : null,
-                        own ? MayaLook.secondaryButton(this, s, startFree, free)
-                                : MayaLook.mainButton(this, s, startFree, free),
+                        own ? MayaLook.secondaryButton(this, s, startFree, onlyFree)
+                                : MayaLook.mainButton(this, s, startFree, onlyFree),
                         MayaLook.quietButton(this, s, getString(R.string.maya_first_own_account), v -> {
                             prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false).apply();
                             startActivity(new Intent(this, AddConnectionActivity.class)
