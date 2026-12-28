@@ -116,7 +116,7 @@ final class ControlIndicator {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Sessions.Session running = ChatHub.get(svc).latestRunning();
         Intent where = running != null ? new Intent(svc, ChatActivity.class).putExtra("id", running.id)
-                : new Intent(svc, MainActivity.class);
+                : new Intent(svc, MayaHomeActivity.class);
         PendingIntent open = PendingIntent.getActivity(svc, 3,
                 where.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP),

@@ -19,6 +19,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -254,6 +255,89 @@ public class MayaHomeLogicTest {
         String lower = doScreenSub.toLowerCase();
         assertFalse(lower.contains("points, you tap"));
         assertFalse(lower.contains("maya points"));
+    }
+
+    @Test
+    public void launcherAndOldLinksLandOnMayaHome() throws Exception {
+        Document doc = parseXml("src/main/AndroidManifest.xml");
+        Element mainAlias = null;
+        Element onboardingAlias = null;
+        NodeList aliases = doc.getElementsByTagName("activity-alias");
+        for (int i = 0; i < aliases.getLength(); i++) {
+            Element alias = (Element) aliases.item(i);
+            String name = alias.getAttributeNS(ANDROID, "name");
+            if (".MainActivity".equals(name)) mainAlias = alias;
+            if (".OnboardingActivity".equals(name)) onboardingAlias = alias;
+        }
+        assertNotNull(".MainActivity launcher alias missing", mainAlias);
+        assertEquals(".MayaHomeActivity", mainAlias.getAttributeNS(ANDROID, "targetActivity"));
+        assertEquals("true", mainAlias.getAttributeNS(ANDROID, "exported"));
+        boolean launcherAction = false, launcherCategory = false, shortcuts = false;
+        NodeList children = mainAlias.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            if (!(children.item(i) instanceof Element)) continue;
+            Element child = (Element) children.item(i);
+            if ("meta-data".equals(child.getTagName())
+                    && "android.app.shortcuts".equals(child.getAttributeNS(ANDROID, "name"))) {
+                shortcuts = true;
+            }
+            if (!"intent-filter".equals(child.getTagName())) continue;
+            NodeList filter = child.getChildNodes();
+            for (int j = 0; j < filter.getLength(); j++) {
+                if (!(filter.item(j) instanceof Element)) continue;
+                Element el = (Element) filter.item(j);
+                if ("action".equals(el.getTagName())
+                        && "android.intent.action.MAIN".equals(el.getAttributeNS(ANDROID, "name"))) {
+                    launcherAction = true;
+                }
+                if ("category".equals(el.getTagName())
+                        && "android.intent.category.LAUNCHER".equals(el.getAttributeNS(ANDROID, "name"))) {
+                    launcherCategory = true;
+                }
+            }
+        }
+        assertTrue("Launcher alias needs MAIN", launcherAction);
+        assertTrue("Launcher alias needs LAUNCHER", launcherCategory);
+        assertTrue("Launcher alias keeps shortcuts metadata", shortcuts);
+
+        assertNotNull(".OnboardingActivity alias missing", onboardingAlias);
+        assertEquals(".MayaFirstRunActivity", onboardingAlias.getAttributeNS(ANDROID, "targetActivity"));
+
+        File dir = new File("src/main/java/app/maya");
+        if (!dir.isDirectory()) dir = new File("app/src/main/java/app/maya");
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".java"));
+        assertNotNull("Java source directory missing", files);
+        for (File file : files) {
+            String src = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            assertFalse(file.getName() + " still launches the old MainActivity",
+                    src.contains("MainActivity.class"));
+        }
+        for (String file : new String[]{"AssistActivity.java", "Backup.java", "Bubble.java",
+                "ControlIndicator.java", "HiddenNotice.java", "MayaActivityActivity.java",
+                "MayaFirstRunActivity.java", "MayaYouActivity.java", "OnboardingActivity.java",
+                "ShareActivity.java", "ShortcutActivity.java", "Triggers.java", "Updates.java", "Ui.java"}) {
+            String src = new String(Files.readAllBytes(repoFile("src/main/java/app/maya/" + file).toPath()),
+                    StandardCharsets.UTF_8);
+            assertTrue(file + " should open MayaHomeActivity", src.contains("MayaHomeActivity"));
+        }
+
+        String home = new String(Files.readAllBytes(
+                repoFile("src/main/java/app/maya/MayaHomeActivity.java").toPath()), StandardCharsets.UTF_8);
+        int start = home.indexOf("private void handleIntent(Intent intent)");
+        int end = home.indexOf("@Override protected void onResume()", start);
+        assertTrue(start >= 0 && end > start);
+        String handle = home.substring(start, end);
+        assertTrue(handle.contains("intent.getBooleanExtra(\"newChat\", false)"));
+        assertTrue(handle.contains("intent.getBooleanExtra(\"askMic\", false)"));
+        assertTrue(handle.contains("intent.getBooleanExtra(\"update\", false)"));
+        assertTrue(handle.contains("MainActivity.reopenLeftChat(this, intent)"));
+        assertTrue(home.contains("if (Prefs.onboarded(this)) handleIntent(intent)"));
+        assertTrue(home.contains("MayaFirstRunLogic.firstRunGate(Prefs.onboarded(this), new SetupState(this).count())"));
+
+        String firstRun = new String(Files.readAllBytes(
+                repoFile("src/main/java/app/maya/MayaFirstRunActivity.java").toPath()), StandardCharsets.UTF_8);
+        assertTrue(firstRun.contains("getIntent().getBooleanExtra(\"again\", false)"));
+        assertTrue(firstRun.contains("step = MayaFirstRunLogic.BRAIN"));
     }
 
     @Test

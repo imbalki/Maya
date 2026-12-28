@@ -49,6 +49,31 @@ final class MayaFirstRunLogic {
         return chatReady ? FirstTaskAction.OPEN : FirstTaskAction.WAIT;
     }
 
+    enum FirstRunGate { SKIP, MARK_ONBOARDED, OPEN }
+
+    /**
+     * Home's first-run gate: an onboarded install skips the guide; an older install that already
+     * finished three or more setup steps is marked onboarded and also skips it; a new install opens it.
+     */
+    static FirstRunGate firstRunGate(boolean onboarded, int setupStepsDone) {
+        if (onboarded) return FirstRunGate.SKIP;
+        return setupStepsDone >= 3 ? FirstRunGate.MARK_ONBOARDED : FirstRunGate.OPEN;
+    }
+
+    /**
+     * First-run defaults stay OpenCode on free models with no key unless the person already signed in,
+     * already has a default model, or chose another agent earlier.
+     */
+    static boolean useOpencodeDefaults(boolean signedIn, boolean hasDefaultModel,
+                                       String agents, String backend) {
+        if (signedIn || hasDefaultModel) return false;
+        return opencodeOrDefault(agents) && opencodeOrDefault(backend);
+    }
+
+    private static boolean opencodeOrDefault(String value) {
+        return value == null || value.isEmpty() || "opencode".equals(value);
+    }
+
     static int progress(int step) {
         return step <= BRAIN ? step + 1 : step;
     }

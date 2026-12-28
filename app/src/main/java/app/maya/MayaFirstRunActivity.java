@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 
 /** Maya's first-run screens, backed by Buddy's account, permission and chat setup. */
 public class MayaFirstRunActivity extends Activity implements Account.Listener {
@@ -302,8 +303,16 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                             String langs = MayaFirstRunLogic.languages(english, hindi, tamil);
                             Prefs.setVoiceLangs(this, langs);
                             Prefs.setVoiceLang(this, langs.split(",")[0]);
-                            Prefs.setAgents(this, "opencode");
-                            Prefs.setBackend(this, "opencode");
+                            boolean signedIn = false, hasDefaultModel = false;
+                            for (Account a : Account.ALL) {
+                                signedIn |= SetupState.signedIn(this, a.agent);
+                                hasDefaultModel |= !Prefs.agentDefault(this, a.agent).isEmpty();
+                            }
+                            if (MayaFirstRunLogic.useOpencodeDefaults(signedIn, hasDefaultModel,
+                                    Prefs.agents(this), Prefs.backend(this))) {
+                                Prefs.setAgents(this, "opencode");
+                                Prefs.setBackend(this, "opencode");
+                            }
                             go(MayaFirstRunLogic.BRAIN);
                         }));
             case MayaFirstRunLogic.BRAIN:
@@ -312,9 +321,11 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                             prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
                             go(MayaFirstRunLogic.DOWNLOAD);
                         }),
-                        MayaLook.quietButton(this, s, getString(R.string.maya_first_own_account),
-                                v -> startActivity(new Intent(this, AddConnectionActivity.class)
-                                        .putExtra(AddConnectionActivity.EXTRA_TAB, AddConnectionActivity.KEYS))));
+                        MayaLook.quietButton(this, s, getString(R.string.maya_first_own_account), v -> {
+                            prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false).apply();
+                            startActivity(new Intent(this, AddConnectionActivity.class)
+                                    .putExtra(AddConnectionActivity.EXTRA_TAB, AddConnectionActivity.KEYS));
+                        }));
             case MayaFirstRunLogic.DOWNLOAD:
                 return MayaLook.actions(this, s,
                         MayaLook.mainButton(this, s, getString(R.string.maya_first_carry_on),
@@ -400,16 +411,21 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                 return;
             }
             default:
+                MayaChats.SendResult result = MayaChats.sendRequest(this, text);
+                if (!result.accepted) {
+                    Toast.makeText(this, result.error.isEmpty() ? getString(R.string.maya_home_send_error)
+                            : result.error, Toast.LENGTH_LONG).show();
+                    return;
+                }
                 Prefs.setOnboarded(this, true);
-                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
-                startActivity(chat.putExtra("draft", text));
+                startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
                 finish();
         }
     }
 
     private void finishGuide() {
         Prefs.setOnboarded(this, true);
-        startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
         finish();
     }
 }

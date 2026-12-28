@@ -2382,7 +2382,7 @@ final class Ui {
         for (int i = 0; i < defs.size(); i++) {
             final MayaJoin.BarItem def = defs.get(i);
             final int idx = def.index;
-            final Class<?> target = def.tab == MayaJoin.BarTab.HOME ? MainActivity.class
+            final Class<?> target = def.tab == MayaJoin.BarTab.HOME ? MayaHomeActivity.class
                     : def.tab == MayaJoin.BarTab.ACTIVITY ? MayaActivityActivity.class : MayaYouActivity.class;
             int iconRes = def.tab == MayaJoin.BarTab.HOME ? R.drawable.ms_chat_bubble
                     : def.tab == MayaJoin.BarTab.ACTIVITY ? R.drawable.ms_schedule : R.drawable.ms_person;
@@ -2449,7 +2449,7 @@ final class Ui {
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 a.startActivity(in);
                 a.overridePendingTransition(0, 0);
-                if (!(a instanceof MainActivity)) a.finish();
+                if (!(a instanceof MainActivity) && !(a instanceof MayaHomeActivity)) a.finish();
             });
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
                     !stack && !equalThirds ? ViewGroup.LayoutParams.WRAP_CONTENT : 0,

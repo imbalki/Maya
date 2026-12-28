@@ -231,7 +231,7 @@ public class MayaYouActivity extends Activity {
 
     private void onTab(String tab) {
         if (MayaLook.TAB_HOME.equals(tab)) {
-            Intent i = new Intent(this, MainActivity.class)
+            Intent i = new Intent(this, MayaHomeActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
                             | Intent.FLAG_ACTIVITY_NO_ANIMATION);
             startActivity(i);

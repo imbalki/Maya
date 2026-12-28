@@ -28,7 +28,7 @@ public final class ShareActivity extends Screen {
         super.onCreate(state);
         hub = ChatHub.get(this);
         if (!SetupState.signedIn(this, Prefs.backend(this))) { // not set up yet: the main screen leads the way
-            startActivity(new Intent(this, MainActivity.class));
+            startActivity(new Intent(this, MayaHomeActivity.class));
             finish();
             return;
         }

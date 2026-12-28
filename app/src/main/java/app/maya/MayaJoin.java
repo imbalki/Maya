@@ -38,16 +38,16 @@ final class MayaJoin {
         }
     }
 
-    /** Home (Buddy chat list), Activity (MayaActivityActivity), You (MayaYouActivity). */
+    /** Home (MayaHomeActivity), Activity (MayaActivityActivity), You (MayaYouActivity). */
     static final List<BarItem> BAR_ITEMS = Collections.unmodifiableList(Arrays.asList(
-            new BarItem(BarTab.HOME, NAV_HOME, "app.maya.MainActivity", false),
+            new BarItem(BarTab.HOME, NAV_HOME, "app.maya.MayaHomeActivity", false),
             new BarItem(BarTab.ACTIVITY, NAV_ACTIVITY, "app.maya.MayaActivityActivity", true),
             new BarItem(BarTab.YOU, NAV_YOU, "app.maya.MayaYouActivity", false)
     ));
 
     /** Active bar item for a screen class name; secondary Buddy screens show none active so every tap works. */
     static int activeForScreen(String className) {
-        if ("app.maya.MainActivity".equals(className)) return NAV_HOME;
+        if ("app.maya.MayaHomeActivity".equals(className)) return NAV_HOME;
         if ("app.maya.MayaActivityActivity".equals(className)
                 || "app.maya.MayaActivityEmptyActivity".equals(className)) {
             return NAV_ACTIVITY;
@@ -100,8 +100,8 @@ final class MayaJoin {
                     "Old Appearance sets Buddy Theme accent/surface and custom Birdie face picture/GIF; MayaLookActivity sets only MayaLook mode/text size/light colour."),
             new ScreenPair("backup", "app.maya.BackupActivity", "", false,
                     "No MayaBackupActivity exists; MayaAboutActivity and MayaStorageActivity already open BackupActivity."),
-            new ScreenPair("onboarding", "app.maya.OnboardingActivity", "", false,
-                    "No Maya W1-W6 onboarding screens exist on this branch.")
+            new ScreenPair("onboarding", "app.maya.OnboardingActivity", "app.maya.MayaFirstRunActivity", true,
+                    "AndroidManifest.xml aliases .OnboardingActivity to MayaFirstRunActivity, so every old link opens the Maya first-run guide.")
     ));
 
     static ScreenPair pair(String key) {

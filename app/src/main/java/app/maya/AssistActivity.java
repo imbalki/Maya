@@ -72,7 +72,7 @@ public final class AssistActivity extends Activity {
         if (button && svc != null) HeadsetMic.start(this); // (before it listens: the headset's microphone, not the phone's)
         Bubble bubble = svc == null ? null : svc.bubble();
         if (bubble != null) bubble.assist(); // hidden or not: assist() opens the chat when it is
-        else startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        else startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         finish();
     }
 }

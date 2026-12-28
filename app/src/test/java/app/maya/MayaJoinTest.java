@@ -78,7 +78,7 @@ public class MayaJoinTest {
         MayaJoin.BarItem home = MayaJoin.BAR_ITEMS.get(0);
         assertEquals(MayaJoin.BarTab.HOME, home.tab);
         assertEquals(0, home.index);
-        assertEquals("app.maya.MainActivity", home.targetClass);
+        assertEquals("app.maya.MayaHomeActivity", home.targetClass);
         assertFalse(home.showsRunningBadge);
 
         MayaJoin.BarItem activity = MayaJoin.BAR_ITEMS.get(1);
@@ -94,9 +94,11 @@ public class MayaJoinTest {
         assertEquals("app.maya.MayaYouActivity", you.targetClass);
         assertFalse(you.showsRunningBadge);
 
-        assertEquals(MayaJoin.NAV_HOME, MayaJoin.activeForScreen("app.maya.MainActivity"));
+        assertEquals(MayaJoin.NAV_HOME, MayaJoin.activeForScreen("app.maya.MayaHomeActivity"));
         assertEquals(MayaJoin.NAV_ACTIVITY, MayaJoin.activeForScreen("app.maya.MayaActivityActivity"));
         assertEquals(MayaJoin.NAV_YOU, MayaJoin.activeForScreen("app.maya.MayaYouActivity"));
+        assertEquals(MayaJoin.NAV_NONE, MayaJoin.activeForScreen("app.maya.MainActivity"));
+        assertEquals(MayaJoin.NAV_NONE, MayaJoin.activeForScreen("app.maya.MayaChatListActivity"));
         assertEquals(MayaJoin.NAV_NONE, MayaJoin.activeForScreen("app.maya.MonitorActivity"));
         assertEquals(MayaJoin.NAV_NONE, MayaJoin.activeForScreen("app.maya.SetupActivity"));
     }
@@ -125,9 +127,11 @@ public class MayaJoinTest {
         assertEquals("app.maya.MayaCheckActivity", MayaJoin.pair("check").targetScreen());
         assertTrue(MayaJoin.routeToMaya("browser_live"));
         assertEquals("app.maya.MayaBrowserLiveActivity", MayaJoin.pair("browser_live").targetScreen());
+        assertTrue(MayaJoin.routeToMaya("onboarding"));
+        assertEquals("app.maya.MayaFirstRunActivity", MayaJoin.pair("onboarding").targetScreen());
 
         for (String keptOld : Arrays.asList("storage", "browser_settings", "search", "transcript",
-                "task_and_watch", "look", "backup", "onboarding")) {
+                "task_and_watch", "look", "backup")) {
             assertFalse("Expected old link kept for " + keptOld, MayaJoin.routeToMaya(keptOld));
         }
     }

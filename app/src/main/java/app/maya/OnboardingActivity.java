@@ -174,7 +174,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
 
     private void finishGuide() {
         Prefs.setOnboarded(this, true);
-        startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
         finish();
     }
 
@@ -602,7 +602,7 @@ public class OnboardingActivity extends Screen implements Account.Listener {
             ChatHub hub = ChatHub.get(this);
             Sessions.Session s = hub.create(Prefs.backend(this));
             hub.select(s);
-            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
             startActivity(new Intent(this, ChatActivity.class).putExtra("id", s.id)
                     .putExtra("draft", prompt));
             finish();

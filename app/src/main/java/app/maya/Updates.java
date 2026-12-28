@@ -475,7 +475,7 @@ public final class Updates extends BroadcastReceiver {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, c.getString(R.string.update_channel_name),
                 NotificationManager.IMPORTANCE_DEFAULT));
         PendingIntent open = PendingIntent.getActivity(c, 30,
-                new Intent(c, MainActivity.class).putExtra("update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                new Intent(c, MayaHomeActivity.class).putExtra("update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent mute = PendingIntent.getBroadcast(c, 31,
                 new Intent(c, Updates.class).setAction(ACTION_MUTE),

@@ -95,9 +95,15 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         homeStyle = readStyle();
         if (state == null && homeStyle == MayaHomeLogic.Style.CHAT) chooseCurrentChat();
         build(state == null ? "" : state.getString("draft", ""));
-        if (!Prefs.onboarded(this)) {
-            if (new SetupState(this).count() >= 3) Prefs.setOnboarded(this, true);
-            else open(OnboardingActivity.class);
+        switch (MayaFirstRunLogic.firstRunGate(Prefs.onboarded(this), new SetupState(this).count())) {
+            case MARK_ONBOARDED:
+                Prefs.setOnboarded(this, true);
+                break;
+            case OPEN:
+                open(OnboardingActivity.class);
+                break;
+            default:
+                break;
         }
         if (state == null && Prefs.onboarded(this)) handleIntent(getIntent());
     }

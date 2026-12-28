@@ -1450,8 +1450,6 @@ final class MayaChats {
             if (AgentUpdates.updating(agent)) {
                 return SendResult.rejected(null, app.getString(R.string.agent_being_updated, Account.nameOf(agent)));
             }
-            String refusal = OpenRouterSetup.refusal(app, agent, Models.agentDefault(agent));
-            if (refusal != null) return SendResult.rejected(null, refusal);
             target = h.create(agent, true, Prefs.devMode(app));
         }
         h.select(target);
@@ -1510,7 +1508,6 @@ final class MayaChats {
         }
         String agent = readyAgent(app);
         if (agent == null || AgentUpdates.updating(agent)) return null;
-        if (OpenRouterSetup.refusal(app, agent, Models.agentDefault(agent)) != null) return null;
         Sessions.Session s = h.create(agent, true, Prefs.devMode(app));
         h.select(s);
         return new Intent(context, ChatActivity.class).putExtra("id", s.id);
@@ -2062,7 +2059,6 @@ final class MayaChats {
         if (!cur.messages.isEmpty()) return null;
         if (!SetupState.signedIn(app, cur.backend)) return null;
         if (AgentUpdates.updating(cur.backend)) return null;
-        if (OpenRouterSetup.refusal(app, cur.backend, Models.effective(cur)) != null) return null;
         return cur;
     }
 

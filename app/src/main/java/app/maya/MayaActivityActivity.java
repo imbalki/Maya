@@ -390,7 +390,7 @@ public class MayaActivityActivity extends Activity {
     }
 
     private void openHome() {
-        startActivity(new Intent(this, MainActivity.class)
+        startActivity(new Intent(this, MayaHomeActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
                         | Intent.FLAG_ACTIVITY_NO_ANIMATION));
         overridePendingTransition(0, 0);

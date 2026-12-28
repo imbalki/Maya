@@ -66,7 +66,7 @@ public final class ShortcutActivity extends Activity {
     }
 
     private void openMaya(boolean newChat) {
-        Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent i = new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (newChat) i.putExtra("newChat", true);
         startActivity(i);
     }

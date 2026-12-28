@@ -1030,7 +1030,7 @@ final class Triggers implements ChatHub.Listener {
                     .setContentText(text)
                     .setStyle(new Notification.BigTextStyle().bigText(text))
                     .setContentIntent(s != null ? openChat(c, chat) : PendingIntent.getActivity(c, 0,
-                            new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
+                            new Intent(c, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
                     .setCategory(Notification.CATEGORY_REMINDER)
                     // what it asks may be private (a message's text): a lock screen that hides such things shows this
                     .setPublicVersion(new Notification.Builder(c, APPROVALS).setSmallIcon(R.drawable.ic_launcher_monochrome)

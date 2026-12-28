@@ -78,6 +78,38 @@ public class MayaFirstRunLogicTest {
                 MayaFirstRunLogic.firstTaskAction(false, true));
     }
 
+    @Test public void firstRunGateSkipsUpdatedInstallAndOpensForNewInstall() {
+        assertEquals(MayaFirstRunLogic.FirstRunGate.SKIP,
+                MayaFirstRunLogic.firstRunGate(true, 0));
+        assertEquals(MayaFirstRunLogic.FirstRunGate.SKIP,
+                MayaFirstRunLogic.firstRunGate(true, 7));
+        assertEquals(MayaFirstRunLogic.FirstRunGate.MARK_ONBOARDED,
+                MayaFirstRunLogic.firstRunGate(false, 3));
+        assertEquals(MayaFirstRunLogic.FirstRunGate.MARK_ONBOARDED,
+                MayaFirstRunLogic.firstRunGate(false, 7));
+        assertEquals(MayaFirstRunLogic.FirstRunGate.OPEN,
+                MayaFirstRunLogic.firstRunGate(false, 0));
+        assertEquals(MayaFirstRunLogic.FirstRunGate.OPEN,
+                MayaFirstRunLogic.firstRunGate(false, 2));
+    }
+
+    @Test public void opencodeDefaultsKeepExistingUserSetup() {
+        assertTrue("fresh install gets OpenCode defaults",
+                MayaFirstRunLogic.useOpencodeDefaults(false, false, "", ""));
+        assertTrue("unset values default to OpenCode",
+                MayaFirstRunLogic.useOpencodeDefaults(false, false, null, null));
+        assertTrue("already OpenCode defaults stay OpenCode",
+                MayaFirstRunLogic.useOpencodeDefaults(false, false, "opencode", "opencode"));
+        assertFalse("already signed-in user keeps their setup",
+                MayaFirstRunLogic.useOpencodeDefaults(true, false, "", ""));
+        assertFalse("user with a default model keeps it",
+                MayaFirstRunLogic.useOpencodeDefaults(false, true, "", ""));
+        assertFalse("configured agent choice is kept",
+                MayaFirstRunLogic.useOpencodeDefaults(false, false, "codex", "opencode"));
+        assertFalse("configured backend choice is kept",
+                MayaFirstRunLogic.useOpencodeDefaults(false, false, "opencode", "codex"));
+    }
+
     @Test public void downloadSharesBrainProgressNumber() {
         assertEquals(2, MayaFirstRunLogic.progress(MayaFirstRunLogic.BRAIN));
         assertEquals(2, MayaFirstRunLogic.progress(MayaFirstRunLogic.DOWNLOAD));
@@ -172,11 +204,27 @@ public class MayaFirstRunLogicTest {
         assertTrue(firstRun.contains("MayaLook.roundIconButton(this, s, \"send\""));
         assertTrue(firstRun.contains("MayaLook.pill(this, s.p.card, s.p.line2, 30)"));
 
-        // Item 7/10: Maya dialog styling and readiness check before opening the first chat.
+        // Item 7/10: Maya dialog styling, readiness check, then the same send path as Home.
         assertFalse(firstRun.contains("new AlertDialog.Builder("));
         assertFalse(firstRun.contains("new android.app.AlertDialog.Builder("));
         assertTrue(firstRun.contains("MayaDialog.builder(this, s)"));
         assertTrue(firstRun.contains("MayaChats.homeDraft(this)"));
         assertTrue(firstRun.contains("MayaFirstRunLogic.firstTaskAction("));
+        int ready = firstRun.indexOf("MayaChats.homeDraft(this)");
+        int send = firstRun.indexOf("MayaChats.sendRequest(this, text)");
+        assertTrue("First task sends after the readiness check", ready >= 0 && send > ready);
+        assertTrue(firstRun.contains("MayaChats.SendResult result = MayaChats.sendRequest(this, text)"));
+        assertFalse("First task no longer opens a draft chat without sending",
+                firstRun.contains("chat.putExtra(\"draft\", text)"));
+        assertTrue("First task lands on the new Home",
+                firstRun.contains("new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)"));
+
+        // Own account cancels the free download flag before opening connections.
+        int clearFlag = firstRun.indexOf("putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, false)");
+        int ownAccount = firstRun.indexOf("R.string.maya_first_own_account");
+        int addConnection = firstRun.indexOf("AddConnectionActivity.class", ownAccount < 0 ? 0 : ownAccount);
+        assertTrue("Own account clears the free-download flag", clearFlag >= 0 && ownAccount >= 0
+                && clearFlag > ownAccount && addConnection > clearFlag);
+        assertTrue(home.contains("MayaFirstRunLogic.firstRunGate(Prefs.onboarded(this), new SetupState(this).count())"));
     }
 }

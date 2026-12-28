@@ -1894,7 +1894,7 @@ final class Bubble implements ChatHub.Listener {
         }
         if (!Voice.micAllowed(svc)) {
             toast(svc.getString(R.string.bubble_allow_mic_tap_mic));
-            svc.startActivity(new android.content.Intent(svc, MainActivity.class)
+            svc.startActivity(new android.content.Intent(svc, MayaHomeActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
             return;
         }
@@ -2039,7 +2039,7 @@ final class Bubble implements ChatHub.Listener {
     private void talk(final boolean assist) {
         if (!Voice.micAllowed(svc)) {
             toast(svc.getString(R.string.bubble_allow_mic_tap_bubble));
-            svc.startActivity(new android.content.Intent(svc, MainActivity.class)
+            svc.startActivity(new android.content.Intent(svc, MayaHomeActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
             return;
         }
@@ -2274,7 +2274,7 @@ final class Bubble implements ChatHub.Listener {
             if (Voice.micAllowed(svc)) return true;
             // only an activity can ask for the microphone permission
             Bubble.this.toast(svc.getString(R.string.bubble_allow_mic_tap_mic));
-            svc.startActivity(new android.content.Intent(svc, MainActivity.class)
+            svc.startActivity(new android.content.Intent(svc, MayaHomeActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
             collapse();
             return false;
@@ -2309,7 +2309,7 @@ final class Bubble implements ChatHub.Listener {
         if (!Voice.micAllowed(svc)) {
             // only an activity can ask for the microphone permission
             toast(svc.getString(R.string.bubble_allow_mic_tap_mic));
-            svc.startActivity(new android.content.Intent(svc, MainActivity.class)
+            svc.startActivity(new android.content.Intent(svc, MayaHomeActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
             collapse();
             return;
