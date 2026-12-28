@@ -331,9 +331,9 @@
     <string name="chat_linux_tools">Linux-tools</string>
     <string name="chat_linux_tools_info">Opdrachten, bestanden en apps bouwen in Maya\'s Linux</string>
     <string name="chat_linux_tools_title">Linux-tools aanzetten?</string>
-    <string name="chat_linux_tools_what">De agent kan dan opdrachten uitvoeren, pakketten installeren en bestanden bewerken in ~/.maya/work, zodat hij apps kan bouwen.</string>
+    <string name="chat_linux_tools_what">Deze klus heeft Maya\'s werkplaats nodig, waar bestanden ontstaan en opdrachten lopen.</string>
     <string name="chat_linux_tools_when">Alleen in deze chat, vanaf je volgende bericht.</string>
-    <string name="chat_linux_tools_risk">Een kwaadwillend bericht of een kwaadwillende webpagina op het scherm kan proberen hem te misleiden zodat hij opdrachten uitvoert. Goedkeuringskaarten bewaken nog steeds verzenden, plaatsen, kopen en verwijderen.</string>
+    <string name="chat_linux_tools_risk">Een slechte webpagina kan ze misbruiken. Zet ze alleen aan voor klussen die jij hebt gevraagd.</string>
     <string name="chat_linux_tools_turn_on">Aanzetten</string>
 
     <string name="chat_options">Chatopties</string>

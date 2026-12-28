@@ -331,9 +331,9 @@
     <string name="chat_linux_tools">Linux-Tools</string>
     <string name="chat_linux_tools_info">Befehle, Dateien und App-Builds in Mayas Linux</string>
     <string name="chat_linux_tools_title">Linux-Tools aktivieren?</string>
-    <string name="chat_linux_tools_what">Der Agent kann dann Befehle ausführen, Pakete installieren und Dateien in ~/.maya/work bearbeiten, also Apps bauen.</string>
+    <string name="chat_linux_tools_what">Dieser Auftrag braucht Mayas Werkstatt, wo Dateien entstehen und Befehle laufen.</string>
     <string name="chat_linux_tools_when">Nur in diesem Chat, ab deiner nächsten Nachricht.</string>
-    <string name="chat_linux_tools_risk">Eine bösartige Nachricht oder Webseite auf dem Bildschirm könnte versuchen, ihn zum Ausführen von Befehlen zu verleiten. Freigabekarten schützen weiterhin Senden, Posten, Kaufen und Löschen.</string>
+    <string name="chat_linux_tools_risk">Eine böse Webseite könnte das missbrauchen. Schalte es nur für Aufträge ein, die du gestellt hast.</string>
     <string name="chat_linux_tools_turn_on">Aktivieren</string>
 
     <string name="chat_options">Chat-Optionen</string>

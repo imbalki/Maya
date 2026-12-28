@@ -328,9 +328,9 @@
     <string name="chat_linux_tools">Linux टूल</string>
     <string name="chat_linux_tools_info">Maya के Linux में कमांड, फ़ाइलें और ऐप बिल्ड</string>
     <string name="chat_linux_tools_title">Linux टूल चालू करें?</string>
-    <string name="chat_linux_tools_what">इसके बाद एजेंट कमांड चला सकेगा, पैकेज इंस्टॉल कर सकेगा और ~/.maya/work में फ़ाइलों में बदलाव कर सकेगा, ताकि वह ऐप बना सके.</string>
+    <string name="chat_linux_tools_what">इस काम के लिए Maya की वर्कशॉप चाहिए, जहाँ फ़ाइलें बनती हैं और कमांड चलते हैं.</string>
     <string name="chat_linux_tools_when">सिर्फ़ इस चैट में, आपके अगले मैसेज से.</string>
-    <string name="chat_linux_tools_risk">स्क्रीन पर दिखने वाला कोई नुकसान पहुंचाने वाला मैसेज या वेब पेज, एजेंट को धोखे से कमांड चलाने के लिए उकसा सकता है. भेजने, पोस्ट करने, खरीदने और मिटाने से पहले मंज़ूरी कार्ड तब भी दिखते हैं.</string>
+    <string name="chat_linux_tools_risk">कोई खराब वेब पेज इसका गलत इस्तेमाल कर सकता है, इसलिए इसे सिर्फ़ उन कामों के लिए चालू करें जो आपने मांगे हैं.</string>
     <string name="chat_linux_tools_turn_on">चालू करें</string>
 
     <string name="chat_options">चैट के विकल्प</string>

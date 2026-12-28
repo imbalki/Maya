@@ -284,9 +284,9 @@
     <string name="chat_linux_tools">Linux टूलहरू</string>
     <string name="chat_linux_tools_info">Maya को Linux मा कमान्ड, फाइल र एप बिल्ड</string>
     <string name="chat_linux_tools_title">Linux टूलहरू अन गर्ने?</string>
-    <string name="chat_linux_tools_what">त्यसपछि एजेन्टले ~/.maya/work मा कमान्ड चलाउन, प्याकेज इन्स्टल गर्न र फाइल सम्पादन गर्न सक्छ, जसले गर्दा यसले एप बनाउन सक्छ।</string>
+    <string name="chat_linux_tools_what">यो कामलाई Maya को वर्कशप चाहिन्छ, जहाँ फाइल बन्छन् र कमान्ड चल्छन्।</string>
     <string name="chat_linux_tools_when">यो च्याटमा मात्र, तपाईंको अर्को सन्देशदेखि।</string>
-    <string name="chat_linux_tools_risk">स्क्रिनमा देखिएको कुनै खराब सन्देश वा वेब पेजले यसलाई झुक्याएर कमान्ड चलाउन लगाउन खोज्न सक्छ। पठाउने, पोस्ट गर्ने, किन्ने र मेटाउने कामलाई स्वीकृति कार्डहरूले अझै सुरक्षित राख्छन्।</string>
+    <string name="chat_linux_tools_risk">खराब वेब पेजले यसको दुरुपयोग गर्न खोज्न सक्छ, त्यसैले तपाईंले मागेका कामका लागि मात्र अन गर्नुहोस्।</string>
     <string name="chat_linux_tools_turn_on">अन गर्नुहोस्</string>
     <string name="chat_options">च्याट विकल्पहरू</string>
     <string name="chat_keep_awake">काम गर्दा स्क्रिन अन राख्नुहोस्</string>

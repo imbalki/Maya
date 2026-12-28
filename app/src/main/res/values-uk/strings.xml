@@ -460,11 +460,11 @@
     <!-- Title of the sheet that opens when the user turns Linux tools on in a chat. -->
     <string name="chat_linux_tools_title">Увімкнути інструменти Linux?</string>
     <!-- ~/.maya/work is a folder: keep it as is. -->
-    <string name="chat_linux_tools_what">Агент зможе виконувати команди, встановлювати пакети й редагувати файли в ~/.maya/work, щоб створювати додатки.</string>
+    <string name="chat_linux_tools_what">Цій роботі потрібна майстерня Maya, де з\'являються файли й виконуються команди.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
     <string name="chat_linux_tools_when">Лише в цьому чаті, починаючи з вашого наступного повідомлення.</string>
     <!-- "it" = the agent. -->
-    <string name="chat_linux_tools_risk">Шкідливе повідомлення чи вебсторінка на екрані можуть спробувати обманом змусити його виконати команди. Картки схвалення все одно захищають надсилання, публікацію, покупки й видалення.</string>
+    <string name="chat_linux_tools_risk">Погана вебсторінка може спробувати ними зловжити — вмикайте їх лише для завдань, які ви просили.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Увімкнути</string>
 

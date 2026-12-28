@@ -340,9 +340,9 @@
     <string name="chat_linux_tools">Narzędzia Linux</string>
     <string name="chat_linux_tools_info">Polecenia, pliki i budowanie aplikacji we wbudowanym Linuksie</string>
     <string name="chat_linux_tools_title">Włączyć narzędzia Linux?</string>
-    <string name="chat_linux_tools_what">Agent będzie mógł uruchamiać polecenia, instalować pakiety i edytować pliki w ~/.maya/work, by tworzyć aplikacje.</string>
+    <string name="chat_linux_tools_what">To zadanie potrzebuje warsztatu Mai, gdzie powstają pliki i działają polecenia.</string>
     <string name="chat_linux_tools_when">Tylko w tym czacie, od twojej następnej wiadomości.</string>
-    <string name="chat_linux_tools_risk">Złośliwa wiadomość lub strona na ekranie może próbować nakłonić go do uruchomienia poleceń. Karty zatwierdzenia nadal chronią wysyłanie, publikowanie, kupowanie i usuwanie.</string>
+    <string name="chat_linux_tools_risk">Zła strona może próbować ich nadużyć; włącz je tylko do zadań, o które prosisz.</string>
     <string name="chat_linux_tools_turn_on">Włącz</string>
 
     <string name="chat_options">Opcje czatu</string>

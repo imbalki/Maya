@@ -482,14 +482,13 @@
     <string name="chat_linux_tools_info">Commands, files and app builds in Maya\'s Linux</string>
     <!-- Title of the sheet that opens when the user turns Linux tools on in a chat. -->
     <string name="chat_linux_tools_title">Turn on Linux tools?</string>
-    <!-- ~/.maya/work is a folder: keep it as is. -->
-    <string name="chat_linux_tools_what">The agent can then run commands, install packages and edit files in ~/.maya/work, so it can build apps.</string>
+    <string name="chat_linux_tools_what">This job needs Maya\'s workshop, where it makes files and runs commands.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
     <string name="chat_linux_tools_when">Only in this chat. They start with your next message.</string>
     <string name="chat_linux_tools_on_next">Linux tools will start with your next message.</string>
     <string name="chat_linux_tools_off_next">Linux tools will stop with your next message.</string>
-    <!-- "it" = the agent. -->
-    <string name="chat_linux_tools_risk">A malicious message or web page on screen could try to trick it into running commands. Approval cards still guard sending, posting, buying and deleting.</string>
+    <!-- "it" = Linux tools. -->
+    <string name="chat_linux_tools_risk">A bad web page could try to misuse it, so turn it on only for jobs you asked for.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Turn on</string>
     <!-- Button on the card the agent shows when a job needs Linux tools: no thanks. Keep short. -->

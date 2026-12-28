@@ -454,11 +454,11 @@
     <!-- Title of the sheet that opens when the user turns Linux tools on in a chat. -->
     <string name="chat_linux_tools_title">Activer les outils Linux ?</string>
     <!-- ~/.maya/work is a folder: keep it as is. -->
-    <string name="chat_linux_tools_what">L\'agent peut alors exécuter des commandes, installer des paquets et modifier des fichiers dans ~/.maya/work, pour créer des applis.</string>
+    <string name="chat_linux_tools_what">Cette tâche a besoin de l\'atelier de Maya, où elle crée des fichiers et lance des commandes.</string>
     <!-- When the change applies: a task already running goes on as it was. -->
     <string name="chat_linux_tools_when">Dans cette discussion uniquement, à partir de votre prochain message.</string>
     <!-- "it" = the agent. -->
-    <string name="chat_linux_tools_risk">Un message ou une page Web malveillants à l\'écran pourraient tenter de le pousser à exécuter des commandes. Les cartes d\'approbation protègent toujours l\'envoi, la publication, l\'achat et la suppression.</string>
+    <string name="chat_linux_tools_risk">Une mauvaise page Web pourrait essayer de les détourner : activez-les seulement pour les tâches que vous avez demandées.</string>
     <!-- Button, verb: turns Linux tools on for this chat. Keep short. -->
     <string name="chat_linux_tools_turn_on">Activer</string>
 
