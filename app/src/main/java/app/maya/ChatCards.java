@@ -171,7 +171,7 @@ final class ChatCards {
         return card;
     }
 
-    /** One line per message scheduled for later, into list: when and what (a tap on it goes to tap), and ? to cancel. */
+    /** One line per message scheduled for later, into list: when and what (a tap on it goes to tap), and ✕ to cancel. */
     static void later(Context c, Sessions.Session ses, LinearLayout list, Consumer<Schedules.Later> tap) {
         later(c, ses, list, tap, null);
     }
