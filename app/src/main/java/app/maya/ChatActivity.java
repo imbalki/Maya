@@ -1209,6 +1209,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // dictation goes after the text, with the attachments). Recording, Send keeps its place unseen: nothing moves
         send.setVisibility(has ? View.VISIBLE : manualMic.active() && send.getVisibility() != View.GONE ? View.INVISIBLE : View.GONE);
         if (!manualMic.active()) {
+            // one gold button at a time: the mic is quiet beside Send
+            mic.setBackground(has ? null : chatStyle.oval(chatStyle.accent));
+            mic.setCompoundDrawableTintList(ColorStateList.valueOf(has ? chatStyle.muted : chatStyle.onAccent));
             mic.setVisibility(View.VISIBLE);
             langChip.setVisibility(Prefs.voiceLangs(this).split(",").length > 1 ? View.VISIBLE : View.GONE);
         }
@@ -4039,13 +4042,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         langChip.setText(cur.split("-")[0].toUpperCase(java.util.Locale.ROOT));
         langChip.setContentDescription(getString(R.string.voice_bar_language, Voice.languageName(cur)));
         langChip.setVisibility(langs.length > 1 ? View.VISIBLE : View.GONE);
-        if (send != null) paintSend(); // (with something to send, Send stands there instead)
         mic.setText("");
         mic.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ms_mic_fill, 0, 0, 0); // (filled, as on WhatsApp)
         mic.setCompoundDrawableTintList(ColorStateList.valueOf(chatStyle.onAccent));
         mic.setCompoundDrawablePadding(0);
         mic.setPaddingRelative(dp(this, 11), 0, dp(this, 11), 0); // (the icon centred in 48 dp)
         mic.setBackground(chatStyle.oval(chatStyle.accent)); // gold, as the send button
+        if (send != null) paintSend(); // (with something to send, Send stands there instead)
         mic.setForeground(getDrawable(ripple(this, true)));
         input.setHint(boxHint());
     }
@@ -4918,13 +4921,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 boolean bird = m == null || lastMayaInTurn(m);
                 if (bird) {
                     LinearLayout withBird = row(this);
-                    withBird.setGravity(Gravity.TOP);
-                    withBird.addView(card, new LinearLayout.LayoutParams(0,
-                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    withBird.setGravity(Gravity.BOTTOM);
                     ImageView b = MayaLook.birdie(this, 34, MayaLook.POSE_HELLO);
                     LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(this, 34), dp(this, 34));
-                    bp.setMarginStart(dp(this, 6));
+                    bp.setMarginEnd(dp(this, 6));
                     withBird.addView(b, bp);
+                    withBird.addView(card, new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                     v = withBird;
                 } else {
                     v = card;

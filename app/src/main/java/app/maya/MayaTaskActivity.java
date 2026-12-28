@@ -248,7 +248,7 @@ public class MayaTaskActivity extends Activity {
                     v -> openScreen(MayaDetailsActivity.class)));
         } else if (btns.showSeeConversation) {
             pair.addView(MayaLook.mainButton(this, s, getString(R.string.maya_task_see_chat), "chat",
-                    v -> openScreen(MayaTranscriptActivity.class)));
+                    v -> startActivity(new Intent(this, ChatActivity.class).putExtra("id", chatId))));
             pair.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_task_tile_details),
                     v -> openScreen(MayaDetailsActivity.class)));
         }
