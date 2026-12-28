@@ -4765,10 +4765,8 @@ final class ChatHub {
         List<String> out = pictures(text);
         List<String> saved = savedFiles.remove(ses.id);
         if (saved == null) return out;
-        java.util.Set<String> named = new java.util.HashSet<>(); // (the same file has a new id each copy: by its name)
-        for (String id : out) named.add(stem(Attachments.name(id)));
-        for (String id : saved) if (named.add(stem(Attachments.name(id)))) out.add(id);
-        return out;
+        // (the same file has a new id each copy: by its name, and by its bytes under another name)
+        return ReplyFiles.merge(out, saved, id -> stem(Attachments.name(id)), id -> Attachments.fingerprint(app, id));
     }
 
     /** "chart.png" → "chart": a photo saved as a copy becomes .jpg, so names are compared without it. */

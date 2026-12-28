@@ -92,6 +92,24 @@ final class Attachments {
         return id;
     }
 
+    /** A short fingerprint of an attachment's bytes (length + SHA-256), to show the same file only once. */
+    static String fingerprint(Context c, String id) {
+        File f = file(c, id);
+        if (f == null || !f.isFile()) return null;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            byte[] d = md.digest();
+            StringBuilder h = new StringBuilder().append(f.length()).append(':');
+            for (int i = 0; i < 12; i++) h.append(String.format("%02x", d[i]));
+            return h.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Saves bytes as an attachment (a screenshot shown in the chat, see Tools.picture). Returns the id. */
     static String importBytes(Context c, byte[] data, String name) throws IOException {
         String base = name.replaceAll("[^A-Za-z0-9._-]", "_");
