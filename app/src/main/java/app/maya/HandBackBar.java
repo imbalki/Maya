@@ -68,6 +68,7 @@ final class HandBackBar {
     /** The words live voice heard (never the words themselves: only what they mean). */
     void said(HandBackWords.Said s) {
         if (!on) return;
+        CodexLive.stopSpeech();
         if (s == HandBackWords.Said.CONTINUE) handBack();
         else if (s == HandBackWords.Said.STOP) svc.takeBackControl();
         else if (s == HandBackWords.Said.NOT_YET) notYet();
@@ -160,7 +161,10 @@ final class HandBackBar {
         stop.setImageTintList(android.content.res.ColorStateList.valueOf(style.text));
         stop.setBackground(style.rounded(svc, style.card2, 24));
         stop.setContentDescription(svc.getString(R.string.menu_stop_task));
-        stop.setOnClickListener(v -> svc.takeBackControl());
+        stop.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
+            svc.takeBackControl();
+        });
         buttons.addView(stop, new LinearLayout.LayoutParams(dp(48), dp(48)));
         if (asking) {
             add(buttons, R.string.handback_not_yet, false, large, style, this::notYet);
@@ -218,7 +222,10 @@ final class HandBackBar {
         b.setMinHeight(dp(48));
         b.setMinimumHeight(dp(48));
         b.setPadding(dp(16), dp(6), dp(16), dp(6));
-        b.setOnClickListener(v -> tap.run());
+        b.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
+            tap.run();
+        });
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(fill ? 0 : LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, fill ? 1 : 0);
         p.setMarginStart(dp(8));
@@ -268,6 +275,7 @@ final class HandBackBar {
         @Override
         public boolean onTouch(View v, MotionEvent e) {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                CodexLive.stopSpeech();
                 from = e.getRawY();
                 start = at.y - screen().top - dp(4);
             } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {

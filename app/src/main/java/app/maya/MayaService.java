@@ -963,6 +963,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     /** Stop from the indicator or its notification: stop Maya's chats and refuse phone actions for a minute. */
     void takeBackControl() {
         main.post(() -> {
+            CodexLive.stopSpeech(); // Stop stops speech at once
             CodexLive.end(getString(R.string.live_ended_paused)); // the user took the phone back: no voice either
             revokedUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
             endPause(); // after revoking, so tool calls waiting in a pause get "stopped", not go ahead

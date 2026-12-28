@@ -157,6 +157,7 @@ public class WaitingActivity extends Screen {
         draft.setGravity(Gravity.TOP | Gravity.START);
         draft.setBackground(outlined(a, BG, 12, OUTLINE, 1));
         draft.setPaddingRelative(dp(a, 12), dp(a, 10), dp(a, 12), dp(a, 10));
+        CodexLive.watchPersonBox(draft);
         card.addView(draft, gap(a, 4));
 
         LinearLayout actions = row(a);
@@ -180,6 +181,7 @@ public class WaitingActivity extends Screen {
         Button send = button(a, Waiting.canReply(it) ? a.getString(R.string.waiting_send)
                 : a.getString(R.string.waiting_copy_open, it.app), true);
         send.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
             String text = draft.getText().toString().trim();
             if (text.isEmpty()) return;
             Waiting.Sent how = Waiting.send(a, it, text);

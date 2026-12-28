@@ -364,7 +364,10 @@ final class EngineUi {
             Button sb = button(c, c.getString(R.string.chat_stop), false);
             sb.setTextColor(ERR);
             sb.setBackground(rounded(c, ERR_SOFT, 12));
-            sb.setOnClickListener(v -> stop.run());
+            sb.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
+                stop.run();
+            });
             LinearLayout.LayoutParams sp0 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(c, 44));
             sp0.setMarginStart(dp(c, 8));
             head.addView(sb, sp0);
@@ -842,7 +845,10 @@ final class EngineUi {
             Button stop = protect(button(c, c.getString(R.string.chat_stop), false));
             stop.setTextColor(ERR);
             stop.setBackground(rounded(c, ERR_SOFT, 14));
-            stop.setOnClickListener(v -> WarmUp.stop(c));
+            stop.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
+                WarmUp.stop(c);
+            });
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 46));
             sp.topMargin = dp(c, 12);
             view.addView(stop, sp);

@@ -372,7 +372,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 Toast.makeText(this, on ? R.string.live_sound_on : R.string.live_sound_off, Toast.LENGTH_SHORT).show();
             } else {
                 Prefs.setSpeakReplies(this, !Prefs.speakReplies(this));
-                if (!Prefs.speakReplies(this)) Voice.stopSpeaking();
+                if (!Prefs.speakReplies(this)) CodexLive.stopSpeech();
                 Toast.makeText(this, Prefs.speakReplies(this) ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off,
                         Toast.LENGTH_SHORT).show();
             }
@@ -632,6 +632,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         input.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 14), dp(this, 4));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+        input.setOnFocusChangeListener((v, has) -> {
+            if (has) CodexLive.stopSpeech(); // focusing the message box is the person acting
+        });
+        input.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            return false;
+        });
         // a quoted message waits above the text, in a box of its own, until sent or taken away
         quoting = new Ui.Quoting(this, chatStyle);
         LinearLayout.LayoutParams qbp = full();
@@ -700,6 +707,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
             @Override
             public void afterTextChanged(Editable e) {
+                if (!puttingInput) CodexLive.stopSpeech(); // the person's own typing (not Maya's restored draft)
                 paintSend();
                 renderSlash();
             }
@@ -778,7 +786,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             String kept = KEPT.get(ses.id);
             if (kept != null) {
                 kept = kept.replace(" " + ManualMic.DOTS, "").replace(ManualMic.DOTS, "");
-                input.setText(kept);
+                setInputText(kept);
                 input.setSelection(kept.length());
             }
         }
@@ -817,7 +825,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         if (typed != null && !typed.isEmpty()) {
             typed = typed.replace(" " + ManualMic.DOTS, "").replace(ManualMic.DOTS, "");
-            input.setText(typed);
+            setInputText(typed);
             input.setSelection(Math.max(0, Math.min(state.getInt("typed_at", typed.length()), typed.length())));
         }
         // and the files attached to it: a photo just taken was lost when the phone turned (issue #148)
@@ -852,8 +860,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // happen to be inside the older ones are new: "send it" after "don't send it" was dropped)
         if (kept != null && !kept.isEmpty() && !merged.contains(kept))
             merged = kept.startsWith(merged.trim()) || kept.contains("\n\n" + merged.trim()) ? kept : kept + "\n\n" + merged;
-        input.setText(merged);
+        setInputText(merged);
         input.setSelection(merged.length());
+    }
+
+    private boolean puttingInput;
+
+    /** Text Maya puts in the box (a restored draft, dictated words): not the person's own typing. */
+    private void setInputText(String text) {
+        puttingInput = true;
+        try {
+            input.setText(text);
+        } finally {
+            puttingInput = false;
+        }
     }
 
     /** Marks the message Search led to (shown and marked once the chat is drawn). */
@@ -1356,7 +1376,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             r.addView(single(monoText(this, "/" + it[0], 14, TEXT)));
             if (!it[1].isEmpty()) r.addView(single(text(this, it[1], 12, MUTED)));
             r.setOnClickListener(v -> {
-                input.setText("/" + it[0] + " ");
+                CodexLive.stopSpeech();
+                setInputText("/" + it[0] + " ");
                 input.setSelection(input.getText().length());
             });
             slashList.addView(r, full());
@@ -1376,6 +1397,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private Object[] waitingSpoken;
 
     private void send() {
+        CodexLive.stopSpeech(); // sending by any route stops speech at once
         if (notifyWait.isWaiting()) return;
         waitingSpoken = null;
         String text = input.getText().toString().trim();
@@ -1396,7 +1418,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
-        input.setText("");
+        puttingInput = true;
+        try {
+            input.setText("");
+        } finally {
+            puttingInput = false;
+        }
         quoting.set(null);
         pending.clear();
         pendingLinux.clear();
@@ -1405,6 +1432,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** Sends the message a mic recording is for: its own words and the files it started with, not files shared meanwhile. */
     private void sendSpoken(Object[] snap) {
+        CodexLive.stopSpeech(); // sending by any route stops speech at once
         if (notifyWait.isWaiting()) return;
         java.util.ArrayList<String> snapFiles = new java.util.ArrayList<>();
         java.util.ArrayList<String> snapLinux = new java.util.ArrayList<>();
@@ -1433,7 +1461,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
-        input.setText("");
+        setInputText("");
         quoting.set(null);
         pending.removeAll(ownFiles);
         pendingLinux.removeAll(ownLinux);
@@ -3016,7 +3044,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                         {"chatgpt", "ChatGPT"}, {"elevenlabs", "ElevenLabs"}},
                 speech, false, v -> {
                     Prefs.setSpeechEngine(this, v);
-                    Voice.stopSpeaking();
+                    CodexLive.stopSpeech();
                     if (sheet[0] != null) sheet[0].dismiss();
                     if ("phone".equals(v)) Voice.speak(this, getString(R.string.setup_voice_sample));
                     refresh();
@@ -3687,6 +3715,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         msg.setGravity(Gravity.TOP | Gravity.START);
         msg.setBackground(outlined(this, BG, 12, OUTLINE, 1));
         msg.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
+        msg.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
+        msg.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            return false;
+        });
+        msg.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                CodexLive.stopSpeech();
+            }
+        });
         c.addView(msg, full());
 
         LinearLayout wake = switchRow(this, getString(R.string.schedule_wake), getString(R.string.schedule_wake_info),
@@ -3735,6 +3782,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         btns.addView(save, new LinearLayout.LayoutParams(0, dp(this, 48), 1));
         c.addView(btns, full());
         save.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
             p.text = msg.getText().toString().trim();
             if (!p.timed && p.events.isEmpty()) {
                 Toast.makeText(this, R.string.schedule_need_start, Toast.LENGTH_SHORT).show();
@@ -4010,7 +4058,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         @Override
         public void setDraft(String text) {
-            input.setText(text);
+            setInputText(text);
             input.setSelection(input.length());
         }
 
@@ -4152,6 +4200,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** Go live: talk with Codex out loud in this chat (long-press the mic). */
     private void startLive() {
+        CodexLive.stopSpeech(); // starting live voice's microphone stops speech at once
         liveHint.setVisibility(View.GONE);
         if (LiveFixActivity.open(this, ses)) return; // (something is missing: said there, with the button to fix it)
         String err = CodexLive.start(this, ses);
@@ -4412,7 +4461,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         ChatActivity a = SCREENS.get(ses.id);
         if (a != null && !a.isFinishing() && a.input != null) {
             String now = a.input.getText().toString();
-            a.input.setText(now.trim().isEmpty() ? text : now + "\n" + text);
+            a.setInputText(now.trim().isEmpty() ? text : now + "\n" + text);
             a.input.setSelection(a.input.length());
             return;
         }
@@ -4432,7 +4481,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         String text = hub.takeUnsent(ses);
         if (text == null) return;
         String now = input.getText().toString();
-        input.setText(now.trim().isEmpty() ? text : now + "\n" + text);
+        setInputText(now.trim().isEmpty() ? text : now + "\n" + text);
         input.setSelection(input.length());
     }
 
@@ -4591,6 +4640,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         for (String o : options) {
             Button b = chatStyle.optionButton(this, o);
             b.setOnClickListener(v -> {
+                CodexLive.stopSpeech(); // card option (including Turn on / Not now): stop speech at once
                 MayaService svc = MayaService.get();
                 if (svc != null && svc.bubble() != null) svc.bubble().pickFromApp(cardId, o);
                 renderApproval();
@@ -4649,6 +4699,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         what.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         what.setBackground(rounded(this, chatStyle.card2, 16));
+        what.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
+        what.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            return false;
+        });
+        what.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                CodexLive.stopSpeech(); // typing an answer to the card stops speech at once
+            }
+        });
         card.addView(what, full());
         LinearLayout row = new FitRow(this, dp(this, 10)); // (stacked when they don't fit: issue #69)
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -4671,6 +4740,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
         });
         send.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
             String text = what.getText().toString().trim();
             if (text.isEmpty()) {
                 what.requestFocus();
@@ -4722,6 +4792,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     private void answer(String cardId, boolean approved) {
+        CodexLive.stopSpeech(); // Skip / Approve / Deny: stop speech at once
         MayaService svc = MayaService.get();
         if (svc != null && svc.bubble() != null) svc.bubble().answerFromApp(cardId, approved);
         renderApproval();
@@ -5454,6 +5525,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         et.setBackground(chatStyle.cornersOutlined(this, chatStyle.userBubble, 20, 20, 6, 20,
                 chatStyle.accentText, 2)); // (your bubble, marked as being edited)
         et.setContentDescription(getString(R.string.chat_edit_title));
+        et.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
+        et.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            return false;
+        });
+        et.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (s.length() != m.text.length() || !s.toString().equals(m.text)) CodexLive.stopSpeech();
+            }
+        });
         box.addView(et, full());
         TextView info = text(this, getString(R.string.chat_edit_info), 12, MUTED);
         info.setGravity(Gravity.END);
@@ -5480,6 +5570,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         };
         no.setOnClickListener(v -> back.run());
         yes.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
             String t = et.getText().toString().trim();
             if (t.isEmpty()) return;
             if (hub.busy(ses)) { // (it started working, or is still checking its message: can't be asked again now)

@@ -398,10 +398,14 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                         MayaLook.dp(this, 4), MayaLook.dp(this, 4));
                 firstTask = MayaLook.bareInput(this, s, getString(R.string.maya_first_task_hint),
                         MayaFirstRunLogic.firstTaskText(firstWords, getString(SUGGESTIONS[0])), 3);
+                CodexLive.watchPersonBox(firstTask);
                 composer.addView(firstTask, new LinearLayout.LayoutParams(0,
                         LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                 composer.addView(MayaLook.roundIconButton(this, s, "send", getString(R.string.maya_first_send),
-                        48, s.p.gold, s.p.onGold, v -> openTask(firstTask.getText().toString())));
+                        48, s.p.gold, s.p.onGold, v -> {
+                            CodexLive.stopSpeech();
+                            openTask(firstTask.getText().toString());
+                        }));
                 bar.addView(composer);
                 bar.addView(MayaLook.quietButton(this, s, getString(R.string.maya_first_skip),
                         v -> finishGuide()));

@@ -799,8 +799,13 @@ final class Bubble implements ChatHub.Listener {
         input.setPaddingRelative(dp(12), dp(10), dp(12), dp(4));
         input.setBackground(null);
         input.setOnFocusChangeListener((v, has) -> {
+            if (has) CodexLive.stopSpeech(); // focusing the message box is the person acting
             refit();
             updatePaste();
+        });
+        input.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            return false;
         });
         root.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
             refit();
@@ -882,6 +887,7 @@ final class Bubble implements ChatHub.Listener {
 
             @Override
             public void afterTextChanged(android.text.Editable e) {
+                if (!settingInput) CodexLive.stopSpeech(); // the person's own typing (not Maya's restored draft)
                 paintSend.run();
             }
         });
@@ -987,6 +993,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The live button: talk with this chat out loud, on its own screen (the microphone needs a visible screen). */
     private void startLive() {
+        CodexLive.stopSpeech(); // starting live voice's microphone stops speech at once
         String err = CodexLive.openAndStart(svc, sessions.current);
         if (err != null) toast(err);
         else collapse();
@@ -1366,7 +1373,7 @@ final class Bubble implements ChatHub.Listener {
         String quoted = quoting.get();
         manualMic.rehost(manualMic.host()); // (the old panel's box and buttons left to it)
         buildPanel();
-        input.setText(draft);
+        putInput(draft == null ? "" : draft.toString());
         quoting.set(quoted);
         if (manualMic.active()) manualMic.reshow();
         pill.setTextColor(st.text);
@@ -1770,11 +1777,24 @@ final class Bubble implements ChatHub.Listener {
 
     // ------------------------------------------------------------ actions
 
+    private boolean settingInput;
+
+    /** Text Maya puts in the box (a restored draft, dictated words): not the person's own typing. */
+    private void putInput(String text) {
+        settingInput = true;
+        try {
+            input.setText(text);
+        } finally {
+            settingInput = false;
+        }
+    }
+
     private void send() {
+        CodexLive.stopSpeech(); // sending by any route stops speech at once
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
         if ((changing || asking) && pendingConfirm != null) { // typing while a question waits answers it
-            input.setText("");
+            putInput("");
             answerChange(shownCard == null ? null : shownCard.id, text, CardAnswer.Origin.TYPED);
             return;
         }
@@ -1787,7 +1807,7 @@ final class Bubble implements ChatHub.Listener {
             toast(err);
             return;
         }
-        input.setText("");
+        putInput("");
         quoting.set(null);
         if (note) toast(hub.noteLine(ses));
         collapse();
@@ -1899,6 +1919,7 @@ final class Bubble implements ChatHub.Listener {
         java.util.List<RadialMenu.Action> acts = new java.util.ArrayList<>();
         boolean paused = svc.paused(), working = running || controlling || paused;
         if (working) acts.add(new RadialMenu.Action(R.drawable.ic_stop, svc.getString(R.string.menu_stop_task), true, () -> {
+            CodexLive.stopSpeech();
             if (controlling || paused) svc.takeBackControl();
             else {
                 hub.stopAll();
@@ -1912,11 +1933,14 @@ final class Bubble implements ChatHub.Listener {
         else if (controlling) acts.add(new RadialMenu.Action(R.drawable.maya_ic_hand, svc.getString(R.string.handback_take), false, svc::takeControl));
         else if (working) acts.add(new RadialMenu.Action(R.drawable.ic_pause, svc.getString(R.string.menu_pause), false, svc::pause));
         if (hub.runningCount() > 0) acts.add(new RadialMenu.Action(R.drawable.ms_mic, svc.getString(R.string.menu_add_instruction), false, this::dictateNote));
-        if (Voice.isSpeaking()) acts.add(new RadialMenu.Action(R.drawable.ms_volume_off, svc.getString(R.string.menu_stop_voice), false, Voice::stopSpeaking));
+        if (Voice.isSpeaking()) acts.add(new RadialMenu.Action(R.drawable.ms_volume_off, svc.getString(R.string.menu_stop_voice), false, CodexLive::stopSpeech));
         // listens with the chat closed, like Tap the bubble to talk (opening the chat first lost the mic)
         if (hub.runningCount() == 0 && !CodexLive.on()) acts.add(new RadialMenu.Action(R.drawable.ms_mic, svc.getString(R.string.bubble_talk), false, () -> talk(false)));
         // the spoken conversation (CodexLive) next to Talk's one request; ended from here too
-        if (CodexLive.on()) acts.add(new RadialMenu.Action(R.drawable.ms_graphic_eq, svc.getString(R.string.menu_end_live), true, () -> CodexLive.end(null)));
+        if (CodexLive.on()) acts.add(new RadialMenu.Action(R.drawable.ms_graphic_eq, svc.getString(R.string.menu_end_live), true, () -> {
+            CodexLive.stopSpeech();
+            CodexLive.end(null);
+        }));
         else if (hub.runningCount() == 0 && liveReady()) acts.add(new RadialMenu.Action(R.drawable.ms_graphic_eq, svc.getString(R.string.live_option), false, this::goLive));
         acts.add(new RadialMenu.Action(R.drawable.ms_forum, svc.getString(R.string.menu_open_chat), false, this::expand));
         acts.add(new RadialMenu.Action(R.drawable.ms_close, svc.getString(R.string.menu_hide), false, this::dismissToNotification));
@@ -1930,6 +1954,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The bubble's 🎙 while a task runs: say something, it goes to the working agent (ChatHub.addNote). */
     private void dictateNote() {
+        CodexLive.stopSpeech(); // the microphone is starting: stop speech at once
         if (noteListening) {
             Voice.finishListening();
             return;
@@ -2084,6 +2109,7 @@ final class Bubble implements ChatHub.Listener {
      * by the assistant (the power button), whose reply then shows in the panel.
      */
     private void talk(final boolean assist) {
+        CodexLive.stopSpeech(); // the microphone is starting: stop speech at once
         if (!Voice.micAllowed(svc)) {
             toast(svc.getString(R.string.bubble_allow_mic_tap_bubble));
             svc.startActivity(new android.content.Intent(svc, MayaHomeActivity.class)
@@ -2157,7 +2183,7 @@ final class Bubble implements ChatHub.Listener {
     private void keepInBox(String text) {
         if (input == null || text == null || text.trim().isEmpty()) return;
         String was = input.getText().toString().trim();
-        input.setText(was.isEmpty() ? text.trim() : was + " " + text.trim());
+        putInput(was.isEmpty() ? text.trim() : was + " " + text.trim());
         input.setSelection(input.length());
     }
 
@@ -2275,7 +2301,7 @@ final class Bubble implements ChatHub.Listener {
 
         @Override
         public void setDraft(String text) {
-            input.setText(text);
+            putInput(text);
             input.setSelection(input.length());
         }
 
@@ -2349,6 +2375,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void toggleMic() {
+        CodexLive.stopSpeech(); // the mic button was tapped: stop speech at once
         if (Voice.listening()) {
             Voice.finishListening();
             return;
@@ -2377,7 +2404,7 @@ final class Bubble implements ChatHub.Listener {
                     micIdle();
                     return;
                 }
-                input.setText(before.isEmpty() ? text : before + " " + text);
+                putInput(before.isEmpty() ? text : before + " " + text);
                 micIdle();
                 if (!Voice.takeInterrupted()) send(); // Interrupted, it stays a draft
             }
@@ -2413,6 +2440,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void stop() {
+        CodexLive.stopSpeech(); // Stop stops speech at once, even with nothing running
         // (a chat with a team: its members may work while its own agent doesn't; Stop stops them too)
         if (!Team.working(hub, sessions.current)) toast(svc.getString(R.string.bubble_nothing_running_chat));
         else hub.stop(sessions.current);
@@ -2892,12 +2920,12 @@ final class Bubble implements ChatHub.Listener {
         String owner = text.isEmpty() ? null : before == null || text.equals(enteredText) ? enteredOwner : before.id;
         if (before != null && before != ses && before.incognito && owner != null && owner.equals(before.id)) {
             if (sessions.find(before.id) != null) incognitoText.put(before.id, text);
-            input.setText("");
+            putInput("");
             owner = null;
         }
         // (only taken when it goes back into the box: with other words there, it waits for the next time)
         if (before != ses && input.length() == 0 && incognitoText.containsKey(ses.id)) {
-            input.setText(incognitoText.remove(ses.id));
+            putInput(incognitoText.remove(ses.id));
             owner = ses.id;
         }
         enteredText = input.getText().toString();
@@ -3084,7 +3112,7 @@ final class Bubble implements ChatHub.Listener {
         if (attach) i.putExtra("attach", true);
         if (files != null) i.putStringArrayListExtra("files", files);
         if (step >= 0) i.putExtra("step", step);
-        input.setText("");
+        putInput("");
         quoting.set(null);
         collapse();
         svc.startActivity(i);
@@ -3116,7 +3144,7 @@ final class Bubble implements ChatHub.Listener {
         String text = hub.takeUnsent(ses);
         if (text == null) return;
         String now = input.getText().toString();
-        input.setText(now.trim().isEmpty() ? text : now + "\n" + text);
+        putInput(now.trim().isEmpty() ? text : now + "\n" + text);
         input.setSelection(input.length());
     }
 
@@ -3361,6 +3389,7 @@ final class Bubble implements ChatHub.Listener {
     /** The user stopped the countdown (a tap on it, or Change): the card now waits for them like any other. */
     void stopCountdown() {
         if (countdownEnd == 0) return;
+        CodexLive.stopSpeech();
         endCountdown();
         setCardLabel(cardChat == null ? otherLabel(svc.getString(R.string.card_label_approval))
                 : svc.getString(R.string.card_label_approval));
@@ -3534,12 +3563,13 @@ final class Bubble implements ChatHub.Listener {
      */
     private void speakCard(final Card card) {
         if (!Prefs.speakReplies(svc) || CodexLive.on()) return;
+        final int hush = Hush.count(); // (a stop after this ends the read-out and listening loops)
         if (Voice.listening()) { // Not over the user's dictation; read once it's done
             final ConfirmCallback waiting = card.cb;
             root.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    if (pendingConfirm != waiting) return; // answered by hand meanwhile
+                    if (pendingConfirm != waiting || Hush.stale(hush)) return; // answered by hand or person acted
                     if (Voice.listening()) root.postDelayed(this, 500);
                     else speakCard(card);
                 }
@@ -3559,22 +3589,23 @@ final class Bubble implements ChatHub.Listener {
         root.postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (pendingConfirm != cb) return; // answered by hand meanwhile
+                if (pendingConfirm != cb || Hush.stale(hush)) return; // answered by hand or person acted meanwhile
                 long waited = SystemClock.elapsedRealtime() - from;
                 if ((Voice.isSpeaking() || waited < 2500) && waited < 120_000) { // until it's read out
                     root.postDelayed(this, 300);
                     return;
                 }
-                listenForCard(card, 0);
+                if (Hush.stale(hush)) return;
+                listenForCard(card, 0, hush);
             }
         }, 1200);
     }
 
-    private void listenForCard(final Card card, final int tries) {
+    private void listenForCard(final Card card, final int tries, final int hush) {
         final ConfirmCallback cb = card.cb;
-        if (pendingConfirm != cb || Triggers.locked(svc) || changing) return;
+        if (pendingConfirm != cb || Triggers.locked(svc) || changing || Hush.stale(hush)) return;
         if (Voice.listening()) { // Starting to listen would cancel the user's dictation
-            root.postDelayed(() -> listenForCard(card, tries), 500);
+            root.postDelayed(() -> listenForCard(card, tries, hush), 500);
             return;
         }
         Voice.listen(svc, new Voice.Listener() {
@@ -3585,7 +3616,7 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void onFinal(String text) {
                 // cut off (the panel closed, the chat left) and half heard: no answer, the card waits for one by hand
-                if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc)) return;
+                if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc) || Hush.stale(hush)) return;
                 VoiceAnswers.Result r = VoiceAnswers.decide(card.action, card.options, text);
                 if (r == VoiceAnswers.Result.TAP_REQUIRED) {
                     Voice.speak(svc, svc.getString(R.string.maya_please_tap));
@@ -3629,9 +3660,9 @@ final class Bubble implements ChatHub.Listener {
                     root.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            if (pendingConfirm != cb) return;
+                            if (pendingConfirm != cb || Hush.stale(hush)) return;
                             if (Voice.isSpeaking()) root.postDelayed(this, 300);
-                            else listenForCard(card, tries + 1);
+                            else listenForCard(card, tries + 1, hush);
                         }
                     }, 1500);
                 }

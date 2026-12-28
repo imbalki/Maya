@@ -222,7 +222,10 @@ final class ControlStrip {
         stop.setSingleLine(true);
         stop.setClickable(true);
         stop.setFocusable(false);
-        stop.setOnClickListener(v -> svc.takeBackControl());
+        stop.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
+            svc.takeBackControl();
+        });
         android.graphics.drawable.GradientDrawable stopBg = new android.graphics.drawable.GradientDrawable();
         stopBg.setColor(svc.getColor(R.color.control_strip_stop_bg));
         stopBg.setStroke(Math.max(1, dp(1.5f)), svc.getColor(R.color.control_strip_border));

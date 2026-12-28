@@ -124,6 +124,7 @@ public final class ShareActivity extends Screen {
         instruction.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         st.caret(instruction);
         if (state != null) instruction.setText(state.getString("instruction", ""));
+        CodexLive.watchPersonBox(instruction);
         c.addView(instruction, match());
 
         // a new chat with any agent that's signed in, the default first
@@ -206,6 +207,7 @@ public final class ShareActivity extends Screen {
         t.setPaddingRelative(MayaLook.dp(this, 12), 0, 0, 0);
         r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         r.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
             instruction.setText(label);
             instruction.requestFocus();
             instruction.setSelection(instruction.getText().length());

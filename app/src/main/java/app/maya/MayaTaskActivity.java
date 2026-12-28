@@ -408,6 +408,7 @@ public class MayaTaskActivity extends Activity {
         activeDialog = dialog;
         input.setText(draft.openDialog(initialText, key, chatKnown, knownPrivate));
         if (input.getText() != null) input.setSelection(input.getText().length());
+        CodexLive.watchPersonBox(input);
         input.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -427,6 +428,7 @@ public class MayaTaskActivity extends Activity {
             MayaDialog.apply(dialog, s);
             Button send = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             send.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
                 String text = input.getText() == null ? "" : input.getText().toString().trim();
                 if (text.isEmpty()) {
                     input.setError(getString(R.string.maya_task_add_empty));

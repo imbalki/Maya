@@ -747,6 +747,10 @@ final class WebDevices {
                 Sessions.Session s = shownOrMember(c, in.optString("chat"));
                 if (s == null) return json(new JSONObject().put("error", "no such chat"));
                 String said = "";
+                onMain(() -> {
+                    CodexLive.stopSpeech();
+                    return "";
+                });
                 if (in.has("pid")) said = CommandSheet.stop(c, s, in.optLong("pid"));
                 else onMain(() -> {
                     ChatHub.get(c).stop(s);
@@ -1144,6 +1148,7 @@ final class WebDevices {
         final String said = text == null ? "" : text.trim();
         String[] chat = new String[1];
         String err = onMain(() -> {
+            CodexLive.stopSpeech(); // the person sent from the web page: stop phone speech at once
             ChatHub hub = ChatHub.get(c);
             if (id == null) for (String p : linux) { // (a new chat has no folder of its own yet: the workspace only)
                 java.io.File real = FilePlaces.fromLinux(c, p).getCanonicalFile();
@@ -1210,6 +1215,7 @@ final class WebDevices {
         String shown = in.optString("text");
         String sentId = in.optString("id", "");
         String result = onMain(() -> {
+            CodexLive.stopSpeech(); // a card answered from the web page: stop speech at once
             MayaService svc = MayaService.get();
             Bubble b = svc == null ? null : svc.bubble();
             String cardId = b == null ? null : b.pendingCardId();

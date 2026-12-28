@@ -713,6 +713,7 @@ final class ChatHub {
      * is. files, linux, to: null for none. Returns an error text, or null when sent.
      */
     String sendFromUser(Sessions.Session ses, String text, List<String> files, List<String> linux, java.util.Collection<String> to) {
+        CodexLive.stopSpeech(); // the person sent: nothing older may speak
         clearRetryOnNewMessage(ses);
         NotifyPrompt.markPending(app);
         Sessions.Session lead = ses.member.isEmpty() ? null : sessions.find(ses.parent);
@@ -2628,6 +2629,7 @@ final class ChatHub {
 
     /** Stop every chat that is working (the bubble's stop button). */
     void stopAll() {
+        CodexLive.stopSpeech();
         for (Sessions.Session s : new java.util.ArrayList<>(sessions.all)) {
             if (!s.running) continue;
             if (!s.member.isEmpty()) { // (its team's leader doesn't carry on by itself after it: until the user writes)
@@ -4767,7 +4769,7 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA && !viewing.contains(ses) && ses.parent.isEmpty()) ses.unread = true;
         // not during a live voice call: the voice tells the user itself (nor a helper's report, which is for its parent)
         if (kind == Bubble.Kind.MAYA && !text.isEmpty() && Prefs.speakReplies(app) && !CodexLive.on() && ses.parent.isEmpty())
-            Voice.speak(app, text);
+            Voice.speakFor(app, ses.id, text); // (a newer reply of this chat drops what is still queued from the old one)
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
     }

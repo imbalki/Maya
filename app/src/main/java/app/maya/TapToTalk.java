@@ -2385,6 +2385,7 @@ final class TapToTalk {
     /** Tap handler for an Activity screen: auto-cancels on pause/stop/destroy/lock and asks mic on first tap. */
     static void tap(Activity activity) {
         if (activity == null) return;
+        CodexLive.stopSpeech(); // the person tapped the microphone: stop speech at once
         appCtx = activity.getApplicationContext();
         ensureLanguageLoaded(appCtx);
         controller.tap(owner(activity));
@@ -2392,6 +2393,7 @@ final class TapToTalk {
 
     /** Tap handler with an explicit owner (for Bubble, use {@link #createBubbleOwner()}). */
     static void tap(SessionOwner owner, Context c) {
+        CodexLive.stopSpeech(); // the person tapped the microphone: stop speech at once
         if (c != null) {
             appCtx = c.getApplicationContext();
             ensureLanguageLoaded(appCtx);
@@ -2402,6 +2404,7 @@ final class TapToTalk {
     /** Starts listening for an Activity screen. Auto-cancels when the screen leaves or phone locks. */
     static boolean start(Activity activity) {
         if (activity == null) return false;
+        CodexLive.stopSpeech(); // starting the microphone stops speech at once
         appCtx = activity.getApplicationContext();
         ensureLanguageLoaded(appCtx);
         return controller.start(owner(activity));
@@ -2409,6 +2412,7 @@ final class TapToTalk {
 
     /** Starts listening for an explicit owner (screen or BubbleOwner). */
     static boolean start(SessionOwner owner, Context c) {
+        CodexLive.stopSpeech(); // starting the microphone stops speech at once
         if (c != null) {
             appCtx = c.getApplicationContext();
             ensureLanguageLoaded(appCtx);

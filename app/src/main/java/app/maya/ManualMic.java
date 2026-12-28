@@ -144,6 +144,7 @@ final class ManualMic {
 
     /** A tap on the mic: records (or, when other listening is on, ends that as before). */
     void tap() {
+        CodexLive.stopSpeech(); // touching the mic is the person acting: stop speech now
         if (active) {
             stop();
             return;
@@ -257,6 +258,7 @@ final class ManualMic {
     }
 
     private boolean start(boolean holding) {
+        CodexLive.stopSpeech(); // starting any microphone stops speech now
         if (!host.micReady()) return false;
         sessionBefore = plain().trim();
         micFiles = host.micFiles();
@@ -295,6 +297,7 @@ final class ManualMic {
     /** Resume after Pause: a new recording, its words after the box's. */
     private void resume() {
         if (!paused) return;
+        CodexLive.stopSpeech(); // starting the microphone again stops speech now
         takes.add(new Take(plain().trim(), host.bar().elapsed(), host.bar().waveSnapshot()));
         host.bar().setUndo(true);
         paused = false;
@@ -487,6 +490,7 @@ final class ManualMic {
 
     private void resumeQ() {
         if (!paused) return;
+        CodexLive.stopSpeech(); // starting the microphone again stops speech now
         // nothing being written: after the box as it is (the user may have changed it); else after their words
         Take t = new Take(anyPending() ? null : plain().trim(), host.bar().elapsed(), host.bar().waveSnapshot());
         takes.add(t);
@@ -950,6 +954,7 @@ final class ManualMic {
         watched = box;
         box.setOnScrollChangeListener((v, x, y, ox, oy) -> scrolled(box));
         box.setOnTouchListener((v, e) -> { // (only the user's own scrolling counts, not the box folding while held)
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
             touchedAt = android.os.SystemClock.uptimeMillis();
             return false;
         });
@@ -1413,6 +1418,7 @@ final class ManualMic {
         mic.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    CodexLive.stopSpeech(); // touching the mic is the person acting
                     pressing[0] = true;
                     holding[0] = consumed[0] = shrunk[0] = goingUp[0] = false;
                     down[0] = e.getRawX();

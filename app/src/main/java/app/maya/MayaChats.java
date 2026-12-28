@@ -1663,6 +1663,7 @@ final class MayaChats {
      * Returns true when stop was accepted for the chat or any running child. Main thread.
      */
     static boolean stop(Context context, String chatId) {
+        CodexLive.stopSpeech();
         ChatHub h = hub(context);
         Sessions.Session s = find(h, chatId);
         if (s == null) return false;

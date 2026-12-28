@@ -363,6 +363,11 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(icon("plus", R.string.maya_home_add_label, look.p.ink, this::showAdd));
         input = MayaLook.input(this, look, getString(R.string.maya_home_type), draft, 3);
+        input.setOnFocusChangeListener((v, has) -> { if (has) CodexLive.stopSpeech(); });
+        input.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            return false;
+        });
         row.addView(input, new LinearLayout.LayoutParams(0, WRAP, 1f));
         composerMic = icon("mic", R.string.maya_home_speak, look.p.blue, this::tapVoice);
         if (homeStyle == MayaHomeLogic.Style.CHAT) row.addView(composerMic);
@@ -374,6 +379,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable text) {
                 if (!changingDraft) {
+                    CodexLive.stopSpeech(); // the person's own typing (not Maya's restored draft)
                     if (draftTarget == null && text.length() != 0) draftTarget = visibleTarget;
                     if (text.length() == 0) draftTarget = null;
                     beforeSpeech = null;
@@ -659,6 +665,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         addControl(controls, MayaLook.secondaryButton(this, look, getString(R.string.maya_home_open_task), v ->
                 startActivity(new Intent(this, MayaTaskActivity.class).putExtra(MayaTaskActivity.EXTRA_CHAT_ID, id))));
         addControl(controls, Ui.protect(MayaLook.dangerButton(this, look, getString(R.string.maya_task_stop), v -> {
+            CodexLive.stopSpeech();
             if (!MayaChats.stop(this, id)) toast(R.string.maya_task_stop_refused);
             refresh();
         })));
@@ -852,6 +859,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void sendDraft() {
+        CodexLive.stopSpeech();
         if (speech != null && speech.active()) return;
         refresh();
         String text = draft();
@@ -868,7 +876,12 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         chatId = result.chatId;
         freshChat = false;
         draftTarget = null;
-        input.setText("");
+        changingDraft = true;
+        try {
+            input.setText("");
+        } finally {
+            changingDraft = false;
+        }
         keepDraft();
         beforeSpeech = null;
         speech = null;
@@ -878,6 +891,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void tapVoice() {
+        CodexLive.stopSpeech(); // starting the microphone: stop speech at once
         if (speech != null) {
             if (speech.action == TapToTalk.Action.OPEN_APP_SETTINGS) {
                 TapToTalk.openAppSettings(this);
@@ -930,6 +944,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void fill(int suggestion) {
+        CodexLive.stopSpeech();
         String text = getString(suggestion);
         String existing = draft();
         if (existing.isEmpty()) draftTarget = visibleTarget;

@@ -33,6 +33,7 @@ final class ChatCards {
         b.setMinHeight(h);
         b.setMinimumHeight(h);
         b.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
             String err = Triggers.recheck(c, ses);
             if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
         });
@@ -102,10 +103,14 @@ final class ChatCards {
             final String entryId = state.entryId;
             Button dontSend = st != null ? st.outlinedButton(c, c.getString(R.string.maya_dont_send))
                     : button(c, c.getString(R.string.maya_dont_send), false);
-            dontSend.setOnClickListener(v -> hub.dontSendUncertain(ses, entryId));
+            dontSend.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
+                hub.dontSendUncertain(ses, entryId);
+            });
             Button sendAgain = st != null ? st.mainButton(c, c.getString(R.string.maya_send_again))
                     : button(c, c.getString(R.string.maya_send_again), true);
             sendAgain.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
                 String err = hub.sendUncertainAgain(ses, entryId);
                 if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
             });
@@ -119,13 +124,17 @@ final class ChatCards {
             Button go = st != null ? st.mainButton(c, c.getString(state.retryAction ? R.string.maya_try_again : R.string.chat_interrupted_continue))
                     : button(c, c.getString(state.retryAction ? R.string.maya_try_again : R.string.chat_interrupted_continue), true);
             go.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
                 String err = state.retryAction ? hub.retryPendingFreeCheck(ses) : hub.resume(ses);
                 if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
             });
             if (state.showDismiss) {
                 Button dismiss = st != null ? st.outlinedButton(c, c.getString(R.string.chat_interrupted_dismiss))
                         : button(c, c.getString(R.string.chat_interrupted_dismiss), false);
-                dismiss.setOnClickListener(v -> hub.dismissInterrupted(ses));
+                dismiss.setOnClickListener(v -> {
+                    CodexLive.stopSpeech();
+                    hub.dismissInterrupted(ses);
+                });
                 int bh = st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 44);
                 LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, bh, 1);
                 btns.addView(dismiss, bp);
@@ -163,7 +172,10 @@ final class ChatCards {
         card.addView(st != null ? st.text(c, said, 17f, 400, st.text) : text(c, said, 14, TEXT));
         Button stop = st != null ? st.outlinedButton(c, c.getString(R.string.auto_stop_waiting))
                 : button(c, c.getString(R.string.auto_stop_waiting), false);
-        stop.setOnClickListener(v -> hub.stopWaiting(ses));
+        stop.setOnClickListener(v -> {
+            CodexLive.stopSpeech();
+            hub.stopWaiting(ses);
+        });
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                 st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 44));
         sp.topMargin = dp(c, 10);
