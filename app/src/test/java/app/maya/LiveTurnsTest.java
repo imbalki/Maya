@@ -25,7 +25,7 @@ public class LiveTurnsTest {
 
     @Test
     public void aWholeTurnSpeaksThenListensAgain() {
-        assertEquals(LiveTurns.Do.NOTHING, next(0, false, false, false));
+        assertEquals(LiveTurns.Do.LISTEN, next(0, false, false, false));
         assertEquals(LiveTurns.Do.LISTEN, next(GAP, false, false, false));
         assertEquals(LiveTurns.Do.NOTHING, next(GAP + 250, true, false, false));
         t.heard();
@@ -98,7 +98,7 @@ public class LiveTurnsTest {
         at = hub.indexOf("void stop(Sessions.Session ses) {");
         assertTrue(at >= 0 && hub.substring(at, at + 120).contains("CodexLive.stopSpeech()"));
         String codex = TestFiles.read("src/main/java/app/maya/CodexLive.java");
-        at = codex.indexOf("private static void finish(String why) {");
+        at = codex.indexOf("private static void finish(String why, String reason) {");
         assertTrue(at >= 0 && codex.substring(at, at + 500).contains("Voice.stopSpeaking()"));
         assertTrue(codex.contains("static void stopSpeech()"));
         assertTrue(codex.contains("function hush()"));
@@ -315,8 +315,8 @@ public class LiveTurnsTest {
         assertTrue(t.paused());
         t.paused(false);
         assertFalse(t.paused());
-        assertEquals(LiveTurns.Do.NOTHING, next(0, false, false, false));
-        assertEquals("it listens again once the echo gap has passed", LiveTurns.Do.LISTEN, next(GAP, false, false, false));
+        assertEquals(LiveTurns.Do.LISTEN, next(0, false, false, false));
+        assertEquals("it goes on listening", LiveTurns.Do.LISTEN, next(GAP, false, false, false));
     }
 
     @Test

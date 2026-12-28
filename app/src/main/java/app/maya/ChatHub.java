@@ -476,12 +476,20 @@ final class ChatHub {
      * with the result in one or two short sentences (so the call can read that first and offer the rest).
      */
     String sendSpokenByVoice(Sessions.Session ses, String text) {
+        return sendSpokenByVoice(ses, text, null);
+    }
+
+    /** afterCut: the unfinished request just sent; these new words are added to it, not a new request. */
+    String sendSpokenByVoice(Sessions.Session ses, String text, String afterCut) {
         clearRetryOnNewMessage(ses);
         boolean was = userSend;
         userSend = true;
         try {
             switchNow(ses, false);
+            boolean addition = afterCut != null && !afterCut.trim().isEmpty();
             String prompt = "[Live voice call] " + text
+                    + (addition ? "\n\n(These are added words to my unfinished request \"" + afterCut.trim()
+                    + "\": join them to that request; it is not a new task." : "")
                     + "\n\n(This message was spoken in a live voice call. Begin your answer with the result in one or"
                     + " two short sentences.)";
             return sendWithKind(FreeModels.SendGate.SenderKind.USER, ses, text, null, prompt, false, false);
