@@ -1409,7 +1409,7 @@
     <string name="setup_read_aloud">Ler respostas digitadas em voz alta</string>
     <string name="setup_read_aloud_info">Desligado: o Maya fala só quando você falou com ele. Ligado: também lê as respostas a mensagens digitadas.</string>
     <string name="setup_pause_media">Pausar a mídia durante a leitura em voz alta</string>
-    <string name="setup_pause_media_info">A música ou o vídeo em reprodução é pausado enquanto o Maya lê uma resposta e continua depois. O Maya só retoma o que ele pausou, e não se você mudou a reprodução nesse meio-tempo. Requer “Ler respostas em voz alta” e o acesso às notificações.</string>
+    <string name="setup_pause_media_info">Enquanto o Maya lê uma resposta em voz alta, o resto do som pausa.</string>
     <string name="setup_pause_listening">Pausar mídia enquanto ouve</string>
     <string name="setup_pause_listening_info">A música ou o vídeo em reprodução é pausado enquanto o Maya ouve você, para ouvir sua voz e não o vídeo, e volta a tocar depois. Com “Pausar a mídia durante a leitura em voz alta” também ativado, fica pausado até a resposta ser lida. O Maya só retoma o que pausou, e não se você mudou a reprodução nesse meio-tempo. Precisa de acesso às notificações.</string>
     <string name="setup_voice_cards">Responder aos cartões por voz</string>

@@ -18,7 +18,10 @@ public class ChatCardButtonsTest {
                 style.contains("void paintCardChoice(Button b, int ink)"));
         String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
         assertTrue("card room leaves the message box above the nav bar",
-                chat.contains("return CardLayout.cardRoom(window, nav, below, other);")
+                chat.contains("return CardLayout.cardRoom(window, padding, taken, other);")
+                        && chat.contains("if (p != null && p.weight > 0f) continue")
+                        && chat.contains("CardLayout.wholeCardScrolls")
+                        && chat.contains("addCappedCard(card)")
                         && chat.contains("final int maxCard = cardRoom();")
                         && chat.contains("chatStyle.paintCardChoice(deny, chatStyle.err)")
                         && chat.contains("chatStyle.paintCardChoice(change, chatStyle.text)")

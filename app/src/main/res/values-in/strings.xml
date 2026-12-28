@@ -1400,7 +1400,7 @@
     <string name="setup_read_aloud">Bacakan balasan yang diketik</string>
     <string name="setup_read_aloud_info">Mati: Maya berbicara hanya jika Anda berbicara kepadanya. Nyala: Maya juga membacakan balasan untuk pesan yang diketik.</string>
     <string name="setup_pause_media">Jeda media saat membacakan</string>
-    <string name="setup_pause_media_info">Musik atau video yang sedang diputar dijeda saat Maya membacakan balasan, lalu dilanjutkan setelahnya. Maya hanya melanjutkan yang dijedanya sendiri, dan tidak jika Anda mengubah pemutaran sementara itu. Memerlukan “Bacakan balasan” dan akses notifikasi.</string>
+    <string name="setup_pause_media_info">Saat Maya membacakan balasan, suara lain dijeda.</string>
     <string name="setup_pause_listening">Jeda media saat mendengarkan</string>
     <string name="setup_pause_listening_info">Musik atau video yang diputar dijeda saat Maya mendengarkan Anda, agar yang terdengar suara Anda dan bukan videonya, lalu diputar lagi setelahnya. Jika “Jeda media saat membacakan” juga aktif, media tetap dijeda sampai balasan selesai dibacakan. Maya hanya memutar lagi yang dijedanya, dan tidak jika Anda mengubah pemutaran sementara itu. Memerlukan akses notifikasi.</string>
     <string name="setup_voice_cards">Jawab kartu dengan suara</string>

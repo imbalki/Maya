@@ -1400,7 +1400,7 @@
     <string name="setup_read_aloud">Leggi ad alta voce le risposte scritte</string>
     <string name="setup_read_aloud_info">Spento: Maya parla solo quando le hai parlato. Acceso: legge anche le risposte ai messaggi scritti.</string>
     <string name="setup_pause_media">Metti in pausa i contenuti multimediali durante la lettura</string>
-    <string name="setup_pause_media_info">La musica o il video in riproduzione vanno in pausa mentre Maya legge una risposta e riprendono subito dopo. Maya riavvia solo ciò che ha messo in pausa, e non se nel frattempo hai cambiato la riproduzione. Richiede “Leggi le risposte ad alta voce” e l\'accesso alle notifiche.</string>
+    <string name="setup_pause_media_info">Mentre Maya legge una risposta ad alta voce, gli altri suoni vanno in pausa.</string>
     <string name="setup_pause_listening">Metti in pausa i media durante l\'ascolto</string>
     <string name="setup_pause_listening_info">La musica o il video in riproduzione va in pausa mentre Maya ti ascolta, così sente la tua voce e non il video, e riprende dopo. Se è attivo anche «Metti in pausa i contenuti multimediali durante la lettura», resta in pausa finché la risposta non è stata letta. Maya riprende solo ciò che ha messo in pausa, e non se nel frattempo hai cambiato la riproduzione. Serve l\'accesso alle notifiche.</string>
     <string name="setup_voice_cards">Rispondi alle schede con la voce</string>

@@ -4548,6 +4548,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             // stay fixed under both, so a long question never hides the answers at 200% text.
             hideKeyboardForQuestion();
             final int maxCard = cardRoom();
+            final int minText = dp(this, 24);
             final int[] cap = {maxCard / 2, maxCard / 2};
             LinearLayout wellBox = column(this);
             wellBox.setBackground(rounded(this, chatStyle.card2, 16));
@@ -4570,11 +4571,21 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 @Override
                 public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                     int fixed = card.getHeight() - ts.getHeight() - os.getHeight();
-                    int budget = Math.max(dp(ChatActivity.this, 80), cardRoom() - fixed);
+                    int room = cardRoom();
+                    if (CardLayout.wholeCardScrolls(room, fixed + minText)) {
+                        if (cap[0] == CardLayout.UNBOUNDED && cap[1] == CardLayout.UNBOUNDED) return;
+                        cap[0] = CardLayout.UNBOUNDED;
+                        cap[1] = CardLayout.UNBOUNDED;
+                        ts.requestLayout();
+                        os.requestLayout();
+                        card.requestLayout();
+                        return;
+                    }
+                    int budget = Math.max(dp(ChatActivity.this, 80), room - fixed);
                     int[] hs = optionHeights(opts);
                     int[] lim = CardLayout.fit(budget, wellBox.getMeasuredHeight(), hs);
-                    lim[0] = Math.max(dp(ChatActivity.this, 24), lim[0]);
-                    lim[1] = Math.max(dp(ChatActivity.this, 24), lim[1]);
+                    lim[0] = Math.max(minText, lim[0]);
+                    lim[1] = Math.max(minText, lim[1]);
                     if (lim[0] == cap[0] && lim[1] == cap[1]) return;
                     cap[0] = lim[0];
                     cap[1] = lim[1];
@@ -4583,7 +4594,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     card.requestLayout();
                 }
             });
-            approval.addView(card, full());
+            addCappedCard(card);
             return;
         }
         // long texts scroll inside the card, so its buttons always stay on screen; the text well gives up room
@@ -4627,50 +4638,75 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             @Override
             public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                 int fixed = card.getHeight() - ws.getHeight();
-                int lim = Math.max(dp(ChatActivity.this, 24), cardRoom() - fixed);
+                int room = cardRoom();
+                int minText = dp(ChatActivity.this, 24);
+                if (CardLayout.wholeCardScrolls(room, fixed + minText)) {
+                    if (wellCap[0] == CardLayout.UNBOUNDED) return;
+                    wellCap[0] = CardLayout.UNBOUNDED;
+                    ws.requestLayout();
+                    card.requestLayout();
+                    return;
+                }
+                int lim = Math.max(minText, room - fixed);
                 if (lim == wellCap[0]) return;
                 wellCap[0] = lim;
                 ws.requestLayout();
                 card.requestLayout();
             }
         });
-        approval.addView(card, full());
+        addCappedCard(card);
     }
 
     /**
      * Pixels the card may take so it and the whole message box sit above the navigation bar, including at 200% text
-     * and in landscape. The card's text area gives up whatever this leaves.
+     * and in landscape. Every visible sibling except the card and the weighted message list counts, above and below,
+     * plus the root's padding. The card's text area gives up whatever this leaves; if even the shortest text cannot
+     * fit, the whole card scrolls.
      */
     private int cardRoom() {
         ViewGroup root = approval == null ? null : (ViewGroup) approval.getParent();
         int window = root != null && root.getHeight() > 0 ? root.getHeight()
                 : getResources().getDisplayMetrics().heightPixels;
-        int nav = 0;
+        int padding = root == null ? 0 : root.getPaddingTop() + root.getPaddingBottom();
         if (root == null || root.getHeight() <= 0) {
             android.view.WindowInsets in = getWindow().getDecorView().getRootWindowInsets();
             if (in != null) {
-                nav = in.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom;
+                android.graphics.Insets bars = in.getInsetsIgnoringVisibility(
+                        android.view.WindowInsets.Type.systemBars());
+                padding += bars.top + bars.bottom;
             }
         }
-        int below = 0;
+        int taken = 0;
         if (root != null) {
-            boolean after = false;
             for (int i = 0; i < root.getChildCount(); i++) {
                 View c = root.getChildAt(i);
-                if (c == approval) {
-                    after = true;
-                    continue;
-                }
-                if (!after || c.getVisibility() == View.GONE) continue;
-                LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) c.getLayoutParams();
+                if (c == approval || c.getVisibility() == View.GONE) continue;
+                ViewGroup.LayoutParams gp = c.getLayoutParams();
+                LinearLayout.LayoutParams p = gp instanceof LinearLayout.LayoutParams
+                        ? (LinearLayout.LayoutParams) gp : null;
+                if (p != null && p.weight > 0f) continue; // message list may shrink to nothing
                 int h = c.getHeight();
+                if (h <= 0) h = c.getMeasuredHeight();
                 if (h <= 0 && c == pill) h = dp(this, 96);
-                below += h + (p == null ? 0 : p.topMargin + p.bottomMargin);
+                taken += h + (p == null ? 0 : p.topMargin + p.bottomMargin);
             }
         }
         LinearLayout.LayoutParams ap = approval == null ? null : (LinearLayout.LayoutParams) approval.getLayoutParams();
         int other = ap == null ? dp(this, 8) : ap.topMargin + ap.bottomMargin;
-        return CardLayout.cardRoom(window, nav, below, other);
+        return CardLayout.cardRoom(window, padding, taken, other);
+    }
+
+    /** The card never grows past cardRoom, so the message box stays whole; it scrolls when that is still too short. */
+    private void addCappedCard(View card) {
+        ScrollView shell = new ScrollView(this) {
+            @Override
+            protected void onMeasure(int w, int h) {
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, cardRoom()), MeasureSpec.AT_MOST));
+            }
+        };
+        shell.addView(card, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        approval.addView(shell, full());
     }
 
     /** A question card takes the screen: close the keyboard so its choices and Skip are visible. */

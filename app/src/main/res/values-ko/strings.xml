@@ -1078,7 +1078,7 @@
     <string name="setup_read_aloud">입력한 답변 읽어 주기</string>
     <string name="setup_read_aloud_info">끔: 말로 부탁했을 때만 Maya가 말해요. 켬: 입력한 메시지의 답변도 읽어 줘요.</string>
     <string name="setup_pause_media">읽어 주는 동안 미디어 일시정지</string>
-    <string name="setup_pause_media_info">Maya가 답변을 읽어 주는 동안 재생 중인 음악이나 동영상을 일시정지하고, 끝나면 다시 재생해요. Maya가 멈춘 것만 다시 재생하고, 그 사이에 재생을 바꿨다면 다시 재생하지 않아요. ‘답변 읽어 주기’와 알림 접근 권한이 필요해요.</string>
+    <string name="setup_pause_media_info">Maya가 답변을 읽어 주는 동안 다른 소리는 일시정지해요.</string>
     <string name="setup_pause_listening">듣는 동안 미디어 일시정지</string>
     <string name="setup_pause_listening_info">Maya가 듣는 동안 재생 중인 음악이나 동영상을 일시정지해 동영상이 아닌 내 목소리를 듣고, 끝나면 다시 재생합니다. “읽어 주는 동안 미디어 일시정지”도 켜져 있으면 답변을 다 읽을 때까지 멈춰 둡니다. Maya는 자신이 멈춘 것만 다시 재생하며, 그 사이 재생을 바꿨다면 다시 재생하지 않습니다. 알림 접근 권한이 필요합니다.</string>
     <string name="setup_voice_cards">음성으로 카드에 답하기</string>

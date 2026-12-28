@@ -7,16 +7,28 @@ package app.maya;
  * the rule is tested on the JVM.
  */
 final class CardLayout {
+    /** Inner text/answers take their full height when the whole card is the scroller (fits in a MeasureSpec). */
+    static final int UNBOUNDED = 1_000_000;
+
     private CardLayout() {
     }
 
     /**
      * Room the card may take so it and the whole message box sit above the navigation bar.
-     * window is the chat column's height (or the screen); nav is the navigation bar if that window still includes it;
-     * composer is the message box and anything under the card; other is the card's own margins.
+     * window is the chat column's height (or the screen); padding is the root's own padding (status and navigation
+     * bars); taken is every visible sibling except the card and the shrinking message list; other is the card's
+     * own margins.
      */
-    static int cardRoom(int window, int nav, int composer, int other) {
-        return Math.max(1, Math.max(0, window) - Math.max(0, nav) - Math.max(0, composer) - Math.max(0, other));
+    static int cardRoom(int window, int padding, int taken, int other) {
+        return Math.max(1, Math.max(0, window) - Math.max(0, padding) - Math.max(0, taken) - Math.max(0, other));
+    }
+
+    /**
+     * When even the shortest text area cannot fit with the rest of the card, the whole card scrolls so every
+     * button stays reachable and the message box stays whole.
+     */
+    static boolean wholeCardScrolls(int room, int shortest) {
+        return Math.max(0, shortest) > Math.max(1, room);
     }
 
     /** The most heights the two scrolling areas may take, in pixels: {textMax, optionsMax}. */
