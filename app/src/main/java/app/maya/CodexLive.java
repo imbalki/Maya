@@ -62,8 +62,8 @@ final class CodexLive {
             + "acknowledgement such as \"On it\" or \"Okay\". Messages starting with " + AGENT.trim() + " are the agent "
             + "speaking to the user through you: say them to the user naturally and briefly, in the user's language, "
             + "keeping the meaning exactly; don't read out long lists, code or links, and never add anything the agent "
-            + "didn't say. Don't read phone numbers aloud when the contact's name was said. When the agent waits for the user to approve something or to answer a question, say what it "
-            + "is in a sentence and ask them to answer out loud (yes or no, or one of the choices) or on the screen. "
+            + "didn't say. Don't read phone numbers aloud when the contact's name was said. When the agent waits for the user to approve something, say only the short line it gives you "
+            + "and ask them to tap Approve on the screen: a spoken yes never approves one. When it asks a question, say the short line and ask them to answer out loud or on the screen. "
             + "Maya takes their spoken answer itself: never say something is approved or chosen unless a "
             + AGENT.trim() + " message says so. When a message ends with a question asking whether to read more, "
             + "ask it exactly as written; if the user says read more, yes or go on right after it, call remain_silent, "
@@ -334,7 +334,7 @@ final class CodexLive {
                 Bubble b = svc == null ? null : svc.bubble();
                 if (b != null && b.pendingChat() == ses && b.pendingConfirmText() != null) {
                     syncCardState(ses);
-                    long seq = tell(AGENT + "I'm waiting for your answer: " + b.pendingConfirmText());
+                    long seq = tell(AGENT + cardLine(b, app));
                     if (cardSeen != null) {
                         cardPromptAt = seq;
                         cardPromptPending = false;
@@ -977,18 +977,29 @@ final class CodexLive {
         cardPromptPending = true;
         if (phone || held) return; // (held: hold says it once the chat is back; LiveTalk reads the card itself out once it shows)
         org.json.JSONArray o = input == null ? null : input.optJSONArray("options");
+        String say = input == null ? null : input.optString("say", "");
         long seq;
         if (o != null && o.length() > 0) {
-            StringBuilder b = new StringBuilder();
-            for (int i = 0; i < o.length(); i++) b.append(i == 0 ? "" : " / ").append(o.optString(i));
-            seq = tell(AGENT + "I'm asking you: " + input.optString("question") + " Choices: " + b + ". Answer out loud or on the screen.");
+            List<String> options = new ArrayList<>();
+            for (int i = 0; i < o.length(); i++) options.add(o.optString(i));
+            seq = tell(AGENT + LiveCard.question(input.optString("question"), options, say, app.getString(R.string.ask_say_or_tap)));
         } else if (input != null && input.has("summary")) {
-            seq = tell(AGENT + "I need your OK for: " + input.optString("summary") + ". Say yes or no, or answer on the screen.");
+            seq = tell(AGENT + LiveCard.approval(input.optString("summary"), say, app.getString(R.string.chat_approve)));
         } else {
-            seq = tell(AGENT + "I'm waiting for your answer: " + what);
+            seq = tell(AGENT + LiveCard.approval(what, say, app.getString(R.string.chat_approve)));
         }
         cardPromptAt = seq;
         if (cardSeen != null) cardPromptPending = false;
+    }
+
+    /** One short spoken line for the waiting card in b, or null when none waits. */
+    static String cardLine(Bubble b, Context c) {
+        if (b == null) return null;
+        String ask = b.pendingConfirmText();
+        if (ask == null) return null;
+        return questionOptions(b) != null
+                ? LiveCard.question(ask, b.pendingOptions(), b.pendingSay(), c.getString(R.string.ask_say_or_tap))
+                : LiveCard.approval(ask, b.pendingSay(), c.getString(R.string.chat_approve));
     }
 
     /** The phone's voice read out this card's question. */
@@ -1439,11 +1450,8 @@ final class CodexLive {
     }
 
     /**
-     * ChatGPT's voice only (with the phone's voice a card always takes a tap, see utterance).
-     * The user said something while this chat's approval or question waits (main thread): a clear answer answers it,
-     * as a tap on the card would. One check only: {@link VoiceAnswers} decides whether a spoken yes may approve.
-     * Maya never says "Approved" when the card refused. A question still takes a named or ordinal choice, or the
-     * user's own words. Returns whether the words were taken (or the user is asked again), so they don't go to the chat.
+     * ChatGPT's voice only: a question can be answered by speaking, but every approval card still takes a tap.
+     * Returns whether the words were taken (or the user is asked to tap), so they don't go to the chat.
      */
     private static boolean answerCard(Sessions.Session s, String words) {
         MayaService svc = MayaService.get();
@@ -1455,65 +1463,8 @@ final class CodexLive {
             answerQuestion(s, words);
             return true;
         }
-        List<String> options = b.pendingOptions();
-        final MayaCards.Action kind = b.pendingAction();
-        VoiceAnswers.Result r = VoiceAnswers.decide(kind, options, words);
-        if (r == VoiceAnswers.Result.TAP_REQUIRED) {
-            log("voice tap required");
-            tell(AGENT + VoiceAnswers.TAP_PLEASE);
-            return true;
-        }
-        if (r == VoiceAnswers.Result.DENY) {
-            log("voice denied");
-            if (options != null) {
-                String deny = VoiceAnswers.denyOption(options, words);
-                if (deny != null && b.pickFromLive(cardId, deny)) tell(AGENT + "Okay, I won't.");
-                else if (deny == null && b.answerFromLive(cardId, false)) tell(AGENT + "Okay, I won't.");
-                else tell(AGENT + "That card isn't waiting any more.");
-            } else if (b.answerFromLive(cardId, false)) {
-                tell(AGENT + "Okay, I won't.");
-            } else {
-                tell(AGENT + "That card isn't waiting any more.");
-            }
-            return true;
-        }
-        if (r == VoiceAnswers.Result.PICK_THIS_TIME) {
-            String once = VoiceAnswers.thisTimeOption(options);
-            log("voice this time");
-            if (once != null && b.pickFromLive(cardId, once)) tell(AGENT + "Got it: " + once + ".");
-            else tell(AGENT + VoiceAnswers.TAP_PLEASE);
-            return true;
-        }
-        if (r == VoiceAnswers.Result.APPROVE_ONCE) {
-            log("voice approved once");
-            if (b.answerFromLive(cardId, true)) tell(AGENT + "Approved.");
-            else tell(AGENT + VoiceAnswers.TAP_PLEASE);
-            return true;
-        }
-        String cleaned = VoiceAnswers.clean(words);
-        int count = cleaned.isEmpty() ? 0 : cleaned.split(" ").length;
-        if (options != null) {
-            String pick = VoiceAnswers.matchingOption(options, words);
-            if (pick != null) {
-                log("voice picked a choice");
-                if (b.pickFromLive(cardId, pick)) tell(AGENT + (VoiceAnswers.onlyOnCard(kind, false) ? "Got it." : "Got it: " + pick + ".")); // (a contact's number isn't said)
-                else tell(AGENT + "That card isn't waiting any more.");
-            } else if (count >= 2) {
-                log("voice answered in words");
-                if (b.changeFromLive(cardId, words)) tell(AGENT + "Got it.");
-                else tell(AGENT + "That card isn't waiting any more.");
-            } else {
-                tell(AGENT + "I didn't catch which one. Say one of the choices again, or answer on the screen.");
-            }
-            return true;
-        }
-        if (count >= 4) {
-            log("voice change");
-            if (b.changeFromLive(cardId, words)) tell(AGENT + "Okay, I'll change that first.");
-            else tell(AGENT + "That card isn't waiting any more.");
-        } else {
-            tell(AGENT + "I didn't catch a clear yes or no. Say yes or no, or answer on the screen.");
-        }
+        log("voice tap required");
+        tell(AGENT + VoiceAnswers.TAP_PLEASE);
         return true;
     }
 

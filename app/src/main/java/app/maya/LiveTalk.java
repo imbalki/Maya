@@ -296,18 +296,15 @@ final class LiveTalk {
         Voice.stopSpeaking();
     }
 
-    /** What the card asks, and that it takes a tap: live voice with the phone's voice never answers a card. */
+    /** What the card asks in one short line, and that it takes a tap: live voice never reads a whole card. */
     private static void readCard(Context c, String card) {
         Bubble b = MayaService.get().bubble();
-        String ask = b.pendingConfirmText();
-        java.util.List<String> options = b.pendingOptions();
         cardRead = card;
-        if (ask == null) return;
+        String said = CodexLive.cardLine(b, c);
+        if (said == null) return;
         if (!CodexLive.liveSound(c)) return; // silent: the card is still shown and waits for a tap
-        String said = options == null ? c.getString(R.string.voice_card_approval, ask)
-                : c.getString(R.string.voice_card_question, ask, android.text.TextUtils.join(", ", options));
         CodexLive.cardPromptSpoken(card);
-        speak(c, said + " " + c.getString(CodexLive.questionOptions(b) == null ? R.string.maya_live_card_tap : R.string.ask_say_or_tap));
+        speak(c, said);
     }
 
     // ------------------------------------------------------------------ the recogniser

@@ -162,9 +162,13 @@ final class WebDevices {
     }
 
     static String askOnPhone(MayaService svc, String text, boolean canAuto) throws InterruptedException {
+        return askOnPhone(svc, text, canAuto, null);
+    }
+
+    static String askOnPhone(MayaService svc, String text, boolean canAuto, String say) throws InterruptedException {
         NEXT_PHONE_ONLY.set(true);
         try {
-            return svc.askConfirm(text, canAuto);
+            return svc.askConfirm(text, canAuto, say);
         } finally {
             NEXT_PHONE_ONLY.remove();
         }
