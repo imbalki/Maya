@@ -4616,7 +4616,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         grid.setGravity(Gravity.TOP);
         for (int i = 0; i < opts.length; i++) {
             final int which = i;
-            LinearLayout cell = column(this, 6);
+            LinearLayout cell = MayaLook.column(this, 6);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             cell.setPaddingRelative(dp(this, 4), dp(this, 8), dp(this, 4), dp(this, 8));
             cell.setMinimumHeight(dp(this, 120));

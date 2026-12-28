@@ -322,7 +322,7 @@ final class MayaChatStyle {
 
     /** A bottom sheet in Maya's palette: card surface, line handle, same drag-to-close sheet. */
     Dialog bottomSheet(Activity a, View content) {
-        return Ui.bottomSheet(a, content, card, line2);
+        return Ui.bottomSheet(a, content, card, outline);
     }
 
     /** "Scheduled", small over a message Maya sent at the chat's time. */

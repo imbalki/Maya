@@ -90,7 +90,7 @@ public final class ShareActivity extends Screen {
             String type = getContentResolver().getType(u);
             if (type == null || !type.startsWith("image/")) pictures = false;
         }
-        int iconRes = uris.isEmpty() ? (sharedText.startsWith("http") ? R.drawable.ms_language : R.drawable.ms_description)
+        int iconRes = uris.isEmpty() ? (sharedText.startsWith("http") ? R.drawable.ms_public : R.drawable.ms_description)
                 : pictures ? R.drawable.ms_image : R.drawable.ms_description;
         tile.removeAllViews();
         ImageView icon = Ui.icon(this, iconRes, st.p.blue, 32);
@@ -116,7 +116,7 @@ public final class ShareActivity extends Screen {
 
         // suggestions fill the box below; nothing is sent until the person picks a chat and sends it
         c.addView(MayaLook.sectionTitle(this, s, getString(R.string.maya_share_what_do)), match());
-        c.addView(suggestion(st, R.drawable.ms_chat, getString(R.string.maya_share_read)), match());
+        c.addView(suggestion(st, R.drawable.ms_chat_bubble, getString(R.string.maya_share_read)), match());
         c.addView(suggestion(st, R.drawable.ms_description, getString(R.string.maya_share_summary)), match());
 
         instruction = MayaLook.input(this, s, getString(R.string.maya_share_type_hint), "", 3);
