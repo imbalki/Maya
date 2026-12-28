@@ -396,6 +396,11 @@ final class Prefs {
         return sp(c).getBoolean("autonomous_default", false);
     }
 
+    /** Whether that was ever chosen, so doing the guide again leaves it. */
+    static boolean autonomousChosen(Context c) {
+        return sp(c).contains("autonomous_default");
+    }
+
     static void setAutonomousDefault(Context c, boolean on) {
         sp(c).edit().putBoolean("autonomous_default", on).apply();
     }

@@ -410,4 +410,18 @@ public class MayaHomeLogicTest {
         }
         assertTrue(".MainActivity alias missing", foundAlias);
     }
+
+    @Test
+    public void homeShowsWhatCameOfTheLastRequest() {
+        MayaChats.EntryKind u = MayaChats.EntryKind.USER, m = MayaChats.EntryKind.MAYA, st = MayaChats.EntryKind.STEP,
+                n = MayaChats.EntryKind.NOTE, e = MayaChats.EntryKind.ERROR;
+        assertEquals(3, MayaHomeLogic.answerIndex(java.util.Arrays.asList(u, m, u, m), java.util.Arrays.asList("a", "old", "b", "391"), false));
+        assertEquals("not the answer to an earlier one", -1, MayaHomeLogic.answerIndex(java.util.Arrays.asList(u, m, u), java.util.Arrays.asList("a", "old", "b"), false));
+        assertEquals("steps and empty lines are passed over", 1, MayaHomeLogic.answerIndex(java.util.Arrays.asList(u, m, st, m), java.util.Arrays.asList("a", "Done", "tap", " "), false));
+        assertEquals("why it didn't work", 2, MayaHomeLogic.answerIndex(java.util.Arrays.asList(u, n, n), java.util.Arrays.asList("a", "Checking", "Try again"), false));
+        assertEquals(1, MayaHomeLogic.answerIndex(java.util.Arrays.asList(u, e), java.util.Arrays.asList("a", "No internet"), false));
+        assertEquals("cut off", 1, MayaHomeLogic.answerIndex(java.util.Arrays.asList(u, st), java.util.Arrays.asList("a", "Android closed Maya"), false));
+        assertEquals("still working", -1, MayaHomeLogic.answerIndex(java.util.Arrays.asList(u, st), java.util.Arrays.asList("a", "tap"), true));
+        assertEquals(-1, MayaHomeLogic.answerIndex(java.util.Collections.<MayaChats.EntryKind>emptyList(), java.util.Collections.<String>emptyList(), false));
+    }
 }

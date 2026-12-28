@@ -228,7 +228,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                 : getString(R.string.maya_first_download_waiting);
         LinearLayout card = MayaLook.card(this, s, MayaLook.text(this, s, status, 19, 700, s.p.ink));
         if (a.step == Account.Step.ERROR) {
-            card.addView(MayaLook.secondary(this, s, a.detail));
+            card.addView(MayaLook.secondary(this, s, getString(R.string.maya_first_download_error_sub)));
             card.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_first_retry), v -> {
                 MayaFirstRunDownload.start(this, a, mobileData); render();
             }));
@@ -316,7 +316,11 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                             go(MayaFirstRunLogic.BRAIN);
                         }));
             case MayaFirstRunLogic.BRAIN:
+                boolean own = false;
+                for (Account a : Account.ALL) own |= SetupState.signedIn(this, a.agent);
                 return MayaLook.actions(this, s,
+                        own ? MayaLook.mainButton(this, s, getString(R.string.maya_first_carry_on),
+                                v -> go(MayaFirstRunLogic.ACCESS)) : null,
                         MayaLook.mainButton(this, s, getString(R.string.maya_first_start_free), v -> {
                             prefs().edit().putBoolean(MayaFirstRunDownload.STARTED_FREE_KEY, true).apply();
                             go(MayaFirstRunLogic.DOWNLOAD);
@@ -366,7 +370,7 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
             case MayaFirstRunLogic.STYLE:
                 return MayaLook.actions(this, s, MayaLook.mainButton(this, s,
                         getString(R.string.maya_first_done), v -> {
-                            Prefs.setAutonomousDefault(this, true);
+                            if (!Prefs.autonomousChosen(this)) Prefs.setAutonomousDefault(this, true);
                             go(MayaFirstRunLogic.FIRST);
                         }));
             default:
@@ -418,7 +422,8 @@ public class MayaFirstRunActivity extends Activity implements Account.Listener {
                     return;
                 }
                 Prefs.setOnboarded(this, true);
-                startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                startActivity(new Intent(this, MayaHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(MayaHomeActivity.EXTRA_SENT, result.chatId));
                 finish();
         }
     }

@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
@@ -64,7 +65,13 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private String visibleTarget;
     private boolean changingDraft;
     private boolean freshChat;
+    /** The chat a request was just sent to (first run), so Home shows what comes of it. */
+    static final String EXTRA_SENT = "maya_sent";
+    /** Words typed here and not sent, and the chat they answer; kept when Android closes Maya. */
+    private static final String DRAFT = "maya_home", DRAFT_TARGET = "maya_home_target";
     private String lastSentId;
+    /** What came of the last request sent here, for the styles that don't show the chat itself. */
+    private MayaChats.Message answer;
     private String beforeSpeech;
     private String speechPreview;
     private TapToTalk.Snapshot speech;
@@ -94,7 +101,9 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         }
         homeStyle = readStyle();
         if (state == null && homeStyle == MayaHomeLogic.Style.CHAT) chooseCurrentChat();
-        build(state == null ? "" : state.getString("draft", ""));
+        SharedPreferences kept = getSharedPreferences(DRAFT, MODE_PRIVATE);
+        if (state == null) draftTarget = kept.getString(DRAFT_TARGET, null);
+        build(state == null ? kept.getString(DRAFT, "") : state.getString("draft", ""));
         switch (MayaFirstRunLogic.firstRunGate(Prefs.onboarded(this), new SetupState(this).count())) {
             case MARK_ONBOARDED:
                 Prefs.setOnboarded(this, true);
@@ -115,6 +124,12 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     private void handleIntent(Intent intent) {
+        String sent = intent == null ? null : intent.getStringExtra(EXTRA_SENT);
+        if (sent != null) {
+            lastSentId = sent;
+            chatId = sent;
+            freshChat = false;
+        }
         if (intent == null) return;
         if (intent.getBooleanExtra("update", false)) Updates.showSheet(this);
         if (intent.getBooleanExtra("newChat", false)) {
@@ -212,6 +227,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     @Override protected void onPause() {
+        keepDraft();
         resumed = false;
         syncViewing();
         Account.removeListener(this);
@@ -236,6 +252,14 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     @Override public void onAccountChanged() { runOnUiThread(this::scheduleRefresh); }
+
+    private void keepDraft() {
+        String text = draft();
+        SharedPreferences.Editor kept = getSharedPreferences(DRAFT, MODE_PRIVATE).edit();
+        if (text.isEmpty()) kept.remove(DRAFT).remove(DRAFT_TARGET);
+        else kept.putString(DRAFT, text).putString(DRAFT_TARGET, draftTarget);
+        kept.apply();
+    }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
@@ -365,16 +389,18 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         if (task != null && task.isPrivate) task = null;
         if (homeStyle == MayaHomeLogic.Style.CHAT && chatId != null) {
             MayaChats.ChatSummary chat = MayaChats.chat(this, chatId);
-            if (chat == null || chat.isPrivate) chatId = null;
+            if (chat == null || chat.isPrivate || chat.archived) chatId = null;
         }
         if (draftTarget != null) {
             MayaChats.ChatSummary d = MayaChats.chat(this, draftTarget);
             if (!MayaHomeLogic.isValidTarget(d != null, d != null && d.isPrivate, d != null && d.archived)) {
                 draftTarget = null;
+                freshChat = true; // its chat is gone: the words start a new one, never go to another
+                chatId = null;
             }
         }
         visibleTarget = homeStyle == MayaHomeLogic.Style.CHAT ? chatId
-                : task != null && task.chatId.equals(lastSentId) ? task.chatId : null;
+                : !freshChat && task != null && task.chatId.equals(lastSentId) ? task.chatId : null;
         syncViewing();
         String target = MayaHomeLogic.pickDraftTarget(draftTarget, visibleTarget, draftTarget != null);
         String failureChat = homeStyle == MayaHomeLogic.Style.CHAT ? chatId : lastSentId;
@@ -392,6 +418,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         newScene.add(status.waitingCardCount);
         if (task != null) Collections.addAll(newScene, task.chatId, task.title, task.state,
                 task.currentStep, task.paused, task.pauseKind, task.waitingCardCount);
+        answer = answer(task);
+        if (answer != null) Collections.addAll(newScene, lastSentId, answer.kind, answer.text);
         int first = Math.max(0, messages.size() - 24);
         for (MayaChats.Message m : messages.subList(first, messages.size())) {
             if (showMessage(m)) Collections.addAll(newScene, m.kind, m.text, m.attachmentCount);
@@ -428,7 +456,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             unavailableMic = MayaLook.fieldButton(this, look, getString(R.string.maya_home_speak), v -> tapVoice());
             hero.addView(unavailableMic);
         }
-        body.addView(MayaLook.field(this, look, header(greeting(), true), notice(), runningCard(task), hero));
+        body.addView(MayaLook.field(this, look, header(greeting(), true), notice(), runningCard(task), answerCard(), hero));
         LinearLayout suggestions = insetColumn();
         addWaiting(suggestions, waiting);
         if (availability == MayaHomeLogic.Availability.READY) {
@@ -481,6 +509,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         content.addView(header(R.string.maya_home_need, false));
         addIfPresent(content, notice());
         addIfPresent(content, runningCard(task));
+        addIfPresent(content, answerCard());
         addWaiting(content, waiting);
         // Matches kit.py kind(): msg/call green, play purple, photo teal, alarm gold/ink, shop orange.
         int[] backgrounds = {look.p.greenBg, look.p.greenBg, look.p.purpleBg,
@@ -621,6 +650,39 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             refresh();
         })));
         return MayaLook.card(this, look, title, controls);
+    }
+
+    private MayaChats.Message answer(MayaChats.TaskInfo task) {
+        if (homeStyle == MayaHomeLogic.Style.CHAT || lastSentId == null) return null;
+        if (task != null && task.chatId.equals(lastSentId)) return null; // its card shows the step it is at
+        MayaChats.ChatSummary chat = MayaChats.chat(this, lastSentId);
+        if (chat == null || chat.isPrivate) return null;
+        List<MayaChats.Message> all = MayaChats.transcript(this, lastSentId);
+        List<MayaChats.EntryKind> kinds = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        for (MayaChats.Message m : all) {
+            kinds.add(m.kind);
+            texts.add(m.isThought ? "" : m.text);
+        }
+        int at = MayaHomeLogic.answerIndex(kinds, texts, chat.running);
+        return at < 0 ? null : all.get(at);
+    }
+
+    private View answerCard() {
+        if (answer == null) return null;
+        String id = lastSentId;
+        TextView words = MayaLook.text(this, look, answer.text, 17, look.p.ink);
+        words.setMaxLines(8);
+        words.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout controls = compact() ? MayaLook.column(this, 6) : MayaLook.row(this, 6);
+        addControl(controls, MayaLook.secondaryButton(this, look, getString(R.string.maya_home_open_chat), v -> openChat(id)));
+        addControl(controls, MayaLook.quietButton(this, look, getString(R.string.maya_home_close), v -> {
+            lastSentId = null;
+            refresh();
+        }));
+        return MayaLook.card(this, look, MayaLook.text(this, look, getString(R.string.maya_home_maya), 14, 700, look.p.sub),
+                words, controls);
     }
 
     private void addWaiting(LinearLayout column, int count) {
@@ -793,6 +855,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         freshChat = false;
         draftTarget = null;
         input.setText("");
+        keepDraft();
         beforeSpeech = null;
         speech = null;
         hideKeyboard();
