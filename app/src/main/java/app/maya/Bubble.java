@@ -210,6 +210,7 @@ final class Bubble implements ChatHub.Listener {
         createArcs();
         createDismissTarget();
         wm.addView(root, lp);
+        controlStrip = new ControlStrip(svc);
         createThumb();
         hub = ChatHub.get(svc);
         radial = new RadialMenu(svc, wm);
@@ -248,11 +249,14 @@ final class Bubble implements ChatHub.Listener {
         faceWatch.removeCallbacks(listenCheck);
         stopTalk(); // (the waves have a window of their own)
         manualMic.close(); // (the mic's recording ends with the bubble; its words stay in the box)
+        if (controlStrip != null) controlStrip.hide();
         try {
             wm.removeView(root);
         } catch (Exception ignored) {
         }
     }
+
+    private ControlStrip controlStrip;
 
     private void buildCollapsed() {
         collapsed = new LinearLayout(svc);
@@ -1226,6 +1230,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The screen rotated: size the panel (or place the bubble) for the new orientation. */
     void onRotated() {
+        if (controlStrip != null) controlStrip.onRotated();
         layoutOptions();
         if (expanded) {
             placePanel(); // compact's chat heads are for portrait only
@@ -1414,6 +1419,7 @@ final class Bubble implements ChatHub.Listener {
             if (locked) stopTalk(); // locked while listening: its waves stayed on screen (issue #71)
         }
         updateThumb();
+        refreshControlStrip();
     }
 
     private boolean locked, controlling;
@@ -1748,6 +1754,7 @@ final class Bubble implements ChatHub.Listener {
     void setPassThrough(boolean on) {
         if (passThrough == on) return;
         passThrough = on;
+        if (controlStrip != null) controlStrip.setPassThrough(on);
         root.setAlpha(on ? 0f : 1f);
         if (on) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -3895,10 +3902,8 @@ final class Bubble implements ChatHub.Listener {
         if (paused && pendingConfirm == null) {
             text = HandBack.taken() ? null : svc.getString(R.string.bubble_pill_paused); // (HandBackBar says it then)
         } else if (controlling && pendingConfirm == null) {
-            // each step shows for a few seconds, then the pill goes until the next one (issue #73: a long phone command
-            // kept it on the screen the whole time); the working ring and the screen's edge still say it's at work
-            String step = fresh && !activityBrowser ? activity : null;
-            text = step == null || step.isEmpty() ? null : svc.getString(R.string.bubble_using_phone_status, step);
+            // the step and Stop are in the slim strip at the very top, in the status bar's band (see ControlStrip)
+            text = null;
         } else if (browsing && pendingConfirm == null) {
             text = activity;
         }
@@ -3987,6 +3992,23 @@ final class Bubble implements ChatHub.Listener {
             } catch (Exception ignored) {
             }
         }
+        refreshControlStrip();
+    }
+
+    /**
+     * C7: while Maya controls the phone (on the screens where its label showed, and not while a card, pause or the
+     * lock screen has its own message), the slim strip at the top replaces the long marigold pill label.
+     */
+    private void refreshControlStrip() {
+        if (controlStrip == null) return;
+        boolean on = controlling && pendingConfirm == null && !svc.paused() && !locked
+                && root != null && root.getVisibility() == View.VISIBLE;
+        if (!on) {
+            controlStrip.hide();
+            return;
+        }
+        boolean fresh = activity != null && android.os.SystemClock.elapsedRealtime() - activityAt < ACTIVITY_MS;
+        controlStrip.show(fresh && !activityBrowser ? activity : null);
     }
 
     // ------------------------------------------------------ browser thumbnail

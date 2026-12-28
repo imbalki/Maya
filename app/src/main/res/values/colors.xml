@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- C7: the in-control strip at the top of the screen. Change the border colour here (one place). -->
+    <color name="control_strip_border">#FF39FF88</color>
+    <!-- Slightly see-through dark fill behind the white words. -->
+    <color name="control_strip_bg">#CC101214</color>
+</resources>
