@@ -42,6 +42,7 @@ final class McpServer {
     static final String INSTRUCTIONS = "Tools to see and operate this Android phone, through the Maya app. "
             + LOOK_LINE
             + "Prefer read_screen over screenshot; use screenshot for images, maps, games and other drawn content. "
+            + "When the user asks for a screenshot or picture, call screenshot with show=true so Maya shows it in the chat with your reply. "
             + "Tap a text field before type_text, and use the app's send button rather than assuming Enter sends. "
             + "Use open_app to switch apps. For a text (SMS) or a call use send_text or call_contact first, never the Messages "
             + "or Phone app's screen. For a new email use open_url with a mailto: link first (address, subject and body "

@@ -92,6 +92,20 @@ final class Attachments {
         return id;
     }
 
+    /** Saves bytes as an attachment (a screenshot shown in the chat, see Tools.picture). Returns the id. */
+    static String importBytes(Context c, byte[] data, String name) throws IOException {
+        String base = name.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (base.length() > 60) base = base.substring(base.length() - 60);
+        byte[] r = new byte[4];
+        new SecureRandom().nextBytes(r);
+        String id = String.format("%02x%02x%02x%02x_", r[0], r[1], r[2], r[3]) + base;
+        File out = new File(dir(c), id);
+        try (OutputStream o = new FileOutputStream(out)) {
+            o.write(data);
+        }
+        return id;
+    }
+
     /** Copies a picture an agent's reply names (see ChatHub.pictures) into Maya's storage. Returns the id. */
     static String importFile(Context c, File f) throws IOException {
         String base = f.getName().replaceAll("[^A-Za-z0-9._-]", "_");

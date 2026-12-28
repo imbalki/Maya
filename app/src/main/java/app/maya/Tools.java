@@ -138,11 +138,15 @@ final class Tools {
                         + "tools work without taking over the screen. Returns \"Opened\"." + FreshScreen.NOTE,
                 props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
         t.put(tool("screenshot",
-                "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs). "
-                        + "The reply says how to convert image coordinates to screen pixels.",
+                "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs), or "
+                        + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
+                        + "with your reply (don't look for screenshot files). The reply says how to convert image "
+                        + "coordinates to screen pixels.",
                 props().put("screen", strProp("Only in background mode, where you work on a hidden screen of your own: "
                         + "\"own\" (the default) reads that screen; \"user\" reads the user's real screen instead, read only, "
-                        + "e.g. when they ask about what they're looking at. Taps and typing always go to your own screen."))));
+                        + "e.g. when they ask about what they're looking at. Taps and typing always go to your own screen."))
+                        .put("show", boolProp("Put the screenshot in the chat with your reply (true when the user asks "
+                                + "for a screenshot or picture)"))));
         t.put(tool("wait", "Wait for the UI to settle, up to 10000 ms. To wait for something to happen, wait_for is "
                         + "quicker and surer.",
                 props().put("ms", intProp("Milliseconds")), "ms"));
@@ -244,6 +248,9 @@ final class Tools {
         t.put(tool("confirm",
                 "Ask the user to approve an action in the Maya bubble and wait for the answer. "
                         + "REQUIRED before sending messages, posting, buying, deleting, or changing settings. "
+                        + "One approval covers one named place (site or app) and action: name the site and what is "
+                        + "uploaded, sent or run there (commands like curl too). Another site, or a second try "
+                        + "somewhere else, needs a new confirm first; never upload full content as a test. "
                         + "Show the exact text or action. Returns APPROVED, DENIED, or CHANGES REQUESTED with "
                         + "what the user wants changed: then make those changes and call confirm again.",
                 props().put("summary", strProp("Exactly what you are about to do, including any text to be sent")),
@@ -920,7 +927,7 @@ final class Tools {
             case "open_app": return text(openApp(a.getString("app")));
             case "list_apps": return text(listApps());
             case "open_url": return text(openUrlChecked(a.getString("url")));
-            case "screenshot": return screenshot();
+            case "screenshot": return screenshot(a.optBoolean("show"));
             case "wait_for": return text(waitFor(a));
             case "do_steps": return text(doSteps(a.getJSONArray("steps")));
             case "routine": return text(routine(a));
@@ -4413,23 +4420,23 @@ final class Tools {
         return "Opened " + url + ". Call read_screen to see it.";
     }
 
-    private JSONObject screenshot() throws Exception {
+    private JSONObject screenshot(boolean show) throws Exception {
         if (background()) {
             byte[] jpg = Background.frame(svc, screenKey(), 0, 92);
             Bitmap full = jpg == null ? null : android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
             if (full == null) return text("The background screen shows nothing yet. Open an app with open_app first.");
-            return picture(full);
+            return picture(full, show);
         }
         try {
-            return screenshotOnce();
+            return screenshotOnce(show);
         } catch (IllegalStateException e) { // too soon after "View steps" took its own: once more, a second later
             if (!String.valueOf(e.getMessage()).startsWith("Screenshots are rate-limited")) throw e;
             Thread.sleep(1100);
-            return screenshotOnce();
+            return screenshotOnce(show);
         }
     }
 
-    private JSONObject screenshotOnce() throws Exception {
+    private JSONObject screenshotOnce(boolean show) throws Exception {
         svc.setBubblePassThrough(true);
         Thread.sleep(150);
         final CountDownLatch done = new CountDownLatch(1);
@@ -4466,7 +4473,7 @@ final class Tools {
         }
         Bitmap full = shot.get();
         if (full == null) throw new IllegalStateException(error.get() != null ? error.get() : "Screenshot timed out.");
-        return picture(full);
+        return picture(full, show);
     }
 
     /**
@@ -4489,22 +4496,37 @@ final class Tools {
         return null;
     }
 
-    private JSONObject picture(Bitmap full) throws JSONException {
+    private JSONObject picture(Bitmap full, boolean show) throws JSONException {
         float scale = Math.min(1f, (float) SCREENSHOT_SHORT_SIDE / Math.min(full.getWidth(), full.getHeight()));
         Bitmap small = scale < 1f
                 ? Bitmap.createScaledBitmap(full, Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true)
                 : full;
         ByteArrayOutputStream jpg = new ByteArrayOutputStream();
         small.compress(Bitmap.CompressFormat.JPEG, 70, jpg);
+        byte[] jpgBytes = jpg.toByteArray();
         String note = String.format(Locale.ROOT,
                 "Screenshot %dx%d (screen is %dx%d). To tap something you see, multiply image coordinates by %.3f.",
                 small.getWidth(), small.getHeight(), full.getWidth(), full.getHeight(), 1f / scale);
         if (small != full) small.recycle();
         full.recycle();
+        if (show && showInChat(jpgBytes)) note += " It is shown in the chat with your reply; don't look for a screenshot file.";
         return new JSONObject().put("content", new JSONArray()
                 .put(new JSONObject().put("type", "image").put("mimeType", "image/jpeg")
-                        .put("data", Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP)))
+                        .put("data", Base64.encodeToString(jpgBytes, Base64.NO_WRAP)))
                 .put(new JSONObject().put("type", "text").put("text", note)));
+    }
+
+    /** Puts the screenshot in this chat under the agent's next reply (C6), if it is a Maya chat. */
+    private boolean showInChat(byte[] jpg) {
+        String chat = McpServer.CALLER_CHAT.get();
+        if (chat == null) return false;
+        try {
+            String id = Attachments.importBytes(svc, jpg, "screenshot.jpg");
+            ChatHub.get(svc).fileSaved(chat, id);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static volatile SendRules.Store contactRules;
