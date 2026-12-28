@@ -30,10 +30,17 @@ final class ReplyFiles {
             if (id == null || out.contains(id)) continue;
             String n = stem == null ? null : stem.apply(id);
             String f = fingerprint == null ? null : fingerprint.apply(id);
+            if (f != null) {
+                // content decides when available: two different screenshots with the same old name both show,
+                // and the same file under another name still shows once
+                if (prints.contains(f)) continue;
+                prints.add(f);
+                if (n != null) names.add(n);
+                out.add(id);
+                continue;
+            }
             if (n != null && names.contains(n)) continue;
-            if (f != null && prints.contains(f)) continue;
             if (n != null) names.add(n);
-            if (f != null) prints.add(f);
             out.add(id);
         }
         return out;

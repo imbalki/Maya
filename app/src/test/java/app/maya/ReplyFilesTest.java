@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** S2: the same finished file shows once under an answer, named or saved, even under another name. */
 public class ReplyFilesTest {
@@ -26,6 +27,17 @@ public class ReplyFilesTest {
         assertEquals(Collections.singletonList("a1_page.png"), ReplyFiles.merge(
                 Collections.singletonList("a1_page.png"),
                 Collections.singletonList("b2_website_final.png"), ReplyFilesTest::stem, id -> "same"));
+    }
+
+    @Test
+    public void twoDifferentScreenshotsWithTheSameOldNameBothShowAndUniqueNamesAreUsed() throws Exception {
+        assertEquals(Arrays.asList("a1_screenshot.jpg", "b2_screenshot.jpg"), ReplyFiles.merge(
+                Collections.emptyList(),
+                Arrays.asList("a1_screenshot.jpg", "b2_screenshot.jpg"),
+                ReplyFilesTest::stem, id -> id.startsWith("a1") ? "bytes-1" : "bytes-2"));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("each screenshot shown in the chat gets a unique name",
+                tools.contains("Attachments.importBytes(svc, jpg, \"screenshot-\" + System.nanoTime() + \".jpg\")"));
     }
 
     @Test

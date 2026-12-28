@@ -4532,7 +4532,7 @@ final class Tools {
         String chat = McpServer.CALLER_CHAT.get();
         if (chat == null) return false;
         try {
-            String id = Attachments.importBytes(svc, jpg, "screenshot.jpg");
+            String id = Attachments.importBytes(svc, jpg, "screenshot-" + System.nanoTime() + ".jpg");
             ChatHub.get(svc).fileSaved(chat, id);
             return true;
         } catch (Exception e) {
