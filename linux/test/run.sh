@@ -242,7 +242,8 @@ done
 n=\$(( \$(cat "$H/oc-calls" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$H/oc-calls"
 [ -n "\$sid" ] || sid=ses_new\$n
 jq -cn --arg s "\$sid" --arg t "\$title" --arg c "\$OPENCODE_CONFIG_CONTENT" \
-  '{resumed:\$s, title:\$t, config:(\$c | fromjson? // "invalid")}' >> "$H/oc-log"
+  --arg nu "\${MAYA_NOTES_URL:-}" --arg nt "\${MAYA_NOTES_TOKEN:-}" \
+  '{resumed:\$s, title:\$t, config:(\$c | fromjson? // "invalid"), notes_url:\$nu, notes_token:\$nt}' >> "$H/oc-log"
 echo '{"type":"step_start","sessionID":"'"\$sid"'"}'
 if [ -n "\${OC_FAIL:-}" ]; then echo "Error: session ended" >&2; exit 1; fi
 echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"done"}}'
@@ -391,6 +392,21 @@ oc_check opencode-refused-thinking-only-marked-raw \
   "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .is_error==true) | .raw' | head -1)" true
 oc_check opencode-refused-thinking-only-no-success \
   "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .subtype=="success") | .subtype' | wc -l | tr -d ' ')" 0
+# Maya's OpenCode notes plugin: installed outside the person's plugins folder, configured only when its file is there,
+# and OpenCode gets the same notes address and run token as Claude Code's hook. The person's plugins are untouched.
+mkdir -p "$H/.config/opencode/plugins"
+printf '%s\n' '// the person plugin' > "$H/.config/opencode/plugins/mine.ts"
+user_plugin_before=$(cat "$H/.config/opencode/plugins/mine.ts")
+mkdir -p "$H/.maya/opencode-notes"
+cp ../maya-opencode-notes.js "$H/.maya/opencode-notes/index.js"
+: > "$H/oc-log"
+HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runnotes opencode 0 hi "opencode/test-model" "" "" "" "" >/dev/null 2>&1
+note_line=$(cat "$H/oc-log")
+oc_check opencode-notes-plugin-path "$(printf '%s' "$note_line" | jq -r '.config.plugins | join(",")')" "$H/.maya/opencode-notes"
+oc_check opencode-notes-env "$(printf '%s' "$note_line" | jq -r '(.notes_url | endswith("/notes")) and ((.notes_token | length) > 0)')" "true"
+oc_check opencode-notes-user-plugin-untouched "$(cat "$H/.config/opencode/plugins/mine.ts")" "$user_plugin_before"
+oc_check opencode-notes-lite "$(oc_run runnoteslite lite | jq -r '.config.plugins | join(",")')" "$H/.maya/opencode-notes"
+rm -rf "$H/.config/opencode" "$H/.maya/opencode-notes" "$H/.maya/sessions/runnote"*
 rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.maya/sessions/runlite" "$H/.maya/sessions/runfull" "$H/.maya/sessions/runempty"
 
 # E2: ping-opencode uses the shared OpenCode-only query (never waits for slow other agents, echoes req,
@@ -520,5 +536,10 @@ sh ./agy.sh || failed=$((failed + 1))
 n=$((n + 1))
 if command -v javac >/dev/null && command -v java >/dev/null; then bash ../../tools/limits-test.sh || failed=$((failed + 1))
 else echo "skip limits-test (no JDK)"; fi
+# Maya's OpenCode notes plugin logic (take, ack, no double hand, sub-agents skipped)
+if command -v node >/dev/null; then
+  n=$((n + 1))
+  node ./opencode-notes.mjs || failed=$((failed + 1))
+else echo "skip opencode-notes (no node)"; fi
 echo "$n fixtures and runs, $failed failed"
 [ "$n" -gt 0 ] && [ "$failed" -eq 0 ]

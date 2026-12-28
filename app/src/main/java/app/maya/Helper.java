@@ -23,6 +23,7 @@ final class Helper {
             {"linux/maya-browser", "/root/bin/maya-browser", "700"}, // the background browser (Browser)
             {"linux/maya-copilot", "/root/bin/maya-copilot", "755"}, // runs Copilot on Node (linked by Account.install)
             {"linux/maya-claude-notes", "/root/bin/maya-claude-notes", "755"}, // the user's notes to Claude Code between steps
+            {"linux/maya-opencode-notes.js", "/root/.maya/opencode-notes/index.js", "600"}, // the user's notes to OpenCode between steps
             {"linux/maya-vibe", "/root/bin/maya-vibe", "755"}, // installs and runs Mistral Vibe (linked by Account.install)
             {"linux/maya-agy", "/root/bin/maya-agy", "755"}, // installs and runs Antigravity (linked by Account.install)
             {"linux/maya-hermes", "/root/bin/maya-hermes", "755"}, // installs and runs Hermes (linked by Account.install)

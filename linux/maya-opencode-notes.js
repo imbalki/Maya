@@ -1,0 +1,112 @@
+// Maya's OpenCode 2 plugin: after each of the main agent's tool steps, what the user added while it works is handed
+// to it through Maya's /notes endpoint (the same address and token as Claude Code's hook, from the run's
+// environment, never a file). OpenCode 2 registers hooks in setup (ctx.tool.hook("execute.after", ...)); the event's
+// result.content is what the model sees next. Sub-agents skip it (their session has a parent). Notes are taken, then
+// acknowledged before they are added: a failed or refused acknowledgement adds nothing, so Maya gives them back and
+// no note is lost or handed over twice. If this plugin cannot load, Maya's phone tools and run end still pass notes.
+function endpoint() {
+  const url = (typeof process !== "undefined" && process.env && process.env.MAYA_NOTES_URL) || "";
+  const token = (typeof process !== "undefined" && process.env && process.env.MAYA_NOTES_TOKEN) || "";
+  return url && token ? { url, token } : null;
+}
+
+function timeout(ms) {
+  try {
+    return typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function append(result, text) {
+  if (!result || typeof result !== "object") return;
+  if (typeof result.content === "string") result.content = result.content ? result.content + "\n\n" + text : text;
+  else if (Array.isArray(result.content)) result.content.push({ type: "text", text });
+  else if (typeof result.output === "string") result.output = result.output ? result.output + "\n\n" + text : text;
+  else result.content = text;
+}
+
+async function takeNotes() {
+  const ep = endpoint();
+  if (!ep) return "";
+  let res;
+  try {
+    res = await fetch(ep.url, {
+      headers: { Authorization: "Bearer " + ep.token },
+      signal: timeout(5000),
+    });
+  } catch (e) {
+    return "";
+  }
+  if (!res || !res.ok) return "";
+  let body = "";
+  try {
+    body = await res.text();
+  } catch (e) {
+    return "";
+  }
+  const nl = body.indexOf("\n");
+  if (nl <= 0) return "";
+  const id = body.slice(0, nl).trim();
+  if (!/^[A-Za-z0-9]+$/.test(id)) return "";
+  const text = body.slice(nl + 1);
+  if (!text.trim()) return "";
+  // Taken first, then handed over: only Maya's 204 says these notes are this step's to add. On no answer at all it
+  // asks once more with the same id (which changes nothing at Maya when the first one did arrive).
+  let acked = false;
+  const ack = ep.url + (ep.url.includes("?") ? "&" : "?") + "ack=" + encodeURIComponent(id);
+  for (let i = 0; i < 2; i++) {
+    let r;
+    try {
+      r = await fetch(ack, {
+        method: "POST",
+        body: "",
+        headers: { Authorization: "Bearer " + ep.token },
+        signal: timeout(4000),
+      });
+    } catch (e) {
+      if (i === 0) continue;
+      return "";
+    }
+    acked = !!r && r.status === 204;
+    if (r && typeof r.text === "function") r.text().catch(() => {});
+    break;
+  }
+  return acked ? text : "";
+}
+
+async function isSubagent(ctx, sessionID, cache) {
+  if (!sessionID) return false;
+  if (cache.has(sessionID)) return cache.get(sessionID);
+  let child = false;
+  try {
+    const got = await ctx.session.get({ sessionID });
+    const info = got && typeof got === "object" && got.data ? got.data : got;
+    child = !!(info && info.parentID);
+  } catch (e) {
+    child = false;
+  }
+  cache.set(sessionID, child);
+  return child;
+}
+
+async function after(ctx, event, cache) {
+  if (!event || event.status !== "completed" || !event.result) return;
+  if (await isSubagent(ctx, event.sessionID, cache)) return;
+  const text = await takeNotes();
+  if (text) append(event.result, text);
+}
+
+export default {
+  id: "maya.notes",
+  async setup(ctx) {
+    const cache = new Map();
+    await ctx.tool.hook("execute.after", async (event) => {
+      try {
+        await after(ctx, event, cache);
+      } catch (e) {
+        // never break a tool step: Maya's phone tools and run end are still there as a fallback
+      }
+    });
+  },
+};

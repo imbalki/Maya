@@ -1,0 +1,118 @@
+// Tests Maya's OpenCode 2 notes plugin (linux/maya-opencode-notes.js) without OpenCode: it is loaded as a module,
+// registered on a fake context, and driven with a fake /notes endpoint. Notes must be taken then acknowledged before
+// they are added, never added twice, and skipped for sub-agents and failed steps.
+import { readFileSync } from "node:fs";
+
+const src = readFileSync(new URL("../maya-opencode-notes.js", import.meta.url), "utf8");
+const plugin = (await import("data:text/javascript;base64," + Buffer.from(src).toString("base64"))).default;
+if (!plugin || plugin.id !== "maya.notes" || typeof plugin.setup !== "function") {
+  console.error("FAIL opencode-notes: default export is not the Maya notes plugin");
+  process.exit(1);
+}
+let failed = 0, n = 0;
+function check(name, ok) {
+  n++;
+  if (ok) console.log("ok   opencode-notes " + name);
+  else { console.log("FAIL opencode-notes " + name); failed++; }
+}
+let hook;
+const ctx = {
+  tool: {
+    async hook(name, fn) {
+      check("registers execute.after", name === "execute.after");
+      hook = fn;
+    },
+  },
+  session: {
+    async get({ sessionID }) {
+      return { id: sessionID, parentID: sessionID === "child" ? "main" : undefined };
+    },
+  },
+};
+await plugin.setup(ctx);
+check("hook registered", typeof hook === "function");
+
+const origFetch = globalThis.fetch;
+const origUrl = process.env.MAYA_NOTES_URL, origToken = process.env.MAYA_NOTES_TOKEN;
+process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";
+process.env.MAYA_NOTES_TOKEN = "run-token";
+
+function respond(status, text) { return status === 204 ? new Response(null, { status }) : new Response(text, { status }); }
+function setFetch(fn) { globalThis.fetch = fn; }
+
+try {
+  // 1. taken, acknowledged, then added to result.content, with the same address and token
+  let calls = [];
+  setFetch(async (url, opts = {}) => {
+    calls.push({ url: String(url), method: opts.method || "GET", auth: opts.headers && opts.headers.Authorization });
+    if ((opts.method || "GET") === "GET") return respond(200, "abc123\nUse this note");
+    if (String(url) === "http://127.0.0.1:1/notes?ack=abc123") return respond(204, "");
+    return respond(409, "");
+  });
+  let event = { tool: "read", sessionID: "main", status: "completed", result: { content: "file text" } };
+  await hook(event);
+  check("note appended once", event.result.content === "file text\n\nUse this note");
+  check("GET then ack with token",
+    calls.length === 2 && calls[0].method === "GET" && calls[1].method === "POST"
+      && calls[0].auth === "Bearer run-token" && calls[1].auth === "Bearer run-token"
+      && calls[1].url.endsWith("?ack=abc123"));
+
+  // 2. array content gets a text part
+  calls = [];
+  event = { tool: "read", sessionID: "main", status: "completed", result: { content: [{ type: "text", text: "old" }] } };
+  await hook(event);
+  check("array content gets a text part",
+    event.result.content.length === 2 && event.result.content[1].type === "text"
+      && event.result.content[1].text === "Use this note");
+
+  // 3. refused acknowledgement: nothing added, so Maya gives the notes back (no loss, no double hand)
+  calls = [];
+  setFetch(async (url, opts = {}) => {
+    calls.push(String(url));
+    if ((opts.method || "GET") === "GET") return respond(200, "def456\nToo late");
+    return respond(409, "");
+  });
+  event = { tool: "read", sessionID: "main", status: "completed", result: { content: "keep" } };
+  await hook(event);
+  check("refused ack adds nothing", event.result.content === "keep" && calls.length === 2);
+
+  // 4. no answer to ack: asked once more with the same id, then added once it answers 204
+  calls = [];
+  let posts = 0;
+  setFetch(async (url, opts = {}) => {
+    calls.push(String(url));
+    if ((opts.method || "GET") === "GET") return respond(200, "ghi789\nSecond try");
+    if (++posts === 1) throw new Error("network");
+    return respond(204, "");
+  });
+  event = { tool: "read", sessionID: "main", status: "completed", result: { content: "" } };
+  await hook(event);
+  check("ack retried with same id", posts === 2 && event.result.content === "Second try"
+    && calls.filter((u) => u.includes("ack=ghi789")).length === 2);
+
+  // 5. sub-agent step: no request at all
+  calls = [];
+  setFetch(async (url) => { calls.push(String(url)); return respond(200, "x\nno"); });
+  event = { tool: "read", sessionID: "child", status: "completed", result: { content: "child" } };
+  await hook(event);
+  check("sub-agent skipped", calls.length === 0 && event.result.content === "child");
+
+  // 6. failed step: no request, notes wait for the next step or the run's end
+  calls = [];
+  event = { tool: "shell", sessionID: "main", status: "error", error: { message: "failed" } };
+  await hook(event);
+  check("failed step skipped", calls.length === 0);
+
+  // 7. no env: no request, no error
+  calls = [];
+  delete process.env.MAYA_NOTES_URL;
+  event = { tool: "read", sessionID: "main", status: "completed", result: { content: "plain" } };
+  await hook(event);
+  check("missing env is harmless", calls.length === 0 && event.result.content === "plain");
+} finally {
+  globalThis.fetch = origFetch;
+  if (origUrl === undefined) delete process.env.MAYA_NOTES_URL; else process.env.MAYA_NOTES_URL = origUrl;
+  if (origToken === undefined) delete process.env.MAYA_NOTES_TOKEN; else process.env.MAYA_NOTES_TOKEN = origToken;
+}
+console.log(n + " opencode-notes checks, " + failed + " failed");
+process.exit(failed === 0 ? 0 : 1);
