@@ -47,12 +47,16 @@ final class WebDigest {
 
     /** The same rule from a step's kind and tool name, without Android objects (pure, for tests). */
     static boolean check(int kind, String tool) {
-        if (kind != Work.WEB) return false;
-        String t = tool == null ? "" : tool;
+        String t = tool == null ? "" : tool.trim();
         if (t.isEmpty()) return false;
-        return !("browser_click".equals(t) || "browser_type".equals(t) || "browser_scroll".equals(t)
-                || "browser_back".equals(t) || "browser_tabs".equals(t) || "browser_screenshot".equals(t)
-                || "browser_read".equals(t));
+        String lower = t.toLowerCase(Locale.ROOT);
+        // Old OpenCode chats saved these before Work knew their names: they were kind OTHER with a past line.
+        if ("websearch".equals(lower) || "web_search".equals(lower)
+                || "webfetch".equals(lower) || "web_fetch".equals(lower)) return true;
+        if (kind != Work.WEB) return false;
+        return !("browser_click".equals(lower) || "browser_type".equals(lower) || "browser_scroll".equals(lower)
+                || "browser_back".equals(lower) || "browser_tabs".equals(lower) || "browser_screenshot".equals(lower)
+                || "browser_read".equals(lower));
     }
 
     static Step step(Work w, boolean failed) {

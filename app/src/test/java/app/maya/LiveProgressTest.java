@@ -76,6 +76,20 @@ public class LiveProgressTest {
                 "https://private.test/a?q=x", "", "Opened Notes (com.example.notes)", true, false);
         assertEquals("Checked Notes", app.past);
         assertEquals("looking at Notes", app.now);
+
+        // Old saved OpenCode steps: kind OTHER with lower-case or snake-case web tool names, in any case.
+        for (String name : new String[]{"websearch", "WEB_SEARCH", "WebSearch"}) {
+            LiveProgress.Step s = LiveProgress.describe("o", Work.OTHER, name, "Using " + name, "", "", "", "",
+                    false, false);
+            assertEquals(name, "Checked search results", s.past);
+            assertEquals(name, "searching the web", s.now);
+        }
+        for (String name : new String[]{"webfetch", "WEB_FETCH", "WebFetch"}) {
+            LiveProgress.Step s = LiveProgress.describe("o", Work.OTHER, name, "Using " + name, "", "", "", "",
+                    false, false);
+            assertEquals(name, "Checked a web page", s.past);
+            assertEquals(name, "looking at a web page", s.now);
+        }
     }
 
     @Test

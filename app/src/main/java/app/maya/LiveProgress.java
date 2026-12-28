@@ -96,12 +96,13 @@ final class LiveProgress {
                          String url, String out, boolean running, boolean failed) {
         if (failed) return null;
         String t = tool == null ? "" : tool;
-        if ("WebSearch".equals(t)) {
+        String low = t.toLowerCase(Locale.ROOT);
+        if ("websearch".equals(low) || "web_search".equals(low)) {
             return new Step(key, "Checked search results", "searching the web", running);
         }
-        if (kind == Work.WEB || isWebTool(t)) {
+        if (kind == Work.WEB || isWebTool(low)) {
             String site = siteName(!empty(url) ? url : past);
-            if (t.startsWith("browser_") && site.isEmpty()) {
+            if (low.startsWith("browser_") && site.isEmpty()) {
                 return new Step(key, "Checked the page", "reading the page", running);
             }
             if (site.isEmpty()) {
@@ -137,8 +138,9 @@ final class LiveProgress {
         return new Step(key, "", "", running);
     }
 
-    private static boolean isWebTool(String t) {
-        return "WebFetch".equals(t) || "open_url".equals(t) || "browser_open".equals(t) || t.startsWith("browser_");
+    private static boolean isWebTool(String low) {
+        return "webfetch".equals(low) || "web_fetch".equals(low) || "open_url".equals(low)
+                || "browser_open".equals(low) || low.startsWith("browser_");
     }
 
     private static boolean isPhoneTool(String t) {

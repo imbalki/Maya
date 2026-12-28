@@ -55,7 +55,7 @@ public class WebDigestTest {
     }
 
     @Test
-    public void webChecksArePageVisitsAndSearchesNotTapsInsideAPage() {
+    public void webChecksArePageVisitsAndSearchesNotTapsInsideAPage() throws Exception {
         assertTrue(WebDigest.check(Work.WEB, "WebFetch"));
         assertTrue(WebDigest.check(Work.WEB, "browser_open"));
         assertTrue(WebDigest.check(Work.WEB, "WebSearch"));
@@ -66,6 +66,18 @@ public class WebDigestTest {
         assertFalse(WebDigest.check(Work.PHONE, "open_app"));
         assertFalse(WebDigest.check(Work.WEB, null));
         assertFalse(WebDigest.check(null));
+        // Old OpenCode chats saved these as kind OTHER with a past line ("Using webfetch").
+        for (String t : new String[]{"websearch", "WEB_SEARCH", "WebFetch", "web_fetch"}) {
+            assertTrue(t, WebDigest.check(Work.OTHER, t));
+            assertTrue(t, WebDigest.check(Work.SEARCH, t));
+        }
+        assertTrue(WebDigest.search("WEBSEARCH") && WebDigest.search("web_search"));
+        assertFalse(WebDigest.search("webfetch"));
+        Work old = Work.fromJson(new org.json.JSONObject("{\"k\":6,\"t\":\"webfetch\",\"p\":\"Using webfetch\","
+                + "\"s\":\"StatusCode: non 2xx status code (403 GET https://example.com/x)\",\"f\":true}"));
+        assertTrue("saved old webfetch is a grouped web check, not a red error", WebDigest.check(old));
+        WebDigest.Tally tally = WebDigest.tally(Collections.singletonList(WebDigest.step(old, old.failed)));
+        assertEquals("Checked 1 page, 1 did not open", WebDigest.line(tally, false));
     }
 
     @Test
