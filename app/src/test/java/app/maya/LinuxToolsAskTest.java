@@ -2,6 +2,8 @@ package app.maya;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -39,5 +41,27 @@ public class LinuxToolsAskTest {
     @Test
     public void promptIsTheAgreedMessage() {
         assertEquals("Linux tools are on now. Carry on with what the user asked.", LinuxToolsAsk.PROMPT);
+    }
+
+    @Test
+    public void linuxToolsCardIsTapOnlyInVoice() throws Exception {
+        assertEquals(VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(MayaCards.Action.LINUX_TOOLS,
+                Arrays.asList("Turn on", "Not now"), "yes"));
+        assertEquals(VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(MayaCards.Action.LINUX_TOOLS,
+                Arrays.asList("Turn on", "Not now"), "no"));
+        assertEquals(VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(MayaCards.Action.LINUX_TOOLS,
+                Arrays.asList("Turn on", "Not now"), "Turn on"));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("the Linux tools card has its own tap-only kind",
+                tools.contains("}, null, null, MayaCards.Action.LINUX_TOOLS, null);"));
+        String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
+        assertTrue("question options only for ordinary QUESTION cards",
+                live.contains("return b.pendingAction() == MayaCards.Action.QUESTION ? b.pendingOptions() : null;"));
+        assertTrue("live voice says the one short Linux tools line",
+                live.contains("R.string.linux_tools_tap_only"));
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("read-aloud does not listen for an answer to the Linux tools card",
+                bubble.contains("card.action == MayaCards.Action.LINUX_TOOLS")
+                        && bubble.contains("final boolean answer = Prefs.voiceCards(svc) && !tapOnly;"));
     }
 }

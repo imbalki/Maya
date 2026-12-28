@@ -157,6 +157,7 @@ final class VoiceAnswers {
      * A spoken yes on a message, mail or call with buttons picks This time; on a bare approval it goes once.
      */
     static Result decide(MayaCards.Action action, List<String> options, String words) {
+        if (action == MayaCards.Action.LINUX_TOOLS) return Result.TAP_REQUIRED; // tap Turn on or Not now only
         Heard heard = parse(words);
         MayaCards.Action kind = MayaCards.orUnclear(action);
         boolean question = options != null && !options.isEmpty();

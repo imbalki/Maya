@@ -50,6 +50,10 @@ public class VoiceAnswersTest {
     @Test
     public void spokenNoAlwaysWorks() {
         for (MayaCards.Action a : MayaCards.Action.values()) {
+            if (a == MayaCards.Action.LINUX_TOOLS) { // tap only: spoken words leave it standing
+                assertEquals(a.name(), VoiceAnswers.Result.TAP_REQUIRED, VoiceAnswers.decide(a, null, "no"));
+                continue;
+            }
             assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, null, "no"));
             assertEquals(a.name(), VoiceAnswers.Result.DENY, VoiceAnswers.decide(a, CONTACT, "no"));
         }

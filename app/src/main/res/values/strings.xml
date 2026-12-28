@@ -496,6 +496,8 @@
     <string name="chat_linux_tools_not_now">Not now</string>
     <!-- Maya's own line in the chat when the user turned Linux tools on for a job that was waiting for them. -->
     <string name="chat_linux_tools_carry">Linux tools are on now. Carry on with what the user asked.</string>
+    <!-- Live voice's one short line for the Linux tools card: it takes a tap, never a spoken answer. -->
+    <string name="linux_tools_tap_only">This needs Linux tools. Tap Turn on.</string>
 
     <!-- Chat screen: Chat options (long-task mode, apps allowed without asking until the task ends) -->
     <!-- Chat screen: the options button at the top (tune icon) and the title of its sheet. Keep short. -->

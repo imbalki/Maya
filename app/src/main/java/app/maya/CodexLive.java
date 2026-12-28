@@ -1057,6 +1057,7 @@ final class CodexLive {
         if (b == null) return null;
         String ask = b.pendingConfirmText();
         if (ask == null) return null;
+        if (b.pendingAction() == MayaCards.Action.LINUX_TOOLS) return c.getString(R.string.linux_tools_tap_only);
         return questionOptions(b) != null
                 ? LiveCard.question(ask, b.pendingOptions(), b.pendingSay(), c.getString(R.string.ask_say_or_tap))
                 : LiveCard.approval(ask, b.pendingSay(), c.getString(R.string.chat_approve));
@@ -1548,7 +1549,8 @@ final class CodexLive {
             return true;
         }
         log("voice tap required");
-        tell(AGENT + VoiceAnswers.TAP_PLEASE);
+        tell(AGENT + (b.pendingAction() == MayaCards.Action.LINUX_TOOLS
+                ? app.getString(R.string.linux_tools_tap_only) : VoiceAnswers.TAP_PLEASE));
         return true;
     }
 

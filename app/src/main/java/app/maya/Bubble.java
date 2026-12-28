@@ -3546,9 +3546,11 @@ final class Bubble implements ChatHub.Listener {
             }, 500);
             return;
         }
-        String said = card.options == null ? svc.getString(R.string.voice_card_approval, card.text)
+        final boolean tapOnly = card.action == MayaCards.Action.LINUX_TOOLS;
+        String said = tapOnly ? svc.getString(R.string.linux_tools_tap_only)
+                : card.options == null ? svc.getString(R.string.voice_card_approval, card.text)
                 : svc.getString(R.string.voice_card_question, card.text, android.text.TextUtils.join(", ", card.options));
-        final boolean answer = Prefs.voiceCards(svc);
+        final boolean answer = Prefs.voiceCards(svc) && !tapOnly;
         if (answer && card.options == null) said += " " + svc.getString(R.string.voice_card_hint);
         Voice.speak(svc, said);
         if (!answer) return;

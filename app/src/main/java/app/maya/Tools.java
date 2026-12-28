@@ -1067,7 +1067,7 @@ final class Tools {
             b.askQuestion(cardId, question, options, chat, false, ans -> {
                 if (LinuxToolsAsk.turnsOn(ans, turnOn)) hub.setDev(ses, true);
                 else hub.linuxToolsDeclined(ses);
-            }, null, null, MayaCards.Action.QUESTION, null);
+            }, null, null, MayaCards.Action.LINUX_TOOLS, null);
         });
         return "Asked the user to turn on Linux tools for this chat. End your turn now and wait: if they tap Turn on, "
                 + "Maya sends you a message to carry on.";

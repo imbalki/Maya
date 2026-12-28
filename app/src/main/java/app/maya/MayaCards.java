@@ -13,7 +13,7 @@ final class MayaCards {
     /**
      * Null or an unrecognised value is treated as {@link Action#UNCLEAR}. A payment is approved with a finger only.
      */
-    enum Action { MESSAGE, CALL, DELETE, COMMAND, PAYMENT, UNCLEAR, QUESTION }
+    enum Action { MESSAGE, CALL, DELETE, COMMAND, PAYMENT, UNCLEAR, QUESTION, LINUX_TOOLS }
 
     /** The next card shown on this thread (Tools, BrowserTools, phone commands). */
     static void next(Action action) {
