@@ -90,6 +90,50 @@ public class AccountSignInTest {
     }
 
     @Test
+    public void kiloCodeIsNotPartOfAccounts() throws Exception {
+        String strings = new String(Files.readAllBytes(main("res/values/strings_maya_screens.xml").toPath()),
+                StandardCharsets.UTF_8);
+        assertFalse(strings.contains("Kilo Code"));
+        assertFalse(strings.contains("maya_accounts_kilo"));
+        assertFalse(strings.contains("maya_signing_kilo"));
+        String manifest = new String(Files.readAllBytes(main("AndroidManifest.xml").toPath()), StandardCharsets.UTF_8);
+        assertFalse(manifest.contains("Kilo"));
+        for (String cls : new String[]{"AccountSignIn", "MayaAccountLogic", "MayaAccountsActivity", "MayaAccountActivity",
+                "MayaSigningActivity", "SignInCallback", "SignInKeeper", "OpenRouterAuth"}) {
+            String s = source(cls);
+            assertFalse(cls, s.contains("Kilo") || s.contains("KILO"));
+        }
+    }
+
+    @Test
+    public void signInReplyMustBeTheOneStartedAndIsUsedOnce() throws Exception {
+        String signIn = source("AccountSignIn");
+        assertTrue(signIn.contains("now == a && a.step == MayaAccountLogic.Step.WAITING"));
+        assertTrue(signIn.contains("MayaAccountLogic.callback(q, a.state)"));
+        assertTrue(signIn.contains("if (c == MayaAccountLogic.Callback.IGNORE) return page(R.string.maya_signing_page_old)"));
+        assertTrue(signIn.contains("if (c == MayaAccountLogic.Callback.CODE) a.step = MayaAccountLogic.Step.FINISHING"));
+        assertTrue(signIn.contains("a.state = a.verifier = null"));
+        assertTrue(signIn.contains("a.committed") && signIn.contains("LIMIT_MS"));
+        String logic = source("MayaAccountLogic");
+        assertTrue(logic.contains("state.equals(q.get(\"state\"))"));
+        String pageStart = signIn.substring(signIn.indexOf("private static String page("));
+        String page = pageStart.substring(0, pageStart.indexOf("\n    }", pageStart.indexOf("return")));
+        assertFalse("the return page repeats no reply values", page.contains("q.get") || page.contains("query"));
+    }
+
+    @Test
+    public void signInScreensAreProtectedAndKeepKeysOutOfIntents() throws Exception {
+        for (String cls : new String[]{"MayaAccountsActivity", "MayaAccountActivity", "MayaSigningActivity"}) {
+            String s = source(cls);
+            assertTrue(cls + " blocks screenshots and previews", s.contains("MayaLook.secureScreen(this, false, false)"));
+            assertFalse(cls + " reads keys itself", s.contains("Secrets.") || s.contains("secretName"));
+        }
+        String signing = source("MayaSigningActivity");
+        assertTrue(signing.contains("onNewIntent(Intent intent)"));
+        assertFalse("nothing from the browser intent is used in signing", signing.contains("getIntent().getStringExtra"));
+    }
+
+    @Test
     public void existingKeysKeepTheirStorageFormat() throws Exception {
         String secrets = source("Secrets");
         assertTrue("keys stay in the same secrets preferences file",
@@ -99,6 +143,12 @@ public class AccountSignInTest {
                         && secrets.contains("Base64.encodeToString(data, Base64.NO_WRAP)"));
         assertTrue("old values are read by splitting at the colon",
                 secrets.contains("s.substring(0, s.indexOf(':'))") && secrets.contains("s.substring(s.indexOf(':') + 1)"));
+        String auth = source("OpenRouterAuth");
+        assertTrue("sign-in updates the existing OpenRouter service, never a second one",
+                auth.contains("for (Providers.P q : Providers.all()) if (Connections.isOpenRouter(q)) p = q;"));
+        assertTrue("an existing model default is kept", auth.contains("if (p.model.isEmpty())"));
+        assertTrue("free filtering applies only when adding a new service",
+                auth.contains("if (free && adding)"));
     }
 
     @Test
