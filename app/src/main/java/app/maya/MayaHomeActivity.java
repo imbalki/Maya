@@ -67,7 +67,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private boolean freshChat;
     /** The chat a request was just sent to (first run), so Home shows what comes of it. */
     static final String EXTRA_SENT = "maya_sent";
-    /** Words typed here and not sent, and the chat they answer; kept with the chats' own unsent words. */
+    /** Words typed here and not sent, and the chat they answer; kept when Android closes Maya. */
     private static final String DRAFT = "maya_home", DRAFT_TARGET = "maya_home_target";
     private String lastSentId;
     /** What came of the last request sent here, for the styles that don't show the chat itself. */
@@ -101,7 +101,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         }
         homeStyle = readStyle();
         if (state == null && homeStyle == MayaHomeLogic.Style.CHAT) chooseCurrentChat();
-        SharedPreferences kept = Prefs.drafts(this);
+        SharedPreferences kept = getSharedPreferences(DRAFT, MODE_PRIVATE);
         if (state == null) draftTarget = kept.getString(DRAFT_TARGET, null);
         build(state == null ? kept.getString(DRAFT, "") : state.getString("draft", ""));
         switch (MayaFirstRunLogic.firstRunGate(Prefs.onboarded(this), new SetupState(this).count())) {
@@ -255,7 +255,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
 
     private void keepDraft() {
         String text = draft();
-        SharedPreferences.Editor kept = Prefs.drafts(this).edit();
+        SharedPreferences.Editor kept = getSharedPreferences(DRAFT, MODE_PRIVATE).edit();
         if (text.isEmpty()) kept.remove(DRAFT).remove(DRAFT_TARGET);
         else kept.putString(DRAFT, text).putString(DRAFT_TARGET, draftTarget);
         kept.apply();
