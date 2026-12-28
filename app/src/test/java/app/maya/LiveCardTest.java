@@ -40,6 +40,20 @@ public class LiveCardTest {
     }
 
     @Test
+    public void cardsWithTheirOwnChoicesNameThisTimeOrYourChoice() throws Exception {
+        assertEquals("This time", LiveCard.approvalButton(Arrays.asList("This time", "Always", "Never"), "Approve"));
+        assertEquals("your choice", LiveCard.approvalButton(Arrays.asList("12345", "67890"), "Approve"));
+        assertEquals("Approve", LiveCard.approvalButton(null, "Approve"));
+        assertTrue(LiveCard.approval("Which number?", null, LiveCard.approvalButton(Arrays.asList("12345", "67890"), "Approve"))
+                .endsWith("Tap your choice on the screen."));
+        String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
+        assertTrue("cardLine names a non-question card's own button",
+                live.contains("LiveCard.approvalButton(options, c.getString(R.string.chat_approve))"));
+        assertTrue("agentWaiting fallback also uses options",
+                live.contains("LiveCard.approvalButton(inputOptions(input), app.getString(R.string.chat_approve))"));
+    }
+
+    @Test
     public void questionKeepsShortOptionsOnlyAndThenListens() {
         String q = "Which colour do you want for the new phone case that ships tomorrow?";
         String yesNo = LiveCard.question(q, Arrays.asList("Red", "Blue"), null, "Say your answer, or tap it.");

@@ -24,6 +24,16 @@ final class LiveCard {
     private LiveCard() {
     }
 
+    /**
+     * The button name for an approval card: its own choices (This time / Always / numbers) when it has options, else
+     * the default Approve. When the options have no This time button, the line says Tap your choice on the screen.
+     */
+    static String approvalButton(List<String> options, String defaultLabel) {
+        if (options == null) return defaultLabel == null || defaultLabel.trim().isEmpty() ? "Approve" : defaultLabel;
+        String once = VoiceAnswers.thisTimeOption(options);
+        return once != null ? once : "your choice";
+    }
+
     /** Approval line: the short say when it fits, else the card's first sentence, then Tap Approve on the screen. */
     static String approval(String text, String say, String button) {
         String name = text == null ? "" : text.trim();

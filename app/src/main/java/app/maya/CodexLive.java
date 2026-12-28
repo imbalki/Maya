@@ -1044,12 +1044,22 @@ final class CodexLive {
             for (int i = 0; i < o.length(); i++) options.add(o.optString(i));
             seq = tell(AGENT + LiveCard.question(input.optString("question"), options, say, app.getString(R.string.ask_say_or_tap)));
         } else if (input != null && input.has("summary")) {
-            seq = tell(AGENT + LiveCard.approval(input.optString("summary"), say, app.getString(R.string.chat_approve)));
+            seq = tell(AGENT + LiveCard.approval(input.optString("summary"), say,
+                    LiveCard.approvalButton(inputOptions(input), app.getString(R.string.chat_approve))));
         } else {
-            seq = tell(AGENT + LiveCard.approval(what, say, app.getString(R.string.chat_approve)));
+            seq = tell(AGENT + LiveCard.approval(what, say,
+                    LiveCard.approvalButton(inputOptions(input), app.getString(R.string.chat_approve))));
         }
         cardPromptAt = seq;
         if (cardSeen != null) cardPromptPending = false;
+    }
+
+    private static List<String> inputOptions(JSONObject input) {
+        org.json.JSONArray o = input == null ? null : input.optJSONArray("options");
+        if (o == null) return null;
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < o.length(); i++) out.add(o.optString(i));
+        return out;
     }
 
     /** One short spoken line for the waiting card in b, or null when none waits. */
@@ -1058,9 +1068,11 @@ final class CodexLive {
         String ask = b.pendingConfirmText();
         if (ask == null) return null;
         if (b.pendingAction() == MayaCards.Action.LINUX_TOOLS) return c.getString(R.string.linux_tools_tap_only);
+        List<String> options = b.pendingOptions();
         return questionOptions(b) != null
-                ? LiveCard.question(ask, b.pendingOptions(), b.pendingSay(), c.getString(R.string.ask_say_or_tap))
-                : LiveCard.approval(ask, b.pendingSay(), c.getString(R.string.chat_approve));
+                ? LiveCard.question(ask, options, b.pendingSay(), c.getString(R.string.ask_say_or_tap))
+                : LiveCard.approval(ask, b.pendingSay(),
+                        LiveCard.approvalButton(options, c.getString(R.string.chat_approve)));
     }
 
     /** The phone's voice read out this card's question. */
