@@ -4,6 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 import org.junit.Test;
 
 /** Ordinary chat and bubble hide raw thinking and red web errors behind one plain grouped line and a tap. */
@@ -17,6 +20,38 @@ public class WebDigestTest {
         assertEquals("Checked 1 shop", WebDigest.line(1, 0, true));
         assertEquals("Checked 3 pages, 1 did not open", WebDigest.line(3, 1, false));
         assertEquals("", WebDigest.line(0, 0, false));
+    }
+
+    @Test
+    public void countsUniqueOpenedSitesAndOnlySearches() {
+        WebDigest.Step search = new WebDigest.Step("WebSearch", "", "Searching the web", "Searched the web for x",
+                false, false);
+        assertEquals("Only searches show one plain line", "Searched the web",
+                WebDigest.line(WebDigest.tally(Collections.singletonList(search)), false));
+
+        WebDigest.Step a = new WebDigest.Step("browser_open", "https://www.example.org/a", "", "", false, false);
+        WebDigest.Step aAgain = new WebDigest.Step("WebFetch", "https://example.org/b", "", "", false, false);
+        WebDigest.Step b = new WebDigest.Step("WebFetch", "https://shop.example/x", "", "", true, false);
+        WebDigest.Tally mixed = WebDigest.tally(Arrays.asList(search, a, aAgain, b));
+        assertEquals("a search is not a shop and the same site twice is one", "Checked 2 shops, 1 did not open",
+                WebDigest.line(mixed, true));
+        assertEquals("Checked 2 pages, 1 did not open", WebDigest.line(mixed, false));
+
+        WebDigest.Step retried = new WebDigest.Step("WebFetch", "https://shop.example/y", "", "", false, false);
+        assertEquals("a retry that opened is not failed", "Checked 2 shops",
+                WebDigest.line(WebDigest.tally(Arrays.asList(a, b, retried)), true));
+    }
+
+    @Test
+    public void runningLastStepShowsPlainWordsThenTheCountAgain() {
+        WebDigest.Step running = new WebDigest.Step("browser_open", "https://www.example.org/a",
+                "Opening example.org", "Opened example.org", false, true);
+        assertEquals("Looking at Example", WebDigest.line(WebDigest.tally(Collections.singletonList(running)), true));
+        WebDigest.Step done = new WebDigest.Step("browser_open", "https://www.example.org/a",
+                "Opening example.org", "Opened example.org", false, false);
+        assertEquals("Checked 1 shop", WebDigest.line(WebDigest.tally(Collections.singletonList(done)), true));
+        WebDigest.Step searching = new WebDigest.Step("websearch", "", "Searching", "Searched", false, true);
+        assertEquals("Searching the web", WebDigest.line(WebDigest.tally(Collections.singletonList(searching)), false));
     }
 
     @Test
@@ -40,10 +75,13 @@ public class WebDigestTest {
         assertTrue("finished shows the timed line until tapped", thought.contains("ThoughtRow.label(c, msg)"));
         assertTrue("raw thought behind tap", thought.contains("if (whole && !t.isEmpty())"));
         assertTrue("web checks grouped in one plain line", thought.contains("static final class WebGroup"));
-        assertTrue(thought.contains("WebDigest.line(checked, failed, shopping)"));
+        assertTrue(thought.contains("WebDigest.line(tally, shopping)"));
         String turns = TestFiles.read("src/main/java/app/maya/Turns.java");
         assertTrue(turns.contains("new WorkUi.WebGroup("));
         assertTrue("individual web rows hidden while grouped", turns.contains("wg.open"));
+        assertTrue("thoughts and note lines between web checks stay in the group", turns.contains("inWebRun"));
+        assertTrue("thoughts inside the group go behind its tap", turns.contains("instanceof WorkUi.Thought"));
+        assertTrue("the group sync takes the tally", turns.contains("wg.sync(tally, shopping)"));
         String trow = TestFiles.read("src/main/java/app/maya/ThoughtRow.java");
         assertTrue("no raw thought tail while working", trow.contains("body.setVisibility(View.GONE)") && !trow.contains("LIVE_TAIL :"));
         String sessions = TestFiles.read("src/main/java/app/maya/Sessions.java");

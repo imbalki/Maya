@@ -180,10 +180,10 @@ final class WorkUi {
             });
         }
 
-        void sync(int checked, int failed, boolean shopping) {
+        void sync(WebDigest.Tally tally, boolean shopping) {
             Context c = view.getContext();
-            String text = WebDigest.line(checked, failed, shopping);
-            String key = checked + "|" + failed + "|" + shopping + "|" + open;
+            String text = WebDigest.line(tally, shopping);
+            String key = text + "|" + open;
             if (!view.isShown() && !drawn.isEmpty()) drawn = "";
             view.setVisibility(View.VISIBLE);
             if (drawn.equals(key)) return;

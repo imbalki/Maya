@@ -249,19 +249,23 @@ final class Turns {
                         i++;
                         continue;
                     }
-                    // Consecutive web checks fold into one plain line; their rows stay behind a tap.
+                    // A whole search folds into one plain line: web checks, and any thoughts or Maya note lines
+                    // between them, stay behind one tap in their order. Only a non-web work step or a reply ends it.
                     if (isWeb(r.msg)) {
+                        java.util.List<WebDigest.Step> web = new java.util.ArrayList<>();
+                        web.add(WebDigest.step(r.msg.work, r.msg.work.failed || r.msg.notDone));
                         int end = i + 1;
-                        while (end < p.rows.size() && p.rows.get(end) instanceof WorkUi.Row
-                                && isWeb(((WorkUi.Row) p.rows.get(end)).msg)) end++;
-                        int checked = 0, failed = 0;
-                        for (int k = i; k < end; k++) {
-                            Sessions.Msg m = ((WorkUi.Row) p.rows.get(k)).msg;
-                            if (WebDigest.check(m.work)) {
-                                checked++;
-                                if (m.work.failed || m.notDone) failed++;
+                        while (end < p.rows.size() && inWebRun(p.rows.get(end))) {
+                            Object x = p.rows.get(end);
+                            if (x instanceof WorkUi.Row) {
+                                WorkUi.Row row = (WorkUi.Row) x;
+                                if (isWeb(row.msg)) {
+                                    web.add(WebDigest.step(row.msg.work, row.msg.work.failed || row.msg.notDone));
+                                }
                             }
+                            end++;
                         }
+                        WebDigest.Tally tally = WebDigest.tally(web);
                         WorkUi.WebGroup wg = p.webGroups.get(r);
                         if (wg == null) {
                             wg = new WorkUi.WebGroup(c, () -> {
@@ -271,15 +275,26 @@ final class Turns {
                             p.webGroups.put(r, wg);
                             p.box.addView(wg.view, p.box.indexOfChild(r.view), full());
                         }
-                        wg.sync(checked, failed, shopping);
+                        wg.sync(tally, shopping);
                         for (int k = i; k < end; k++) {
-                            WorkUi.Row row = (WorkUi.Row) p.rows.get(k);
-                            if (wg.open) {
-                                row.view.setVisibility(View.VISIBLE);
-                                row.sync(WorkUi.live(ses, row.msg));
-                            } else if (row.view.getVisibility() != View.GONE) {
-                                row.view.setVisibility(View.GONE);
-                                row.release();
+                            Object x = p.rows.get(k);
+                            if (x instanceof WorkUi.Thought) {
+                                WorkUi.Thought t = (WorkUi.Thought) x;
+                                if (wg.open) {
+                                    t.view.setVisibility(View.VISIBLE);
+                                    t.sync();
+                                } else if (t.view.getVisibility() != View.GONE) {
+                                    t.view.setVisibility(View.GONE);
+                                }
+                            } else {
+                                WorkUi.Row row = (WorkUi.Row) x;
+                                if (wg.open) {
+                                    row.view.setVisibility(View.VISIBLE);
+                                    row.sync(WorkUi.live(ses, row.msg));
+                                } else if (row.view.getVisibility() != View.GONE) {
+                                    row.view.setVisibility(View.GONE);
+                                    row.release();
+                                }
                             }
                         }
                         i = end;
@@ -323,6 +338,14 @@ final class Turns {
 
         private boolean isWeb(Sessions.Msg m) {
             return m != null && m.thought == null && WebDigest.check(m.work);
+        }
+
+        /** A thought or a Maya note line between web checks stays inside the same plain line's group. */
+        private boolean inWebRun(Object o) {
+            if (o instanceof WorkUi.Thought) return true;
+            if (!(o instanceof WorkUi.Row)) return false;
+            Sessions.Msg m = ((WorkUi.Row) o).msg;
+            return isWeb(m) || m.thought == null && m.work == null;
         }
 
         boolean pictured() {
