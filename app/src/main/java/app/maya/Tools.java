@@ -127,7 +127,8 @@ final class Tools {
                 props().put("app", strProp("App name or package")), "app"));
         t.put(tool("list_apps", "List launchable apps with their package names.", props()));
         t.put(tool("open_url",
-                "Open a link on the phone the way tapping it would: https:// pages open in the user's browser or "
+                "Open a link on the phone the way tapping it would. For a named service, check list_apps first and "
+                        + "use its app if it is installed; if the person named an app or site, use that one. https:// pages open in the user's browser or "
                         + "in the app that handles them (a YouTube link in YouTube), and deep links open their app "
                         + "(mailto: a new email with address, cc, bcc, subject and body filled in, tel: the dialer with the "
                         + "number, geo: or a maps link a map, market:// the Play Store). For a mail, open a mailto: "
