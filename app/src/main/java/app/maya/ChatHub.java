@@ -475,6 +475,9 @@ final class ChatHub {
      * A message spoken in a live voice call: shown as the user's words, and the agent is told to begin its answer
      * with the result in one or two short sentences (so the call can read that first and offer the rest).
      */
+    private static final String SPOKEN_ROOM = "\n\n(These words came through a microphone and may be someone else in the room or misheard. "
+            + "If they make no sense or don't fit the job, use no tool: ask only \"Did you mean me?\" and wait for the answer.)";
+
     String sendSpokenByVoice(Sessions.Session ses, String text) {
         return sendSpokenByVoice(ses, text, null);
     }
@@ -484,6 +487,8 @@ final class ChatHub {
         clearRetryOnNewMessage(ses);
         boolean was = userSend;
         userSend = true;
+        String prevCaveat = spokenNote;
+        spokenNote = SPOKEN_ROOM;
         try {
             switchNow(ses, false);
             boolean addition = afterCut != null && !afterCut.trim().isEmpty();
@@ -491,12 +496,16 @@ final class ChatHub {
                     + (addition ? "\n\n(These are added words to my unfinished request \"" + afterCut.trim()
                     + "\": join them to that request; it is not a new task." : "")
                     + "\n\n(This message was spoken in a live voice call. Begin your answer with the result in one or"
-                    + " two short sentences.)";
+                    + " two short sentences.)" + SPOKEN_ROOM;
             return sendWithKind(FreeModels.SendGate.SenderKind.USER, ses, text, null, prompt, false, false);
         } finally {
+            spokenNote = prevCaveat;
             userSend = was;
         }
     }
+
+    /** Caveat added to a running chat's spoken note only when the agent gets it, not shown in the chat. */
+    private String spokenNote;
 
     /** Sends a message with attachments (ids from Attachments); the helper fetches them before the agent runs. */
     String send(final Sessions.Session ses, String text, List<String> files) {
@@ -3095,7 +3104,7 @@ final class ChatHub {
         add(ses, Bubble.Kind.USER, text);
         Sessions.Msg note = ses.messages.get(ses.messages.size() - 1);
         synchronized (ses.notes) {
-            ses.notes.add(text);
+            ses.notes.add(spokenNote == null ? text : text + spokenNote);
             ses.noteMsgs.add(note);
         }
         add(ses, Bubble.Kind.STEP, noteLine(ses));
@@ -3118,7 +3127,7 @@ final class ChatHub {
             }
         }
         synchronized (ses.notes) {
-            ses.notes.add(text);
+            ses.notes.add(spokenNote == null ? text : text + spokenNote);
             if (note != null) ses.noteMsgs.add(note);
         }
         add(ses, Bubble.Kind.STEP, noteLine(ses));
@@ -3885,7 +3894,9 @@ final class ChatHub {
         List<Sessions.Msg> msgs;
         synchronized (ses.notes) {
             restoreHand(ses);
-            left = ses.notes.isEmpty() ? null : android.text.TextUtils.join("\n", ses.notes);
+            left = ses.notes.isEmpty() ? null : android.text.TextUtils.join("\n", ses.notes)
+                    .replace(SPOKEN_ROOM, "").trim();
+            if (left != null && left.isEmpty()) left = null;
             msgs = new ArrayList<>(ses.noteMsgs);
             final List<String> texts = new ArrayList<>(ses.notes);
             ses.notes.clear();
