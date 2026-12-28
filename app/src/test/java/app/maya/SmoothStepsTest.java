@@ -421,6 +421,14 @@ public class SmoothStepsTest {
     }
 
     @Test
+    public void onlyAWideBoxFromAboveIsLookedInto() {
+        assertTrue("Wikipedia's article", FreshTree.around(255, 1080, 2206, 1080));
+        assertFalse("a link above", FreshTree.around(255, 115, 2206, 1080));
+        assertFalse("still to come", FreshTree.around(2206, 1080, 2206, 1080));
+        assertTrue("in a box that has no height either", FreshTree.around(255, 1080, 0, 1080));
+    }
+
+    @Test
     public void whatWasScrolledToIsBroughtOutFromUnderAPagesBar() {
         assertTrue("Apple's stock bar", TapPlan.underBar(556, 2340, true));
         assertFalse(TapPlan.underBar(1100, 2340, true));

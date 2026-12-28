@@ -1043,6 +1043,14 @@ final class Guard {
         return text != null && WEB_ADDRESS.matcher(text.trim()).matches();
     }
 
+    /** The same, or words to look up: they go to a search engine, to no one else. Not a line that is code or opens an app. */
+    static boolean barSearch(String text) {
+        return webAddress(text) || text != null && !text.trim().isEmpty() && text.length() <= 200 && text.indexOf('\n') < 0
+                && !NOT_LOOKED_UP.matcher(text).find();
+    }
+
+    private static final Pattern NOT_LOOKED_UP = Pattern.compile("(?i)^\\s*[a-z][a-z0-9+.-]*:\\S");
+
     /** A web page button's id, name or test id says it sends, pays, buys or deletes ("add-to-cart-button"). */
     static boolean riskyId(String ids) {
         if (ids == null) return false;

@@ -1,6 +1,7 @@
 package app.maya;
 
 import android.accessibilityservice.AccessibilityService;
+import android.graphics.Rect;
 import android.os.Build;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -38,7 +39,7 @@ final class FreshTree {
     }
 
     /** How many parts of boxes out of view one look goes through at most (a long page has thousands). */
-    static final int BOXES = 300;
+    static final int BOXES = 120;
     /** How many of them inside each other. Wikipedia's article is two deep. */
     static final int DEEP = 3;
     private static final ThreadLocal<int[]> LEFT = ThreadLocal.withInitial(() -> new int[]{BOXES});
@@ -50,11 +51,25 @@ final class FreshTree {
      */
     static List<AccessibilityNodeInfo> parts(AccessibilityNodeInfo n) {
         List<AccessibilityNodeInfo> out = new ArrayList<>();
+        Rect whole = null, r = new Rect();
         for (AccessibilityNodeInfo c : NODES.parts(n)) {
-            if (c.isVisibleToUser() || !ofPage(c)) out.add(c);
-            else shown(c, NODES, DEEP, LEFT.get(), out);
+            if (c.isVisibleToUser() || !ofPage(c)) {
+                out.add(c);
+                continue;
+            }
+            if (whole == null) n.getBoundsInScreen(whole = new Rect());
+            c.getBoundsInScreen(r);
+            if (around(r.top, r.width(), whole.bottom, whole.width())) shown(c, NODES, DEEP, LEFT.get(), out);
         }
         return out;
+    }
+
+    /**
+     * Can this box out of view be around something in view? One as wide as what it is in, and not one that is still to
+     * come below: most of a long page is neither, and going through all of it would slow every look down.
+     */
+    static boolean around(int top, int width, int bottom, int across) {
+        return width >= across * 4 / 5 && (top < bottom || bottom <= 0);
     }
 
     /** A part of a web page: Chrome's engine says so on each one. */

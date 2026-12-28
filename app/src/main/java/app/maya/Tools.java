@@ -3180,7 +3180,8 @@ final class Tools {
                 if (w.getId() == n.getWindowId()) control = overInPage(FreshTree.root(w), n, mine, a.x, a.y, new int[]{2000});
             }
         }
-        if (control != null && a.own == null && sameCard(n, control, r)) { // a link laid over the card this text is on
+        if (control != null && (a.own == null || n.isCheckable() && inWeb(n)) && sameCard(n, control, r)) {
+            // a link laid over the card this text is on, or a page's round button under its own label (its click does nothing)
             a.hit = control;
             a.cover = null;
         } else if (control != null) {
@@ -3611,7 +3612,7 @@ final class Tools {
             boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
             boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                     && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && (bar ? Guard.webAddress(value) : web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target));
+                    && (bar ? Guard.barSearch(value) : web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target));
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
             if (search) Guard.afterSearch();
             // the run rule covers Enter in a browser's own bar only: elsewhere it can send
