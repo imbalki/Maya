@@ -3191,7 +3191,7 @@ final class Tools {
                 if (w.getId() == n.getWindowId()) control = overInPage(FreshTree.root(w), n, mine, a.x, a.y, new int[]{2000});
             }
         }
-        if (control != null && (a.own == null || n.isCheckable() && inWeb(n) && !Guard.careful(control)) && sameCard(n, control, r)) {
+        if (control != null && (a.own == null || n.isCheckable() && inWeb(n)) && !(n.isCheckable() && Guard.careful(control)) && sameCard(n, control, r)) {
             // a link laid over the card this text is on, or a page's round button under its own label (its click does nothing)
             a.hit = control;
             a.cover = null;

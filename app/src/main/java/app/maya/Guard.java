@@ -1054,7 +1054,7 @@ final class Guard {
 
     private static final Pattern NOT_LOOKED_UP = Pattern.compile("(?i)^\\s*(?:[a-z][a-z0-9+.-]*:\\S"
             + "|(?:javascript|data|intent|tel|sms|smsto|mailto|file|content|market|upi)\\s*:)");
-    private static final Pattern ADDRESS_BAR = Pattern.compile("(?i)url|omni|location_?bar|address|search_?(?:box|bar)");
+    private static final Pattern ADDRESS_BAR = Pattern.compile("(?i)(?:^|_)url(?:_|$)|omni(?:box|bar)|(?:location|address)_?bar|search_?(?:box|bar)");
 
     /** A web page button's id, name or test id says it sends, pays, buys or deletes ("add-to-cart-button"). */
     static boolean riskyId(String ids) {

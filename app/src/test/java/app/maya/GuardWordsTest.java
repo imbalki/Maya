@@ -248,7 +248,9 @@ public class GuardWordsTest {
         for (String a : new String[]{"example.com", "https://example.com/a?b=c", "www.example.com/path", "example.com:8080", " example.org "}) assertTrue(a, Guard.webAddress(a));
         for (String a : new String[]{"Mac mini 48GB RAM price", "hello", "example.com", "weather: tomorrow"}) assertTrue(a, Guard.barSearch(a, "com.android.chrome:id/url_bar"));
         for (String a : new String[]{null, " ", "javascript:alert(1)", "javascript: alert(1)", " intent://scan/#Intent;end", "one\ntwo"}) assertFalse(String.valueOf(a), Guard.barSearch(a, "com.android.chrome:id/url_bar"));
-        for (String id : new String[]{null, "com.android.chrome:id/feedback_text"}) { // another field of the browser's own
+        for (String id : new String[]{"com.sec.android.app.sbrowser:id/location_bar_edit_text", "org.mozilla.firefox:id/mozac_browser_toolbar_edit_url_view",
+                "ADDRESSBAR_URL_BOX", "com.duckduckgo.mobile.android:id/omnibarTextInput"}) assertTrue(id, Guard.barSearch("hello", id));
+        for (String id : new String[]{null, "com.android.chrome:id/feedback_text", "com.android.chrome:id/email_address"}) { // another field of the browser's own
             assertFalse(Guard.barSearch("hello", id));
             assertTrue(Guard.barSearch("example.com", id));
         }
