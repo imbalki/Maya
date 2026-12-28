@@ -96,21 +96,20 @@ final class OpenRouterAuth {
      * Saves the key as the OpenRouter service: the one there is gets the new key (no second OpenRouter), or a new one
      * with the preset's addresses. From "OpenRouter's free models", the pickers show only the free ones (":free"),
      * and a free model is picked for OpenCode when it had no default yet. go: asked once, just before anything is kept.
-     * A model list that doesn't load costs nothing: the key is kept, and loadModels gets the list later.
+     * target: the connection being signed in again, or null for the one there is.
+     * The key is kept before the model list is asked for: a list that doesn't load comes later (loadModels).
      */
-    static Providers.P save(Context c, String key, boolean free, java.util.function.BooleanSupplier go) throws Exception {
+    static Providers.P save(Context c, String key, boolean free, String target, java.util.function.BooleanSupplier go) throws Exception {
         noFree = false;
         Providers.P p = null;
         for (Providers.P q : Providers.all()) if (onlyOpenRouter(q)) p = q;
+        if (target != null) { // that one and no other: if it was removed meanwhile, a new one is made
+            Providers.P t = Providers.find(target);
+            p = t != null && onlyOpenRouter(t) ? t : null;
+        }
         String[] preset = null;
         for (String[] pr : Providers.PRESETS) if ("OpenRouter".equals(pr[0])) preset = pr;
         String an = p != null ? p.anthropic : preset[1], oa = p != null ? p.openai : preset[2];
-        JSONArray models;
-        try {
-            models = Providers.list(key, an, oa);
-        } catch (Exception e) {
-            models = p != null ? p.models : new JSONArray();
-        }
         if (!go.getAsBoolean()) throw new Exception("cancelled");
         boolean adding = p == null;
         if (adding) {
@@ -118,6 +117,14 @@ final class OpenRouterAuth {
             p.name = "OpenRouter";
             p.anthropic = an;
             p.openai = oa;
+        }
+        Providers.save(c, p, key);
+        Connections.setSignedIn(c, p.id, true);
+        JSONArray models;
+        try {
+            models = Providers.list(key, an, oa);
+        } catch (Exception e) {
+            models = p.models;
         }
         p.models = models;
         if (free && adding) { // (an OpenRouter already there keeps the models the user picked)
@@ -131,8 +138,7 @@ final class OpenRouterAuth {
             String pick = p.defaultModel();
             if (!pick.isEmpty()) p.model = pick;
         }
-        Providers.save(c, p, key);
-        Connections.setSignedIn(c, p.id, true);
+        if (Providers.find(p.id) == p) Providers.save(c, p, null); // (unless it was removed meanwhile)
         // the free models were picked for OpenCode (the tag on that row): its chats use them, unless it had a default
         // (only a free model: an OpenRouter saved before keeps its own choice, which may be a paid one)
         if (free && !p.model.isEmpty() && p.model.endsWith(":free") && Prefs.agentDefault(c, "opencode").isEmpty()) {

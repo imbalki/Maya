@@ -249,7 +249,7 @@ public class MayaAccountActivity extends Activity implements Account.Listener, C
     }
 
     private void signInAgain(String provider) {
-        if (MayaSigningActivity.begin(this, provider, false)) return;
+        if (MayaSigningActivity.begin(this, provider, false, MayaAccountLogic.OPENROUTER.equals(provider) ? id : null)) return;
         if (MayaAccountLogic.OPENCODE.equals(provider)) {
             startActivity(new Intent(this, SignInActivity.class).putExtra("agent", "opencode"));
         } else {

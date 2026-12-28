@@ -667,8 +667,9 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
     private void openRouterSignIn(boolean free) {
         Providers.P there = null;
         for (Providers.P p : Providers.all()) if (OpenRouterAuth.onlyOpenRouter(p)) there = p;
+        final String id = there == null ? null : there.id;
         if (there == null || Connections.signedIn(this, there.id)) {
-            openRouterBegin(free);
+            openRouterBegin(free, id);
             return;
         }
         // a pasted key is there: chats that use it would move to the browser's account
@@ -676,12 +677,12 @@ public class AddConnectionActivity extends Screen implements Account.Listener, C
                 .setTitle(getString(R.string.maya_accounts_replace_title, there.name))
                 .setMessage(R.string.maya_accounts_replace_text)
                 .setNegativeButton(R.string.maya_accounts_replace_no, null)
-                .setPositiveButton(R.string.maya_accounts_replace_yes, (x, w) -> openRouterBegin(free)).create();
+                .setPositiveButton(R.string.maya_accounts_replace_yes, (x, w) -> openRouterBegin(free, id)).create();
         MayaProtectedDialog.show(d, null, true, null);
     }
 
-    private void openRouterBegin(boolean free) {
-        if (!MayaSigningActivity.begin(this, MayaAccountLogic.OPENROUTER, free)) keys("OpenRouter");
+    private void openRouterBegin(boolean free, String id) {
+        if (!MayaSigningActivity.begin(this, MayaAccountLogic.OPENROUTER, free, id)) keys("OpenRouter");
     }
 
     private LinearLayout.LayoutParams gap(int top) {

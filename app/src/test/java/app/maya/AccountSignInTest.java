@@ -65,6 +65,16 @@ public class AccountSignInTest {
     }
 
     @Test
+    public void signingInAgainChangesOnlyThatConnectionAndKeepsTheKeyFirst() throws Exception {
+        assertTrue(source("MayaAccountActivity").contains("MayaAccountLogic.OPENROUTER.equals(provider) ? id : null"));
+        String auth = source("OpenRouterAuth");
+        assertTrue(auth.contains("Providers.P t = Providers.find(target);"));
+        int kept = auth.indexOf("Providers.save(c, p, key);");
+        assertTrue("the key is kept before the list is asked for", kept > auth.indexOf("go.getAsBoolean()")
+                && kept < auth.indexOf("models = Providers.list(key, an, oa);"));
+    }
+
+    @Test
     public void aCancelledOpenCodeSignInIsNotTakenForTheNextOne() throws Exception {
         String s = source("AccountSignIn");
         assertTrue(s.contains("oc.step == Account.Step.WAITING_BROWSER && !oc.closing()"));
@@ -74,7 +84,7 @@ public class AccountSignInTest {
 
     @Test
     public void nothingStartsWithoutAScreenOrAKnownService() {
-        assertFalse(AccountSignIn.start(null, MayaAccountLogic.OPENROUTER, false));
+        assertFalse(AccountSignIn.start(null, MayaAccountLogic.OPENROUTER, false, null));
         assertFalse(MayaAccountLogic.known("someone-else"));
         assertFalse(MayaAccountLogic.known(null));
     }

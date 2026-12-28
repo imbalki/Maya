@@ -15,15 +15,20 @@ import android.widget.Toast;
  * link), so it never starts a sign-in from what it is opened with: it only shows the one the person started in Maya.
  */
 public class MayaSigningActivity extends Activity implements AccountSignIn.Listener {
-    private static final String KEY_PROVIDER = "provider", KEY_FREE = "free";
+    private static final String KEY_PROVIDER = "provider", KEY_FREE = "free", KEY_TARGET = "target";
 
     /** Which sign-in this screen is for, kept over a rebuild so "Try again" knows it. */
-    private String provider = "";
+    private String provider = "", target;
     private boolean free, resumed;
 
     /** Starts the sign-in and shows this screen. False when it can't start here, and nothing opened. */
     static boolean begin(Activity from, String provider, boolean free) {
-        if (!AccountSignIn.start(from, provider, free)) return false;
+        return begin(from, provider, free, null);
+    }
+
+    /** target: the connection to sign in again, which no other is changed for; null when there is none in mind. */
+    static boolean begin(Activity from, String provider, boolean free, String target) {
+        if (!AccountSignIn.start(from, provider, free, target)) return false;
         from.startActivity(new Intent(from, MayaSigningActivity.class));
         return true;
     }
@@ -40,6 +45,7 @@ public class MayaSigningActivity extends Activity implements AccountSignIn.Liste
             String was = state.getString(KEY_PROVIDER, "");
             provider = MayaAccountLogic.known(was) ? was : "";
             free = state.getBoolean(KEY_FREE);
+            target = state.getString(KEY_TARGET);
         }
         MayaLook.secureScreen(this, false, false);
     }
@@ -49,6 +55,7 @@ public class MayaSigningActivity extends Activity implements AccountSignIn.Liste
         super.onSaveInstanceState(out);
         out.putString(KEY_PROVIDER, provider);
         out.putBoolean(KEY_FREE, free);
+        out.putString(KEY_TARGET, target);
     }
 
     @Override
@@ -94,6 +101,7 @@ public class MayaSigningActivity extends Activity implements AccountSignIn.Liste
         if (a != null) {
             provider = a.provider;
             free = a.free;
+            target = a.target;
             if (a.step == MayaAccountLogic.Step.DONE) {
                 done(a);
                 return;
@@ -152,7 +160,7 @@ public class MayaSigningActivity extends Activity implements AccountSignIn.Liste
                 : getString(R.string.maya_signing_failed_text), 19f, 500, s.p.ink));
         View actions = MayaLook.actions(this, s,
                 MayaLook.mainButton(this, s, getString(R.string.maya_failed_try_again), "refresh", v -> {
-                    if (AccountSignIn.start(this, provider, free)) render();
+                    if (AccountSignIn.start(this, provider, free, target)) render();
                     else Toast.makeText(this, R.string.maya_signing_wait, Toast.LENGTH_LONG).show();
                 }),
                 MayaLook.secondaryButton(this, s, getString(R.string.maya_signing_not_now), v -> {
