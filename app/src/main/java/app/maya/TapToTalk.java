@@ -8,8 +8,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.AudioRecordingConfiguration;
 import android.net.Uri;
@@ -230,7 +228,6 @@ final class TapToTalk {
         SCREEN_LEFT,
         PHONE_LOCKED,
         CALL,
-        AUDIO_FOCUS_LOST,
         OTHER_APP_RECORDING,
         LANGUAGE_CHANGED,
         SILENT_SERVICE,
@@ -758,11 +755,13 @@ final class TapToTalk {
      */
     static CaptureDecision evaluateRecordings(Collection<PublicRecording> raw, boolean inSession) {
         List<PublicRecording> active = new ArrayList<>();
+        java.util.Set<Integer> seenSessions = new java.util.HashSet<>();
         if (raw != null) {
             for (PublicRecording r : raw) {
-                if (r != null && !isWakeWordSource(r.audioSource)) {
-                    active.add(r);
-                }
+                if (r == null || isWakeWordSource(r.audioSource)) continue;
+                // The same public recording reported twice is still one recording.
+                if (r.sessionId > 0 && !seenSessions.add(r.sessionId)) continue;
+                active.add(r);
             }
         }
         if (!inSession) {
@@ -782,11 +781,6 @@ final class TapToTalk {
             return new CaptureDecision(CaptureStatus.SILENCED);
         }
         return new CaptureDecision(CaptureStatus.EXPECTED_ACTIVE);
-    }
-
-    static boolean isAudioFocusLost(int focusChange) {
-        return focusChange == AudioManager.AUDIOFOCUS_LOSS
-                || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT;
     }
 
     static Action defaultAction(State state) {
@@ -1014,7 +1008,6 @@ final class TapToTalk {
                 possiblyCutShort = true;
             }
             if (reason == StopReason.CALL
-                    || reason == StopReason.AUDIO_FOCUS_LOST
                     || reason == StopReason.OTHER_APP_RECORDING) {
                 state = State.BUSY;
                 action = Action.RETRY;
@@ -1149,9 +1142,6 @@ final class TapToTalk {
         int audioMode();
         /** Returns ONLY public AudioRecordingConfiguration snapshots (no UID, no reflection). */
         List<PublicRecording> activeRecordings();
-        /** Session-scoped audio focus request: callback MUST only fire for {@code sessionId}. */
-        boolean requestAudioFocus(long sessionId, Runnable onFocusLost);
-        void abandonAudioFocus(long sessionId);
         /** Session-scoped capture watcher: callback MUST only fire for {@code sessionId}. */
         void startCaptureWatch(long sessionId, Runnable onRecordingsChanged);
         void stopCaptureWatch(long sessionId);
@@ -1168,8 +1158,8 @@ final class TapToTalk {
 
     /**
      * Plain-Java session controller that enforces owner lifecycle, permission-wait resumption only on
-     * a resumed screen, public-only recording detection, session-scoped callbacks, audio focus denial
-     * handling, silent-service watchdog, graceful 60 s cap, a 6 s WORKING wait for the final result,
+     * a resumed screen, public-only recording detection, session-scoped callbacks, call-state stopping,
+     * silent-service watchdog, graceful 60 s cap, a 6 s WORKING wait for the final result,
      * READY-only caching, immediate Stop in WORKING, typed start errors, and stopping before language
      * changes.
      */
@@ -1498,17 +1488,7 @@ final class TapToTalk {
             conflictSinceMs = -1L;
             cancelConflictTimer();
 
-            // Finding 6: audio focus callback carries this exact session id.
-            if (!env.requestAudioFocus(id, () -> {
-                if (activeSessionId == id && machine.isCurrent(id)) {
-                    cancel(StopReason.AUDIO_FOCUS_LOST);
-                }
-            })) {
-                machine.setPrecheckState(State.BUSY, Action.RETRY, StopReason.AUDIO_FOCUS_LOST);
-                emit();
-                return false;
-            }
-
+            // No audio focus request or listener: the speech service manages focus itself while it listens.
             RecognizerStartResult res = recognizer.start(lang, langs, new RecognizerCallbacks() {
                 @Override
                 public void onReady() {
@@ -1572,7 +1552,6 @@ final class TapToTalk {
             });
 
             if (!res.started()) {
-                env.abandonAudioFocus(id);
                 switch (res.status) {
                     case NO_SERVICE:
                         machine.setPrecheckState(State.NO_SPEECH_SERVICE, Action.OPEN_LANGUAGE_SETTINGS, StopReason.ERROR, true);
@@ -1759,13 +1738,8 @@ final class TapToTalk {
             precheckLiveBusy = false;
             precheckAlreadyRecording = false;
             boolean hadActive = activeHandle != null;
-            long prevId = activeSessionId;
             machine.cancelNow(reason == null ? StopReason.SCREEN_LEFT : reason);
-            if (hadActive) {
-                teardownSession(true);
-            } else {
-                env.abandonAudioFocus(prevId);
-            }
+            if (hadActive) teardownSession(true);
             emit();
         }
 
@@ -1829,7 +1803,6 @@ final class TapToTalk {
                 env.stopLockWatch(activeLockToken);
                 activeLockToken = 0;
             }
-            env.abandonAudioFocus(id);
             RecognizerHandle h = activeHandle;
             activeHandle = null;
             if (destroyRecognizer && h != null) {
@@ -1849,8 +1822,6 @@ final class TapToTalk {
 
     private static Context appCtx;
     private static AudioManager audioManager;
-    private static AudioFocusRequest focusRequest;
-    private static long activeFocusSessionId;
     private static AudioManager.AudioRecordingCallback recordingCallback;
     private static long activeCaptureSessionId;
     private static BroadcastReceiver screenOffReceiver;
@@ -1976,56 +1947,6 @@ final class TapToTalk {
             } catch (Exception ignored) {
                 return java.util.Collections.emptyList();
             }
-        }
-
-        @Override
-        public boolean requestAudioFocus(final long sessionId, final Runnable onFocusLost) {
-            if (appCtx == null) return false;
-            if (audioManager == null) {
-                audioManager = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
-            }
-            if (audioManager == null) return true;
-            try {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build();
-                activeFocusSessionId = sessionId;
-                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                        .setAudioAttributes(attrs)
-                        .setOnAudioFocusChangeListener(change -> {
-                            // Finding 6: ignore queued focus callbacks belonging to an earlier session.
-                            if (activeFocusSessionId != sessionId) return;
-                            if (isAudioFocusLost(change) && onFocusLost != null) onFocusLost.run();
-                        }, main)
-                        .build();
-                boolean granted = audioManager.requestAudioFocus(focusRequest)
-                        == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-                if (!granted) {
-                    activeFocusSessionId = -1L;
-                    focusRequest = null;
-                }
-                return granted;
-            } catch (Exception ignored) {
-                activeFocusSessionId = -1L;
-                focusRequest = null;
-                return false;
-            }
-        }
-
-        @Override
-        public void abandonAudioFocus(long sessionId) {
-            if (sessionId != 0 && activeFocusSessionId != -1L && activeFocusSessionId != sessionId) {
-                return;
-            }
-            activeFocusSessionId = -1L;
-            if (audioManager != null && focusRequest != null) {
-                try {
-                    audioManager.abandonAudioFocusRequest(focusRequest);
-                } catch (Exception ignored) {
-                }
-            }
-            focusRequest = null;
         }
 
         @Override
@@ -2712,8 +2633,7 @@ final class TapToTalk {
                     return c.getString(R.string.maya_voice_state_busy_already_recording);
                 }
                 if (s.stopReason == StopReason.CALL) return c.getString(R.string.maya_voice_state_busy_call);
-                if (s.stopReason == StopReason.AUDIO_FOCUS_LOST
-                        || s.stopReason == StopReason.OTHER_APP_RECORDING) {
+                if (s.stopReason == StopReason.OTHER_APP_RECORDING) {
                     return c.getString(R.string.maya_voice_state_busy_other_app);
                 }
                 return c.getString(R.string.maya_voice_state_busy);

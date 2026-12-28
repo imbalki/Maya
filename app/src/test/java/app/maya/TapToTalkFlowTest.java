@@ -146,7 +146,6 @@ public class TapToTalkFlowTest {
         final List<TapToTalk.RecognizerCallbacks> callbacks = new ArrayList<>();
         final List<TapToTalk.Snapshot> emitted = new ArrayList<>();
 
-        final Map<Long, Runnable> focusCallbacks = new HashMap<>();
         final Map<Long, Runnable> captureCallbacks = new HashMap<>();
         final Map<Long, Runnable> lockCallbacks = new HashMap<>();
 
@@ -159,8 +158,6 @@ public class TapToTalkFlowTest {
         boolean phoneLocked;
         int audioMode = TapToTalk.AUDIO_MODE_NORMAL;
         List<TapToTalk.PublicRecording> recordings = new ArrayList<>();
-        boolean grantAudioFocus = true;
-        boolean hasFocus;
         long activeCaptureSession = -1L;
         long activeLockToken = -1L;
         boolean preflightSupport;
@@ -201,18 +198,6 @@ public class TapToTalkFlowTest {
                     @Override public boolean isPhoneLocked() { return phoneLocked; }
                     @Override public int audioMode() { return audioMode; }
                     @Override public List<TapToTalk.PublicRecording> activeRecordings() { return recordings; }
-                    @Override
-                    public boolean requestAudioFocus(long sessionId, Runnable focusLost) {
-                        if (!grantAudioFocus) return false;
-                        hasFocus = true;
-                        focusCallbacks.put(sessionId, focusLost);
-                        return true;
-                    }
-                    @Override
-                    public void abandonAudioFocus(long sessionId) {
-                        hasFocus = false;
-                        focusCallbacks.remove(sessionId);
-                    }
                     @Override
                     public void startCaptureWatch(long sessionId, Runnable cb) {
                         activeCaptureSession = sessionId;
@@ -323,13 +308,11 @@ public class TapToTalkFlowTest {
             assertEquals(Voice.TapGate.State.FINISHING, lastHandle().gate.state());
             assertTrue("recognizer was asked to finish gracefully", lastHandle().finished);
             assertFalse("recognizer must NOT be destroyed while waiting", lastHandle().destroyed);
-            assertTrue("audio focus stays with the active session", hasFocus);
             assertTrue("owner stop listener stays while session active", !owner.listeners.isEmpty());
         }
 
         void assertMicFullyReleased() {
             assertFalse("controller must not report listening", controller.isListening());
-            assertFalse("audio focus must be released", hasFocus);
             assertEquals("capture watch must be stopped", -1L, activeCaptureSession);
             assertEquals("lock watch must be stopped", -1L, activeLockToken);
             assertTrue("owner stop listener must be removed", owner.listeners.isEmpty());
@@ -366,7 +349,6 @@ public class TapToTalkFlowTest {
 
         bubble.close();
         assertFalse(rig.controller.isListening());
-        assertFalse(rig.hasFocus);
         assertTrue(rig.lastHandle().destroyed);
         assertEquals("play music", rig.lastSnap().words);
     }
@@ -417,16 +399,30 @@ public class TapToTalkFlowTest {
     }
 
     @Test
-    public void audioFocusDeniedAndOtherRecorderStopCleanly() {
-        // Focus denied at start.
-        TestRig denied = new TestRig();
-        denied.grantAudioFocus = false;
-        assertFalse(denied.controller.start(denied.owner));
-        assertEquals(0, denied.startCalls);
-        assertEquals(TapToTalk.State.BUSY, denied.lastSnap().state);
-        assertEquals(TapToTalk.StopReason.AUDIO_FOCUS_LOST, denied.lastSnap().stopReason);
-        denied.assertMicFullyReleased();
+    public void speechServiceFocusAfterStartKeepsListeningAndFinalIsHandedOverOnce() {
+        TestRig rig = new TestRig();
+        assertTrue(rig.controller.start(rig.owner));
+        rig.lastCb().onReady();
+        // The speech service takes audio focus itself right after start; TapToTalk takes none and watches none.
+        rig.lastCb().onPartial("book a cab");
+        assertEquals("book a cab", rig.lastSnap().words);
+        rig.scheduler.advanceBy(TapToTalk.CALL_POLL_MS);
+        assertTrue("service focus ownership must not cancel our own recogniser", rig.controller.isListening());
+        rig.lastCb().onPartial("book a cab to the station");
+        assertEquals("book a cab to the station", rig.lastSnap().words);
 
+        int before = rig.emitted.size();
+        assertTrue(rig.deliverFromRecognizerFinal("book a cab to the station"));
+        assertEquals(1, rig.emitted.size() - before);
+        assertEquals("book a cab to the station", rig.lastSnap().words);
+        assertFalse("the same final is not handed over twice",
+                rig.deliverFromRecognizerFinal("book a cab to the station"));
+        assertEquals(1, rig.emitted.size() - before);
+        rig.assertMicFullyReleased();
+    }
+
+    @Test
+    public void otherRecorderStopCleanly() {
         // Other recorder active at start (public facts only, no UID reflection).
         TestRig busyRec = new TestRig();
         busyRec.recordings = Collections.singletonList(
@@ -816,6 +812,11 @@ public class TapToTalkFlowTest {
         assertEquals(TapToTalk.CaptureStatus.SILENCED,
                 TapToTalk.evaluateRecordings(Collections.singletonList(recASilenced), true).status);
 
+        // The same public recording listed twice is still one recorder, not another app.
+        assertEquals(TapToTalk.CaptureStatus.EXPECTED_ACTIVE,
+                TapToTalk.evaluateRecordings(Arrays.asList(recA,
+                        new TapToTalk.PublicRecording(42, TapToTalk.AUDIO_SOURCE_VOICE_RECOGNITION, false)), true).status);
+
         // Changed session id (recorder replaced) is normal -> EXPECTED_ACTIVE.
         assertEquals(TapToTalk.CaptureStatus.EXPECTED_ACTIVE,
                 TapToTalk.evaluateRecordings(Collections.singletonList(recB), true).status);
@@ -988,10 +989,9 @@ public class TapToTalkFlowTest {
     }
 
     @Test
-    public void staleFocusCaptureAndLockCallbacksDoNotCancelNewSession() {
+    public void staleCaptureAndLockCallbacksDoNotCancelNewSession() {
         TestRig rig = new TestRig();
         assertTrue(rig.controller.start(rig.owner));
-        Runnable oldFocusLost = new ArrayList<>(rig.focusCallbacks.values()).get(0);
         Runnable oldCapture = new ArrayList<>(rig.captureCallbacks.values()).get(0);
         Runnable oldLock = new ArrayList<>(rig.lockCallbacks.values()).get(0);
         rig.controller.cancel(TapToTalk.StopReason.USER_TAP);
@@ -1001,8 +1001,7 @@ public class TapToTalkFlowTest {
         rig.lastCb().onReady();
         rig.lastCb().onPartial("new session words");
 
-        // Fire all three stale callbacks from session 1 -> session 2 MUST stay alive!
-        oldFocusLost.run();
+        // Fire both stale callbacks from session 1 -> session 2 MUST stay alive!
         oldCapture.run();
         oldLock.run();
         assertTrue(rig.controller.isListening());

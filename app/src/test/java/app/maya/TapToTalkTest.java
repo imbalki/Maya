@@ -206,7 +206,7 @@ public class TapToTalkTest {
     }
 
     @Test
-    public void callAndAudioFocusLossStopToBusyAndKeepWords() {
+    public void callAndOtherRecorderStopToBusyAndKeepWords() {
         TapToTalk.Machine m = new TapToTalk.Machine();
         long id = m.beginSession(TapToTalk.LANG_EN_IN, 1000);
         m.onPartial(id, "call home");
@@ -218,9 +218,21 @@ public class TapToTalkTest {
         assertEquals("call home", s.words);
         assertFalse(m.onFinal(id, "late after call"));
 
-        m.cancelNow(TapToTalk.StopReason.AUDIO_FOCUS_LOST);
+        m.cancelNow(TapToTalk.StopReason.OTHER_APP_RECORDING);
         assertEquals(TapToTalk.State.BUSY, m.state());
-        assertEquals(TapToTalk.StopReason.AUDIO_FOCUS_LOST, m.snapshot("").stopReason);
+        assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, m.snapshot("").stopReason);
+    }
+
+    @Test
+    public void tapToTalkTakesNoAudioFocusAndKeepsItsCallGuardByCallState() throws Exception {
+        String src = TestFiles.read("src/main/java/app/maya/TapToTalk.java");
+        assertFalse(src.contains("requestAudioFocus"));
+        assertFalse(src.contains("abandonAudioFocus"));
+        assertFalse(src.contains("AudioFocusRequest"));
+        assertFalse(src.contains("AUDIO_FOCUS"));
+        assertFalse(src.contains("isAudioFocusLost"));
+        assertTrue("the call guard uses the call audio state, not a focus callback",
+                src.contains("isCallAudioMode(env.audioMode())"));
     }
 
     @Test
