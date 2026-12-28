@@ -25,4 +25,14 @@ final class LivePause {
                                  boolean working, boolean cardWaiting) {
         return listening && !taskPaused && !held && !speaking && !working && !cardWaiting;
     }
+
+    /** After a run ends under control: listen only with a Maya screen or the task-opened app in front; else wait held. */
+    static boolean listensAfterRunEnd(boolean mayaScreenInFront, boolean taskOpenedAppInFront) {
+        return mayaScreenInFront || taskOpenedAppInFront;
+    }
+
+    /** The shared phone pause clears only when no other task still waits on it. */
+    static boolean clearSharedPhonePause(boolean otherTaskWaiting) {
+        return !otherTaskWaiting;
+    }
 }

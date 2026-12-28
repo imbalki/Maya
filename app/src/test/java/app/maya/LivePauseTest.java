@@ -36,4 +36,18 @@ public class LivePauseTest {
         assertFalse("agent working", LivePause.countsSilence(true, false, false, false, true, false));
         assertFalse("a card waits", LivePause.countsSilence(true, false, false, false, false, true));
     }
+
+    @Test
+    public void afterRunEndsUnderControlListensOnlyWithMayaOrTaskAppInFront() {
+        assertTrue("ends with the chat or another Maya screen in front", LivePause.listensAfterRunEnd(true, false));
+        assertTrue("ends with the task's own app in front", LivePause.listensAfterRunEnd(false, true));
+        assertFalse("ends with another app in front: waits held", LivePause.listensAfterRunEnd(false, false));
+    }
+
+    @Test
+    public void sharedPauseClearsOnlyWhenNoOtherTaskStillWaits() {
+        assertFalse("a second paused task keeps the shared pause and its control bar",
+                LivePause.clearSharedPhonePause(true));
+        assertTrue("no other task waits: the shared pause clears", LivePause.clearSharedPhonePause(false));
+    }
 }

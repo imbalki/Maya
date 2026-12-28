@@ -157,13 +157,16 @@ public class HandBackTest {
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
         String ended = svc.substring(svc.indexOf("void onRunsEnded()"), svc.indexOf("void resume()"));
         assertTrue(ended.contains("CodexLive.runEnded()") && !ended.contains("muteUntilTap()"));
-        assertTrue(ended.contains("void endControlOnRunEnd()"));
+        assertTrue(ended.contains("void endControlOnRunEnd(boolean otherTaskWaiting)"));
         assertTrue("the bar is hidden when the pause ends", svc.substring(svc.indexOf("private void endPause()")).contains("handBackBar.hide()"));
         String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
         assertTrue(live.contains("if (LivePause.clearOnRunEnd(taskPaused, muted, HandBack.taken())) clearPauseForRunEnd();"));
         assertTrue(live.contains("HandBackEars.stop();"));
-        assertTrue(live.contains("svc.endControlOnRunEnd();"));
+        assertTrue(live.contains("svc.endControlOnRunEnd(otherTaskWaiting);"));
         assertTrue(live.contains("LiveTalk.resumeAfterTask();"));
+        assertTrue("the task-opened app is kept for the front rule", live.contains("String taskOpened = byTaskPkg;"));
+        assertTrue("another app in front uses held", live.contains("hold(true); // the person went to another app"));
+        assertTrue("tapping while held wakes live voice", live.contains("if (held) { // a tap on the bubble or live bar listens again"));
         String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
         assertTrue(talk.contains("turns.paused(false);"));
         String stopped = svc.substring(svc.indexOf("void stopPaused()"), svc.indexOf("private void endPause()"));

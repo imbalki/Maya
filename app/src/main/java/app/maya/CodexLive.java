@@ -199,9 +199,10 @@ final class CodexLive {
         if (screen != owner) return;
         visible = false;
         if (ses == null) return;
-        if (taskLeft() || HandBack.taken()) useTaskOpen(); // (the person has control: they go where they like)
+        if (taskLeft()) useTaskOpen(); // (the app the task opened comes to the front next)
+        else if (HandBack.taken()) hold(false); // keep byTaskPkg: the person's screen is not the task's app
         else hold(!LiveTurns.carriesOn(false, byTask));
-        if (closing && !byTask) end(app.getString(R.string.maya_live_ended_left));
+        if (closing && !byTask && !HandBack.taken()) end(app.getString(R.string.maya_live_ended_left));
     }
 
     /** That screen can't be seen any more (main thread): the call ends, unless the task opened another app. */
@@ -382,7 +383,7 @@ final class CodexLive {
             finish(app.getString(b == LiveTurns.Block.SCREEN ? R.string.live_ended_screen_off : R.string.maya_live_ended_call));
             return true;
         }
-        if (b == LiveTurns.Block.PAUSED) markTaskPaused();
+        if (b == LiveTurns.Block.PAUSED && chatRunning()) markTaskPaused();
         return false;
     }
 
@@ -397,9 +398,9 @@ final class CodexLive {
         markTaskPaused();
     }
 
-    /** Whether this live chat's run, or any chat's task, is still at work. */
+    /** Whether this live chat's own task is still at work. */
     private static boolean chatRunning() {
-        return ses != null && (ses.running || (app != null && ChatHub.get(app).runningCount() > 0));
+        return ses != null && ses.running;
     }
 
     /** The task ended while the person had control: the microphone stays closed until they tap the live bar. */
@@ -474,15 +475,41 @@ final class CodexLive {
     private static void clearPauseForRunEnd() {
         if (ses == null) return;
         if (!LivePause.clearOnRunEnd(taskPaused, muted, HandBack.taken())) return;
-        taskPaused = muted = false;
-        byTaskPkg = byTaskPrev = null;
-        HandBackEars.stop();
+        // Read the app the task opened before clearing anything, and ask what is in front for live voice's own rule.
+        String taskOpened = byTaskPkg;
+        boolean openedByTask = byTask;
+        String taskPrev = byTaskPrev;
         MayaService svc = MayaService.get();
-        if (svc != null) svc.endControlOnRunEnd();
-        else HandBack.set(false);
+        String front = svc == null ? null : svc.foregroundPkg();
+        boolean mayaScreen = visible && focused
+                || front != null && app != null && app.getPackageName().equals(front);
+        boolean taskApp = openedByTask && taskOpened != null && front != null
+                && !LiveTurns.leftOpenedApp(taskOpened, front);
+        boolean listen = LivePause.listensAfterRunEnd(mayaScreen, taskApp);
+        boolean otherTaskWaiting = app != null && ChatHub.get(app).runningCount() > 0;
+        taskPaused = muted = false;
+        HandBackEars.stop();
+        if (svc != null) svc.endControlOnRunEnd(otherTaskWaiting);
+        else if (LivePause.clearSharedPhonePause(otherTaskWaiting)) HandBack.set(false);
         if (phone) LiveTalk.resumeAfterTask();
         else resumeCloudMic();
-        log("task ended: pause cleared, live voice goes on");
+        if (listen) {
+            if (taskApp) {
+                byTask = true;
+                byTaskPkg = taskOpened;
+                byTaskPrev = taskPrev;
+            } else {
+                byTask = false;
+                byTaskPkg = byTaskPrev = null;
+            }
+            hold(false);
+            log("task ended: pause cleared, live voice goes on");
+        } else {
+            byTask = false;
+            byTaskPkg = byTaskPrev = null;
+            hold(true); // the person went to another app: microphone closed, waiting; tapping the bar wakes it
+            log("task ended: pause cleared, live voice waits (another app in front)");
+        }
         status();
     }
 
@@ -1126,7 +1153,11 @@ final class CodexLive {
             if (!HandBack.taken()) resumedByTap(); // (control is handed back only with Done, Yes or the words)
             return;
         }
-        if (!phone || held) return;
+        if (held) { // a tap on the bubble or live bar listens again
+            hold(false);
+            return;
+        }
+        if (!phone) return;
         LiveTalk.tap(app, ses, awaiting);
     }
 

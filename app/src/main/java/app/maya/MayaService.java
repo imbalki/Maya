@@ -1153,8 +1153,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         owed.removeIf(k -> !Background.outside(k));
     }
 
-    /** The live call's run ended while the person had control: hide the bar and end the pause (nothing continues by itself). */
-    void endControlOnRunEnd() {
+    /**
+     * The live call's run ended while the person had control: end the shared pause only when no other task still
+     * waits on it; otherwise the other task stays paused with its control bar until the person hands back.
+     */
+    void endControlOnRunEnd(boolean otherTaskWaiting) {
+        if (!LivePause.clearSharedPhonePause(otherTaskWaiting)) return;
         if (paused) {
             endPause();
             return;

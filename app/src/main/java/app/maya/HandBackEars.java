@@ -38,7 +38,7 @@ final class HandBackEars {
 
     /** A few times a second while live voice is on; speaking: Maya's voice is audible, so it doesn't hear itself. */
     static void tick(Context c, boolean speaking) {
-        if (!HandBack.taken() || CodexLive.held()) {
+        if (!HandBack.taken() || CodexLive.held() || !CodexLive.taskPaused()) {
             stop();
             return;
         }
