@@ -4484,28 +4484,45 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         TextView well = chatStyle.text(this, ask, 17f, 500, chatStyle.text);
         well.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         if (options != null) {
-            // Question cards scroll inside themselves, so every choice and Skip stay reachable at 200% text.
+            // The question text scrolls in its own area and the answers in theirs; Skip and "Type my own answer"
+            // stay fixed under both, so a long question never hides the answers at 200% text.
             hideKeyboardForQuestion();
-            LinearLayout qbody = column(this);
+            final int maxCard = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
+            final int[] cap = {maxCard / 2, maxCard / 2};
             LinearLayout wellBox = column(this);
             wellBox.setBackground(rounded(this, chatStyle.card2, 16));
             wellBox.addView(well);
-            LinearLayout.LayoutParams wbp = full();
-            wbp.topMargin = dp(this, 10);
-            wbp.bottomMargin = dp(this, 12);
-            qbody.addView(wellBox, wbp);
-            renderQuestion(qbody, options, cardId);
-            final int screenHeight = getResources().getDisplayMetrics().heightPixels;
-            ScrollView qs = new ScrollView(this) {
+            ScrollView ts = new ScrollView(this) {
                 @Override
                 protected void onMeasure(int w, int h) {
-                    int room = MeasureSpec.getSize(h);
-                    int limit = (int) ((room > 0 ? room : screenHeight) * 0.62f);
-                    super.onMeasure(w, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+                    super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, cap[0]), MeasureSpec.AT_MOST));
                 }
             };
-            qs.addView(qbody);
-            card.addView(qs, full());
+            ts.addView(wellBox, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams tlp = full();
+            tlp.topMargin = dp(this, 10);
+            tlp.bottomMargin = dp(this, 8);
+            card.addView(ts, tlp);
+            ScrollView os = renderQuestion(card, options, cardId, cap);
+            final LinearLayout opts = (LinearLayout) os.getChildAt(0);
+            card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    int fixed = card.getHeight() - ts.getHeight() - os.getHeight();
+                    int budget = Math.max(dp(ChatActivity.this, 80), maxCard - fixed);
+                    int[] hs = optionHeights(opts);
+                    int[] lim = CardLayout.fit(budget, wellBox.getMeasuredHeight(), hs);
+                    lim[0] = Math.max(dp(ChatActivity.this, 24), lim[0]);
+                    lim[1] = Math.max(dp(ChatActivity.this, 24), lim[1]);
+                    if (lim[0] == cap[0] && lim[1] == cap[1]) return;
+                    cap[0] = lim[0];
+                    cap[1] = lim[1];
+                    ts.requestLayout();
+                    os.requestLayout();
+                    card.requestLayout();
+                }
+            });
             approval.addView(card, full());
             return;
         }
@@ -4554,8 +4571,22 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (ime != null) ime.hideSoftInputFromWindow(input.getWindowToken(), 0);
     }
 
-    /** A question from the ask tool: a button per answer, then Skip and "Type my own answer". */
-    private void renderQuestion(LinearLayout card, java.util.List<String> options, String cardId) {
+    /** The answers' full heights, as they want to be laid out (see CardLayout.fit). */
+    private int[] optionHeights(LinearLayout opts) {
+        int[] hs = new int[opts.getChildCount()];
+        for (int i = 0; i < hs.length; i++) {
+            View c = opts.getChildAt(i);
+            LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) c.getLayoutParams();
+            hs[i] = c.getVisibility() == View.GONE ? 0 : c.getMeasuredHeight() + p.topMargin + p.bottomMargin;
+        }
+        return hs;
+    }
+
+    /**
+     * A question from the ask tool: a button per answer (in its own scrolling area), then Skip and "Type my own
+     * answer" fixed below. Returns that scrolling area.
+     */
+    private ScrollView renderQuestion(LinearLayout card, java.util.List<String> options, String cardId, final int[] cap) {
         LinearLayout opts = column(this);
         for (String o : options) {
             Button b = chatStyle.optionButton(this, o);
@@ -4568,7 +4599,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             bp.bottomMargin = dp(this, 8);
             opts.addView(b, bp);
         }
-        card.addView(opts, full());
+        ScrollView os = new ScrollView(this) {
+            @Override
+            protected void onMeasure(int w, int h) {
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, cap[1]), MeasureSpec.AT_MOST));
+            }
+        };
+        os.addView(opts, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        card.addView(os, full());
         LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
         Button skip = chatStyle.outlinedButton(this, getString(R.string.chat_skip));
@@ -4579,13 +4618,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         op.setMarginStart(dp(this, 10));
         btns.addView(own, op);
         LinearLayout.LayoutParams rp = full();
-        rp.topMargin = dp(this, 4);
+        rp.topMargin = dp(this, 8);
         card.addView(btns, rp);
         skip.setOnClickListener(v -> answer(cardId, false));
         own.setOnClickListener(v -> {
-            opts.setVisibility(View.GONE);
+            os.setVisibility(View.GONE);
             askChange(card, btns, true, words, cardId);
         });
+        return os;
     }
 
     /** Change: the user writes what to adjust, and the agent gets it back instead of a yes/no. */

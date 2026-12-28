@@ -101,9 +101,9 @@ final class Bubble implements ChatHub.Listener {
     private ScrollView scroll;
     /** The messages' scroll view with its "to the end" arrow over it (Ui.withJumpToEnd): what the panel shows or hides. */
     private View scrollFrame;
-    /** The card's scrolling part (text and answers), and the most it may take so the panel fits (see buildPanel). */
-    private ScrollView cardScroll;
-    private int cardRoom = Integer.MAX_VALUE;
+    /** The card's own scrolling parts: the question text and the answers, each capped so the buttons stay in view. */
+    private ScrollView cardTextScroll, cardOptionsScroll;
+    private int cardTextMax, cardOptionsMax;
     private TextView header, confirmText, confirmLabel;
     private LinearLayout confirmOptions, confirmRow, countdownRow;
     private android.widget.ProgressBar countdownBar;
@@ -361,7 +361,8 @@ final class Bubble implements ChatHub.Listener {
         panel = new LinearLayout(svc) {
             @Override
             protected void onMeasure(int w, int h) {
-                cardRoom = Integer.MAX_VALUE;
+                cardTextMax = 0;
+                cardOptionsMax = 0;
                 if (stateRoom != Integer.MAX_VALUE) { // (all of it again, if there is room now)
                     stateRoom = Integer.MAX_VALUE;
                     stateScroll.forceLayout();
@@ -377,11 +378,43 @@ final class Bubble implements ChatHub.Listener {
                     super.onMeasure(w, h);
                     over = over();
                 }
-                if (over <= 0 || confirmCard == null || confirmCard.getVisibility() != VISIBLE) return;
-                cardRoom = Math.max(dp(48), cardScroll.getMeasuredHeight() - over);
+                if (confirmCard == null || confirmCard.getVisibility() != VISIBLE || cardTextScroll == null) return;
+                boolean optsShown = cardOptionsScroll.getVisibility() == VISIBLE && confirmOptions.getChildCount() > 0;
+                int textH = cardTextScroll.getMeasuredHeight();
+                int optH = optsShown ? cardOptionsScroll.getMeasuredHeight() : 0;
+                int total = textH + optH;
+                int budget = total;
+                if (over > 0) budget = Math.max(0, budget - over);
+                int cap = (int) (screen().height() * (changing ? 0.12f : 0.55f));
+                if (budget > cap) budget = cap;
+                if (budget >= total && !changing) return;
+                int[] opts = optsShown ? optionHeights() : new int[0];
+                int[] lim = CardLayout.fit(budget, confirmText.getMeasuredHeight(), opts);
+                cardTextMax = Math.max(dp(24), lim[0]);
+                cardOptionsMax = Math.max(dp(24), lim[1]);
                 confirmCard.forceLayout();
-                cardScroll.forceLayout();
+                cardTextScroll.forceLayout();
+                cardOptionsScroll.forceLayout();
                 super.onMeasure(w, h);
+            }
+
+            /** Each answer's height as it wants to be (the first two must stay in view when the room allows). */
+            private int[] optionHeights() {
+                boolean side = confirmOptions.getOrientation() == LinearLayout.HORIZONTAL;
+                java.util.List<Integer> hs = new java.util.ArrayList<>();
+                int widest = 0;
+                for (int i = 0; i < confirmOptions.getChildCount(); i++) {
+                    android.view.View c = confirmOptions.getChildAt(i);
+                    if (c.getVisibility() == GONE) continue;
+                    LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) c.getLayoutParams();
+                    int h = c.getMeasuredHeight() + p.topMargin + p.bottomMargin;
+                    if (side) widest = Math.max(widest, h);
+                    else hs.add(h);
+                }
+                if (side) hs.add(widest);
+                int[] out = new int[hs.size()];
+                for (int i = 0; i < out.length; i++) out[i] = hs.get(i);
+                return out;
             }
 
             /** How much taller than the panel its parts are, as measured. */
@@ -619,27 +652,34 @@ final class Bubble implements ChatHub.Listener {
         confirmText = new TextView(svc);
         st.field(confirmText, svc, 14f, 400, st.text, st.text2);
         confirmText.setPaddingRelative(0, dp(6), 0, dp(10));
-        // long texts and a question's answers scroll inside the card, so the card's buttons and the composer
-        // always stay in the panel, landscape included (cardRoom)
-        ScrollView cs = new ScrollView(svc) {
+        // The question's text scrolls in its own area and the answers in theirs: neither ever pushes the other
+        // out of sight, and the card's buttons below stay fixed (see the panel's onMeasure and CardLayout).
+        cardTextScroll = new ScrollView(svc) {
             @Override
             protected void onMeasure(int w, int h) {
-                // smaller while the user types an answer or change, so the text field stays above the keyboard
-                float cap = changing ? 0.12f : 0.5f;
-                int most = Math.min((int) (screen().height() * cap), cardRoom);
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec(most, MeasureSpec.AT_MOST));
+                int most = cardTextMax > 0 ? cardTextMax : (int) (screen().height() * (changing ? 0.12f : 0.5f));
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, most), MeasureSpec.AT_MOST));
             }
         };
-        cardScroll = cs;
-        LinearLayout body = new LinearLayout(svc);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.addView(confirmText);
+        cardTextScroll.addView(confirmText, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        confirmCard.addView(cardTextScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         // a question's answers, one button each (filled in by showCard)
         confirmOptions = new LinearLayout(svc);
         confirmOptions.setOrientation(LinearLayout.VERTICAL);
-        body.addView(confirmOptions, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        cs.addView(body);
-        confirmCard.addView(cs, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        cardOptionsScroll = new ScrollView(svc) {
+            @Override
+            protected void onMeasure(int w, int h) {
+                int most = cardOptionsMax > 0 ? cardOptionsMax : (int) (screen().height() * 0.5f);
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, most), MeasureSpec.AT_MOST));
+            }
+        };
+        cardOptionsScroll.addView(confirmOptions, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        cardOptionsScroll.setVisibility(View.GONE);
+        confirmCard.addView(cardOptionsScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         // a notification rule's countdown: the card approves itself when it runs out; a tap stops it
         countdownRow = new LinearLayout(svc);
         countdownRow.setOrientation(LinearLayout.VERTICAL);
@@ -3170,7 +3210,7 @@ final class Bubble implements ChatHub.Listener {
         stopCountdown();
         changing = true;
         // the answer buttons make the card too tall to leave the text field above the keyboard
-        confirmOptions.setVisibility(View.GONE);
+        cardOptionsScroll.setVisibility(View.GONE);
         confirmOwn.setVisibility(View.GONE);
         confirmCard.requestLayout();
         // a card on its own has no message box showing: the answer is typed there, so it comes back under the card
@@ -3189,7 +3229,7 @@ final class Bubble implements ChatHub.Listener {
         paintHint();
         hideKeyboard();
         if (asking) {
-            confirmOptions.setVisibility(View.VISIBLE);
+            cardOptionsScroll.setVisibility(View.VISIBLE);
             confirmOwn.setVisibility(View.VISIBLE);
         }
         confirmCard.requestLayout();
@@ -3430,7 +3470,7 @@ final class Bubble implements ChatHub.Listener {
         if (asking) for (String o : options) confirmOptions.addView(optionButton(o, false,
                 v -> answerOption(card.id, o, CardAnswer.Origin.TAP)));
         layoutOptions();
-        confirmOptions.setVisibility(asking ? View.VISIBLE : View.GONE);
+        cardOptionsScroll.setVisibility(asking ? View.VISIBLE : View.GONE);
         confirmOwn.setText(DirectPhone.asksNewWords(svc, options) ? R.string.maya_direct_write : R.string.chat_type_own_answer);
         confirmOwn.setVisibility(asking ? View.VISIBLE : View.GONE);
         // a question only needs Skip in the bottom row
