@@ -27,7 +27,7 @@ public class SearchReminderTest {
     public void instructionsSayWhenToStopLooking() throws Exception {
         for (String path : new String[]{"linux/system-prompt.md", "linux/lite-prompt.md", "linux/browser-prompt.md"}) {
             String p = TestFiles.read(path);
-            assertTrue(path, p.contains("3 minutes") && p.contains("5 shops"));
+            assertTrue(path, p.contains("3 minutes") && p.contains("2 shops"));
             assertTrue(path, p.contains("keep looking"));
             assertTrue(path, p.contains("what you have found") && p.contains("what you could not check"));
             assertTrue(path, p.contains("long or complete") || p.contains("long or complete search"));

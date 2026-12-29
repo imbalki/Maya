@@ -1,0 +1,51 @@
+package app.maya;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/** Shopping and look-up sit in one short prompt section: product first, two shops, webfetch, no Buy. */
+public class ShoppingPromptTest {
+
+    private static void sameRules(String path) throws Exception {
+        String p = TestFiles.read(path);
+        assertTrue(path, p.contains("model, size, storage, colour if it changes the price"));
+        assertTrue(path, p.contains("before opening anything"));
+        assertTrue(path, p.contains("do not mix exchange, PIN or cards unless they mentioned them"));
+        assertTrue(path, p.contains("exchange \"up to\""));
+        assertTrue(path, p.contains("no form"));
+        assertTrue(path, p.contains("never take a shop-app-saved model"));
+        assertTrue(path, p.contains("webfetch"));
+        assertTrue(path, p.contains("3 page reads"));
+        assertTrue(path, p.contains("both ends"));
+        assertTrue(path, p.contains("Two shops"));
+        assertTrue(path, p.contains("2 shops"));
+        assertFalse(path, p.contains("5 shops"));
+        assertTrue(path, p.contains("best bank offer"));
+        assertTrue(path, p.contains("no EMI"));
+        assertTrue(path, p.contains("screenshot is taken once"));
+        assertTrue(path, p.contains("first shop's result as soon as"));
+        assertTrue(path, p.contains("Add to cart, Apply or Submit"));
+        assertTrue(path, p.contains("never open offers again through a Buy button"));
+        assertTrue(path, p.contains("In the background"));
+        assertTrue(path, p.contains("without apps"));
+        assertTrue(path, p.contains("Exchange is available, do you want me to check it?"));
+        assertTrue(path, p.contains("Same address as last time?"));
+        assertTrue(path, p.contains("delivery or stock at their place"));
+        assertTrue(path, p.contains("3 minutes"));
+    }
+
+    @Test
+    public void systemAndLiteShareTheShoppingRules() throws Exception {
+        sameRules("linux/system-prompt.md");
+        sameRules("linux/lite-prompt.md");
+        String sys = TestFiles.read("linux/system-prompt.md");
+        assertTrue(sys.contains("Shopping: the product itself (model, size, storage, colour if it changes the price)"));
+        assertTrue(sys.contains(SearchWatch.REMINDER));
+        String browser = TestFiles.read("linux/browser-prompt.md");
+        assertTrue(browser.contains("2 shops"));
+        assertFalse(browser.contains("5 shops"));
+        assertTrue(browser.contains("never open offers again through a Buy button"));
+    }
+}
