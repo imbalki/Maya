@@ -1,8 +1,11 @@
 package app.maya;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * The words of the part of speech now being heard, so that none shown is lost when the recognizer drops them: its
@@ -10,14 +13,12 @@ import java.util.Locale;
  * words, and {@link #lost} says so. A later text that has them again takes their place. Plain Java.
  */
 final class ShownWords {
-    /** Fewer words than this are rewritten too freely to judge. */
-    private static final int JUDGED = 3;
-    /** This many words gone is a loss even where most of a long part is still there. */
-    private static final int GONE = 5;
     /** This much the same start, and the new text is the same part, its start not to be written twice. */
     private static final int SHARED = 3;
     private static final String[] NUMBERS = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
             "nine", "ten", "eleven", "twelve"};
+    private static final Set<String> FILLER = new HashSet<>(Arrays.asList("a", "an", "the", "um", "uh", "er", "ah",
+            "hmm", "mm", "oh", "like", "please", "just", "so", "well"));
 
     /** Words the recognizer dropped, kept as they were; "" for none. */
     private String held = "";
@@ -25,6 +26,8 @@ final class ShownWords {
     private int skip;
     /** The recognizer's last text of the open part. */
     private String last = "";
+    /** Finished segments of this listening, so a later final that drops them is a loss. */
+    private String done = "";
     private boolean lost;
 
     /** A partial: what to show for the open part. */
@@ -38,6 +41,10 @@ final class ShownWords {
             held = open();
             int shared = sharedStart(words(last), words(text));
             skip = shared >= SHARED ? shared : 0;
+            // one unspaced token shortened (no Latin word boundary): keep held, do not write the stub twice
+            if (skip == 0 && words(last).size() == 1 && words(text).size() == 1 && shorterUnspaced(last, text)) {
+                skip = 1;
+            }
         }
         last = text.trim();
         return open();
@@ -59,6 +66,7 @@ final class ShownWords {
         } else {
             out = partial(text);
         }
+        if (!out.isEmpty()) done = MicRules.join(done, out);
         held = last = "";
         skip = 0;
         return out;
@@ -70,12 +78,19 @@ final class ShownWords {
      */
     String finalResult(String text) {
         String newer = drop(last, skip); // (taken first: without what the dropped words already had of it)
+        String committed = done;
         String out = result(text);
         if (!last.isEmpty()) { // (the late case: the newer part was left open)
             out = MicRules.join(out, newer);
             held = last = "";
             skip = 0;
         }
+        if (!committed.isEmpty() && isLoss(committed, out)) {
+            lost = true;
+            int shared = sharedStart(words(committed), words(out));
+            out = MicRules.join(committed, drop(out, shared >= SHARED ? shared : 0));
+        }
+        done = "";
         return out;
     }
 
@@ -90,16 +105,51 @@ final class ShownWords {
     }
 
     /**
-     * Whether words of before are gone from after, not just corrected: most of them, or many, aren't found in order in
-     * the same stretch of the new text. Case, punctuation and small numbers written as digits don't count.
+     * Whether words of before are gone from after, not just corrected: a leftover ending, a gap in the middle, or one
+     * meaningful word (a number, "not", a place, a name). A replacement, a dropped filler or repeat, digits, and
+     * joined or split words are not a loss.
      */
     static boolean isLoss(String before, String after) {
-        List<String> a = words(before), b = words(after);
-        if (a.size() < JUDGED) return false;
-        // (only where they stood: a longer new part's "the" or "for" is not the old one's)
-        if (b.size() > a.size() + 2) b = b.subList(0, a.size() + 2);
-        int found = inOrder(a, b);
-        return found * 2 < a.size() || a.size() - found >= GONE;
+        List<String> a = alignTokens(before), b = alignTokens(after);
+        if (a.isEmpty()) return false;
+        boolean[] ma = new boolean[a.size()], mb = new boolean[b.size()];
+        markLcs(a, b, ma, mb);
+        int i = 0, j = 0;
+        while (i < a.size() || j < b.size()) {
+            int i0 = i, j0 = j;
+            while (i < a.size() && !ma[i]) i++;
+            while (j < b.size() && !mb[j]) j++;
+            int gone = 0;
+            for (int k = i0; k < i; k++) if (meaningful(a.get(k))) gone++;
+            int came = j - j0;
+            if (gone > 1) return true; // a phrase that had been shown is gone, even if other words replaced it
+            if (gone == 1 && came == 0) return true; // a gap or a leftover ending of one meaningful word
+            if (i < a.size() && j < b.size()) {
+                i++;
+                j++;
+            } else break;
+        }
+        return false;
+    }
+
+    private static void markLcs(List<String> a, List<String> b, boolean[] ma, boolean[] mb) {
+        int n = a.size(), m = b.size();
+        int[][] dp = new int[n + 1][m + 1];
+        for (int x = 1; x <= n; x++) {
+            for (int y = 1; y <= m; y++) {
+                dp[x][y] = a.get(x - 1).equals(b.get(y - 1)) ? dp[x - 1][y - 1] + 1
+                        : Math.max(dp[x - 1][y], dp[x][y - 1]);
+            }
+        }
+        int x = n, y = m;
+        while (x > 0 && y > 0) {
+            if (a.get(x - 1).equals(b.get(y - 1))) {
+                ma[x - 1] = mb[y - 1] = true;
+                x--;
+                y--;
+            } else if (dp[x - 1][y] >= dp[x][y - 1]) x--;
+            else y--;
+        }
     }
 
     /** The dropped words are in the new text after all: stricter than "no loss", as they'd be let go of. */
@@ -149,6 +199,51 @@ final class ShownWords {
             break;
         }
         return shared;
+    }
+
+    /** Words to align: fillers left out; an unspaced string (no Latin word breaks) is compared letter by letter. */
+    private static List<String> alignTokens(String text) {
+        List<String> chars = letters(text);
+        if (chars.size() >= 2) {
+            List<String> w = words(text);
+            if (w.size() <= 1) return chars;
+        }
+        List<String> out = new ArrayList<>();
+        for (String word : words(text)) if (!FILLER.contains(word)) out.add(word);
+        return out;
+    }
+
+    private static boolean shorterUnspaced(String before, String after) {
+        List<String> a = letters(before), b = letters(after);
+        return !b.isEmpty() && b.size() < a.size() && inOrder(b, a) == b.size();
+    }
+
+    private static boolean meaningful(String w) {
+        if (w.isEmpty() || FILLER.contains(w)) return false;
+        if ("not".equals(w)) return true;
+        for (int i = 0; i < w.length(); ) {
+            int cp = w.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isDigit(cp) || Character.getType(cp) == Character.OTHER_LETTER) return true;
+        }
+        return w.length() >= 3;
+    }
+
+    private static List<String> letters(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null) return out;
+        String t = text.trim();
+        if (t.indexOf(' ') >= 0 || t.indexOf('\u3000') >= 0) return out;
+        for (int i = 0; i < t.length(); ) {
+            int cp = t.codePointAt(i);
+            i += Character.charCount(cp);
+            int type = Character.getType(cp);
+            if (Character.isLetterOrDigit(cp) || type == Character.NON_SPACING_MARK
+                    || type == Character.COMBINING_SPACING_MARK) {
+                out.add(new String(Character.toChars(cp)).toLowerCase(Locale.ROOT));
+            }
+        }
+        return out;
     }
 
     /** The words to compare: letters and digits only, lower case; punctuation alone is no word. */

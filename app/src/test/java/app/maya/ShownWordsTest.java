@@ -116,4 +116,73 @@ public class ShownWordsTest {
         assertEquals(full, v.result(full));
         assertEquals("", v.open());
     }
+
+    @Test
+    public void aShorterFinalThatDropsShownWordsIsALoss() {
+        String ten = "I want to know the opening hours of the science museum";
+        String six = "I want to know the opening hours";
+        assertTrue("10 shown, 6 in the final: the rest were gone", ShownWords.isLoss(ten, six));
+        ShownWords w = new ShownWords();
+        assertEquals(ten, w.partial(ten));
+        assertEquals(ten, w.finalResult(six));
+        assertTrue(w.lost());
+        assertEquals("", w.open());
+    }
+
+    @Test
+    public void aGoneEndingAMiddleGapOrOneMeaningfulWordIsALoss() {
+        assertTrue(ShownWords.isLoss("meet at the station tomorrow", "meet at the tomorrow"));
+        assertTrue(ShownWords.isLoss("please do not cancel", "please cancel"));
+        assertTrue(ShownWords.isLoss("book a table for eight people", "book a table for people"));
+        assertTrue(ShownWords.isLoss("the science museum in Chennai", "the science museum"));
+        ShownWords mid = new ShownWords();
+        mid.partial("meet at the station tomorrow");
+        assertEquals("meet at the station tomorrow", mid.result("meet at the tomorrow"));
+        assertTrue(mid.lost());
+    }
+
+    @Test
+    public void realCorrectionsAreNotALoss() {
+        assertFalse(ShownWords.isLoss("please book a table for seven", "please book a table for eight"));
+        assertFalse(ShownWords.isLoss("um please book a table", "please book a table"));
+        assertFalse(ShownWords.isLoss("book the table", "book a table"));
+        assertFalse(ShownWords.isLoss("please please book a table", "please book a table"));
+        assertFalse(ShownWords.isLoss("please book a table for to night", "Please book a table for tonight."));
+        assertFalse(ShownWords.isLoss("two adults and one child", "2 adults and 1 child"));
+        assertFalse(ShownWords.isLoss("turn on the lights", "turn on the lights"));
+        assertFalse(ShownWords.isLoss(
+                "I want to know the opening hours of the science museum in Chennai and also how much a ticket costs",
+                "I want to know the opening hours of the science museum in Chennai and also how much a ticket costs"));
+    }
+
+    @Test
+    public void aSegmentMissingFromTheFinalIsKept() {
+        ShownWords w = new ShownWords();
+        w.partial("please book a table for eight");
+        assertEquals("please book a table for eight", w.result("please book a table for eight"));
+        w.partial("on Friday");
+        assertEquals("please book a table for eight on Friday", w.finalResult("on Friday"));
+        assertTrue(w.lost());
+        assertEquals("", w.open());
+    }
+
+    @Test
+    public void languagesWithoutLatinLettersStillKeepGoneWords() {
+        String he = "אני רוצה לדעת שעות הפתיחה של המוזיאון";
+        String heShort = "אני רוצה לדעת שעות הפתיחה";
+        assertTrue(ShownWords.isLoss(he, heShort));
+        ShownWords hebrew = new ShownWords();
+        hebrew.partial(he);
+        assertEquals(he, hebrew.finalResult(heShort));
+        assertTrue(hebrew.lost());
+
+        String zh = "打开客厅的灯";
+        String zhShort = "打开灯";
+        assertTrue(ShownWords.isLoss(zh, zhShort));
+        ShownWords chinese = new ShownWords();
+        chinese.partial(zh);
+        assertEquals(zh, chinese.finalResult(zhShort));
+        assertTrue(chinese.lost());
+        assertFalse(ShownWords.isLoss(zh, zh));
+    }
 }

@@ -1478,6 +1478,29 @@ public class TapToTalkFlowTest {
         assertNull(r.controller.takeSpoken());
     }
 
+    @Test
+    public void aShorterFinalThatDropsShownWordsIsNotSent() {
+        TestRig r = listening();
+        String ten = "I want to know the opening hours of the science museum";
+        String six = "I want to know the opening hours";
+        r.lastCb().onPartial(ten);
+        r.controller.stop();
+        r.lastCb().onFinal(six);
+        assertEquals(ten, r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void aLongCompleteRequestAfterSilenceIsStillSent() {
+        TestRig r = listening();
+        String all = "I want to know the opening hours of the science museum in Chennai and also how much a ticket costs";
+        r.lastCb().onPartial(all);
+        r.controller.stop();
+        r.lastCb().onFinal(all);
+        assertEquals(all, r.controller.takeSpoken());
+    }
+
 
     @Test
     public void aPartDroppedByTheNextPartialStaysAndNothingIsSent() {
