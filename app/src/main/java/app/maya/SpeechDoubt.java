@@ -6,12 +6,18 @@ package app.maya;
  */
 final class SpeechDoubt {
     /** How a run listens: one session over the pauses; runs one after another; Maya's own recording, fed to them. */
-    static final String SESSION = "session", RUNS = "runs", FED = "fed";
+    static final String SESSION = "session", RUNS = "runs", FED = "fed", FED_SESSION = "fed session";
+
+    /** Maya's own recording is what is heard: nothing is lost between runs. */
+    static boolean fed(String way) {
+        return FED.equals(way) || FED_SESSION.equals(way);
+    }
 
     static final String NO_WORDS = "speech gave no words";
     static final String MANY_RUNS = "words from more than one run";
     static final String AT_RESTART = "speech at a restart";
     static final String NO_FINAL = "last part had no final result";
+    static final String LOST = "speech before the other recogniser started";
 
     /** Speech that begins this soon after a restarted run is ready may have lost its start. */
     static final long RESTART_MS = 700;
@@ -33,6 +39,7 @@ final class SpeechDoubt {
 
     void reset() {
         reason = null;
+        way = RUNS;
         resumed();
     }
 
@@ -66,7 +73,7 @@ final class SpeechDoubt {
     void began(long now) {
         beganAt = now;
         endedAt = 0;
-        if (restarted && !FED.equals(way) && (readyAt == 0 || now - readyAt < RESTART_MS)) mark(AT_RESTART);
+        if (restarted && !fed(way) && (readyAt == 0 || now - readyAt < RESTART_MS)) mark(AT_RESTART);
     }
 
     void ended(long now) {
@@ -89,7 +96,7 @@ final class SpeechDoubt {
                 counted = true;
                 runsWithWords++;
             }
-            if (runsWithWords > 1 && !FED.equals(way)) mark(MANY_RUNS);
+            if (runsWithWords > 1 && !fed(way)) mark(MANY_RUNS);
         } else if (beganAt > 0 && (endedAt == 0 || endedAt - beganAt > SAME_MOMENT_MS)) {
             mark(NO_WORDS);
         }
@@ -99,7 +106,7 @@ final class SpeechDoubt {
     /** A run ended by an error or a timeout. real: not just "no words" or "nothing said". */
     void failed(boolean real) {
         if ((beganAt > 0 && endedAt == 0) || (real && words)) mark(NO_FINAL);
-        else if (FED.equals(way) && loud && !words) mark(NO_WORDS);
+        else if (fed(way) && loud && !words) mark(NO_WORDS);
         result("");
     }
 
@@ -107,6 +114,16 @@ final class SpeechDoubt {
     void closed() {
         if (words) mark(NO_FINAL); // (words still open: their part never got its result)
         result("");
+    }
+
+    /** Speech is in Maya's recording that the recogniser now listening cannot get. */
+    void lost() {
+        mark(LOST);
+    }
+
+    /** For the log: how it listened and whether it doubts; empty when no run was made. */
+    String summary() {
+        return runs == 0 ? "" : ", way " + way + ", doubt " + (reason == null ? "no" : "yes: " + reason);
     }
 
     /** Why the words may be incomplete; null: no reason to doubt. */

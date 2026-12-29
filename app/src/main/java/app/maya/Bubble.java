@@ -1984,7 +1984,7 @@ final class Bubble implements ChatHub.Listener {
 
             @Override
             public void log(String line) {
-                android.util.Log.i("MayaMic", line);
+                android.util.Log.i("MayaMic", line + Voice.micSummary());
             }
 
             @Override

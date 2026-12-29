@@ -1233,6 +1233,7 @@ final class Prefs {
 
     static void setVoiceLangs(Context c, String csv) {
         sp(c).edit().putString("voice_langs", csv).apply();
+        OnDeviceSpeech.refresh(c);
     }
 
     /** The language to listen for next (one of voiceLangs). */
@@ -1245,6 +1246,7 @@ final class Prefs {
 
     static void setVoiceLang(Context c, String tag) {
         sp(c).edit().putString("voice_lang", tag).apply();
+        OnDeviceSpeech.refresh(c);
     }
 
     /** Whether the user has explicitly chosen a voice language (false on a fresh install). */
@@ -1263,6 +1265,7 @@ final class Prefs {
 
     static void setTapVoiceLang(Context c, String tag) {
         sp(c).edit().putString("tap_voice_lang", tag).apply();
+        OnDeviceSpeech.refresh(c);
     }
 
     /** Tap-to-talk's own mixed-speech flag (best effort on Android 14+ when supported). */

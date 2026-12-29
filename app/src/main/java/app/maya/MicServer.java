@@ -252,6 +252,11 @@ final class MicServer {
 
     /** As above, from the from-th piece of the capture (a later recognizer run goes on where the last one stopped). */
     static void pump(Capture k, OutputStream out, int from) {
+        pump(k, out, from, true);
+    }
+
+    /** quietAfter: false closes the stream right after the last piece. */
+    static void pump(Capture k, OutputStream out, int from, boolean quietAfter) {
         int i = from;
         try (OutputStream o = out) {
             while (k.on) {
@@ -272,7 +277,7 @@ final class MicServer {
             }
             // a little silence after the last word, at its pace, so the recognizer gets to show it before the end
             byte[] quiet = new byte[1280];
-            for (int n = 0; n < 20 && k.on; n++) {
+            for (int n = 0; quietAfter && n < 20 && k.on; n++) {
                 k.writing = android.os.SystemClock.uptimeMillis();
                 o.write(quiet);
                 k.writing = 0;

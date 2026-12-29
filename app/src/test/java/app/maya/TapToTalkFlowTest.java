@@ -178,6 +178,7 @@ public class TapToTalkFlowTest {
         int startCalls;
         int releases;
         int sessionFailures;
+        int fedFailures;
         /** How the next starts listen. */
         String way = SpeechDoubt.RUNS;
         int supportProbes;
@@ -208,6 +209,12 @@ public class TapToTalkFlowTest {
                                 new TapToTalk.RecognizerStartResult(h, Voice.StartStatus.STARTED);
                         res.way = way;
                         return res;
+                    }
+
+                    @Override
+                    public void fedFailed() {
+                        fedFailures++;
+                        way = SpeechDoubt.SESSION;
                     }
 
                     @Override
@@ -1421,6 +1428,77 @@ public class TapToTalkFlowTest {
         assertFalse(r.controller.machine.snapshot("").ready);
         last(r).onReady();
         assertTrue(r.controller.machine.snapshot("").ready);
+    }
+
+    // ------------------------------------------------------------------ Maya's recording into the on-device session
+
+    private static TestRig fedSession() {
+        TestRig r = new TestRig();
+        r.way = SpeechDoubt.FED_SESSION;
+        assertTrue(r.controller.start(r.owner));
+        return r;
+    }
+
+    @Test
+    public void theFedSessionListensFromTheTapAndSendsOnceAfterIt() {
+        TestRig r = fedSession();
+        assertTrue("Maya's recording hears before the recogniser is ready", r.controller.machine.snapshot("").ready);
+        last(r).onReady();
+        phrase(r, "one");
+        r.scheduler.advanceBy(2000);
+        phrase(r, "two");
+        r.controller.stop();
+        assertTrue(r.handles.get(0).finished);
+        assertNull("waits for the end of the session", r.controller.takeSpoken());
+        last(r).onSegment("three");
+        last(r).onEndSegmented();
+        assertEquals("one two three", r.controller.takeSpoken());
+        assertNull(r.controller.takeSpoken());
+        assertEquals(1, r.startCalls);
+    }
+
+    @Test
+    public void aSecondFedSessionIsNoReasonToDoubt() {
+        TestRig r = fedSession();
+        last(r).onReady();
+        phrase(r, "first");
+        last(r).onEndSegmented();
+        r.scheduler.advanceBy(100);
+        assertEquals(2, r.startCalls);
+        last(r).onReady();
+        phrase(r, "second");
+        r.controller.stop();
+        last(r).onEndSegmented();
+        assertEquals("first second", r.controller.takeSpoken());
+    }
+
+    @Test
+    public void aFedSessionThatFailsGoesToTheDefaultServiceOnce() {
+        TestRig r = fedSession();
+        last(r).onFedFailed(false);
+        r.scheduler.advanceBy(200);
+        assertEquals(2, r.startCalls);
+        assertEquals(1, r.fedFailures);
+        last(r).onReady();
+        r.scheduler.advanceBy(1000);
+        phrase(r, "words");
+        r.controller.stop();
+        last(r).onEndSegmented();
+        assertEquals("words", r.controller.takeSpoken());
+    }
+
+    @Test
+    public void speechTheFallbackCannotGetIsADoubt() {
+        TestRig r = fedSession();
+        last(r).onFedFailed(true);
+        r.scheduler.advanceBy(200);
+        last(r).onReady();
+        r.scheduler.advanceBy(1000);
+        phrase(r, "the rest");
+        r.controller.stop();
+        last(r).onEndSegmented();
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
     }
 
     // ------------------------------------------------------------------ listening through pauses

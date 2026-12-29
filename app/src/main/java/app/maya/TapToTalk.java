@@ -1170,6 +1170,10 @@ final class TapToTalk {
 
         default void onEndSegmented() {
         }
+
+        /** The on-device session failed at once; spoke: Maya's recording already held speech. */
+        default void onFedFailed(boolean spoke) {
+        }
     }
 
     static final class RecognizerStartResult {
@@ -1194,6 +1198,10 @@ final class TapToTalk {
          * and destroys it once on end, or the port destroys it once if starting fails.
          */
         RecognizerStartResult start(String lang, List<String> langs, RecognizerCallbacks callbacks, Object probe);
+
+        /** The on-device session failed: the next starts of this listening go to the default service. */
+        default void fedFailed() {
+        }
 
         /** A session failed twice running: the next starts are plain runs, and it counts against the service. */
         default void sessionFailed() {
@@ -1652,6 +1660,7 @@ final class TapToTalk {
 
             activeHandle = res.handle;
             doubt.way(res.way);
+            if (SpeechDoubt.fed(res.way)) machine.ready(true); // (Maya's own recording hears already)
             activeOwnerRef = new WeakReference<>(owner);
             activeOwnerStop = () -> {
                 if (activeSessionId == id && machine.isCurrent(id)) {
@@ -1744,6 +1753,27 @@ final class TapToTalk {
                     } else {
                         doubt.ended(clock.nowMs());
                     }
+                }
+
+                @Override
+                public void onFedFailed(boolean spoke) {
+                    if (!current()) return;
+                    called();
+                    if (spoke) doubt.lost();
+                    recognizer.fedFailed();
+                    cancelRunTimer();
+                    if (machine.state() == State.WORKING) {
+                        if (machine.onFinal(id, "")) {
+                            teardownSession(true);
+                            emit();
+                        }
+                        return;
+                    }
+                    between = true;
+                    run++;
+                    machine.ready(false);
+                    restartTimer = scheduler.postDelayed(() -> again(id, owner, lang, langs), 100);
+                    emit();
                 }
 
                 @Override
@@ -1872,7 +1902,7 @@ final class TapToTalk {
             }
             between = true;
             run++;
-            if (!SpeechDoubt.FED.equals(doubt.way())) machine.ready(false);
+            if (!SpeechDoubt.fed(doubt.way())) machine.ready(false);
             restartTimer = scheduler.postDelayed(() -> again(id, owner, lang, langs), silent ? 0 : 300);
             emit();
         }
@@ -1889,6 +1919,7 @@ final class TapToTalk {
             if (res.started()) {
                 activeHandle = res.handle;
                 doubt.way(res.way);
+                if (SpeechDoubt.fed(res.way)) machine.ready(true);
             } else if ((res.status == Voice.StartStatus.BUSY || res.status == Voice.StartStatus.ERROR)
                     && retries.again(false, 0)) {
                 between = true;
@@ -2115,8 +2146,8 @@ final class TapToTalk {
                     : end.stopReason == StopReason.SCREEN_LEFT || end.stopReason == StopReason.PHONE_LOCKED
                     ? "left the screen" : end.errorCode != 0 ? "service error " + end.errorCode
                     : state == State.NOTHING_HEARD ? "no speech" : "cancelled";
-            env.log("ended: " + why + ", restarts " + restarts + ", open " + (clock.nowMs() - openedAt) + " ms, way "
-                    + doubt.way() + ", doubt " + (doubt.reason() == null ? "no" : "yes: " + doubt.reason()));
+            env.log("ended: " + why + ", restarts " + restarts + ", open " + (clock.nowMs() - openedAt) + " ms"
+                    + doubt.summary());
             run++;
             between = false;
             if (restartTimer != null) {
@@ -2198,6 +2229,13 @@ final class TapToTalk {
     private static final RecognizerPort androidRecognizer = new RecognizerPort() {
         /** For this listening only: the session failed twice. */
         private boolean plainRuns;
+        /** For this listening only: the on-device session failed. */
+        private boolean noFed;
+
+        @Override
+        public void fedFailed() {
+            noFed = true;
+        }
 
         @Override
         public void sessionFailed() {
@@ -2225,9 +2263,16 @@ final class TapToTalk {
                 @Override public void onSpeech(boolean began) { callbacks.onSpeech(began); }
                 @Override public void onSegment(String text) { callbacks.onSegment(text); }
                 @Override public void onEndSegmented() { callbacks.onEndSegmented(); }
+                @Override public void onFedFailed(boolean spoke) { callbacks.onFedFailed(spoke); }
             };
             SpeechRecognizer existing = probe instanceof SpeechRecognizer ? (SpeechRecognizer) probe : null;
-            Voice.StartResult res = !plainRuns && Voice.sessionFor(app)
+            Voice.StartResult fed = null;
+            if (!noFed && Voice.fedSessionFor(app, lang, langs)) {
+                fed = Voice.startFedSession(app, existing, lang, new ArrayList<>(langs), listener);
+                existing = null; // (destroyed by it)
+            }
+            Voice.StartResult res = fed != null && fed.started() ? fed
+                    : !plainRuns && Voice.sessionFor(app)
                     ? Voice.startTapSession(app, existing, lang, new ArrayList<>(langs), listener)
                     : existing != null
                     ? Voice.startTapToTalkDetailedOn(app, existing, lang, new ArrayList<>(langs), listener)
@@ -2254,6 +2299,7 @@ final class TapToTalk {
         @Override
         public void release() {
             plainRuns = false;
+            noFed = false;
             Voice.releaseTapAudio();
         }
     };

@@ -20,6 +20,8 @@ public class MayaApp extends Application {
         EarlyDownload.resumeIfPending(this);
         // Refresh OpenCode's free model list and prices early off the main thread so waiting is rare.
         FreeModels.warmUp(this);
+        // Which languages the on-device recogniser has: asked now, so a tap on a mic never waits for it
+        OnDeviceSpeech.refresh(this);
         // Count every Maya screen in front (old Screen subclasses and the newer Maya activities alike) so the floating
         // bubble stays hidden over any of Maya's own full screens and comes back when another app is in front.
         registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {

@@ -197,6 +197,10 @@ final class Voice {
         default void onSpeech(boolean began) {
         }
 
+        /** The on-device session failed at once; spoke: Maya's recording already held speech. */
+        default void onFedFailed(boolean spoke) {
+        }
+
         /** The segmented session ended (stop was asked, or the recogniser ended it). */
         default void onEndSegmented() {
         }
@@ -393,6 +397,33 @@ final class Voice {
         ownPrefs(c).edit().remove("session " + recognizerId(c)).apply();
     }
 
+    /** The on-device recogniser's failures in a row since Maya started; after two, it's left alone till the next. */
+    private static int fedFailures;
+
+    /**
+     * The first choice (Android 13+): the on-device recogniser, hearing Maya's own recording in one segmented session.
+     * Only where it is there and has every language of this listening.
+     */
+    static boolean fedSessionFor(Context c, String lang, java.util.List<String> langs) {
+        return fedFailures < 2 && OnDeviceSpeech.usable(c, lang, langs);
+    }
+
+    static void fedWorked() {
+        fedFailures = 0;
+    }
+
+    /** Tap to talk on the on-device recogniser with Maya's recording. existing (the default service's) isn't used. */
+    static StartResult startFedSession(Context c, SpeechRecognizer existing, String lang, ArrayList<String> langs,
+                                       final TapListener tap) {
+        destroyExisting(existing);
+        return released(startRun(c, lang, langs, tap, false, true, null, true, true));
+    }
+
+    @android.annotation.TargetApi(33)
+    private static void askFedSession(Intent i) {
+        i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
+    }
+
     @android.annotation.TargetApi(33)
     private static void askOneSession(Intent i) {
         i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS);
@@ -418,6 +449,11 @@ final class Voice {
     /** Why the words of this listening may be incomplete; null: no reason. */
     static String doubt() {
         return phoneDoubt.reason();
+    }
+
+    /** How the mic by hand listened and whether it doubts, for the log. */
+    static String micSummary() {
+        return phoneDoubt.summary();
     }
 
     static int doubtMessage(String words) {
@@ -470,6 +506,12 @@ final class Voice {
 
     private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live,
                                         boolean onDevice, SpeechRecognizer existing, final boolean segmented) {
+        return startRun(c, lang, langs, tap, live, onDevice, existing, segmented, false);
+    }
+
+    private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live,
+                                        boolean onDevice, SpeechRecognizer existing, final boolean segmented,
+                                        final boolean fed) {
         if (c == null || tap == null) {
             destroyExisting(existing);
             return new StartResult(null, StartStatus.ERROR, "no context");
@@ -495,6 +537,7 @@ final class Voice {
         silenceOutputs();
         final Context app = c.getApplicationContext();
         final Object run = new Object();
+        final long startedAt = android.os.SystemClock.uptimeMillis();
         tapGate.start(run);
         phoneRun = run;
         final Listener bridge = new Listener() {
@@ -558,6 +601,11 @@ final class Voice {
             @Override
             public void onError(int error) {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
+                if (fed && !tapWords && (tapReadyAt == 0
+                        || android.os.SystemClock.uptimeMillis() - startedAt < SpeechDoubt.SESSION_QUICK_MS)) {
+                    fedTapFailed(tap);
+                    return;
+                }
                 if (!live) markTapAudio(false);
                 finish(live);
                 screenHold();
@@ -588,11 +636,16 @@ final class Voice {
             public void onSegmentResults(Bundle b) {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
                 String t = best(b);
+                if (fed && t != null && !t.trim().isEmpty()) {
+                    tapWords = true;
+                    fedWorked();
+                }
                 if (t != null) tap.onSegment(t.trim());
             }
             @Override
             public void onEndOfSegmentedSession() {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
+                if (fed) markTapAudio(false); // (a next session goes on from here in the recording)
                 finish(live);
                 screenHold();
                 tap.onEndSegmented();
@@ -607,12 +660,23 @@ final class Voice {
                 intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_000);
             }
             boolean session = !live && segmented && android.os.Build.VERSION.SDK_INT >= 33;
-            if (session) askOneSession(intent);
+            if (session && !fed) askOneSession(intent);
+            if (fed) {
+                feedTap(app, intent, run, tap, true);
+                if (tapCap == null || tapIn == null) { // (no recording: the default service instead)
+                    finish();
+                    screenHold();
+                    return new StartResult(null, StartStatus.ERROR, "no recording");
+                }
+                askFedSession(intent);
+            }
             // Maya's own recording, as for the mic by hand: the next run starts with no beep and no gap
-            if (!live && !segmented && ownAudio(c)) feedTap(app, intent, run, tap);
+            if (!live && !segmented && ownAudio(c)) feedTap(app, intent, run, tap, false);
             recognizer.startListening(intent);
+            tapSessionRun = fed ? run : null;
             StartResult started = new StartResult(run, StartStatus.STARTED, "");
-            if (session) started.way = SpeechDoubt.SESSION;
+            if (fed) started.way = SpeechDoubt.FED_SESSION;
+            else if (session) started.way = SpeechDoubt.SESSION;
             else if (!live && tapCap != null && tapIn != null) started.way = SpeechDoubt.FED;
             return started;
         } catch (Exception e) {
@@ -630,13 +694,19 @@ final class Voice {
 
     /** Tap-to-talk's one recording across a session's recognizer runs (Android 13+), and where the next run starts. */
     private static MicServer.Capture tapCap;
+    private static Object tapSessionRun;
     private static android.os.ParcelFileDescriptor tapIn;
     private static TapListener tapEars;
     private static int tapFrom;
     private static long tapReadyAt;
     private static boolean tapWords, tapMarked;
 
-    private static void feedTap(final Context app, Intent intent, final Object run, final TapListener tap) {
+    /** What Maya's own recording heard in the fed session now running: speech or not. */
+    private static EndOfSpeech fedEars;
+
+    private static void feedTap(final Context app, Intent intent, final Object run, final TapListener tap,
+                                final boolean session) {
+        fedEars = new EndOfSpeech(0, android.os.SystemClock.uptimeMillis());
         closeTapIn();
         tapEars = tap;
         tapWords = tapMarked = false;
@@ -645,6 +715,7 @@ final class Voice {
             if (tapCap != null) tapCap.end();
             tapFrom = 0;
             tapCap = MicServer.capture(app, v -> ends.post(() -> {
+                if (fedEars != null) fedEars.hears(v, android.os.SystemClock.uptimeMillis());
                 if (tapEars != null && tapGate.acceptsListeningCallback(phoneRun)) tapEars.onLevel(v);
             }));
         }
@@ -659,7 +730,7 @@ final class Voice {
             }
             final java.io.OutputStream out = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(p[1]);
             final int from = tapFrom;
-            new Thread(() -> MicServer.pump(k, out, from), "tap-pump").start();
+            new Thread(() -> MicServer.pump(k, out, from, !session), "tap-pump").start();
         } catch (java.io.IOException e) {
             releaseTapAudio();
             return;
@@ -668,7 +739,39 @@ final class Voice {
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
-        watchTapPipe(app, run, tap, k);
+        if (session) watchFedTap(run, tap, k);
+        else watchTapPipe(app, run, tap, k);
+    }
+
+    /** The on-device session that never gets ready, or doesn't read the pipe: over to the default service. */
+    private static void watchFedTap(final Object run, final TapListener tap, final MicServer.Capture k) {
+        final long startedAt = android.os.SystemClock.uptimeMillis();
+        ends.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (phoneRun != run || tapCap != k || !k.recording || tapWords) return;
+                if (unread(k, tapReadyAt, startedAt)) {
+                    fedTapFailed(tap);
+                    return;
+                }
+                ends.postDelayed(this, 100);
+            }
+        }, 100);
+    }
+
+    private static boolean unread(MicServer.Capture k, long readyAt, long startedAt) {
+        long w = k.writing, now = android.os.SystemClock.uptimeMillis();
+        if (readyAt == 0) return now - startedAt > SpeechDoubt.SESSION_QUICK_MS;
+        return w != 0 && now - Math.max(w, readyAt) > 1000;
+    }
+
+    private static void fedTapFailed(TapListener tap) {
+        fedFailures++;
+        boolean spoke = fedEars != null && fedEars.spoke();
+        releaseTapAudio(); // (before another recogniser opens the microphone)
+        finish();
+        screenHold();
+        tap.onFedFailed(spoke);
     }
 
     /**
@@ -731,6 +834,7 @@ final class Voice {
         if (run != null && phoneRun == run && recognizer != null && tapGate.onFinishRequested(run)) {
             if (tapCap != null && tapCap.recording) { // its stream ends once all of it is in; then the result comes
                 tapCap.stop();
+                if (tapSessionRun == run) return; // (the pipe closes after its last bytes, and the session ends)
                 ends.postDelayed(() -> {
                     if (phoneRun == run && recognizer != null) recognizer.stopListening();
                 }, 2000);
@@ -772,13 +876,22 @@ final class Voice {
     /** failures: how often a session just failed for this listening; after two, it's today's runs. */
     private static void startPhone(final Context c, final Listener l, final String lang, boolean own,
                                    final int failures) {
+        startPhone(c, l, lang, own, failures, false);
+    }
+
+    /** noFed: the on-device session just failed for this listening. */
+    private static void startPhone(final Context c, final Listener l, final String lang, boolean own,
+                                   final int failures, final boolean noFed) {
         final Object run = new Object();
         // the mic by hand: the words heard stand when the recognizer ends with no result (fed Maya's audio, its final
         // result comes empty). Hands-free (a card's answer, talk, a note), a rejected guess answers nothing, as before
         final boolean keepHeard = held || KeepHearing.current != null;
         // a tapped microphone: one session over the pauses, where it works
-        final boolean session = keepHeard && failures < 2 && sessionFor(c);
-        if (session) own = false;
+        final ArrayList<String> langs = new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(",")));
+        boolean wantFed = keepHeard && !noFed && fedSessionFor(c, lang, langs);
+        final boolean oneSession = keepHeard && failures < 2 && sessionFor(c);
+        if (wantFed) own = true;
+        else if (oneSession) own = false;
         else if (failures > 0) own = ownAudio(c);
         phoneRun = run;
         phoneSessionEnd = null;
@@ -787,7 +900,9 @@ final class Voice {
         final long startedAt = android.os.SystemClock.uptimeMillis();
         // Recording starts now, in Maya; the recognizer gets it all once it's up (no first words lost)
         if (own) {
+            fedEars = new EndOfSpeech(0, startedAt);
             phoneCap = MicServer.capture(c.getApplicationContext(), v -> ends.post(() -> {
+                if (current == l && fedEars != null) fedEars.hears(v, android.os.SystemClock.uptimeMillis());
                 if (current == l) l.onLevel(v);
             }));
             if (phoneCap != null) {
@@ -800,8 +915,10 @@ final class Voice {
                     }
                     final MicServer.Capture k = phoneCap;
                     final java.io.OutputStream out = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(p[1]);
+                    final boolean fedPump = wantFed;
                     new Thread(() -> {
-                        MicServer.pump(k, out);
+                        MicServer.pump(k, out, 0, !fedPump);
+                        if (fedPump) return; // (the pipe is closed: the session ends by itself)
                         final long in = android.os.SystemClock.uptimeMillis();
                         ends.post(new Runnable() { // all of it in (after Pause or Send): once its words settle, it finishes
                             @Override
@@ -816,19 +933,25 @@ final class Voice {
                             }
                         });
                     }, "phone-pump").start();
-                    watchPipe(c, l, lang, run, k);
+                    if (!wantFed) watchPipe(c, l, lang, run, k);
                 } catch (java.io.IOException e) {
                     phoneCap.end();
                     phoneCap = null;
                 }
             }
         }
+        final boolean fed = wantFed && phoneCap != null && phoneIn != null;
+        final boolean session = fed || oneSession;
+        phoneFed = fed;
         try {
             phonePartial = "";
             phoneWaiting = phoneCap == null;
             l.onStatus(phoneCap != null ? null : c.getString(R.string.maya_voice_one_moment));
-            phoneDoubt.run(session ? SpeechDoubt.SESSION : phoneCap != null ? SpeechDoubt.FED : SpeechDoubt.RUNS);
-            recognizer = SpeechRecognizer.createSpeechRecognizer(c.getApplicationContext());
+            phoneDoubt.run(fed ? SpeechDoubt.FED_SESSION : session ? SpeechDoubt.SESSION
+                    : phoneCap != null ? SpeechDoubt.FED : SpeechDoubt.RUNS);
+            recognizer = fed && android.os.Build.VERSION.SDK_INT >= 33
+                    ? SpeechRecognizer.createOnDeviceSpeechRecognizer(c.getApplicationContext())
+                    : SpeechRecognizer.createSpeechRecognizer(c.getApplicationContext());
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override
                 public void onPartialResults(Bundle b) {
@@ -847,6 +970,7 @@ final class Voice {
                     if (phoneRun != run) return;
                     String t = best(b);
                     if (t == null || t.trim().isEmpty()) t = phonePartial;
+                    else if (fed) fedWorked();
                     else sessionWorked(c);
                     phoneDoubt.result(t);
                     phonePartial = "";
@@ -883,7 +1007,12 @@ final class Voice {
                     if (phoneRun != run) return; // (abandoned: started again on its own microphone)
                     lastError = error;
                     String said = MicRules.join(segments[0], phonePartial);
-                    if (session && !speech[0] && said.trim().isEmpty() && !SpeechDoubt.sessionExcuses(error)
+                    if (fed && said.trim().isEmpty() && (phoneReadyAt == 0
+                            || android.os.SystemClock.uptimeMillis() - startedAt < SpeechDoubt.SESSION_QUICK_MS)) {
+                        fedPhoneFailed(c, l, lang, failures);
+                        return;
+                    }
+                    if (session && !fed && !speech[0] && said.trim().isEmpty() && !SpeechDoubt.sessionExcuses(error)
                             && android.os.SystemClock.uptimeMillis() - startedAt < SpeechDoubt.SESSION_QUICK_MS) {
                         if (failures + 1 >= 2) sessionFailed(c);
                         retryPhone(c, l, lang, run, failures + 1);
@@ -936,7 +1065,6 @@ final class Voice {
                 }
                 @Override public void onEvent(int type, Bundle b) {}
             });
-            ArrayList<String> langs = new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(",")));
             Intent i = SpeechHints.withHints(buildSpeechIntent(lang, langs, false), c);
             if (phoneIn != null) {
                 i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, phoneIn)
@@ -946,7 +1074,8 @@ final class Voice {
             }
             phoneReadyAt = 0;
             if (session && android.os.Build.VERSION.SDK_INT >= 33) {
-                askOneSession(i);
+                if (fed) askFedSession(i);
+                else askOneSession(i);
                 phoneSessionEnd = () -> { // (a stop it didn't answer: what was heard goes out, doubted)
                     if (phoneRun != run || current != l) return;
                     phoneDoubt.failed(true);
@@ -957,6 +1086,7 @@ final class Voice {
                 };
             }
             recognizer.startListening(i);
+            if (fed) watchFedPhone(c, l, lang, run, phoneCap, failures);
         } catch (Exception e) { // nothing listens: Maya's own recording is let go too
             finish();
             screenHold();
@@ -965,6 +1095,49 @@ final class Voice {
     }
 
     private static long phoneReadyAt;
+    /** The mic by hand now runs the on-device session. */
+    private static boolean phoneFed;
+
+    private static void watchFedPhone(final Context c, final Listener l, final String lang, final Object run,
+                                      final MicServer.Capture k, final int failures) {
+        final long startedAt = android.os.SystemClock.uptimeMillis();
+        ends.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (phoneRun != run || current != l || phoneCap != k || !k.recording || !phonePartial.isEmpty()) return;
+                if (unread(k, phoneReadyAt, startedAt)) {
+                    fedPhoneFailed(c, l, lang, failures);
+                    return;
+                }
+                ends.postDelayed(this, 100);
+            }
+        }, 100);
+    }
+
+    /** Over to the default service, once for this listening; speech it cannot get is a doubt. */
+    private static void fedPhoneFailed(Context c, Listener l, String lang, int failures) {
+        fedFailures++;
+        if (fedEars != null && fedEars.spoke()) phoneDoubt.lost();
+        phoneDoubt.failed(false);
+        boolean stillListening = phoneCap != null && phoneCap.recording;
+        phoneRun = null; // (its callbacks dropped)
+        phoneSessionEnd = null;
+        if (recognizer != null) {
+            recognizer.destroy();
+            recognizer = null;
+        }
+        if (phoneCap != null) {
+            phoneCap.end();
+            phoneCap = null;
+        }
+        closePhoneIn();
+        if (stillListening) {
+            startPhone(c, l, lang, false, failures, true);
+        } else { // (stopped meanwhile: nothing more to listen to)
+            finish();
+            l.onEnd(c.getString(R.string.voice_didnt_catch));
+        }
+    }
 
     /** A session that failed at once: a short wait, then again. A stop meanwhile ends the listening. */
     private static void retryPhone(final Context c, final Listener l, final String lang, final Object run,
@@ -1185,6 +1358,11 @@ final class Voice {
         }
         if (Parakeet.active()) {
             Parakeet.finish();
+            return;
+        }
+        if (phoneCap != null && phoneFed) { // (the pipe closes after its last bytes, and the session ends)
+            phoneCap.stop();
+            if (phoneSessionEnd != null) ends.postDelayed(phoneSessionEnd, TapToTalk.FINISHING_TIMEOUT_MS);
             return;
         }
         if (phoneCap != null) { // (its own audio: the stream ends once all of it is in; the recognizer then finishes)

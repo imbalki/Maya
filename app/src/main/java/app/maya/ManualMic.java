@@ -379,7 +379,7 @@ final class ManualMic {
         if (openedAt == 0) return;
         android.util.Log.i("MayaMic", "composer ended: " + (why != null ? why : otherwise)
                 + (nothing && !speech.spoke() ? ", no speech" : "") + ", restarts " + restarts + ", open "
-                + (android.os.SystemClock.uptimeMillis() - openedAt) + " ms");
+                + (android.os.SystemClock.uptimeMillis() - openedAt) + " ms" + Voice.micSummary());
         openedAt = 0;
     }
 
