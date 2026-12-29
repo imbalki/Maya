@@ -109,7 +109,7 @@ public class MayaSavedHealthLogicTest {
         String saved = readSource("MayaSavedActivity.java");
         assertTrue("the Saved row asks the shared label helper",
                 saved.contains("getString(MayaSavedHealthLogic.savedRowLabelRes(item))"));
-        assertTrue("the rule itself is unchanged: DirectRules checks Always for both calls and texts",
+        assertFalse("an older Always must not skip sending",
                 readSource("DirectRules.java").contains("rules.always(t.name, t.number)"));
     }
 

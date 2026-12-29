@@ -324,14 +324,9 @@ final class DirectRules {
         while (true) {
             what = ch + "|" + t.number + "|" + now;
             earlier = memory.tried(chat, what);
-            // Always was said for this contact with this number (the very same text again, and changed words, still show a card)
-            if (earlier == null && !changed && rules.always(t.name, t.number)) break;
             Answer a = p.card(ch, t, now, earlier);
-            if (a.pick == Pick.ALWAYS && t.name != null) {
-                rules.putAlways(t.name, t.number);
-                break;
-            }
-            if (a.pick == Pick.THIS_TIME) break;
+            // sending to a person never stores Always; an older Always does not skip the card
+            if (a.pick == Pick.THIS_TIME || a.pick == Pick.ALWAYS) break;
             if (a.pick == Pick.WORDS && !VoiceAnswers.refuses(a.words)) return words(ch, a.words);
             if (a.pick == Pick.CHANGE && !call) {
                 changed = true;

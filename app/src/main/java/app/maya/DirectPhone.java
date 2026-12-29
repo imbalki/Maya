@@ -300,13 +300,10 @@ final class DirectPhone implements DirectRules.Phone {
         List<String> options = new ArrayList<>();
         List<DirectRules.Pick> picks = new ArrayList<>();
         add(options, picks, R.string.maya_contact_this_time, DirectRules.Pick.THIS_TIME);
-        if (t.name != null) add(options, picks, R.string.maya_contact_always_this, DirectRules.Pick.ALWAYS);
         if (!call) add(options, picks, R.string.maya_direct_change, DirectRules.Pick.CHANGE);
         add(options, picks, R.string.maya_contact_dont, DirectRules.Pick.NO);
         add(options, picks, R.string.maya_contact_never, DirectRules.Pick.NEVER);
-        DirectRules.Answer a = as(ask(action(ch), question, options, about), picks.toArray(new DirectRules.Pick[0]));
-        // (said aloud, "always" is a yes for now: only a finger keeps it for good)
-        return a.pick == DirectRules.Pick.ALWAYS && !a.tapped ? new DirectRules.Answer(DirectRules.Pick.THIS_TIME, null, a.index) : a;
+        return as(ask(action(ch), question, options, about), picks.toArray(new DirectRules.Pick[0]));
     }
 
     private void add(List<String> options, List<DirectRules.Pick> picks, int label, DirectRules.Pick pick) {

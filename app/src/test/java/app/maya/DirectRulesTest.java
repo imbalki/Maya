@@ -499,70 +499,80 @@ public class DirectRulesTest {
     }
 
     @Test
-    public void alwaysCoversTextsAndCallsToThatContactAndNumber() throws Exception {
+    public void alwaysDoesNotSkipSendingAndIsNotStored() throws Exception {
         phone.says(DirectRules.Pick.ALWAYS);
         assertTrue(text("Anna Example", "hi").startsWith("Sent."));
+        phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue(text("Anna Example", "hello").startsWith("Sent."));
+        phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue(text(ANNA, "later").startsWith("Sent."));
         phone.words = "call Anna Example";
+        phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue(call("Anna Example").startsWith("The phone was asked"));
-        assertEquals("only the first one was asked about", 1, phone.cards.size());
+        assertEquals("every send and call is asked", 4, phone.cards.size());
         assertEquals(4, phone.out.size());
-        assertEquals(1, new SendRules.Store(new File(dir.getRoot().listFiles()[0], "rules.tsv")).all().size());
+        assertTrue(new SendRules.Store(new File(dir.getRoot().listFiles()[0], "rules.tsv")).all().isEmpty());
 
         phone.says(DirectRules.Pick.NO);
         text("Bob Sample", "hi");
-        assertEquals("someone else is asked about", 2, phone.cards.size());
+        assertEquals("someone else is asked about", 5, phone.cards.size());
     }
 
     @Test
-    public void alwaysAsksAgainForAnotherNumberTheSameTextAndAfterItWasTakenBack() throws Exception {
+    public void olderAlwaysStillAsksEveryTime() throws Exception {
         rules.putAlways("Anna Example", ANNA);
+        phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue(text("Anna Example", "hi").startsWith("Sent."));
+        assertEquals(1, phone.cards.size());
+
         phone.says(DirectRules.Pick.NO);
         text("Anna Example", "hi");
-        assertEquals("the very same text again", 1, phone.cards.size());
+        assertEquals("the very same text again", 2, phone.cards.size());
 
         phone.people = new ArrayList<>(Collections.singletonList(person("Anna Example", ANNA2)));
         phone.says(DirectRules.Pick.NO);
         text("Anna Example", "new number");
-        assertEquals(2, phone.cards.size());
+        assertEquals(3, phone.cards.size());
 
         phone.people = new ArrayList<>(Collections.singletonList(person("Bob Sample", ANNA)));
         phone.mark = "2";
         phone.says(DirectRules.Pick.NO);
         text("Bob Sample", "the number is someone else's now");
-        assertEquals(3, phone.cards.size());
+        assertEquals(4, phone.cards.size());
 
         phone.people = new ArrayList<>(Collections.singletonList(person("Anna Example", ANNA)));
         phone.mark = "3";
         rules.remove(SMS, rules.all().get(0).key);
         phone.says(DirectRules.Pick.NEVER);
         text("Anna Example", "taken back");
-        assertEquals(4, phone.cards.size());
+        assertEquals(5, phone.cards.size());
         assertFalse(rules.always("Anna Example", ANNA));
     }
 
     @Test
     public void neverEndsAnEarlierAlways() throws Exception {
         rules.putAlways("Anna Example", ANNA);
-        text("Anna Example", "hi");
         phone.says(DirectRules.Pick.NEVER);
-        text("Anna Example", "hi");
+        assertEquals(DirectRules.no(SMS), text("Anna Example", "hi"));
+        assertEquals(1, phone.cards.size());
+        assertTrue(phone.out.isEmpty());
         assertFalse(rules.always("Anna Example", ANNA));
         assertTrue(rules.never(SMS, ANNA));
+        text("Anna Example", "hi");
+        assertEquals("Never is remembered: no second card", 1, phone.cards.size());
     }
 
     @Test
     public void whatTheNetworkDidNotTakeIsSaidAndAskedAgain() throws Exception {
         rules.putAlways("Anna Example", ANNA);
         phone.went = DirectRules.Went.NOT_TAKEN;
+        phone.says(DirectRules.Pick.THIS_TIME);
         String told = text("Anna Example", "hi");
         assertTrue(told, told.startsWith("Not sent: the mobile network didn't take it.") && told.contains("Don't send it again by yourself"));
         phone.went = DirectRules.Went.OUT;
         phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue(text("Anna Example", "hi").startsWith("Sent."));
-        assertEquals("even with Always, a second try shows its card", 1, phone.cards.size());
+        assertEquals("an older Always still shows a card, and a second try does too", 2, phone.cards.size());
 
         assertEquals(DirectRules.Went.OUT, DirectRules.listed(2));
         assertEquals(DirectRules.Went.NOT_TAKEN, DirectRules.listed(5));
@@ -572,11 +582,10 @@ public class DirectRulesTest {
     @Test
     public void changedWordsShowACardEvenWithAlways() throws Exception {
         rules.putAlways("Anna Example", ANNA);
-        text("Anna Example", "hi");
         phone.says(DirectRules.Pick.CHANGE).says(DirectRules.Pick.WORDS, "hello there").says(DirectRules.Pick.NO);
         text("Anna Example", "hi");
-        assertEquals("the repeat, the new words, and their own card", 3, phone.cards.size());
-        assertEquals("only the first text went", 1, phone.out.size());
+        assertEquals("the first card, the new words, and their own card", 3, phone.cards.size());
+        assertTrue(phone.out.isEmpty());
         assertTrue(TestFiles.read("src/main/res/values/strings_maya.xml").contains(">Always for this contact (texts and calls)<"));
     }
 }
