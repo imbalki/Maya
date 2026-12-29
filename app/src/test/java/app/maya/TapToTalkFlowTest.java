@@ -1430,6 +1430,29 @@ public class TapToTalkFlowTest {
         assertTrue(r.controller.machine.snapshot("").ready);
     }
 
+    @Test
+    public void theStopButtonPromisesASendOnlyWhileNothingIsDoubted() {
+        TestRig r = session();
+        phrase(r, "how much does it cost");
+        assertFalse(r.controller.machine.snapshot("").doubting);
+        assertEquals(R.string.maya_home_voice_stop,
+                MayaHomeLogic.stopLabel(r.controller.machine.snapshot("").doubting));
+        last(r).onSpeech(true); // heard, and no words came of it
+        r.scheduler.advanceBy(900);
+        last(r).onSpeech(false);
+        last(r).onSegment("");
+        assertTrue(r.controller.machine.snapshot("").doubting);
+        assertTrue(r.emitted.get(r.emitted.size() - 1).doubting);
+        assertEquals(R.string.maya_voice_action_stop,
+                MayaHomeLogic.stopLabel(r.controller.machine.snapshot("").doubting));
+        r.controller.stop();
+        last(r).onEndSegmented();
+        assertNull(r.controller.takeSpoken());
+
+        TestRig next = session();
+        assertFalse(next.controller.machine.snapshot("").doubting);
+    }
+
     // ------------------------------------------------------------------ words shown are not lost
 
     @Test

@@ -102,6 +102,11 @@ final class MayaHomeLogic {
     }
 
     /** Free AI can be retried with Send. Drafts elsewhere remain editable. */
+    /** The button under the microphone while listening: it promises a send only when a tap would send. */
+    static int stopLabel(boolean doubting) {
+        return doubting ? R.string.maya_voice_action_stop : R.string.maya_home_voice_stop;
+    }
+
     static boolean canSend(Availability availability, String draft) {
         return (availability == Availability.READY || availability == Availability.FREE_BUSY)
                 && draft != null && !draft.trim().isEmpty();
