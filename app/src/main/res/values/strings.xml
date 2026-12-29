@@ -3906,4 +3906,5 @@
     <string name="handback_expired">You had control for 30 minutes, so Maya stopped the task.</string>
     <!-- Live voice: a question Maya asked can be answered aloud -->
     <string name="ask_say_or_tap">Say your answer, or tap it.</string>
+    <string name="hub_answering_now">Answering from what was found so far</string>
 </resources>

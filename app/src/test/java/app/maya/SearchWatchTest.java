@@ -140,4 +140,84 @@ public class SearchWatchTest {
         assertFalse(Settle.collectLate(14_999));
         assertTrue(Settle.collectLate(15_000));
     }
+
+    private static SearchWatch searching(String q) {
+        SearchWatch w = new SearchWatch(q, T0);
+        w.sawSearch();
+        return w;
+    }
+
+    private static boolean wrap(SearchWatch w, WaitTimes cards, long now) {
+        return w.wrapUpDue(now, from -> cards.working("a", from, now));
+    }
+
+    @Test
+    public void theRunIsEndedAfterTheReminderOrAMinuteAfterItWasDue() {
+        WaitTimes none = new WaitTimes();
+        SearchWatch handed = searching("Find a train to Beta");
+        handed.handed(T0 + 200_000);
+        assertFalse(wrap(handed, none, T0 + 200_000 + SearchWatch.AFTER_HANDED_MS - 1));
+        assertTrue(wrap(handed, none, T0 + 200_000 + SearchWatch.AFTER_HANDED_MS));
+        SearchWatch silent = searching("Find a train to Beta");
+        assertFalse(wrap(silent, none, T0 + SearchWatch.LIMIT_MS + SearchWatch.AFTER_DUE_MS - 1));
+        assertTrue(wrap(silent, none, T0 + SearchWatch.LIMIT_MS + SearchWatch.AFTER_DUE_MS));
+    }
+
+    @Test
+    public void aWaitingCardHoldsItBack() {
+        WaitTimes cards = new WaitTimes();
+        SearchWatch w = searching("Find a train to Beta");
+        w.handed(T0 + 200_000);
+        cards.began("a", T0 + 210_000);
+        cards.ended("a", T0 + 300_000);
+        assertFalse(wrap(w, cards, T0 + 300_000 + 34_000));
+        assertTrue(wrap(w, cards, T0 + 300_000 + 35_000));
+    }
+
+    @Test
+    public void onceForARequestAndStopWins() {
+        WaitTimes none = new WaitTimes();
+        SearchWatch w = searching("Find a train to Beta");
+        w.handed(T0);
+        w.halt();
+        assertFalse(wrap(w, none, T0 + 100_000));
+        assertTrue(w.halting());
+        assertTrue(w.takeAnswerTurn());
+        assertFalse("only once", w.takeAnswerTurn());
+        SearchWatch stopped = searching("Find a train to Beta");
+        stopped.halt();
+        stopped.userStopped();
+        assertFalse(stopped.halting());
+        assertFalse(stopped.takeAnswerTurn());
+        SearchWatch before = searching("Find a train to Beta");
+        before.handed(T0);
+        before.userStopped();
+        assertFalse(wrap(before, none, T0 + 100_000));
+    }
+
+    @Test
+    public void neverAfterAnAnswerKeepLookingAnActionOrABasket() {
+        WaitTimes none = new WaitTimes();
+        for (String q : new String[]{"Open the train app", "Find soap and put it in my basket",
+                "Find all the trains to Beta"}) {
+            SearchWatch w = searching(q);
+            w.handed(T0);
+            assertFalse(q, wrap(w, none, T0 + 900_000));
+        }
+        SearchWatch keep = searching("Find a train to Beta");
+        keep.handed(T0);
+        keep.userSaid("Keep looking");
+        assertFalse(wrap(keep, none, T0 + 100_000));
+        SearchWatch answered = searching("Find a train to Beta");
+        answered.handed(T0);
+        answered.answered("The 10:00 train has 82 seats at 905.");
+        assertFalse(wrap(answered, none, T0 + 100_000));
+    }
+
+    @Test
+    public void theNotesGoAlongWithTheAnswerTurn() {
+        assertEquals(SearchWatch.ANSWER_NOW, SearchWatch.answerPrompt(""));
+        String with = SearchWatch.answerPrompt("only morning ones");
+        assertTrue(with.startsWith(SearchWatch.ANSWER_NOW) && with.endsWith("only morning ones"));
+    }
 }

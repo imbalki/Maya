@@ -37,6 +37,7 @@ final class SearchWatch {
     private static final Pattern NEGATED = Pattern.compile("(?iu)\\b(?:do\\s+not|don['’]?t|without|no\\s+need\\s+to|never)\\s+"
             + NOT_DONE + "(?:(?:\\s*,\\s*|\\s+)(?:(?:or|and|nor)\\s+)?" + NOT_DONE + ")*");
     private static final Pattern COMPARE = Pattern.compile("(?iu)\\bcompar(?:e|es|ing|ison)\\b");
+    private static final Pattern BASKET = Pattern.compile("(?iu)\\b(basket|cart|trolley|bag)\\b");
     private static final Pattern LONG_SEARCH = Pattern.compile("(?iu)\\b(all|every|each|complete|completing|full|"
             + "thorough|thoroughly|exhaustive|exhaustively|deep|research|detailed|in\\s+detail|everything|comprehensive|"
             + "entire|take\\s+your\\s+time|long\\s+search)\\b");
@@ -56,7 +57,9 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll, compare;
+    private final boolean watch, wantsAll, compare, basket;
+    private long dueAt, handedAt;
+    private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
     private boolean searching, answered, keepLooking, delivered;
 
@@ -66,6 +69,7 @@ final class SearchWatch {
         this.keepLooking = saysKeepLooking(q);
         this.wantsAll = longSearch(q);
         this.compare = asksToCompare(q);
+        this.basket = BASKET.matcher(q).find();
         this.watch = !keepLooking && isLookUp(q) && !appAction(q) && !longSearch(q);
     }
 
@@ -103,6 +107,57 @@ final class SearchWatch {
 
     static boolean saysKeepLooking(String q) {
         return q != null && KEEP_LOOKING.matcher(q).find();
+    }
+
+    /** A look-up that goes on this long after the reminder was handed over, or after it was due, is ended. */
+    static final long AFTER_HANDED_MS = 45_000, AFTER_DUE_MS = 60_000;
+    /** The words of the one turn that follows, with no tools. */
+    static final String ANSWER_NOW = "Time is up for this search. Use no more tools. Answer the user's request now "
+            + "from what you have already found: the best 3 to 5 that fit, say what you could not check, and offer to "
+            + "look further.";
+
+    static String answerPrompt(String notes) {
+        return notes == null || notes.trim().isEmpty() ? ANSWER_NOW
+                : ANSWER_NOW + "\n\n(The user added this while you were working; if it asks something, answer it:) "
+                + notes.trim();
+    }
+
+    /** The reminder reached the agent. */
+    void handed(long now) {
+        if (handedAt == 0) handedAt = now;
+    }
+
+    /**
+     * Should the run be ended now and answered from what it has? worked: how long it has worked since a moment, the
+     * waits for a card left out. Only once, and never where the reminder isn't watched or the job fills a basket.
+     */
+    boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
+        if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
+        if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
+        if (dueAt == 0 && (now - start >= LIMIT_MS || sites.size() >= LIMIT_SITES))
+            dueAt = sites.size() >= LIMIT_SITES ? now : start + LIMIT_MS;
+        return dueAt > 0 && worked.applyAsLong(dueAt) >= AFTER_DUE_MS;
+    }
+
+    /** The run is being ended for the answer. */
+    void halt() {
+        wrapped = halting = true;
+    }
+
+    boolean halting() {
+        return halting && !userStopped;
+    }
+
+    /** The person's Stop: nothing starts after it. */
+    void userStopped() {
+        userStopped = true;
+    }
+
+    /** The ended run is over: true, once, when the answer turn is to start. */
+    boolean takeAnswerTurn() {
+        boolean go = halting && !userStopped && !answered && !keepLooking;
+        halting = false;
+        return go;
     }
 
     /** A web search or a page was opened: this request is really searching (not only acting in apps). */

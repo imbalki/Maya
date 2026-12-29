@@ -564,7 +564,16 @@ final class Tools {
         return !web && !searchField && SendRules.mailApp(pkg);
     }
 
+    /** Chats in their answer turn: no tool does anything more for them. */
+    private static final java.util.Set<String> ANSWERING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    static void answering(String chat) {
+        ANSWERING.add(chat);
+    }
+
     JSONObject call(String name, JSONObject a) throws Exception {
+        final String asking = McpServer.CALLER_CHAT.get();
+        if (asking != null && ANSWERING.contains(asking)) return text("Answer now, no more tools.");
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
         // call is then one arrival and one report by its agent, and the two are told apart (see ChatHub.ownStep)
         if ("team".equals(name) || "team_change".equals(name)) {
@@ -675,6 +684,7 @@ final class Tools {
             for (int k = 0; k < cut.length; k++) safe.append(k > 0 ? mark : "").append(Untrusted.defuse(cut[k]));
             if (!safe.toString().equals(t)) part.put("text", safe.toString());
         }
+        if ("ask".equals(name)) ChatHub.get(svc).askAnswered(McpServer.CALLER_CHAT.get(), firstText(r));
         if ("confirm".equals(name) || "ask".equals(name) || "request_linux_tools".equals(name)) return r;
         // (the agent gave up on this call: nobody reads its result, so what the user added waits for the next one)
         // (asked only where there is something to hand over: the look at the caller's connection takes a moment)
@@ -1369,6 +1379,7 @@ final class Tools {
         lastStep.remove(chat);
         if (chat != null) TAPS.remove(chat);
         RESULTS.runStarted(chat);
+        if (chat != null) ANSWERING.remove(chat);
         lastBody = null; // (a new run's agent may not have the screen the last one was given)
         Routines.runStarted(chat);
     }

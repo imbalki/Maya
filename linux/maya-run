@@ -653,7 +653,8 @@ case "$CMD" in
     exit 0 ;;
   ask) SID=${3:-}; BACKEND=${4:-claude}; DEV=${5:-0}; MSG=${6:-}; MODEL=${7:-}; FILES=${8:-}; EFFORT=${9:-}
     [[ "$EFFORT" =~ ^[a-z]{1,16}$ ]] || EFFORT="" # the agent's own level names, whatever they are
-    FRESH=${10:-}; LITE=0; [ "${11:-}" = lite ] && LITE=1; FOLDER=${12:-}; INCOGNITO=${13:-} ;;
+    FRESH=${10:-}; LITE=0; [ "${11:-}" = lite ] && LITE=1; FOLDER=${12:-}; INCOGNITO=${13:-}
+    ANSWER=0; [ "${14:-}" = answer ] && ANSWER=1 ;; # the turn that only answers: no tools
   *) echo "usage: maya-run <token> ask|stop|reap|delete|prune|ping|cmdprocs|cmdkill ..." >&2; exit 2 ;;
 esac
 
@@ -1007,9 +1008,12 @@ run_claude() {
   [ "$DEV" = rule ] || tools+=("Agent" "Task")
   # (--tools "" takes Claude Code's own tools away, the phone's stay: without it Read, Glob and Grep still ran in the
   # run's folder, as they need no approval there, and a message could ask for a workspace file in the reply)
-  [ "$DEV" = rule ] && deny=(--tools "" --disallowedTools "Agent" "Task" "Bash" "WebFetch" "WebSearch" "Write" "Edit"
-    "NotebookEdit" "Skill" "Read" "Glob" "Grep" "LS" "NotebookRead")
   [ "$DEV" = 1 ] && tools+=("Bash" "Read" "Write" "Edit" "Glob" "Grep" "Skill")
+  [ "${ANSWER:-0}" = 1 ] && tools=("mcp__phone")
+  if [ "$DEV" = rule ] || [ "${ANSWER:-0}" = 1 ]; then
+    deny=(--tools "" --disallowedTools "Agent" "Task" "Bash" "WebFetch" "WebSearch" "Write" "Edit"
+      "NotebookEdit" "Skill" "Read" "Glob" "Grep" "LS" "NotebookRead")
+  fi
   # its thinking shows in the chat, folded (see stream_claude): the pieces of each message as they come
   # (--include-partial-messages), and thinking with its words in (showThinkingSummaries: without it Claude Code asks
   # for the thinking without them, and its blocks come empty)
@@ -1425,6 +1429,8 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
     + (if $lite == "1" and $v23 == "1" then {compaction:{auto:false}}
        elif $lite != "1" then {compaction:{auto:true}}
        else {} end)')
+  # the answer turn: every tool off, the web search too
+  if [ "${ANSWER:-0}" = 1 ]; then cfg=$(jq -c '. + {tools:{"*":false}, websearch:false}' <<<"$cfg"); fi
   # a service saved in Maya: a provider of its own, pointed at the relay (OpenAI-style when it has that address)
   if [ -n "$SVC" ]; then
     # (only the chat's model: this config goes in one environment variable, and Linux takes none of 128 KB, about

@@ -2669,6 +2669,7 @@ final class ChatHub {
 
     /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
+        if (ses.search != null) ses.search.userStopped(); // (no answer turn after the person's Stop)
         if (ses.parent.isEmpty()) { // a stopped task's helpers stop with it, and its team's members
             Helpers.stop(this, ses.id);
             Team.stop(this, ses.id);
@@ -2752,6 +2753,7 @@ final class ChatHub {
             case "stream_event": { // a piece of a thinking block as it comes (see maya-run): its step grows live
                 JSONObject e = ev.optJSONObject("event"), d = e == null ? null : e.optJSONObject("delta");
                 if (own && ses.running && d != null && "thinking_delta".equals(d.optString("type"))) think(ses, d.optString("thinking"), false, before);
+                if (d != null && "text_delta".equals(d.optString("type"))) ses.textAt = ses.lastEventAt;
                 break;
             }
             case "system":
@@ -2909,6 +2911,7 @@ final class ChatHub {
                 }
                 boolean error = ev.optBoolean("is_error") || !"success".equals(ev.optString("subtype", "success"));
                 String r = ev.optString("result", "").trim();
+                if (error && ses.search != null && ses.search.halting()) break;
                 if (error && ses.outcome == null) ses.outcome = "failed";
                 if (error) {
                     String said;
@@ -2956,6 +2959,7 @@ final class ChatHub {
             case "maya_error": {
                 // the helper's own word on a run whose agent said nothing: not after the run said why itself
                 if (ev.optBoolean("quiet") && ses.outcome != null) break;
+                if (ses.search != null && ses.search.halting()) break;
                 if (ses.outcome == null) ses.outcome = "failed";
                 String text = ev.optString("text", app.getString(R.string.hub_something_wrong));
                 String said;
@@ -3006,6 +3010,12 @@ final class ChatHub {
                     ses.status = "";
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under
                     if (left0 != null && !left0.isEmpty()) add(ses, Bubble.Kind.MAYA, "", left0);
+                    if (answerTurn(ses)) break;
+                    if (ses.answerTurn && !ses.gotText && ses.outcome == null) { // the chat's usual "no answer" line
+                        ses.outcome = "failed";
+                        String none = app.getString(R.string.hub_agent_stopped, ses.brainName());
+                        addOwnError(ses, none, none, true);
+                    }
                     boolean handed = autoEnd(ses);
                     if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend)) {
                         handed = handleFreeFailure(ses);
@@ -4031,6 +4041,12 @@ final class ChatHub {
         return s != null && s.search != null && s.search.comparing();
     }
 
+    /** The person's answer to a question card: "Keep looking" there counts too. */
+    void askAnswered(String chat, String answer) {
+        Sessions.Session s = byId(chat);
+        if (s != null && s.search != null) s.search.userSaid(answer);
+    }
+
     /** One shop/look-up search reminder for this request, appended to a phone tool's answer (any thread). */
     String takeSearchReminder(String chat) {
         Sessions.Session s = byId(chat);
@@ -4040,6 +4056,7 @@ final class ChatHub {
             String r = s.search.reminder(SystemClock.elapsedRealtime());
             if (r == null) return null;
             s.search.reminderDelivered();
+            s.search.handed(SystemClock.elapsedRealtime());
             return r;
         }
     }
@@ -4095,6 +4112,7 @@ final class ChatHub {
             if (id.equals(s.handedId)) return true;
             if (!id.equals(s.handId) || !s.running || "stopped".equals(s.outcome)) return false;
             passed = s.handNotes != null && !s.handNotes.isEmpty();
+            if (s.handHadReminder && s.search != null) s.search.handed(SystemClock.elapsedRealtime());
             if (s.handHadReminder && s.search != null) s.search.reminderDelivered();
             s.handedId = id;
             s.handId = null;
@@ -4229,6 +4247,112 @@ final class ChatHub {
         Tools.runStarted(ses.id);
         StepLog.runStarted(app, ses);
         Prefs.setBusy(app, ses.id, true);
+        ses.textAt = 0;
+        ses.answerTurn = false;
+        if (ses.search != null) watchSearch(ses, ses.runId);
+    }
+
+    /** How often a watched look-up is checked: by the clock, so it also comes while a page read hangs. */
+    private static final long SEARCH_TICK_MS = 5_000;
+    /** A reply that was still being written this long ago isn't cut into. */
+    private static final long WRITING_MS = 10_000;
+
+    private void watchSearch(Sessions.Session ses, int runId) {
+        main.postDelayed(() -> {
+            if (!ses.running || ses.runId != runId || ses.search == null || ses.outcome != null) return;
+            // a team's, a routine's or a schedule's run goes its own way; a lite agent's next turn is a new conversation
+            if (ses.team != null || ses.schedule != null || ses.scheduledRun || ruleRuns.contains(ses.id) || Lite.on(ses)) return;
+            MayaService svc = MayaService.get();
+            long now = SystemClock.elapsedRealtime();
+            boolean held = MayaService.cardWaiting(ses.id) || TakeOver.active(ses.id) || svc != null && svc.paused()
+                    || ses.textAt > 0 && now - ses.textAt < WRITING_MS;
+            if (!held && ses.search.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now))) haltForAnswer(ses);
+            else watchSearch(ses, runId);
+        }, SEARCH_TICK_MS);
+    }
+
+    /** Ends the run without a word of it in the chat; its end starts the answer turn (see answerTurn). */
+    private void haltForAnswer(Sessions.Session ses) {
+        try {
+            Helper.run(app, "stop", ses.id, McpServer.runTag(ses.id));
+        } catch (Exception e) {
+            return; // (it goes on as it was)
+        }
+        ses.search.halt();
+        ses.outcome = "stopped";
+        ses.status = app.getString(R.string.hub_answering_now);
+        final int id = ses.runId;
+        main.postDelayed(() -> { // (a run that can no longer say it ended, see stop)
+            if (!ses.running || ses.runId != id) return;
+            ses.running = false;
+            ses.status = "";
+            if (!sessions.all.contains(ses)) return;
+            if (!answerTurn(ses)) {
+                runEnded(ses);
+                settleNotes(ses, false);
+            }
+            changed();
+        }, HALT_MS);
+        changed();
+    }
+
+    private static final long HALT_MS = 15_000;
+
+    /**
+     * The halted run has ended: one more turn in the same session, without tools, answers from what was found. False
+     * when this run wasn't halted, or nothing is to follow: it then ends as any run does.
+     */
+    private boolean answerTurn(Sessions.Session ses) {
+        SearchWatch watch = ses.search;
+        if (watch == null || !watch.halting()) return false;
+        ses.outcome = null; // (the halt was Maya's: no "Stopped")
+        if (!watch.takeAnswerTurn()) return false;
+        if (AgentUpdates.updating(ses.backend)) return false;
+        FreeModels.Selection sel = "opencode".equals(ses.backend) ? resolveOpenCodeBeforeStart(ses, false, "") : null;
+        if (sel != null && !sel.allowed()) return false;
+        String runModel = sel != null ? sel.model : model(app, ses);
+        if (OpenRouterSetup.refusal(app, ses.backend, runModel) != null) return false;
+        ses.autoRun = ses.autoHold = false;
+        ses.heldErrors.clear();
+        ses.runErrors.clear();
+        final long from = ses.runFrom;
+        runEnded(ses, true); // (not the request's end: nothing is told)
+        final List<String> notes;
+        final List<Sessions.Msg> heard;
+        synchronized (ses.notes) {
+            restoreHand(ses);
+            notes = new ArrayList<>(ses.notes);
+            heard = new ArrayList<>(ses.noteMsgs);
+            ses.notes.clear();
+            ses.noteMsgs.clear();
+        }
+        final int[] run = {-1};
+        try {
+            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
+                    "ask", ses.id, ses.backend, devArg(ses),
+                    SearchWatch.answerPrompt(android.text.TextUtils.join("\n", notes).replace(SPOKEN_ROOM, "")), runModel,
+                    "", ses.effort, "", "", ses.folder, ses.incognito ? "incognito" : "", "answer");
+        } catch (Exception e) {
+            synchronized (ses.notes) {
+                ses.notes.addAll(0, notes);
+                ses.noteMsgs.addAll(0, heard);
+            }
+            return false;
+        }
+        for (Sessions.Msg m : heard) m.heard = true;
+        startRun(ses);
+        run[0] = ses.runId;
+        ses.search = null; // (this turn is not watched: never again for this request)
+        ses.answerTurn = true;
+        Tools.answering(ses.id);
+        // one request to the user: its time runs on from the start, and only the end says how long it took
+        ses.runFrom = from;
+        for (Sessions.Msg m : ses.messages) if (m.madeAt >= from && m.kind == Bubble.Kind.STEP) m.ranMs = 0;
+        add(ses, Bubble.Kind.STEP, app.getString(R.string.hub_answering_now));
+        ses.status = app.getString(R.string.hub_answering_now);
+        sessions.save(ses);
+        watch(ses);
+        return true;
     }
 
     /**

@@ -306,6 +306,9 @@ final class Sessions {
         final java.util.Map<String, StringBuilder> typing = new java.util.HashMap<>();
         /** When the run began (elapsedRealtime). */
         long runFrom;
+        /** When a piece of the reply last came in (0: none this run); this run only answers, with no tools. */
+        long textAt;
+        boolean answerTurn;
         /** Phone actions that failed before the agent reported them: step text, elapsedRealtime and reason. */
         final java.util.List<Object[]> failedSoon = new java.util.ArrayList<>();
         String status = "";
