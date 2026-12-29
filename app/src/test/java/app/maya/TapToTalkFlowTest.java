@@ -1529,6 +1529,111 @@ public class TapToTalkFlowTest {
         assertNull(r.controller.takeSpoken());
     }
 
+    @Test
+    public void rewrittenPhrasesAreShownOnceAndSent() {
+        String[][] steps = {
+                {"please get ice cream", "please get I scream"},
+                {"ice cream is on the list", "I scream is on the list"},
+                {"please get ice cream now", "please get I scream now"},
+                {"please book a table for tea", "please book a table forty"},
+                {"please pick up the kids", "please pickup the kids"},
+                {"please get icecream", "please get ice cream"},
+                {"meet me at noon", "see me at noon"},
+                {"book a table for eight people", "book a seat for eight people"},
+                {"please book a table for seven", "please book a table for eight"},
+                {"book a table for twenty two people", "book a table for 22 people"},
+                {"open the new deli nearby", "open the New Delhi nearby"},
+                {"打开客厅的灯", "打开厨房的灯"},
+        };
+        assertEquals(12, steps.length);
+        for (String[] pair : steps) {
+            TestRig r = listening();
+            r.lastCb().onPartial(pair[0]);
+            r.controller.stop();
+            r.lastCb().onFinal(pair[1]);
+            assertEquals(pair[1], r.controller.machine.words());
+            assertEquals(pair[1], r.controller.takeSpoken());
+        }
+    }
+
+    @Test
+    public void aLastSegmentFinalIsJoinedAndSent() {
+        TestRig r = session();
+        last(r).onPartial("please book a table for eight");
+        last(r).onSegment("please book a table for eight");
+        last(r).onPartial("on Friday");
+        r.controller.stop();
+        last(r).onSegment("on Friday");
+        last(r).onEndSegmented();
+        assertEquals("please book a table for eight on Friday", r.controller.machine.words());
+        assertEquals("please book a table for eight on Friday", r.controller.takeSpoken());
+    }
+
+    @Test
+    public void droppedWordsThatComeBackAreSent() {
+        String all = "please book a table for eight people";
+        TestRig r = listening();
+        r.lastCb().onPartial(all);
+        r.lastCb().onPartial("please book a table");
+        r.lastCb().onPartial(all);
+        r.controller.stop();
+        r.lastCb().onFinal(all);
+        assertEquals(all, r.controller.machine.words());
+        assertEquals(all, r.controller.takeSpoken());
+    }
+
+    @Test
+    public void aGoneNoOrNtIsKeptAndNotSent() {
+        TestRig no = listening();
+        no.lastCb().onPartial("please say no");
+        no.controller.stop();
+        no.lastCb().onFinal("please say");
+        assertEquals("please say no", no.controller.machine.words());
+        assertNull(no.controller.takeSpoken());
+        assertTrue(no.controller.machine.snapshot("").doubted);
+
+        TestRig nt = listening();
+        nt.lastCb().onPartial("please do n't cancel");
+        nt.controller.stop();
+        nt.lastCb().onFinal("please do cancel");
+        assertEquals("please do n't cancel", nt.controller.machine.words());
+        assertNull(nt.controller.takeSpoken());
+        assertTrue(nt.controller.machine.snapshot("").doubted);
+
+        TestRig mid = listening();
+        mid.lastCb().onPartial("meet at the station tomorrow");
+        mid.controller.stop();
+        mid.lastCb().onFinal("meet at the tomorrow");
+        assertEquals("meet at the station tomorrow", mid.controller.machine.words());
+        assertNull(mid.controller.takeSpoken());
+        assertTrue(mid.controller.machine.snapshot("").doubted);
+
+        TestRig place = listening();
+        place.lastCb().onPartial("the science museum in Chennai");
+        place.controller.stop();
+        place.lastCb().onFinal("the science museum");
+        assertEquals("the science museum in Chennai", place.controller.machine.words());
+        assertNull(place.controller.takeSpoken());
+        assertTrue(place.controller.machine.snapshot("").doubted);
+
+        TestRig not = listening();
+        not.lastCb().onPartial("please do not cancel");
+        not.controller.stop();
+        not.lastCb().onFinal("please cancel");
+        assertEquals("please do not cancel", not.controller.machine.words());
+        assertNull(not.controller.takeSpoken());
+        assertTrue(not.controller.machine.snapshot("").doubted);
+
+        TestRig he = listening();
+        String hebrew = "אני רוצה לדעת שעות הפתיחה של המוזיאון";
+        he.lastCb().onPartial(hebrew);
+        he.controller.stop();
+        he.lastCb().onFinal("אני רוצה לדעת שעות הפתיחה");
+        assertEquals(hebrew, he.controller.machine.words());
+        assertNull(he.controller.takeSpoken());
+        assertTrue(he.controller.machine.snapshot("").doubted);
+    }
+
     // ------------------------------------------------------------------ Maya's recording into the on-device session
 
     private static TestRig fedSession() {

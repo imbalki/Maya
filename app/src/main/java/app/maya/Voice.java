@@ -961,6 +961,7 @@ final class Voice {
                     if (t != null && !t.trim().isEmpty() && current == l) {
                         t = shown.partial(t);
                         if (shown.lost()) phoneDoubt.disappeared();
+                        else phoneDoubt.reappeared();
                         if (!t.equals(phonePartial)) phonePartialAt = android.os.SystemClock.uptimeMillis();
                         phonePartial = t;
                         phoneDoubt.partial(t);
@@ -978,6 +979,7 @@ final class Voice {
                     }
                     t = shown.result(t);
                     if (shown.lost()) phoneDoubt.disappeared();
+                    else phoneDoubt.reappeared();
                     phoneDoubt.result(t);
                     phonePartial = shown.open(); // (a newer part still open)
                     if (t.trim().isEmpty()) return;
@@ -1003,6 +1005,7 @@ final class Voice {
                     else if (t != null && !t.trim().isEmpty()) {
                         t = shown.finalResult(t);
                         if (shown.lost()) phoneDoubt.disappeared();
+                        else phoneDoubt.reappeared();
                     }
                     if (session) phoneDoubt.way(SpeechDoubt.RUNS); // (the service ignored the request)
                     phoneDoubt.result(t);

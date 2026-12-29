@@ -1743,6 +1743,7 @@ final class TapToTalk {
                     String before = machine.words();
                     String now = shown.partial(text);
                     if (shown.lost()) doubt.disappeared();
+                    else doubt.reappeared();
                     if (!machine.onPartial(id, now)) return;
                     doubt.partial(text);
                     runHeard = true;
@@ -1799,6 +1800,7 @@ final class TapToTalk {
                     called();
                     String words = shown.result(text);
                     if (shown.lost()) doubt.disappeared();
+                    else doubt.reappeared();
                     doubt.result(words);
                     machine.keepRun(words);
                     machine.onPartial(id, shown.open()); // (a newer part still open)
@@ -1833,6 +1835,7 @@ final class TapToTalk {
                     // (an empty final of a plain run is usual, its partials stand; a shorter one has lost words)
                     String words = text == null || text.trim().isEmpty() ? "" : shown.finalResult(text);
                     if (shown.lost()) doubt.disappeared();
+                    else doubt.reappeared();
                     doubt.result(words);
                     if (machine.state() != State.WORKING) {
                         runEnded(id, owner, lang, langs, words, 0);

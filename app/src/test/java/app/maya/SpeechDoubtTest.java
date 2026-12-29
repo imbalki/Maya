@@ -77,4 +77,20 @@ public class SpeechDoubtTest {
         quiet.failed(true);
         assertNull(quiet.reason());
     }
+
+    @Test
+    public void shownWordsThatComeBackAreNoLongerGone() {
+        SpeechDoubt d = run(SpeechDoubt.RUNS);
+        d.disappeared();
+        assertEquals(SpeechDoubt.GONE, d.reason());
+        d.reappeared();
+        assertNull(d.reason());
+        SpeechDoubt two = run(SpeechDoubt.RUNS);
+        two.result("one");
+        two.run(SpeechDoubt.RUNS);
+        two.result("two");
+        assertEquals(SpeechDoubt.MANY_RUNS, two.reason());
+        two.reappeared();
+        assertEquals(SpeechDoubt.MANY_RUNS, two.reason());
+    }
 }

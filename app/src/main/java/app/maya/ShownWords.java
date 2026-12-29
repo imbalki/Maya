@@ -36,15 +36,18 @@ final class ShownWords {
         if (!held.isEmpty() && hasAgain(held, text)) {
             held = "";
             skip = 0;
+            lost = false;
         } else if (isLoss(last, text)) {
             lost = true;
             held = open();
             int shared = sharedStart(words(last), words(text));
-            skip = shared >= SHARED ? shared : 0;
+            skip = keepSkip(shared, text);
             // one unspaced token shortened (no Latin word boundary): keep held, do not write the stub twice
             if (skip == 0 && words(last).size() == 1 && words(text).size() == 1 && shorterUnspaced(last, text)) {
                 skip = 1;
             }
+        } else if (!held.isEmpty()) {
+            skip = keepSkip(sharedStart(words(held), words(text)), text);
         }
         last = text.trim();
         return open();
@@ -85,10 +88,17 @@ final class ShownWords {
             held = last = "";
             skip = 0;
         }
-        if (!committed.isEmpty() && isLoss(committed, out)) {
-            lost = true;
+        if (!committed.isEmpty()) {
             int shared = sharedStart(words(committed), words(out));
-            out = MicRules.join(committed, drop(out, shared >= SHARED ? shared : 0));
+            int skipNow = keepSkip(shared, out);
+            if (sameUtterance(committed, out)) {
+                if (isLoss(committed, out)) {
+                    lost = true;
+                    out = MicRules.join(committed, drop(out, skipNow));
+                }
+            } else {
+                out = MicRules.join(committed, drop(out, skipNow));
+            }
         }
         done = "";
         return out;
@@ -105,9 +115,9 @@ final class ShownWords {
     }
 
     /**
-     * Whether words of before are gone from after, not just corrected: a leftover ending, a gap in the middle, or one
-     * meaningful word (a number, "not", a place, a name). A replacement, a dropped filler or repeat, digits, and
-     * joined or split words are not a loss.
+     * Whether words of before are gone from after, not just corrected: gone with nothing in their place, or clearly
+     * fewer than came. A replacement of about as many words, a dropped filler or repeat, digits, and joined or split
+     * words are not a loss.
      */
     static boolean isLoss(String before, String after) {
         List<String> a = alignTokens(before), b = alignTokens(after);
@@ -122,8 +132,9 @@ final class ShownWords {
             int gone = 0;
             for (int k = i0; k < i; k++) if (meaningful(a.get(k))) gone++;
             int came = j - j0;
-            if (gone > 1) return true; // a phrase that had been shown is gone, even if other words replaced it
-            if (gone == 1 && came == 0) return true; // a gap or a leftover ending of one meaningful word
+            if (came == 0 && gone >= 1) return true;
+            if (gone - came >= 2) return true;
+            if (gone >= 3) return true; // another part, not a one- or two-word rewrite
             if (i < a.size() && j < b.size()) {
                 i++;
                 j++;
@@ -150,6 +161,20 @@ final class ShownWords {
             } else if (dp[x - 1][y] >= dp[x][y - 1]) x--;
             else y--;
         }
+    }
+
+    /** How much of the new text is already in the kept words, so it is not written twice. */
+    private static int keepSkip(int shared, String text) {
+        return shared >= SHARED || (shared > 0 && shared == words(text).size()) ? shared : 0;
+    }
+
+    /** The later text is the same request as committed, with corrections, not only the last segment. */
+    private static boolean sameUtterance(String committed, String latest) {
+        if (holds(latest, committed)) return true;
+        if (sharedStart(words(committed), words(latest)) >= SHARED) return true;
+        List<String> a = letters(committed), b = letters(latest);
+        if (a.size() >= 2 && b.size() >= 2) return inOrder(a, b) * 2 >= a.size();
+        return false;
     }
 
     /** The dropped words are in the new text after all: stricter than "no loss", as they'd be let go of. */
@@ -220,7 +245,10 @@ final class ShownWords {
 
     private static boolean meaningful(String w) {
         if (w.isEmpty() || FILLER.contains(w)) return false;
-        if ("not".equals(w)) return true;
+        if (w.length() < 3 && ("no".equals(w) || "to".equals(w) || "go".equals(w) || "up".equals(w) || "2".equals(w))) {
+            return true;
+        }
+        if ("not".equals(w) || "n't".equals(w) || w.endsWith("n't")) return true;
         for (int i = 0; i < w.length(); ) {
             int cp = w.codePointAt(i);
             i += Character.charCount(cp);
@@ -262,7 +290,7 @@ final class ShownWords {
         for (int i = 0; i < raw.length(); i++) {
             char ch = raw.charAt(i);
             int type = Character.getType(ch);
-            if (Character.isLetterOrDigit(ch) || type == Character.NON_SPACING_MARK
+            if (Character.isLetterOrDigit(ch) || ch == '\'' || ch == '\u2019' || type == Character.NON_SPACING_MARK
                     || type == Character.COMBINING_SPACING_MARK) s.append(ch);
         }
         String word = s.toString().toLowerCase(Locale.ROOT);

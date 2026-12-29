@@ -127,6 +127,11 @@ final class SpeechDoubt {
         mark(GONE);
     }
 
+    /** Shown words that had vanished are in the text again. */
+    void reappeared() {
+        if (GONE.equals(reason)) reason = null;
+    }
+
     /** For the log: how it listened and whether it doubts; empty when no run was made. */
     String summary() {
         return runs == 0 ? "" : ", way " + way + ", doubt " + (reason == null ? "no" : "yes: " + reason);

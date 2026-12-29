@@ -150,6 +150,13 @@ public class ShownWordsTest {
         assertFalse(ShownWords.isLoss("please book a table for to night", "Please book a table for tonight."));
         assertFalse(ShownWords.isLoss("two adults and one child", "2 adults and 1 child"));
         assertFalse(ShownWords.isLoss("turn on the lights", "turn on the lights"));
+        assertFalse(ShownWords.isLoss("please get ice cream", "please get I scream"));
+        assertFalse(ShownWords.isLoss("please book a table for tea", "please book a table forty"));
+        assertFalse(ShownWords.isLoss("open the new deli nearby", "open the New Delhi nearby"));
+        assertFalse(ShownWords.isLoss("please pick up the kids", "please pickup the kids"));
+        assertFalse(ShownWords.isLoss("please get icecream", "please get ice cream"));
+        assertFalse(ShownWords.isLoss("book a table for twenty two people", "book a table for 22 people"));
+        assertFalse(ShownWords.isLoss("打开客厅的灯", "打开厨房的灯"));
         assertFalse(ShownWords.isLoss(
                 "I want to know the opening hours of the science museum in Chennai and also how much a ticket costs",
                 "I want to know the opening hours of the science museum in Chennai and also how much a ticket costs"));
@@ -162,8 +169,72 @@ public class ShownWordsTest {
         assertEquals("please book a table for eight", w.result("please book a table for eight"));
         w.partial("on Friday");
         assertEquals("please book a table for eight on Friday", w.finalResult("on Friday"));
-        assertTrue(w.lost());
+        assertFalse(w.lost());
         assertEquals("", w.open());
+    }
+
+    @Test
+    public void rewrittenPartialsShowTheRequestOnce() {
+        String[][] steps = {
+                {"please get ice cream", "please get I scream"},
+                {"ice cream is on the list", "I scream is on the list"},
+                {"please get ice cream now", "please get I scream now"},
+                {"please book a table for tea", "please book a table forty"},
+                {"please pick up the kids", "please pickup the kids"},
+                {"please get icecream", "please get ice cream"},
+                {"meet me at noon", "see me at noon"},
+                {"book a table for eight people", "book a seat for eight people"},
+                {"please book a table for seven", "please book a table for eight"},
+                {"book a table for twenty two people", "book a table for 22 people"},
+                {"open the new deli nearby", "open the New Delhi nearby"},
+                {"打开客厅的灯", "打开厨房的灯"},
+        };
+        assertEquals("twelve good requests with corrections", 12, steps.length);
+        for (String[] pair : steps) {
+            ShownWords w = new ShownWords();
+            assertEquals(pair[0], w.partial(pair[0]));
+            assertEquals(pair[1], w.finalResult(pair[1]));
+            assertFalse("shown twice or held as a loss: " + pair[0] + " → " + pair[1], w.lost());
+            assertEquals("", w.open());
+        }
+    }
+
+    @Test
+    public void aWholeFinalWithARewriteShowsTheTextOnce() {
+        ShownWords w = new ShownWords();
+        w.partial("please get ice cream");
+        assertEquals("please get ice cream", w.result("please get ice cream"));
+        assertEquals("please get I scream", w.finalResult("please get I scream"));
+        assertFalse(w.lost());
+        assertEquals("", w.open());
+    }
+
+    @Test
+    public void droppedWordsThatComeBackAreNoLoss() {
+        String all = "please book a table for eight people";
+        ShownWords w = new ShownWords();
+        assertEquals(all, w.partial(all));
+        w.partial("please book a table");
+        assertTrue(w.lost());
+        assertEquals(all, w.partial(all));
+        assertFalse(w.lost());
+        assertEquals(all, w.finalResult(all));
+        assertFalse(w.lost());
+        assertEquals("", w.open());
+    }
+
+    @Test
+    public void noAndNtGoneWithNothingAreALoss() {
+        assertTrue(ShownWords.isLoss("please say no", "please say"));
+        assertTrue(ShownWords.isLoss("please do n't cancel", "please do cancel"));
+        ShownWords no = new ShownWords();
+        no.partial("please say no");
+        assertEquals("please say no", no.finalResult("please say"));
+        assertTrue(no.lost());
+        ShownWords nt = new ShownWords();
+        nt.partial("please do n't cancel");
+        assertEquals("please do n't cancel", nt.finalResult("please do cancel"));
+        assertTrue(nt.lost());
     }
 
     @Test
