@@ -42,7 +42,7 @@ final class FreshScreen {
     }
 
     /** Under a screen whose web page has nothing on it yet: never passed off as finished. */
-    static final String EMPTY_PAGE = "\n(The web page is still loading: nothing on it can be read yet. Use wait_for with a text you expect.)\n";
+    static final String EMPTY_PAGE = "\n(The web page is still loading: only the browser's bars can be read. The wait already ran; don't call wait_for just to let it settle. Webfetch the page, or wait_for a word you expect on it.)\n";
 
     /** The answer without its "call read_screen": the screen comes with it. */
     static String trim(String said) {
@@ -57,7 +57,7 @@ final class FreshScreen {
      * by); extra: a toast and notes; ready: it had come to rest.
      */
     static String part(String body, String last, String extra, boolean ready) {
-        String wait = ready ? "" : "(It was still loading when this was read. To wait for something on it, use wait_for with its text.)\n";
+        String wait = ready ? "" : "(It was still loading when this was read. Don't call wait_for just to settle; wait_for a word you expect, or use what is here.)\n";
         if (same(body, last)) return "\nNOTHING CHANGED on the screen since you last got it: its element ids still work.\n" + wait + extra;
         return "\nThe screen now (use these element ids, the earlier ones are gone):\n" + wait + body + extra;
     }

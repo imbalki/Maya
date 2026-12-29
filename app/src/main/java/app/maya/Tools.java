@@ -2259,7 +2259,7 @@ final class Tools {
             if (!went) break;
             done++;
             String after = frontPkg();
-            if (!"open_app".equals(action) && !"press".equals(action) && after != null && before != null && !after.equals(before)
+            if (!"open_app".equals(action) && after != null && before != null && !after.equals(before)
                     && i + 1 < steps.length()) {
                 out.append("Stopped: ").append(frontName()).append(" came to the front.\n");
                 break;

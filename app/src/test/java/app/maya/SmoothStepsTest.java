@@ -63,6 +63,8 @@ public class SmoothStepsTest {
         assertFalse("an ad", Settle.emptyPage(Settle.WEB, 0.1, false));
         assertFalse(Settle.emptyPage("android.widget.TextView", 0.8, false));
         assertTrue(FreshScreen.EMPTY_PAGE.contains("still loading"));
+        assertTrue("the wait already ran: don't spend a turn settling",
+                FreshScreen.EMPTY_PAGE.contains("don't call wait_for just to let it settle"));
         assertFalse(Settle.busy("android.widget.TextView", false, null));
     }
 
@@ -204,7 +206,10 @@ public class SmoothStepsTest {
         String fresh = FreshScreen.part("## App\n[0] Button", "## App\n[0] Text", "\n(A toast)", true);
         assertTrue(fresh.contains("[0] Button") && fresh.endsWith("(A toast)"));
         assertFalse(fresh.contains("still loading"));
-        assertTrue(FreshScreen.part("a", null, "", false).contains("still loading"));
+        String loading = FreshScreen.part("a", null, "", false);
+        assertTrue(loading.contains("still loading"));
+        assertTrue("don't spend a turn settling after the action already waited",
+                loading.contains("Don't call wait_for just to settle"));
     }
 
     @Test
@@ -228,6 +233,9 @@ public class SmoothStepsTest {
         assertTrue("the others' stay", all.getJSONObject(0).getString("description").endsWith(FreshScreen.NOTE));
         assertTrue(McpServer.INSTRUCTIONS.contains(McpServer.LOOK_LINE));
         assertFalse(TestFiles.read("../linux/system-prompt.md").contains("After every action, call read_screen"));
+        String prompt = TestFiles.read("../linux/system-prompt.md");
+        assertTrue(prompt.contains("Typical: type then tap; scroll then tap"));
+        assertTrue(prompt.contains("Never bundle a buy, pay, send, delete or settings press"));
     }
 
     @Test
@@ -244,6 +252,7 @@ public class SmoothStepsTest {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         String steps = tools.substring(tools.indexOf("private String doSteps("), tools.indexOf("private boolean step("));
         assertTrue(steps.contains("if (CARD_SHOWN.get()"));
+        assertFalse("Back that leaves the app stops the rest", steps.contains("&& !\"press\".equals(action)"));
         String found = tools.substring(tools.indexOf("private String tapFound("), tools.indexOf("private String find("));
         assertTrue(found.contains("svc.awaitResume(\"tap\")") && found.contains("countStep(\"tap\"") && found.contains("tap(new JSONObject()"));
         assertFalse("never its own way round the checks", found.contains("performAction") || found.contains("gesture("));
