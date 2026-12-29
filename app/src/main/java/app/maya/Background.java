@@ -412,7 +412,14 @@ final class Background {
     static boolean gesture(Context c, String chat, List<float[]> points, long ms) {
         if (points.isEmpty()) return false;
         StringBuilder b = new StringBuilder("gesture\t").append(chat).append('\t').append(ms);
-        for (float[] xy : points) b.append('\t').append(Math.round(xy[0])).append(',').append(Math.round(xy[1]));
+        int[] xy = new int[points.size() * 2];
+        for (int i = 0; i < points.size(); i++) {
+            xy[i * 2] = Math.round(points.get(i)[0]);
+            xy[i * 2 + 1] = Math.round(points.get(i)[1]);
+            b.append('\t').append(xy[i * 2]).append(',').append(xy[i * 2 + 1]);
+        }
+        Guard.begin("bg_gesture", xy, null);
+        Guard.log("dispatch", "go");
         try {
             call(c, b.toString());
             return true;

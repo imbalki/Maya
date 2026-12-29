@@ -1601,6 +1601,193 @@ final class Guard {
         return true;
     }
 
+    /** One private line per press: what the rules saw, never the screen's text. */
+    static final String HIT_TAG = "MayaGuard";
+
+    /** One window in the stack at a point: type, layer, package, whether it has a tree, whether it contains the point. */
+    static final class Win {
+        final String type;
+        final int layer;
+        final String pkg;
+        final boolean readable;
+        final boolean contains;
+        final boolean overlay;
+
+        Win(String type, int layer, String pkg, boolean readable, boolean contains, boolean overlay) {
+            this.type = type;
+            this.layer = layer;
+            this.pkg = pkg == null ? "" : pkg;
+            this.readable = readable;
+            this.contains = contains;
+            this.overlay = overlay;
+        }
+    }
+
+    /** What this press is, filled by the tool then logged at the decision. */
+    static final class Hit {
+        String tool = "";
+        int[] xy;
+        List<AccessibilityWindowInfo> windows;
+        AccessibilityNodeInfo element, hit, own;
+        String kind = "";
+        boolean mustAsk, qsStroke;
+        String must = "";
+        String mode = "";
+        boolean pending, listedAllow, session, runRule, took;
+        String why = "";
+        String outcome = "";
+
+        String line() {
+            int x = xy != null && xy.length >= 2 ? xy[0] : 0;
+            int y = xy != null && xy.length >= 2 ? xy[1] : 0;
+            String wins = windowsLine(windowsAt(windows, x, y));
+            if (xy != null && xy.length >= 4) {
+                wins = xy[0] + "," + xy[1] + ":" + wins + " " + xy[2] + "," + xy[3] + ":"
+                        + windowsLine(windowsAt(windows, xy[2], xy[3]));
+            }
+            return hitLine(tool, xyLine(xy), wins, nodeChain(element), nodeChain(hit), nodeChain(own),
+                    kind, mustAsk, qsStroke, must, mode, pending, listedAllow, session, runRule, took, why, outcome);
+        }
+    }
+
+    private static final ThreadLocal<Hit> HIT = new ThreadLocal<>();
+
+    static Hit begin(String tool, int[] xy, List<AccessibilityWindowInfo> windows) {
+        Hit h = new Hit();
+        h.tool = tool == null ? "" : tool;
+        h.xy = xy;
+        h.windows = windows;
+        HIT.set(h);
+        return h;
+    }
+
+    static Hit current() {
+        return HIT.get();
+    }
+
+    static void log(String why, String outcome) {
+        Hit h = HIT.get();
+        if (h == null) h = new Hit();
+        h.why = why == null ? "" : why;
+        h.outcome = outcome == null ? "" : outcome;
+        android.util.Log.i(HIT_TAG, h.line());
+    }
+
+    static String xyLine(int[] xy) {
+        if (xy == null || xy.length < 2) return "-";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i + 1 < xy.length; i += 2) {
+            if (i > 0) b.append("->");
+            b.append(xy[i]).append(',').append(xy[i + 1]);
+        }
+        return b.toString();
+    }
+
+    static String windowKind(int type) {
+        if (type == AccessibilityWindowInfo.TYPE_APPLICATION) return "app";
+        if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return "input";
+        if (type == AccessibilityWindowInfo.TYPE_SYSTEM) return "system";
+        if (type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return "overlay";
+        if (type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER) return "split";
+        if (type == AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY) return "magnify";
+        return "t" + type;
+    }
+
+    static List<Win> windowsAt(List<AccessibilityWindowInfo> windows, int x, int y) {
+        List<Win> out = new java.util.ArrayList<>();
+        if (windows == null) return out;
+        Rect r = new Rect();
+        for (AccessibilityWindowInfo w : windows) {
+            w.getBoundsInScreen(r);
+            AccessibilityNodeInfo root = FreshTree.root(w);
+            String pkg = "";
+            if (root != null && root.getPackageName() != null) pkg = root.getPackageName().toString();
+            else if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM) pkg = "com.android.systemui";
+            out.add(new Win(windowKind(w.getType()), w.getLayer(), pkg, root != null, r.contains(x, y),
+                    w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY));
+        }
+        return out;
+    }
+
+    static String windowsLine(List<Win> wins) {
+        if (wins == null || wins.isEmpty()) return "-";
+        Win[] a = wins.toArray(new Win[0]);
+        java.util.Arrays.sort(a, (p, q) -> Integer.compare(q.layer, p.layer));
+        int chosenLayer = Integer.MIN_VALUE;
+        for (Win w : a) {
+            if (w.contains && !w.overlay && w.layer > chosenLayer) chosenLayer = w.layer;
+        }
+        StringBuilder b = new StringBuilder();
+        for (Win w : a) {
+            if (b.length() > 0) b.append(' ');
+            b.append('[').append(w.type).append(" L").append(w.layer)
+                    .append(" pkg=").append(w.pkg.isEmpty() ? "-" : w.pkg)
+                    .append(" read=").append(w.readable ? 1 : 0)
+                    .append(" hit=").append(w.contains ? 1 : 0).append(' ');
+            if (w.overlay && w.contains) b.append("skipped");
+            else if (w.contains && w.layer == chosenLayer) b.append("chosen");
+            else if (w.contains) b.append("under");
+            else b.append("miss");
+            b.append(']');
+        }
+        return b.toString();
+    }
+
+    static String nodeBits(String pkg, String cls, String id, boolean click, boolean check) {
+        return "pkg=" + (pkg == null || pkg.isEmpty() ? "-" : pkg)
+                + " class=" + (cls == null || cls.isEmpty() ? "-" : cls)
+                + " id=" + (id == null || id.isEmpty() ? "-" : id)
+                + " click=" + (click ? 1 : 0)
+                + " check=" + (check ? 1 : 0);
+    }
+
+    static String nodeChain(AccessibilityNodeInfo n) {
+        if (n == null) return "none";
+        StringBuilder b = new StringBuilder('{').append(nodeBits(n)).append('}');
+        AccessibilityNodeInfo p = n.getParent();
+        for (int i = 0; p != null && i < 3; i++, p = p.getParent()) {
+            b.append(" p").append(i + 1).append('{').append(nodeBits(p)).append('}');
+        }
+        return b.toString();
+    }
+
+    private static String nodeBits(AccessibilityNodeInfo n) {
+        return nodeBits(str(n.getPackageName()), str(n.getClassName()), n.getViewIdResourceName(),
+                n.isClickable(), n.isCheckable());
+    }
+
+    static String hitLine(String tool, String xy, String windows, String element, String hit, String own,
+                          String kind, boolean mustAsk, boolean qsStroke, String must, String mode,
+                          boolean pending, boolean listedAllow, boolean session, boolean runRule, boolean took,
+                          String why, String outcome) {
+        return "tool=" + nz(tool)
+                + " xy=" + nz(xy)
+                + " windows=" + nz(windows)
+                + " element=" + nz(element)
+                + " hit=" + nz(hit)
+                + " own=" + nz(own)
+                + " kind=" + (kind == null ? "" : kind)
+                + " mustAsk=" + (mustAsk ? 1 : 0)
+                + " qsStroke=" + (qsStroke ? 1 : 0)
+                + " must=" + (must == null ? "" : must)
+                + " mode=" + (mode == null ? "" : mode)
+                + " pending=" + (pending ? 1 : 0)
+                + " listedAllow=" + (listedAllow ? 1 : 0)
+                + " session=" + (session ? 1 : 0)
+                + " runRule=" + (runRule ? 1 : 0)
+                + " took=" + (took ? 1 : 0)
+                + " why=" + nz(why)
+                + " outcome=" + nz(outcome);
+    }
+
+    private static String nz(String s) {
+        return s == null || s.isEmpty() ? "-" : s;
+    }
+
+    static synchronized boolean approvalPending() {
+        return approvedAt != 0 && java.util.Objects.equals(approvedFor, who());
+    }
+
     /** The topmost window a tap at (x, y) would land on (Maya's overlay skipped). */
     static AccessibilityWindowInfo windowAt(List<AccessibilityWindowInfo> windows, int x, int y) {
         if (windows == null) return null;

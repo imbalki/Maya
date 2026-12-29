@@ -3239,6 +3239,8 @@ final class Tools {
         List<AccessibilityWindowInfo> ws = windows();
         AccessibilityNodeInfo hit = Guard.nodeAt(ws, x, y);
         String owner = Guard.windowOwner(Guard.windowAt(ws, x, y));
+        Guard.Hit note = Guard.begin(longPress ? "long_press" : "tap", new int[]{x, y}, ws);
+        note.hit = hit;
         String screen = TapMemory.lines(was);
         // (a map, a picture, a game: one element for every point of it, not followed)
         String key = longPress || hit == null || !aimedAt(hit, x, y) ? null : tapKey(hit);
@@ -3246,8 +3248,14 @@ final class Tools {
         if (key != null) hit.getBoundsInScreen(place);
         int cx = place.centerX(), cy = place.centerY();
         TapMemory.Verdict before = memory().before(key, cx, cy, screen, android.os.SystemClock.elapsedRealtime());
-        if (before == TapMemory.Verdict.REFUSE) return TAP_AGAIN;
-        if (before == TapMemory.Verdict.OTHER_WAY && own(hit, false) != null) return tapElement(hit, false, false);
+        if (before == TapMemory.Verdict.REFUSE) {
+            Guard.log("tap_memory", "refuse");
+            return TAP_AGAIN;
+        }
+        if (before == TapMemory.Verdict.OTHER_WAY && own(hit, false) != null) {
+            Guard.log("other_way", "redirect");
+            return tapElement(hit, false, false);
+        }
         final String press = button(hit); // (read before anyone is asked)
         String blocked = guard(null, hit, owner);
         if (blocked != null) return blocked;
@@ -3288,8 +3296,20 @@ final class Tools {
         // aim goes by (the last one, below, reads again)
         String print = ready();
         Aim aim = keptAim(n, longPress);
-        if (aim == null) return "Not tapped: this element is no longer on screen; the screen changed. Call read_screen again.";
-        if (aim.window != null) return underWindow(aim);
+        List<AccessibilityWindowInfo> ws = windows();
+        if (aim == null) {
+            Guard.begin(longPress ? "long_press" : "tap_element", null, ws).element = n;
+            Guard.log("gone", "refuse");
+            return "Not tapped: this element is no longer on screen; the screen changed. Call read_screen again.";
+        }
+        Guard.Hit note = Guard.begin(longPress ? "long_press" : "tap_element", new int[]{aim.x, aim.y}, ws);
+        note.element = n;
+        note.hit = aim.hit;
+        note.own = aim.own;
+        if (aim.window != null) {
+            Guard.log("under_window", "refuse");
+            return underWindow(aim);
+        }
         final String screen = TapMemory.lines(print);
         final TapMemory.Verdict before = memory().before(key, aim.x, aim.y, screen, android.os.SystemClock.elapsedRealtime());
         final boolean finger = memory().finger(key, aim.x, aim.y, screen);
@@ -3300,14 +3320,27 @@ final class Tools {
             if (blocked != null) return blocked;
             cleared = true;
             aim = aim(n, longPress, null);
-            if (aim == null) return TAP_MOVED;
-            if (aim.window != null) return underWindow(aim);
+            if (aim == null) {
+                Guard.log("moved", "refuse");
+                return TAP_MOVED;
+            }
+            if (aim.window != null) {
+                Guard.log("under_window", "refuse");
+                return underWindow(aim);
+            }
             way = way(aim, true, before, finger);
             print = ready(); // (the page was scrolled: how it reads now)
         }
         if (way == TapPlan.Way.REFUSE) {
-            if (before != TapMemory.Verdict.GO) return TAP_AGAIN;
-            if (aim.hidden) return "Element is not visible; scroll to it first.";
+            if (before != TapMemory.Verdict.GO) {
+                Guard.log("tap_memory", "refuse");
+                return TAP_AGAIN;
+            }
+            if (aim.hidden) {
+                Guard.log("hidden", "refuse");
+                return "Element is not visible; scroll to it first.";
+            }
+            Guard.log("covered", "refuse");
             String over = Guard.buttonLabel(aim.cover);
             return "Not tapped: " + (over == null ? "another control" : "\"" + clip(over) + "\"") + " lies over this element at ("
                     + aim.x + ", " + aim.y + "), and it can't be clicked directly. Close what covers it, or try another route.";
@@ -3315,9 +3348,14 @@ final class Tools {
         // the last check comes after everything that takes a moment: the target, its place and what lies over it, read
         // again; then the rules on what is there, and the press at once
         Aim now = aim(n, longPress, aim.place);
-        if (now == null || now.window != null || way(now, cleared, before, finger) != way || !TapPlan.same(press(way, aim), press(way, now), false))
+        if (now == null || now.window != null || way(now, cleared, before, finger) != way || !TapPlan.same(press(way, aim), press(way, now), false)) {
+            if (again) Guard.log("moved", "refuse");
             return again ? TAP_MOVED : tapElement(n, longPress, true);
+        }
         aim = now;
+        note.hit = way == TapPlan.Way.CLICK ? aim.own : aim.hit;
+        note.own = aim.own;
+        if (way == TapPlan.Way.CLICK) note.tool = longPress ? "long_press_click" : "tap_click";
         final String was = button(n), press = press(way, aim); // (read before anyone is asked: a button's text can be a part of it, read live)
         String blocked = guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit);
         if (blocked != null) return blocked;
@@ -3692,26 +3730,46 @@ final class Tools {
      */
     private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit, String windowPkg)
             throws InterruptedException {
+        if (Guard.current() == null) Guard.begin("guard", null, windows());
+        Guard.Hit note = Guard.current();
+        if (note != null) {
+            note.element = element;
+            note.hit = hit;
+            note.pending = Guard.approvalPending();
+        }
         if (svc.bubble() != null && svc.bubble().confirming()) {
+            Guard.log("card_waiting", "block");
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't tap anything.";
         }
         if (Guard.offLimits(svc, hit) || (element != null && Guard.offLimits(svc, element))) {
+            Guard.log("off_limits", "block");
             return ownScreen("taps");
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) {
             String unread = Guard.unreadRefuse(windowPkg);
-            if (unread != null) return unread;
+            if (unread != null) {
+                Guard.log("unreadRefuse", "unread");
+                return unread;
+            }
             if (Guard.buyingUnread(svc, windowPkg)) {
                 String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
-                if (no != null) return no;
+                if (no != null) {
+                    Guard.log("pay_refusal", "block");
+                    return no;
+                }
+                Guard.log("unreadBuy", "ask");
                 return unreadBuy(windowPkg);
             }
+            Guard.log("unread_known_pass", "go");
             return null;
         }
         Guard.clearUnread();
         String pkg = str(target.getPackageName());
-        if (mailSend(pkg, target) || mailSend(pkg, hit)) return MAIL_SEND_REFUSAL;
+        if (mailSend(pkg, target) || mailSend(pkg, hit)) {
+            Guard.log("mail_send", "block");
+            return MAIL_SEND_REFUSAL;
+        }
         // deleting, paying and sending ask in every app, on every setting
         Guard.Must a = Guard.must(svc, target), b = Guard.must(svc, hit);
         final Guard.Must must = a == Guard.Must.PAY || b == null || a == Guard.Must.DELETE && b == Guard.Must.SEND ? a : b;
@@ -3722,15 +3780,31 @@ final class Tools {
         String activity = svc.foregroundClass();
         String kind = Guard.settingsKind(target, activity);
         if (kind == null && hit != null) kind = Guard.settingsKind(hit, activity);
-        boolean settingsAsk = kind != null || Guard.mustAskNode(target, request, activity)
-                || (hit != null && Guard.mustAskNode(hit, request, activity))
-                || Guard.systemuiStrokeAsks(target) || (hit != null && Guard.systemuiStrokeAsks(hit));
-        if ("trust".equals(mode) && must == null && !settingsAsk) return null;
+        boolean mustAsk = Guard.mustAskNode(target, request, activity)
+                || (hit != null && Guard.mustAskNode(hit, request, activity));
+        boolean qsStroke = Guard.systemuiStrokeAsks(target) || (hit != null && Guard.systemuiStrokeAsks(hit));
+        boolean settingsAsk = kind != null || mustAsk || qsStroke;
+        if (note != null) {
+            note.kind = kind == null ? "" : kind;
+            note.mustAsk = mustAsk;
+            note.qsStroke = qsStroke;
+            note.must = must == null ? "" : must.name();
+            note.mode = mode == null ? "" : mode;
+            note.runRule = ruleRun();
+        }
+        if ("trust".equals(mode) && must == null && !settingsAsk) {
+            Guard.log("trust", "go");
+            return null;
+        }
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
         AccessibilityNodeInfo pressed = hit != null ? hit : target; // (not what was aimed at, when something else gets the tap)
         if ((must == null || must == Guard.Must.DELETE) && !settingsAsk && !ruleRun()
-                && Guard.listed(svc, "allow", Guard.buttonLabel(pressed), str(pressed.getPackageName()))) return null; // the user said: never ask for this one
+                && Guard.listed(svc, "allow", Guard.buttonLabel(pressed), str(pressed.getPackageName()))) {
+            if (note != null) note.listedAllow = true;
+            Guard.log("listed_allow", "go");
+            return null; // the user said: never ask for this one
+        }
         String match = settingsAsk ? Guard.securityCard(Guard.grantName(target, Guard.appLabels(svc)), kind) : null;
         String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
         java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
@@ -3751,16 +3825,32 @@ final class Tools {
             Guard.Choice ord = Guard.ordinary(must, send, kind)
                     ? new Guard.Choice(label, pkg, app, dir, request, checked) : null;
             if (ord != null && ord.named) {
-                if (Guard.sessionAllows(ord.key())) return null;
-                if (Guard.listed(svc, "allow", label, pkg, dir)) return null;
+                if (Guard.sessionAllows(ord.key())) {
+                    if (note != null) note.session = true;
+                    Guard.log("session_allow", "go");
+                    return null;
+                }
+                if (Guard.listed(svc, "allow", label, pkg, dir)) {
+                    if (note != null) note.listedAllow = true;
+                    Guard.log("listed_allow", "go");
+                    return null;
+                }
                 if (Guard.neverApplies(svc, request, label, checked, pkg, dir)) {
+                    Guard.log("never", "block");
                     return "BLOCKED by Maya's safety rule: the user chose Never for “" + what
                             + "”. Don't retry it; ask the user what they want.";
                 }
             }
+            if (note != null) {
+                note.why = settingsAsk ? "settingsAsk" : must != null ? "must" : userAsks ? "listed_ask" : "risky";
+            }
             return guardAction(what, card, draft(), send, byRule, other, must, match, ord);
         }
-        if (!"smart".equals(mode)) return null;
+        if (!"smart".equals(mode)) {
+            Guard.log("mode_pass", "go");
+            return null;
+        }
+        Guard.log("review", "ask");
         return review(what, card, target, draft(),
                 () -> Guard.runRule(svc, str(target.getPackageName())));
     }
@@ -3874,17 +3964,26 @@ final class Tools {
 
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk, Guard.Must must, String match, Guard.Choice ord) throws InterruptedException {
+        Guard.Hit h = Guard.current();
         if (must == Guard.Must.PAY) {
             String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
+            if (no != null) Guard.log("pay_refusal", "block");
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
         // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
-        if (Guard.takeApproval(must, send, send ? detail : match, otherRisk || match != null)) return null;
+        if (Guard.takeApproval(must, send, send ? detail : match, otherRisk || match != null)) {
+            if (h != null) h.took = true;
+            Guard.log("takeApproval", "go");
+            return null;
+        }
         String app = frontName();
         if (byRule) {
+            if (h != null) h.runRule = true;
+            Guard.log("run_rule", "go");
             noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
             return null;
         }
+        Guard.log(h != null && h.why != null && !h.why.isEmpty() ? h.why : "card", "ask");
         String summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
                 : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
                 ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
@@ -4214,6 +4313,7 @@ final class Tools {
             case "left": xy = new int[]{cx - dx, cy, cx + dx, cy}; break;
             default: throw new IllegalArgumentException("direction must be up, down, left or right");
         }
+        Guard.begin("scroll", xy, windows()).element = n;
         String blocked = guardStroke(n, xy);
         if (blocked != null) return blocked;
         Stroke p = new Stroke();
@@ -4250,21 +4350,32 @@ final class Tools {
             AccessibilityNodeInfo end = Guard.nodeAt(windows, x2, y2);
             String startOwner = Guard.windowOwner(Guard.windowAt(windows, x1, y1));
             String endOwner = Guard.windowOwner(Guard.windowAt(windows, x2, y2));
+            Guard.Hit note = Guard.begin("swipe", new int[]{x1, y1, x2, y2}, windows);
+            note.element = start;
+            note.hit = end;
             final String press = button(start);
             String request = ChatHub.get(svc).currentRequest();
             String activity = svc.foregroundClass();
             if (start == null) {
                 String unread = Guard.unreadSwipe(startOwner);
-                if (unread != null) return unread;
+                if (unread != null) {
+                    Guard.log("unread_swipe", "unread");
+                    return unread;
+                }
             }
             if (end == null) {
                 String unread = Guard.unreadSwipe(endOwner);
-                if (unread != null) return unread;
+                if (unread != null) {
+                    Guard.log("unread_swipe", "unread");
+                    return unread;
+                }
             }
             boolean startAsk = Guard.mustAskNode(start, request, activity);
             boolean endAsk = Guard.mustAskNode(end, request, activity);
             boolean settings = startAsk || endAsk;
             boolean qsStroke = Guard.systemuiStrokeAsks(start) || Guard.systemuiStrokeAsks(end);
+            note.mustAsk = settings;
+            note.qsStroke = qsStroke;
             AccessibilityNodeInfo named = endAsk ? end : start;
             AccessibilityNodeInfo other = named == end ? start : end;
             String blocked = tap || Guard.slider(start) || settings || qsStroke
@@ -4286,13 +4397,22 @@ final class Tools {
      * points it touches): no touching while a card waits, and never on Maya's own screens. null when it may go.
      */
     private String guardStroke(AccessibilityNodeInfo element, int... xy) {
+        if (Guard.current() == null) Guard.begin("stroke", xy, windows());
+        Guard.Hit h = Guard.current();
+        if (h != null) h.element = element;
         if (svc.bubble() != null && svc.bubble().confirming()) {
+            Guard.log("card_waiting", "block");
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't touch the screen.";
         }
         boolean off = element != null && Guard.offLimits(svc, element);
         List<AccessibilityWindowInfo> windows = windows();
         for (int i = 0; !off && i + 1 < xy.length; i += 2) off = Guard.offLimits(svc, Guard.nodeAt(windows, xy[i], xy[i + 1]));
-        return off ? ownScreen("touches") : null;
+        if (off) {
+            Guard.log("off_limits", "block");
+            return ownScreen("touches");
+        }
+        Guard.log("stroke_only", "go");
+        return null;
     }
 
     /** A finger's path that also remembers its points: the helper of background mode takes points, not a Path. */
