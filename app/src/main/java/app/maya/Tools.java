@@ -3761,6 +3761,7 @@ final class Tools {
         AccessibilityNodeInfo picked = element != null ? element : hit;
         if (picked == null) picked = reach;
         final AccessibilityNodeInfo target = picked;
+        final AccessibilityNodeInfo named = reach != null ? reach : target;
         if (target == null) {
             String unread = Guard.unreadRefuse(windowPkg);
             if (unread != null) {
@@ -3794,7 +3795,8 @@ final class Tools {
         else if (c == Guard.Must.DELETE && must == Guard.Must.SEND) must = Guard.Must.DELETE;
         if (must == Guard.Must.PAY) Guard.notePaySeen(pkg);
         String mode = mode(pkg);
-        String label = Guard.buttonLabel(target);
+        String reachLabel = Guard.buttonLabel(named);
+        final String label = reachLabel != null ? reachLabel : Guard.buttonLabel(target);
         String request = ChatHub.get(svc).currentRequest();
         String activity = svc.foregroundClass();
         String kind = Guard.settingsKind(target, activity);
@@ -3806,8 +3808,7 @@ final class Tools {
         boolean qsStroke = Guard.systemuiStrokeAsks(target) || (hit != null && Guard.systemuiStrokeAsks(hit))
                 || (reach != null && Guard.systemuiStrokeAsks(reach));
         boolean settingsAsk = kind != null || mustAsk || qsStroke
-                || (note != null && note.reachCapped && (Guard.settingsNamed(windowPkg)
-                || Guard.buyingUnread(svc, windowPkg)));
+                || (note != null && note.reachCapped && Guard.reachCappedAsks(svc, windowPkg));
         if (note != null) {
             note.kind = kind == null ? "" : kind;
             note.mustAsk = mustAsk;
@@ -3829,7 +3830,10 @@ final class Tools {
             Guard.log("listed_allow", "go");
             return null; // the user said: never ask for this one
         }
-        String match = settingsAsk ? Guard.securityCard(Guard.grantName(target, Guard.appLabels(svc)), kind) : null;
+        String grant = Guard.grantName(named, Guard.appLabels(svc));
+        if (grant == null) grant = Guard.grantName(target, Guard.appLabels(svc));
+        String who = grant != null ? grant : label;
+        String match = settingsAsk ? Guard.securityCard(who, kind) : null;
         String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
         java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
@@ -4373,13 +4377,15 @@ final class Tools {
         try {
             String before = ready();
             List<AccessibilityWindowInfo> windows = windows();
+            Guard.Hit note = Guard.begin("swipe", new int[]{x1, y1, x2, y2}, windows);
             AccessibilityNodeInfo start = Guard.nodeAt(windows, x1, y1);
             AccessibilityNodeInfo end = Guard.nodeAt(windows, x2, y2);
             AccessibilityNodeInfo startReach = Guard.reachAt(windows, x1, y1);
+            boolean capped = note.reachCapped;
             AccessibilityNodeInfo endReach = Guard.reachAt(windows, x2, y2);
+            note.reachCapped = capped || note.reachCapped;
             String startOwner = Guard.windowOwner(Guard.windowAt(windows, x1, y1));
             String endOwner = Guard.windowOwner(Guard.windowAt(windows, x2, y2));
-            Guard.Hit note = Guard.begin("swipe", new int[]{x1, y1, x2, y2}, windows);
             note.element = start;
             note.hit = end;
             note.reach = endReach != null ? endReach : startReach;
@@ -4411,7 +4417,7 @@ final class Tools {
             note.qsStroke = qsStroke;
             AccessibilityNodeInfo named = endAsk ? end : start;
             AccessibilityNodeInfo other = named == end ? start : end;
-            String blocked = tap || Guard.slider(start) || settings || qsStroke
+            String blocked = tap || Guard.slider(start) || settings || qsStroke || note.reachCapped
                     ? guard(named, other, endAsk ? endOwner : startOwner) : guardStroke(null, x1, y1, x2, y2);
             if (blocked != null) return blocked;
             if (WAITED.get()) { // as for a tap

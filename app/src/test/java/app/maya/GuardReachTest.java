@@ -272,5 +272,75 @@ public class GuardReachTest {
                 guard.indexOf("static synchronized boolean approvalPending("));
         assertTrue("the log names the node found this way", hit.contains("reach="));
         assertFalse(hit.contains("getText("));
+        assertTrue("swipe respects a capped walk", swipe.contains("reachCapped"));
+        assertTrue("the card's name comes from reach",
+                g.contains("buttonLabel(reach") || g.contains("reach != null ? reach : target"));
+        assertTrue(guard.contains("reachCappedAsks(") && guard.contains("buyingUnread(c,"));
+    }
+
+    @Test
+    public void unlabeledFullPageLayerDoesNotHideTheButtonBelow() {
+        Guard.Spot root = box(0, 0, 1080, 2400);
+        root.pkg = SHOP;
+        Guard.Spot pay = box(100, 300, 400, 500);
+        pay.pkg = SHOP;
+        pay.cls = "android.widget.Button";
+        pay.click = true;
+        pay.label = "Pay";
+        Guard.Spot glass = box(0, 0, 1080, 2400);
+        glass.pkg = SHOP;
+        glass.cls = "android.widget.FrameLayout";
+        glass.click = true;
+        root.kid(pay).kid(glass);
+        Guard.Spot found = Guard.pressableAt(root, 200, 400);
+        assertNotNull(found);
+        assertEquals("Pay", found.label);
+        assertEquals(Guard.Must.PAY, Guard.mustLabel(found.label));
+        Guard.Spot pay2 = box(100, 300, 400, 500);
+        pay2.pkg = SHOP;
+        pay2.cls = "android.widget.Button";
+        pay2.click = true;
+        pay2.label = "Pay";
+        Guard.Spot small = box(150, 350, 250, 450);
+        small.pkg = SHOP;
+        small.cls = "android.widget.FrameLayout";
+        small.click = true;
+        Guard.Spot root2 = box(0, 0, 1080, 2400);
+        root2.pkg = SHOP;
+        root2.kid(pay2).kid(small);
+        Guard.Spot atSmall = Guard.pressableAt(root2, 200, 400);
+        assertNotNull(atSmall);
+        assertTrue("a small unlabeled control still ends the search",
+                atSmall.click && (atSmall.label == null || atSmall.label.isEmpty()));
+    }
+
+    @Test
+    public void aCapOnAShopOrBrowserAsksAndAGameDoesNot() {
+        assertTrue(Guard.reachCappedAsks(null, SYSUI));
+        assertTrue(Guard.reachCappedAsks(null, "com.example.bank"));
+        assertTrue(Guard.reachCappedAsks(null, "com.android.chrome"));
+        assertTrue("a shop with no Pay seen yet still asks: the limit cut the search",
+                Guard.reachCappedAsks(null, SHOP));
+        assertFalse("a game without a recent buying control stays as today",
+                Guard.reachCappedAsks(null, "com.example.game"));
+        int[] left = {3};
+        Guard.Spot deep = box(0, 0, 1080, 2400);
+        deep.pkg = "com.android.chrome";
+        Guard.Spot cur = deep;
+        for (int i = 0; i < 20; i++) {
+            Guard.Spot n = box(0, 0, 1080, 2400);
+            n.pkg = "com.android.chrome";
+            cur.kid(n);
+            cur = n;
+        }
+        Guard.Spot found = Guard.pressableAt(deep, 200, 400, left);
+        assertTrue("limit on a browser means ask", found != null || left[0] <= 0);
+        assertTrue(left[0] <= 0 && Guard.reachCappedAsks(null, "com.android.chrome"));
+    }
+
+    @Test
+    public void securityCardNamesTheReachLabelInsteadOfUnknownApp() {
+        assertEquals("Change a setting for Bluetooth", Guard.securityCard("Bluetooth", null));
+        assertFalse(Guard.securityCard("Bluetooth", null).contains("I could not read its name"));
     }
 }
