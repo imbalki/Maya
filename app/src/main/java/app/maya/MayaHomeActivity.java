@@ -248,7 +248,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         refreshQueued = false;
         // Left for another app or screen (not turning, not the screen going off): the box empties
         PowerManager power = getSystemService(PowerManager.class);
-        if (!isChangingConfigurations() && (power == null || power.isInteractive())) {
+        if (UnsentText.leaves(isChangingConfigurations(), power == null || power.isInteractive())) {
             armed = listening = false;
             voiceNote = "";
             replaceDraft(text.left(draft()));

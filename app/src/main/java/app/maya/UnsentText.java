@@ -33,6 +33,14 @@ final class UnsentText {
         return blank(heard) ? earlier : heard;
     }
 
+    /**
+     * Whether a stopped screen means the person left. Not when it is only being made again (turned, dark mode) or the
+     * screen went off; the keyboard, a permission box and the notification panel never stop it.
+     */
+    static boolean leaves(boolean madeAgain, boolean screenOn) {
+        return !madeAgain && screenOn;
+    }
+
     /** The person left (another app, another screen, closed): the box empties. */
     String left(String box) {
         if (!blank(box) && kind != Kind.SAMPLE) unsent = box;

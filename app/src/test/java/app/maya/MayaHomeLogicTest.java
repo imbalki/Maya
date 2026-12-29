@@ -172,7 +172,10 @@ public class MayaHomeLogicTest {
         assertTrue(home.contains("MayaHomeLogic.viewedChat("));
         assertTrue(home.contains("TapToTalk.takeSpoken()"));
         assertTrue(home.contains("text.left(draft())"));
-        assertTrue(home.contains("isChangingConfigurations()"));
+        assertTrue(home.contains("UnsentText.leaves(isChangingConfigurations()"));
+        // the box empties only there: a permission box or the keyboard only pauses Home
+        assertEquals(home.indexOf("text.left(draft())"), home.lastIndexOf("text.left(draft())"));
+        assertTrue(home.indexOf("text.left(draft())") > home.indexOf("protected void onStop()"));
         assertTrue(home.contains("MayaFirstRunDownload.maybeResume(this"));
         assertTrue(home.contains("MayaLook.input(this, look"));
         assertFalse(home.contains("new EditText("));

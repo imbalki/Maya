@@ -727,6 +727,7 @@ final class ManualMic {
         } else if (closeWanted) {
             closeWanted = false;
             done();
+            restoreReplaced();
         }
     }
 

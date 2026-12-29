@@ -19,6 +19,13 @@ public class UnsentTextTest {
     }
 
     @Test
+    public void onlyReallyLeavingCounts() {
+        org.junit.Assert.assertTrue(UnsentText.leaves(false, true));
+        org.junit.Assert.assertFalse("turning the screen, dark mode", UnsentText.leaves(true, true));
+        org.junit.Assert.assertFalse("screen off", UnsentText.leaves(false, false));
+    }
+
+    @Test
     public void continueAndClear() {
         UnsentText t = new UnsentText();
         t.unsent = "old";
