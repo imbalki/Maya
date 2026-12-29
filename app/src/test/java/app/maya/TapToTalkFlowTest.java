@@ -1503,18 +1503,18 @@ public class TapToTalkFlowTest {
 
 
     @Test
-    public void aPartDroppedByTheNextPartialStaysAndNothingIsSent() {
+    public void aPartDroppedByTheNextPartialStaysUntilARewrite() {
         TestRig r = session();
         last(r).onPartial(ShownWordsTest.BEFORE);
         last(r).onPartial(ShownWordsTest.START + " please tell me");
+        assertEquals(ShownWordsTest.START + " also how much you take it cost for please tell me",
+                r.controller.machine.words());
         last(r).onPartial(ShownWordsTest.AFTER);
-        assertEquals(ShownWordsTest.KEPT, r.controller.machine.words());
+        assertEquals(ShownWordsTest.AFTER, r.controller.machine.words());
         r.controller.stop();
         last(r).onSegment(ShownWordsTest.AFTER);
         last(r).onEndSegmented();
-        assertEquals(ShownWordsTest.KEPT, r.controller.machine.words());
-        assertNull(r.controller.takeSpoken());
-        assertTrue(r.controller.machine.snapshot("").doubted);
+        assertEquals(ShownWordsTest.AFTER, r.controller.takeSpoken());
     }
 
     @Test
@@ -1674,14 +1674,157 @@ public class TapToTalkFlowTest {
         assertEquals(hebrew, he.controller.machine.words());
         assertNull(he.controller.takeSpoken());
         assertTrue(he.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void twoMissingWordsStayAndNothingIsSent() {
+        TestRig r = listening();
+        String all = "what is the capital of Australia";
+        r.lastCb().onPartial(all);
+        r.lastCb().onPartial("what is the capital");
+        r.controller.stop();
+        r.lastCb().onFinal("what is the capital");
+        assertEquals(all, r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void oneSmallFunctionWordGoneIsSentOnce() {
+        TestRig and = listening();
+        and.lastCb().onPartial("tea and coffee after dinner tonight");
+        and.controller.stop();
+        and.lastCb().onFinal("tea coffee after dinner tonight");
+        assertEquals("tea coffee after dinner tonight", and.controller.takeSpoken());
 
         TestRig to = listening();
         to.lastCb().onPartial("I want to know the opening hours tonight");
         to.controller.stop();
         to.lastCb().onFinal("I want know the opening hours tonight");
-        assertEquals("I want to know the opening hours tonight", to.controller.machine.words());
-        assertNull(to.controller.takeSpoken());
-        assertTrue(to.controller.machine.snapshot("").doubted);
+        assertEquals("I want know the opening hours tonight", to.controller.takeSpoken());
+    }
+
+    @Test
+    public void numbersAboveTwelveAsWordsOrDigitsAreSentOnce() {
+        TestRig n = listening();
+        n.lastCb().onPartial("book a table for twenty five people");
+        n.controller.stop();
+        n.lastCb().onFinal("book a table for 25 people");
+        assertEquals("book a table for 25 people", n.controller.takeSpoken());
+
+        TestRig year = listening();
+        year.lastCb().onPartial("meet at two thousand and twenty six");
+        year.controller.stop();
+        year.lastCb().onFinal("meet at 2026");
+        assertEquals("meet at 2026", year.controller.takeSpoken());
+    }
+
+    @Test
+    public void oneTwoAndThreeSegmentsAreJoinedOnceOnTap() {
+        assertJoinedOnceOnTap(new String[]{"hello there"});
+        assertJoinedOnceOnTap(new String[]{"hello there", "how are you"});
+        assertJoinedOnceOnTap(new String[]{"hello there", "how are you", "on Friday"});
+    }
+
+    @Test
+    public void oneTwoAndThreeSegmentsAreJoinedOnceOnSilence() {
+        assertJoinedOnceOnSilence(new String[]{"hello there"});
+        assertJoinedOnceOnSilence(new String[]{"hello there", "how are you"});
+        assertJoinedOnceOnSilence(new String[]{"hello there", "how are you", "on Friday"});
+    }
+
+    @Test
+    public void aLossInTheFirstMiddleOrLastSegmentIsNotSent() {
+        TestRig first = session();
+        last(first).onPartial("please book a table for eight people");
+        last(first).onPartial("please book a table");
+        last(first).onSegment("please book a table");
+        last(first).onPartial("on Friday");
+        first.controller.stop();
+        last(first).onFinal("on Friday");
+        assertEquals("please book a table for eight people on Friday", first.controller.machine.words());
+        assertNull(first.controller.takeSpoken());
+        assertTrue(first.controller.machine.snapshot("").doubted);
+
+        TestRig mid = session();
+        last(mid).onPartial("please book a table");
+        last(mid).onSegment("please book a table");
+        last(mid).onPartial("for eight people tonight");
+        last(mid).onPartial("for eight");
+        last(mid).onSegment("for eight");
+        last(mid).onPartial("on Friday");
+        mid.controller.stop();
+        last(mid).onFinal("on Friday");
+        assertEquals("please book a table for eight people tonight on Friday", mid.controller.machine.words());
+        assertNull(mid.controller.takeSpoken());
+        assertTrue(mid.controller.machine.snapshot("").doubted);
+
+        TestRig lastSeg = session();
+        last(lastSeg).onPartial("please book a table");
+        last(lastSeg).onSegment("please book a table");
+        last(lastSeg).onPartial("for eight people tonight");
+        lastSeg.controller.stop();
+        last(lastSeg).onFinal("for eight");
+        assertEquals("please book a table for eight people tonight", lastSeg.controller.machine.words());
+        assertNull(lastSeg.controller.takeSpoken());
+        assertTrue(lastSeg.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void aLateFinalWithOneTwoOrThreeSegmentsKeepsTheTextOnce() {
+        TestRig one = listening();
+        one.lastCb().onPartial("and also how much does a ticket cost");
+        one.lastCb().onPartial("please tell me which day is crowded");
+        one.controller.stop();
+        one.lastCb().onFinal("and also how much does a ticket cost");
+        assertEquals("and also how much does a ticket cost please tell me which day is crowded",
+                one.controller.machine.words());
+        assertNull(one.controller.takeSpoken());
+
+        TestRig two = session();
+        last(two).onPartial("please book a table");
+        last(two).onSegment("please book a table");
+        last(two).onPartial("and also how much does a ticket cost");
+        last(two).onPartial("on Friday");
+        two.controller.stop();
+        last(two).onFinal("and also how much does a ticket cost");
+        assertEquals("please book a table and also how much does a ticket cost on Friday",
+                two.controller.machine.words());
+        assertNull(two.controller.takeSpoken());
+    }
+
+    private static void assertJoinedOnceOnTap(String[] segs) {
+        TestRig r = session();
+        for (int i = 0; i < segs.length; i++) {
+            last(r).onPartial(segs[i]);
+            if (i < segs.length - 1) last(r).onSegment(segs[i]);
+        }
+        r.controller.stop();
+        last(r).onFinal(segs[segs.length - 1]);
+        String want = joinSegs(segs);
+        assertEquals(want, r.controller.machine.words());
+        assertEquals(want, r.controller.takeSpoken());
+        assertNull(r.controller.takeSpoken());
+    }
+
+    private static void assertJoinedOnceOnSilence(String[] segs) {
+        TestRig r = session();
+        for (int i = 0; i < segs.length; i++) {
+            last(r).onPartial(segs[i]);
+            if (i < segs.length - 1) last(r).onSegment(segs[i]);
+        }
+        r.scheduler.advanceBy(4000);
+        last(r).onFinal(segs[segs.length - 1]);
+        String want = joinSegs(segs);
+        assertEquals(want, r.controller.machine.words());
+        assertEquals(want, r.controller.takeSpoken());
+        assertNull(r.controller.takeSpoken());
+    }
+
+    private static String joinSegs(String[] segs) {
+        String out = "";
+        for (String s : segs) out = out.isEmpty() ? s : out + " " + s;
+        return out;
     }
 
     // ------------------------------------------------------------------ Maya's recording into the on-device session

@@ -54,6 +54,17 @@ public class LookUpPayTest {
     }
 
     @Test
+    public void aWaitingNoteToBuyAsks() {
+        String look = "What is the price of a kettle, and what offers are there";
+        assertEquals(SearchWatch.LOOK_UP_PAY, SearchWatch.payRefusal(look));
+        assertEquals(look, SearchWatch.withNotes(look, ""));
+        assertEquals("ok, buy it", SearchWatch.withNotes("", "ok, buy it"));
+        assertNull("a note typed while it works still asks",
+                SearchWatch.payRefusal(SearchWatch.withNotes(look, "ok, buy it")));
+        assertEquals(SearchWatch.LOOK_UP_PAY, SearchWatch.payRefusal(SearchWatch.withNotes(look, null)));
+    }
+
+    @Test
     public void lookUpPhrasesThatMentionBuyAreStillLookUpsAndCorrectionsStillAsk() {
         assertEquals(SearchWatch.LOOK_UP_PAY, SearchWatch.payRefusal("Compare kettle prices"));
         assertEquals(SearchWatch.LOOK_UP_PAY, SearchWatch.payRefusal("where to buy a kettle"));
@@ -83,8 +94,10 @@ public class LookUpPayTest {
         assertTrue(webRefuse < at(approve, "askOnPhone") || webRefuse < at(approve, "askConfirm"));
 
         String hub = src("ChatHub.java");
+        String request = method(hub, "String currentRequest() {");
         assertTrue("judged from the owner's latest words in this request", hub.contains("String currentRequest()"));
-        assertTrue(hub.contains("lastUserPrompt(s)"));
+        assertTrue(request.contains("lastUserPrompt(s)"));
+        assertTrue("waiting notes count as this request", request.contains("s.notes") && request.contains("withNotes"));
         assertTrue(guard.contains("currentRequest()") || tools.contains("currentRequest()"));
         assertTrue(approve.contains("currentRequest()"));
     }

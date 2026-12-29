@@ -150,6 +150,15 @@ final class SearchWatch {
         return lookUpOnly(request) ? LOOK_UP_PAY : null;
     }
 
+    /** The owner's latest words plus notes typed while Maya works. */
+    static String withNotes(String request, String notes) {
+        String r = request == null ? "" : request.trim();
+        String n = notes == null ? "" : notes.trim();
+        if (n.isEmpty()) return r;
+        if (r.isEmpty()) return n;
+        return r + "\n" + n;
+    }
+
     /** A look-up that goes on this long after the reminder was handed over, or after it was due, is ended. */
     static final long AFTER_HANDED_MS = 45_000, AFTER_DUE_MS = 60_000;
     /** The words of the one turn that follows, with no tools. */

@@ -3162,7 +3162,13 @@ final class ChatHub {
             Sessions.Session p = byId(s.parent);
             if (p != null) s = p;
         }
-        return s == null ? "" : lastUserPrompt(s);
+        if (s == null) return "";
+        String prompt = lastUserPrompt(s);
+        String notes;
+        synchronized (s.notes) {
+            notes = s.notes.isEmpty() ? "" : android.text.TextUtils.join("\n", s.notes);
+        }
+        return SearchWatch.withNotes(prompt, notes);
     }
 
     /**

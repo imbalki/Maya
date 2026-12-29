@@ -11,7 +11,6 @@ public class ShownWordsTest {
     static final String START = "I want to know the opening hours of the science museum in Chennai and";
     static final String BEFORE = START + " also how much you take it cost for";
     static final String AFTER = START + " please tell me which date of the week is released crowded";
-    static final String KEPT = BEFORE + " please tell me which date of the week is released crowded";
 
     @Test
     public void theNextPartialDropsWordsOfTheSamePart() {
@@ -20,8 +19,10 @@ public class ShownWordsTest {
         assertEquals(START + " also how much you take it cost for please tell me",
                 w.partial(START + " please tell me"));
         assertTrue(w.lost());
-        assertEquals(KEPT, w.partial(AFTER));
-        assertEquals(KEPT, w.result(AFTER));
+        assertFalse(ShownWords.isLoss(BEFORE, AFTER));
+        assertEquals(AFTER, w.partial(AFTER));
+        assertFalse("a later rewrite of the held words is the same rule as isLoss", w.lost());
+        assertEquals(AFTER, w.result(AFTER));
         assertEquals("", w.open());
     }
 
@@ -181,13 +182,29 @@ public class ShownWordsTest {
     }
 
     @Test
-    public void aSegmentMissingFromTheFinalIsKept() {
+    public void aSegmentMissingFromTheFinalIsTheCallersToJoin() {
         ShownWords w = new ShownWords();
         w.partial("please book a table for eight");
         assertEquals("please book a table for eight", w.result("please book a table for eight"));
         w.partial("on Friday");
-        assertEquals("please book a table for eight on Friday", w.finalResult("on Friday"));
+        assertEquals("on Friday", w.finalResult("on Friday"));
         assertFalse(w.lost());
+        assertEquals("", w.open());
+    }
+
+    @Test
+    public void twoMissingWordsAreStillALossAndDoNotComeBackByThemselves() {
+        String all = "what is the capital of Australia";
+        String cut = "what is the capital";
+        assertTrue(ShownWords.isLoss(all, cut));
+        ShownWords w = new ShownWords();
+        assertEquals(all, w.partial(all));
+        assertEquals(all, w.partial(cut));
+        assertTrue(w.lost());
+        assertEquals(all, w.partial(cut));
+        assertTrue("Australia is still missing", w.lost());
+        assertEquals(all, w.finalResult(cut));
+        assertTrue(w.lost());
         assertEquals("", w.open());
     }
 
@@ -282,22 +299,37 @@ public class ShownWordsTest {
     }
 
     @Test
-    public void toGoAndUpGoneWithNothingAreALoss() {
-        assertTrue(ShownWords.isLoss("I want to know the opening hours tonight", "I want know the opening hours tonight"));
-        assertTrue(ShownWords.isLoss("please go home after dinner tonight soon", "please home after dinner tonight soon"));
-        assertTrue(ShownWords.isLoss("please turn up the heat after dinner tonight", "please turn the heat after dinner tonight"));
+    public void oneSmallFunctionWordGoneDoesNotHold() {
+        assertFalse(ShownWords.isLoss("tea and coffee after dinner tonight", "tea coffee after dinner tonight"));
+        assertFalse(ShownWords.isLoss("book a table for eight people tonight", "book a table eight people tonight"));
+        assertFalse(ShownWords.isLoss("the lights are on after dinner tonight", "the lights on after dinner tonight"));
+        assertFalse(ShownWords.isLoss("I want to know the opening hours tonight", "I want know the opening hours tonight"));
+        assertFalse(ShownWords.isLoss("please go home after dinner tonight soon", "please home after dinner tonight soon"));
+        assertFalse(ShownWords.isLoss("please turn up the heat after dinner tonight", "please turn the heat after dinner tonight"));
+        ShownWords and = new ShownWords();
+        and.partial("tea and coffee after dinner tonight");
+        assertEquals("tea coffee after dinner tonight", and.finalResult("tea coffee after dinner tonight"));
+        assertFalse(and.lost());
         ShownWords to = new ShownWords();
         to.partial("I want to know the opening hours tonight");
-        assertEquals("I want to know the opening hours tonight", to.finalResult("I want know the opening hours tonight"));
-        assertTrue(to.lost());
-        ShownWords go = new ShownWords();
-        go.partial("please go home after dinner tonight soon");
-        assertEquals("please go home after dinner tonight soon", go.finalResult("please home after dinner tonight soon"));
-        assertTrue(go.lost());
-        ShownWords up = new ShownWords();
-        up.partial("please turn up the heat after dinner tonight");
-        assertEquals("please turn up the heat after dinner tonight", up.finalResult("please turn the heat after dinner tonight"));
-        assertTrue(up.lost());
+        assertEquals("I want know the opening hours tonight", to.finalResult("I want know the opening hours tonight"));
+        assertFalse(to.lost());
+    }
+
+    @Test
+    public void numbersAboveTwelveAsWordsOrDigitsAreNoLoss() {
+        assertFalse(ShownWords.isLoss("book a table for twenty five people", "book a table for 25 people"));
+        assertFalse(ShownWords.isLoss("book a table for 25 people", "book a table for twenty five people"));
+        assertFalse(ShownWords.isLoss("meet at two thousand and twenty six", "meet at 2026"));
+        assertFalse(ShownWords.isLoss("one hundred twenty five seats tonight", "125 seats tonight"));
+        ShownWords n = new ShownWords();
+        n.partial("book a table for twenty five people");
+        assertEquals("book a table for 25 people", n.finalResult("book a table for 25 people"));
+        assertFalse(n.lost());
+        ShownWords year = new ShownWords();
+        year.partial("meet at two thousand and twenty six");
+        assertEquals("meet at 2026", year.finalResult("meet at 2026"));
+        assertFalse(year.lost());
     }
 
     @Test

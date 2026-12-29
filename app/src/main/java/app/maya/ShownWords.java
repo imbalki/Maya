@@ -19,6 +19,12 @@ final class ShownWords {
             "nine", "ten", "eleven", "twelve"};
     private static final Set<String> FILLER = new HashSet<>(Arrays.asList("a", "an", "the", "um", "uh", "er", "ah",
             "hmm", "mm", "oh", "like", "please", "just", "so", "well"));
+    /** Small function words: dropping one does not hold a request. */
+    private static final Set<String> SMALL = new HashSet<>(Arrays.asList("and", "for", "are", "is", "of", "in", "on",
+            "at", "to", "go", "up", "was", "has", "but"));
+    private static final Set<String> NUMBER_WORDS = new HashSet<>(Arrays.asList("thirteen", "fourteen", "fifteen",
+            "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+            "eighty", "ninety", "hundred", "thousand", "million", "billion"));
 
     /** Words the recognizer dropped, kept as they were; "" for none. */
     private String held = "";
@@ -26,14 +32,12 @@ final class ShownWords {
     private int skip;
     /** The recognizer's last text of the open part. */
     private String last = "";
-    /** Finished segments of this listening, so a later final that drops them is a loss. */
-    private String done = "";
     private boolean lost;
 
     /** A partial: what to show for the open part. */
     String partial(String text) {
         if (blank(text)) return open();
-        if (!held.isEmpty() && hasAgain(held, text)) {
+        if (!held.isEmpty() && !isLoss(held, text)) {
             held = "";
             skip = 0;
             lost = false;
@@ -62,14 +66,13 @@ final class ShownWords {
         if (blank(text)) {
             out = open();
             if (!out.isEmpty()) lost = true;
-        } else if (!held.isEmpty() && hasAgain(held, text) && !holds(text, drop(last, skip))) {
+        } else if (!held.isEmpty() && !isLoss(held, text) && !holds(text, drop(last, skip))) {
             held = ""; // (the late result of the earlier words: the newer part goes on)
             skip = 0;
             return text.trim();
         } else {
             out = partial(text);
         }
-        if (!out.isEmpty()) done = MicRules.join(done, out);
         held = last = "";
         skip = 0;
         return out;
@@ -81,26 +84,12 @@ final class ShownWords {
      */
     String finalResult(String text) {
         String newer = drop(last, skip); // (taken first: without what the dropped words already had of it)
-        String committed = done;
         String out = result(text);
         if (!last.isEmpty()) { // (the late case: the newer part was left open)
             out = MicRules.join(out, newer);
             held = last = "";
             skip = 0;
         }
-        if (!committed.isEmpty()) {
-            int shared = sharedStart(words(committed), words(out));
-            int skipNow = keepSkip(shared, out);
-            if (sameUtterance(committed, out)) {
-                if (isLoss(committed, out)) {
-                    lost = true;
-                    out = MicRules.join(committed, drop(out, skipNow));
-                }
-            } else {
-                out = MicRules.join(committed, drop(out, skipNow));
-            }
-        }
-        done = "";
         return out;
     }
 
@@ -120,12 +109,12 @@ final class ShownWords {
      * in a longer sentence that still matches, is not a loss.
      */
     static boolean isLoss(String before, String after) {
-        List<String> a = alignTokens(before), b = alignTokens(after);
+        List<String> a = numberFold(alignTokens(before)), b = numberFold(alignTokens(after));
         if (a.isEmpty()) return false;
         boolean[] ma = new boolean[a.size()], mb = new boolean[b.size()];
         markLcs(a, b, ma, mb);
-        List<String> shown = words(before);
-        if (shown.size() >= 3 && inOrder(shown, words(after)) * 2 < shown.size()) return true;
+        List<String> shown = numberFold(words(before));
+        if (shown.size() >= 3 && inOrder(shown, numberFold(words(after))) * 2 < shown.size()) return true;
         int i = 0, j = 0;
         while (i < a.size() || j < b.size()) {
             int i0 = i, j0 = j;
@@ -142,6 +131,21 @@ final class ShownWords {
             } else break;
         }
         return false;
+    }
+
+    /** Spoken number phrases and digits compare as one token. */
+    private static List<String> numberFold(List<String> in) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < in.size(); ) {
+            if (numberish(in.get(i))) {
+                out.add("0");
+                i++;
+                while (i < in.size() && (numberish(in.get(i)) || "and".equals(in.get(i)))) i++;
+            } else {
+                out.add(in.get(i++));
+            }
+        }
+        return out;
     }
 
     private static void markLcs(List<String> a, List<String> b, boolean[] ma, boolean[] mb) {
@@ -167,23 +171,6 @@ final class ShownWords {
     /** How much of the new text is already in the kept words, so it is not written twice. */
     private static int keepSkip(int shared, String text) {
         return shared >= SHARED || (shared > 0 && shared == words(text).size()) ? shared : 0;
-    }
-
-    /** The later text is the same request as committed, with corrections, not only the last segment. */
-    private static boolean sameUtterance(String committed, String latest) {
-        if (holds(latest, committed)) return true;
-        if (sharedStart(words(committed), words(latest)) >= SHARED) return true;
-        List<String> a = letters(committed), b = letters(latest);
-        if (a.size() >= 2 && b.size() >= 2) return inOrder(a, b) * 2 >= a.size();
-        return false;
-    }
-
-    /** The dropped words are in the new text after all: stricter than "no loss", as they'd be let go of. */
-    private static boolean hasAgain(String dropped, String text) {
-        List<String> a = words(dropped), b = words(text);
-        if (b.size() > a.size() + 2) b = b.subList(0, a.size() + 2);
-        int found = inOrder(a, b);
-        return a.size() - found < 3 && found * 2 >= a.size();
     }
 
     /** Whether at least half of the part's words are anywhere in the text, in order. */
@@ -245,17 +232,26 @@ final class ShownWords {
     }
 
     private static boolean meaningful(String w) {
-        if (w.isEmpty() || FILLER.contains(w)) return false;
-        if (w.length() < 3 && ("no".equals(w) || "to".equals(w) || "go".equals(w) || "up".equals(w) || "2".equals(w))) {
-            return true;
-        }
-        if ("not".equals(w) || "n't".equals(w) || w.endsWith("n't")) return true;
+        if (w.isEmpty() || FILLER.contains(w) || SMALL.contains(w)) return false;
+        if ("no".equals(w) || "not".equals(w) || "n't".equals(w) || w.endsWith("n't")) return true;
+        if (numberish(w)) return true;
         for (int i = 0; i < w.length(); ) {
             int cp = w.codePointAt(i);
             i += Character.charCount(cp);
-            if (Character.isDigit(cp) || Character.getType(cp) == Character.OTHER_LETTER) return true;
+            if (Character.getType(cp) == Character.OTHER_LETTER) return true;
         }
         return w.length() >= 3;
+    }
+
+    private static boolean numberish(String w) {
+        if (w.isEmpty()) return false;
+        if (NUMBER_WORDS.contains(w)) return true;
+        for (int i = 0; i < w.length(); ) {
+            int cp = w.codePointAt(i);
+            if (!Character.isDigit(cp)) return false;
+            i += Character.charCount(cp);
+        }
+        return true;
     }
 
     private static List<String> letters(String text) {
