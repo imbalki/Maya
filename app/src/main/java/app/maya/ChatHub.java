@@ -3149,6 +3149,20 @@ final class ChatHub {
     }
 
     /**
+     * The owner's latest message in the calling chat (a sub-agent uses its leader's). For a tool thread: judged
+     * anew on each request, so "ok, buy it" after a look-up is not still a look-up.
+     */
+    String currentRequest() {
+        String chat = McpServer.CALLER_CHAT.get();
+        Sessions.Session s = byId(chat);
+        if (s != null && !s.parent.isEmpty() && s.member.isEmpty()) {
+            Sessions.Session p = byId(s.parent);
+            if (p != null) s = p;
+        }
+        return s == null ? "" : lastUserPrompt(s);
+    }
+
+    /**
      * {the words of this task the user wrote themselves, which of theirs was the last}: none that the agent scheduled
      * for itself or that came with someone else's message. Nulls when there is no such chat.
      */

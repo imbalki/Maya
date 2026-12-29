@@ -118,6 +118,38 @@ final class SearchWatch {
         return q != null && KEEP_LOOKING.matcher(q).find();
     }
 
+    /** "where to buy", "which should I buy", "price to buy": look-up words, not a request to press Buy. */
+    private static final Pattern BUY_LOOK = Pattern.compile(
+            "(?iu)\\b(?:where\\s+to\\s+buy|which(?:\\s+[\\p{L}']+){0,6}\\s+buy|price(?:s)?\\s+to\\s+buy|"
+                    + "how\\s+much(?:\\s+\\p{L}+){0,3}\\s+to\\s+buy|should\\s+i\\s+buy)\\b");
+    private static final Pattern BUY_ACT = Pattern.compile("(?iu)\\b(?:buy|buying|purchase|purchasing)\\b");
+
+    /**
+     * The owner's current words are clearly only a look-up: not an ask to buy, order, book, pay or add to a basket.
+     * Unclear or empty is not a look-up (the owner is asked, as today).
+     */
+    static boolean lookUpOnly(String request) {
+        if (request == null) return false;
+        String q = request.toLowerCase(Locale.ROOT).trim();
+        if (q.isEmpty() || appAction(q) || asksToBuy(q)) return false;
+        return isLookUp(q);
+    }
+
+    /** "Buy the cheapest…", "ok, buy it": a buy/purchase left after look-up phrases are taken out. */
+    static boolean asksToBuy(String q) {
+        return q != null && BUY_ACT.matcher(BUY_LOOK.matcher(q).replaceAll(" ")).find();
+    }
+
+    /** Refused to the AI when a look-up tries a Buy / Pay / Order tap: nothing was pressed, the owner is not asked. */
+    static final String LOOK_UP_PAY = "BLOCKED by Maya: this is a look-up, so Maya does not press buying buttons "
+            + "(nothing was pressed). Use what was already read, or read the page another way. Do not retry the same "
+            + "tap; answer from what you have.";
+
+    /** Null when the owner should be asked as today; LOOK_UP_PAY when this request is only a look-up. */
+    static String payRefusal(String request) {
+        return lookUpOnly(request) ? LOOK_UP_PAY : null;
+    }
+
     /** A look-up that goes on this long after the reminder was handed over, or after it was due, is ended. */
     static final long AFTER_HANDED_MS = 45_000, AFTER_DUE_MS = 60_000;
     /** The words of the one turn that follows, with no tools. */

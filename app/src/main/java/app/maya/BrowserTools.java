@@ -492,6 +492,10 @@ final class BrowserTools {
      * would send, shown on the card (may be empty). must: what it does that always needs a yes, or null.
      */
     private String approve(String what, String card, String draft, boolean send, Guard.Must must) throws InterruptedException {
+        if (must == Guard.Must.PAY) {
+            String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
+            if (no != null) return no; // a look-up: never pressed, the owner is not asked
+        }
         if (Guard.takeApproval(must, send, null, must == Guard.Must.PAY)) return null;
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));

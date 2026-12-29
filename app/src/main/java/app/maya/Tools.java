@@ -3805,6 +3805,10 @@ final class Tools {
      */
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk, Guard.Must must) throws InterruptedException {
+        if (must == Guard.Must.PAY) {
+            String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
+            if (no != null) return no; // a look-up: never pressed, the owner is not asked
+        }
         // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
         if (Guard.takeApproval(must, send, send ? detail : null, otherRisk)) return null;
         String app = frontName();
