@@ -9,10 +9,11 @@ import java.util.regex.Pattern;
 
 /**
  * Shop and look-up searches: plain rules, no Android. A shopping or look-up request should get what the agent found
- * within about 3 minutes or 5 different sites; two shops (or sites) that brought a result count as done, so Maya
- * does not ask whether to keep looking. If not done in time, the agent is reminded once in that request to stop here
- * for now, give a short answer with what it could not check, and ask whether to keep looking. It never cuts the job
- * off. App actions, requests for a long or complete search, and a user who already said to keep looking are left alone.
+ * within about 3 minutes or 5 different sites. Two shops that have been read (a successful page read, or a screen
+ * read on a site after it was opened) make Maya finish sooner: after about 30 s of further work she reminds the
+ * agent to answer now and not ask whether to keep looking; the firm stop then runs as after the ordinary reminder.
+ * Opening a shop is not a read. Time and site limits are never switched off by the number of shops. App actions,
+ * requests for a long or complete search, and a user who already said to keep looking are left alone.
  */
 final class SearchWatch {
     static final long LIMIT_MS = 3 * 60_000;
@@ -22,6 +23,11 @@ final class SearchWatch {
     /** The one reminder Maya gives in a request (exact wording). */
     static final String REMINDER = "You have been searching for a while. Stop here for now: give what you have found "
             + "in a short answer, say what you could not check, and ask whether to keep looking.";
+    /** After two shops have been read, about this long of further work. */
+    static final long TWO_SHOPS_MS = 30_000;
+    /** The reminder when two shops have been read (exact wording). */
+    static final String TWO_SHOPS_REMINDER = "You have two shops. Answer now with what you have; do not ask whether "
+            + "to keep looking.";
 
     private static final Pattern LOOK_UP = Pattern.compile("(?iu)\\b(search|look\\s*up|lookup|find|compare|price|prices|"
             + "pricing|cost|cheapest|deals?|shops?|stores?|where\\s+to\\s+buy|how\\s+much|best\\s+(?:price|deal|option|phone|laptop))\\b");
@@ -50,6 +56,11 @@ final class SearchWatch {
             + "don'?t\\s+stop|do\\s+not\\s+stop|continue\\s+(?:looking|searching|the\\s+search)|"
             + "go\\s+on\\s+(?:looking|searching)|carry\\s+on\\s+(?:looking|searching)|search\\s+more|look\\s+more|"
             + "look\\s+further|try\\s+more\\s+(?:shops|sites|stores)|check\\s+more\\s+(?:shops|sites|stores))");
+    private static final Pattern MORE_SHOPS = Pattern.compile("(?iu)\\b(?:more|another|third|three|four|five|six|"
+            + "seven|eight|nine|ten|[3-9]|[1-9]\\d+)\\s+(?:shops?|sites?|stores?)\\b");
+    private static final Pattern EXCHANGE = Pattern.compile("(?iu)\\bexchang");
+    private static final Pattern SCREENSHOT = Pattern.compile("(?iu)\\bscreenshots?\\b");
+    private static final Pattern DELIVERY = Pattern.compile("(?iu)\\bdeliver(?:y|ies|ed|ing)?\\b");
     private static final Pattern SEARCH_HOST = Pattern.compile("(?i)^(?:www\\.|m\\.)?(?:google\\.[a-z.]+|bing\\.com|"
             + "duckduckgo\\.com|search\\.yahoo\\.com|yahoo\\.com|yandex\\.[a-z.]+|search\\.brave\\.com|brave\\.com|"
             + "ecosia\\.org|startpage\\.com|baidu\\.com|qwant\\.com)$");
@@ -62,15 +73,17 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll, compare, basket;
-    private long dueAt, handedAt;
+    private final boolean watch, wantsAll, compare, basket, skipEarly;
+    private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
     private boolean searching, answered, keepLooking, delivered, pageRead;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
-    /** Shops or sites that brought a result (a successful page read or a site opened on the phone). */
+    /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
     private final Set<String> found = new LinkedHashSet<>();
+    /** Last site opened on the phone, for a screen read that names no address. */
+    private String lastOpened = "";
 
     SearchWatch(String request, long startMs) {
         this.start = startMs;
@@ -79,6 +92,8 @@ final class SearchWatch {
         this.wantsAll = longSearch(q);
         this.compare = asksToCompare(q);
         this.basket = BASKET.matcher(q).find();
+        this.skipEarly = MORE_SHOPS.matcher(q).find() || EXCHANGE.matcher(q).find()
+                || SCREENSHOT.matcher(q).find() || DELIVERY.matcher(q).find();
         this.watch = !keepLooking && isLookUp(q) && !appAction(q) && !longSearch(q);
     }
 
@@ -191,11 +206,13 @@ final class SearchWatch {
      * waits for a card left out. Only once, and never where the reminder isn't watched or the job fills a basket.
      */
     boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
-        if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped || twoShops())
-            return false;
+        if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
         if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
-        if (dueAt == 0 && (now - start >= LIMIT_MS || sites() >= LIMIT_SITES))
-            dueAt = sites() >= LIMIT_SITES ? now : start + LIMIT_MS;
+        if (dueAt == 0) {
+            if (sites() >= LIMIT_SITES) dueAt = now;
+            else if (now - start >= LIMIT_MS) dueAt = start + LIMIT_MS;
+            else if (twoShopsDue(now)) dueAt = twoShopsAt + TWO_SHOPS_MS;
+        }
         return dueAt > 0 && worked.applyAsLong(dueAt) >= AFTER_DUE_MS;
     }
 
@@ -258,8 +275,23 @@ final class SearchWatch {
         if (!h.isEmpty()) {
             searching = true;
             sites.add(h);
-            found.add(h);
+            lastOpened = h;
         }
+    }
+
+    /** A screen was read on the phone: the last opened shop, if this names no address. Opening alone is not a read. */
+    void screenRead() {
+        screenRead("");
+    }
+
+    /** A screen was read on a site that was opened. Opening alone is not a read. */
+    void screenRead(String url) {
+        if (!watch) return;
+        String h = site(url);
+        if (h.isEmpty()) h = lastOpened;
+        if (h.isEmpty() || !sites.contains(h)) return;
+        searching = true;
+        found.add(h);
     }
 
     /** The user wrote something while the search runs (a note): "keep looking" stops the reminder. */
@@ -293,18 +325,25 @@ final class SearchWatch {
     }
 
     boolean due(long now) {
-        return watch && searching && !answered && !keepLooking && !delivered && !twoShops()
-                && (now - start >= LIMIT_MS || sites() >= LIMIT_SITES);
+        return watch && searching && !answered && !keepLooking && !delivered
+                && (twoShopsDue(now) || now - start >= LIMIT_MS || sites() >= LIMIT_SITES);
     }
 
-    /** Two shops (or sites) that brought a result: the job is done, not a reason to ask to keep looking. */
+    /** Two shops that have been read: finish sooner, without asking whether to keep looking. */
     boolean twoShops() {
         return found.size() >= 2;
     }
 
+    private boolean twoShopsDue(long now) {
+        if (found.size() < 2 || skipEarly) return false;
+        if (twoShopsAt == 0) twoShopsAt = now;
+        return now - twoShopsAt >= TWO_SHOPS_MS;
+    }
+
     /** The reminder's exact words when it is due, else null; stays due until {@link #reminderDelivered()}. */
     String reminder(long now) {
-        return due(now) ? REMINDER : null;
+        if (!due(now)) return null;
+        return found.size() >= 2 && !skipEarly ? TWO_SHOPS_REMINDER : REMINDER;
     }
 
     void reminderDelivered() {

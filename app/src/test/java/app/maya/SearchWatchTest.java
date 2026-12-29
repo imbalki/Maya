@@ -29,12 +29,13 @@ public class SearchWatchTest {
         assertTrue("the same shop twice is still one", s.due(T0 + SearchWatch.LIMIT_MS));
         s.sawUrl("https://shop2.example/product");
         assertEquals(2, s.sites());
-        assertFalse("two shops with results are done", s.due(T0 + SearchWatch.LIMIT_MS));
+        assertTrue("opening two shops still reminds after 3 minutes", s.due(T0 + SearchWatch.LIMIT_MS));
+        assertEquals(SearchWatch.REMINDER, s.reminder(T0 + SearchWatch.LIMIT_MS));
         s.sawUrl("https://shop3.example/product");
         s.sawUrl("https://shop4.example/product");
         s.sawUrl("https://shop5.example/product");
         assertEquals(5, s.sites());
-        assertFalse("five sites after two shops with results still do not ask", s.due(T0 + SearchWatch.LIMIT_MS));
+        assertTrue("five opened sites still remind", s.due(T0 + SearchWatch.LIMIT_MS));
     }
 
     @Test
@@ -152,10 +153,10 @@ public class SearchWatchTest {
         assertEquals("all page reads together are one", 1, w.sites());
         for (int i = 1; i <= 3; i++) w.sawUrl("https://site" + i + ".example/");
         assertEquals(4, w.sites());
-        assertFalse("two shops with results are done", w.due(T0 + SearchWatch.LIMIT_MS));
+        assertTrue("opened shops still remind after 3 minutes", w.due(T0 + SearchWatch.LIMIT_MS));
         w.sawUrl("https://site4.example/");
         assertEquals(5, w.sites());
-        assertFalse("five sites do not ask once two shops have results", w.due(T0 + SearchWatch.LIMIT_MS));
+        assertTrue("five opened sites still remind", w.due(T0 + SearchWatch.LIMIT_MS));
         SearchWatch noResult = new SearchWatch("Find a train to Beta", T0);
         noResult.pageReading("r");
         noResult.pageResult("x", false);
@@ -163,7 +164,20 @@ public class SearchWatchTest {
     }
 
     @Test
-    public void twoShopsWithResultsAreDoneNotAReasonToAsk() {
+    public void openedTwoShopsStillRemindAndStop() {
+        WaitTimes none = new WaitTimes();
+        SearchWatch w = searching("Find the cheapest kettle");
+        w.sawUrl("https://a.example/");
+        w.sawUrl("https://b.example/");
+        assertFalse("opening is not a read", w.due(T0 + SearchWatch.TWO_SHOPS_MS));
+        assertTrue("opened shops still remind after 3 minutes", w.due(T0 + SearchWatch.LIMIT_MS));
+        assertEquals(SearchWatch.REMINDER, w.reminder(T0 + SearchWatch.LIMIT_MS));
+        w.handed(T0 + SearchWatch.LIMIT_MS);
+        assertTrue("firm stop still comes after the reminder", wrap(w, none, T0 + SearchWatch.LIMIT_MS + SearchWatch.AFTER_HANDED_MS));
+    }
+
+    @Test
+    public void twoShopsReadFinishSoonerWithoutAskingToKeepLooking() {
         SearchWatch web = new SearchWatch("Find the cheapest kettle", T0);
         web.pageReading("a", "https://shop-a.example/k");
         web.pageResult("a", false);
@@ -171,14 +185,19 @@ public class SearchWatchTest {
         web.pageReading("b", "https://shop-b.example/k");
         web.pageResult("b", false);
         assertEquals("page reads together are still one site", 1, web.sites());
-        assertFalse("two webfetch shops with results are done", web.due(T0 + SearchWatch.LIMIT_MS));
+        assertFalse("not at once", web.due(T0));
+        assertFalse(web.due(T0 + SearchWatch.TWO_SHOPS_MS - 1));
+        assertTrue(web.due(T0 + SearchWatch.TWO_SHOPS_MS));
+        assertEquals(SearchWatch.TWO_SHOPS_REMINDER, web.reminder(T0 + SearchWatch.TWO_SHOPS_MS));
 
         SearchWatch same = new SearchWatch("Find the cheapest kettle", T0);
         same.pageReading("a", "https://shop-a.example/k");
         same.pageResult("a", false);
         same.pageReading("b", "https://shop-a.example/other");
         same.pageResult("b", false);
-        assertTrue("the same shop twice is one", same.due(T0 + SearchWatch.LIMIT_MS));
+        assertFalse("the same shop twice is one", same.due(T0));
+        assertTrue("the same shop twice still uses the 3 minute limit", same.due(T0 + SearchWatch.LIMIT_MS));
+        assertEquals(SearchWatch.REMINDER, same.reminder(T0 + SearchWatch.LIMIT_MS));
 
         SearchWatch failed = new SearchWatch("Find the cheapest kettle", T0);
         failed.pageReading("a", "https://shop-a.example/k");
@@ -186,13 +205,79 @@ public class SearchWatchTest {
         failed.pageReading("b", "https://shop-b.example/k");
         failed.pageResult("b", true);
         assertTrue("failed reads are not results", failed.due(T0 + SearchWatch.LIMIT_MS));
+        assertEquals(SearchWatch.REMINDER, failed.reminder(T0 + SearchWatch.LIMIT_MS));
 
         WaitTimes none = new WaitTimes();
-        SearchWatch wrap = searching("Find a train to Beta");
-        wrap.sawUrl("https://a.example/");
-        wrap.sawUrl("https://b.example/");
-        wrap.handed(T0);
-        assertFalse("two shops with results are not wrapped up to ask", wrap(wrap, none, T0 + 100_000));
+        SearchWatch wrap = new SearchWatch("Find the cheapest kettle", T0);
+        wrap.pageReading("a", "https://a.example/");
+        wrap.pageResult("a", false);
+        wrap.pageReading("b", "https://b.example/");
+        wrap.pageResult("b", false);
+        assertFalse(wrap.due(T0));
+        wrap.handed(T0 + SearchWatch.TWO_SHOPS_MS);
+        assertTrue("firm stop runs after the two-shops reminder",
+                wrap(wrap, none, T0 + SearchWatch.TWO_SHOPS_MS + SearchWatch.AFTER_HANDED_MS));
+    }
+
+    @Test
+    public void twoShopsReadOnThePhoneAfterOpen() {
+        SearchWatch one = searching("Find the cheapest kettle");
+        one.sawUrl("https://a.example/");
+        one.sawUrl("https://b.example/");
+        one.screenRead();
+        assertFalse("one screen after two opens is one shop", one.due(T0));
+        assertFalse(one.due(T0 + SearchWatch.TWO_SHOPS_MS));
+        assertTrue(one.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch same = searching("Find the cheapest kettle");
+        same.sawUrl("https://a.example/");
+        same.screenRead();
+        same.sawUrl("https://a.example/other");
+        same.screenRead();
+        assertFalse("the same shop twice is one", same.due(T0));
+        assertFalse(same.due(T0 + SearchWatch.TWO_SHOPS_MS));
+        assertTrue(same.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch two = searching("Find the cheapest kettle");
+        two.sawUrl("https://a.example/");
+        two.screenRead();
+        two.sawUrl("https://b.example/");
+        two.screenRead();
+        assertFalse(two.due(T0));
+        assertEquals(SearchWatch.TWO_SHOPS_REMINDER, two.reminder(T0 + SearchWatch.TWO_SHOPS_MS));
+    }
+
+    @Test
+    public void answeredInTimeNeedsNoTwoShopsReminder() {
+        SearchWatch w = new SearchWatch("Find the cheapest kettle", T0);
+        w.pageReading("a", "https://shop-a.example/k");
+        w.pageResult("a", false);
+        w.pageReading("b", "https://shop-b.example/k");
+        w.pageResult("b", false);
+        w.answered("Shop A 10, Shop B 12.");
+        assertFalse(w.due(T0 + SearchWatch.TWO_SHOPS_MS));
+        assertNull(w.reminder(T0 + SearchWatch.TWO_SHOPS_MS));
+        WaitTimes none = new WaitTimes();
+        assertFalse(wrap(w, none, T0 + SearchWatch.TWO_SHOPS_MS + SearchWatch.AFTER_HANDED_MS));
+    }
+
+    @Test
+    public void moreShopsExchangeScreenshotOrDeliveryKeepNormalLimits() {
+        for (String q : new String[]{
+                "Find the cheapest kettle on three shops",
+                "Compare prices and check the exchange value",
+                "Find the cheapest kettle and take a screenshot",
+                "Find the cheapest kettle and check delivery"}) {
+            SearchWatch w = new SearchWatch(q, T0);
+            w.pageReading("a", "https://shop-a.example/k");
+            w.pageResult("a", false);
+            w.pageReading("b", "https://shop-b.example/k");
+            w.pageResult("b", false);
+            assertFalse(q, w.due(T0));
+            assertFalse(q, w.due(T0 + SearchWatch.TWO_SHOPS_MS));
+            assertTrue(q, w.due(T0 + SearchWatch.LIMIT_MS));
+            assertEquals(q, SearchWatch.REMINDER, w.reminder(T0 + SearchWatch.LIMIT_MS));
+        }
     }
 
     @Test

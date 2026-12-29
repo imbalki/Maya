@@ -19,6 +19,8 @@ public class SearchReminderTest {
         assertTrue("search tools feed the watch", hub.contains("private static void noteSearchTool"));
         assertTrue(hub.contains("sawSearch()") && hub.contains("sawUrl(url)"));
         assertTrue("webfetch shops are counted from the page's address", hub.contains("pageReading(id,"));
+        assertTrue("a screen read after open counts as a shop result", hub.contains("screenRead()"));
+        assertTrue(hub.contains("screenReadTool"));
         assertTrue("phone tool answers carry it too", TestFiles.read("src/main/java/app/maya/Tools.java").contains("takeSearchReminder"));
         assertFalse("SearchWatch never ends a run or throws",
                 TestFiles.read("src/main/java/app/maya/SearchWatch.java").contains("throw "));
@@ -40,6 +42,8 @@ public class SearchReminderTest {
         }
         assertEquals("You have been searching for a while. Stop here for now: give what you have found in a short "
                 + "answer, say what you could not check, and ask whether to keep looking.", SearchWatch.REMINDER);
+        assertEquals("You have two shops. Answer now with what you have; do not ask whether to keep looking.",
+                SearchWatch.TWO_SHOPS_REMINDER);
         assertTrue(TestFiles.read("linux/system-prompt.md").contains(SearchWatch.REMINDER));
     }
 }

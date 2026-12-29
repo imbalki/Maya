@@ -4065,6 +4065,13 @@ final class ChatHub {
         if (!url.isEmpty()) ses.search.sawUrl(url);
     }
 
+    /** A successful read of the screen or the browser page on a shop that was opened. */
+    private static boolean screenReadTool(String tool) {
+        if (tool == null) return false;
+        String n = tool.startsWith(TOOL_PREFIX) ? tool.substring(TOOL_PREFIX.length()) : tool;
+        return "read_screen".equals(n) || "browser_read".equals(n) || "screen_text".equals(n);
+    }
+
     /** Whether takeSearchReminder(chat) would hand one over now (any thread). */
     boolean hasSearchReminder(String chat) {
         Sessions.Session s = byId(chat);
@@ -4694,7 +4701,16 @@ final class ChatHub {
     /** What a step came to, or (live) its output so far. */
     private void result(Sessions.Session ses, String id, String text, boolean failed, long ms, String diff, boolean live) {
         if (id.isEmpty()) return;
-        if (!live && ses.search != null) ses.search.pageResult(id, failed);
+        if (!live && ses.search != null) {
+            ses.search.pageResult(id, failed);
+            if (!failed) {
+                for (Work w : ses.open) {
+                    if (!id.equals(w.id)) continue;
+                    if (screenReadTool(w.tool)) ses.search.screenRead();
+                    break;
+                }
+            }
+        }
         for (Work w : new ArrayList<>(ses.open)) {
             if (!id.equals(w.id)) continue;
             if (live) {
