@@ -84,6 +84,11 @@ final class TapMemory {
         last = latest = t;
     }
 
+    /** No tap noted: there is nothing typing could make wanted. */
+    synchronized boolean empty() {
+        return taps.isEmpty();
+    }
+
     /** What the last tap led to, once the screen came to rest. */
     synchronized void ledTo(String screen) {
         if (last != null && screen != null) last.to = screen;

@@ -66,6 +66,82 @@ public class SmoothStepsTest {
         assertFalse(Settle.busy("android.widget.TextView", false, null));
     }
 
+    /** A screen of twenty lines of which the last changes all the time. */
+    private static String page(String head, long t) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 19; i++) b.append(head).append(i).append('\n');
+        return b.append("deal ").append(t).toString();
+    }
+
+    @Test
+    public void whatKeepsMovingDoesNotKeepTheWaitGoing() {
+        assertTrue(rest(new Settle(null, false, 0), t -> page("a", t), Settle.Verdict.READY) <= 400);
+        // a ticker is not yet what the tap did: the page it opens a moment later is still waited for
+        long opened = rest(new Settle(page("a", 0), false, 1200), t -> page(t < 400 ? "a" : "b", t), Settle.Verdict.READY);
+        assertTrue("" + opened, opened >= 700 && opened <= 900);
+        long small = rest(new Settle(page("a", 0), false, 1200), t -> page("a", 1), Settle.Verdict.READY);
+        assertTrue("" + small, small >= Settle.SMALL_MS && small <= Settle.SMALL_MS + Settle.POLL_MS);
+        assertFalse(Settle.nearly("a\nb\nc", "a\nb\nd"));
+        assertFalse(Settle.nearly("a", null));
+        assertTrue(Settle.nearly(null, null));
+    }
+
+    @Test
+    public void theNextStepsTargetIsReadFromALook() {
+        String print = "window 3\n0,0,10,10 c Search|null|null\n0,0,10,10 null|Add to list|null\n";
+        assertTrue(Settle.says(print, "search"));
+        assertTrue(Settle.says(print, "Add to list"));
+        assertFalse("only the whole of it", Settle.says(print, "Add"));
+        assertFalse(Settle.says(print, null));
+        assertFalse(Settle.says(null, "Search"));
+    }
+
+    @Test
+    public void collectStopsWhenItHasEnoughOrGetsLittle() {
+        assertNull(Settle.collectStop(0, 3, 30, 30, 30, 0));
+        assertEquals("enough", Settle.collectStop(0, 3, 30, 30, 30, 20));
+        assertNull(Settle.collectStop(1, 3, 20, 30, 50, 0));
+        assertEquals("little", Settle.collectStop(1, 3, 3, 30, 33, 0));
+        assertEquals("little", Settle.collectStop(2, 3, 0, 0, 33, 0));
+        assertEquals("max", Settle.collectStop(3, 3, 20, 30, 90, 0));
+        assertEquals("full", Settle.collectStop(9, 25, 20, 30, 1501, 0));
+    }
+
+    @Test
+    public void aShopsSearchNeedsNoCardAndAMessageStillDoes() {
+        assertTrue("its hint was there before typing", Guard.searchEnter(true, false, false));
+        assertTrue(Guard.searchEnter(false, true, false));
+        assertTrue("an app's own search, as before", Guard.searchEnter(false, true, true));
+        assertFalse("a message or comment box", Guard.searchEnter(false, false, false));
+        assertFalse("a messaging or money app goes by what it reads as now", Guard.searchEnter(true, false, true));
+        for (String l : new String[]{"Clear search", "Cart", "Wishlist", "Sign In", "My Orders"}) assertNull(l, Guard.mustLabel(l));
+    }
+
+    @Test
+    public void aSearchBoxThatShowsNoPlaceholderForAMomentIsStillOne() {
+        String box = "chrome|1|0,10,50", page = "Shop|shop.example";
+        Guard.sawBox(box, page, true, 1000);
+        Guard.sawBox(box, page, null, 2000); // blank
+        assertTrue(Guard.wasSearchBox(box, page, 3000));
+        assertFalse("another place", Guard.wasSearchBox("chrome|1|0,600,650", page, 3000));
+        assertFalse("too long ago", Guard.wasSearchBox(box, page, 1001 + Guard.BOX_MS));
+        Guard.sawBox(box, page, false, 4000); // now it says it takes a comment
+        assertFalse(Guard.wasSearchBox(box, page, 4001));
+        assertTrue(Guard.sendWord("Reply"));
+        assertFalse(Guard.sendWord("Clear search"));
+    }
+
+    @Test
+    public void aMessageBoxAtTheSamePlaceOnAnotherPageStillAsks() {
+        String box = "chrome|1|0,10,50";
+        Guard.sawBox(box, "Shop|shop.example", true, 1000);
+        assertFalse(Guard.wasSearchBox(box, "Chat with seller|shop.example/chat", 2000));
+        assertFalse("and it is dropped", Guard.wasSearchBox(box, "Shop|shop.example", 2500));
+        Guard.sawBox(box, "Shop|shop.example", true, 3000);
+        assertFalse("a page that can't be told apart", Guard.wasSearchBox(box, null, 3500));
+        assertFalse(Guard.searchEnter(false, false, false)); // so Enter there asks
+    }
+
     @Test
     public void everyLookReadsPastWhatAndroidKept() throws Exception {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");

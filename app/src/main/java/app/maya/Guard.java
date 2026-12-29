@@ -583,6 +583,59 @@ final class Guard {
     }
 
     /**
+     * Does Enter here only search? now: the field reads as a search after typing; was: it did before, when its hint was
+     * still there; guarded: a messaging or money app, where only what it reads as now counts.
+     */
+    static boolean searchEnter(boolean was, boolean now, boolean guarded) {
+        return now || was && !guarded;
+    }
+
+    /**
+     * A shop can rotate its search box's placeholder and leave it blank in between. What it said counts for this long,
+     * on the same page only.
+     */
+    static final long BOX_MS = 10_000;
+    private static String searchBox, searchPage;
+    private static long searchBoxAt;
+
+    /**
+     * A web field was read. box: its app, window and place; page: the page's title and address (null: can't be told);
+     * says: it reads as a search, something else, or nothing (blank).
+     */
+    static synchronized void sawBox(String box, String page, Boolean says, long now) {
+        if (searchPage != null && !searchPage.equals(page)) searchBox = searchPage = null; // another page
+        if (says == null) return; // (blank: what it said before stands)
+        if (says && page != null) {
+            searchBox = box;
+            searchPage = page;
+            searchBoxAt = now;
+        } else if (box.equals(searchBox)) searchBox = searchPage = null;
+    }
+
+    static synchronized boolean wasSearchBox(String box, String page, long now) {
+        if (page == null || !page.equals(searchPage)) searchBox = searchPage = null;
+        return box.equals(searchBox) && now - searchBoxAt <= BOX_MS;
+    }
+
+    /** As sendsBeside, and a button that only says "Reply" too: by a box known only from before, that is enough to ask. */
+    static boolean repliesBeside(android.view.accessibility.AccessibilityNodeInfo n) {
+        android.view.accessibility.AccessibilityNodeInfo around = n;
+        for (int i = 0; i < 3 && around.getParent() != null; i++) around = around.getParent();
+        return sendWordIn(around, new int[]{200});
+    }
+
+    private static boolean sendWordIn(android.view.accessibility.AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0]-- <= 0) return false;
+        if (n.isClickable() && !n.isEditable() && (sendWord(n.getText()) || sendWord(n.getContentDescription()))) return true;
+        for (int i = 0; i < n.getChildCount(); i++) if (sendWordIn(n.getChild(i), left)) return true;
+        return false;
+    }
+
+    static boolean sendWord(CharSequence label) {
+        return label != null && label.length() <= 30 && SEND.matcher(label.toString().trim()).find();
+    }
+
+    /**
      * A Compose search bar: the field has no id and, once it holds text, no hint; what it is sits on a node inside
      * it that covers the field and is named "Search" (F-Droid's). An icon in a corner of a message box
      * ("Search GIFs") doesn't cover the field, so it doesn't count.

@@ -23,6 +23,11 @@ final class FreshTree {
     /** Once at the start of a look, before its windows are asked for. */
     static void look(AccessibilityService svc) {
         if (Build.VERSION.SDK_INT >= 33) svc.clearCache();
+        again();
+    }
+
+    /** Another walk of what the last look read. */
+    static void again() {
         LEFT.get()[0] = BOXES;
         SMALL.get()[0] = BOXES;
     }

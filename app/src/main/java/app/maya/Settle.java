@@ -2,7 +2,8 @@ package app.maya;
 
 /**
  * When a screen has come to rest after an action: looked at again and again (never one fixed wait), it is ready once
- * it reads the same for a moment and nothing on it says it is still loading. Pure decisions; Tools does the looking.
+ * nearly all of it reads the same for a moment and nothing on it says it is still loading. Pure decisions; Tools does
+ * the looking.
  */
 final class Settle {
     enum Verdict {WAIT, READY, GIVE_UP}
@@ -13,6 +14,8 @@ final class Settle {
     static final long QUIET_MS = 300, QUIET_WEB_MS = 500, QUIET_BLIND_MS = 900;
     /** An app or page that was asked for shows up within this, or was there already. */
     static final long APPEAR_MS = 1500;
+    /** A change in only a few lines counts as what the action did from here on: before, it may be a ticker's. */
+    static final long SMALL_MS = 600;
 
     private final String before;
     private final boolean open;
@@ -46,17 +49,65 @@ final class Settle {
      * loading; web: a web page is on it.
      */
     Verdict look(long t, String print, boolean busy, boolean web) {
-        if (!any || !java.util.Objects.equals(last, print)) since = t;
+        // held against the look the quiet time began with, so what creeps in line by line still adds up to a change
+        if (!any || !nearly(last, print)) {
+            since = t;
+            last = print;
+        }
         any = true;
-        last = print;
         moved |= !java.util.Objects.equals(before, print);
-        if (!changed && (moved || t >= appear)) {
+        if (!changed && (t >= appear || moved && (t >= SMALL_MS || !nearly(before, print)))) {
             changed = true;
             if (!open) from = t;
         }
         long quiet = print == null ? QUIET_BLIND_MS : web ? QUIET_WEB_MS : QUIET_MS;
         if (!busy && changed && t - since >= quiet) return Verdict.READY;
         return changed && t - from >= (open ? OPEN_MS : busy ? BUSY_MS : STEP_MS) ? Verdict.GIVE_UP : Verdict.WAIT;
+    }
+
+    /**
+     * Nearly all the lines of two looks the same (nine in ten): a carousel, a ticker, a countdown or an advert that
+     * keeps moving doesn't keep the screen from being steady.
+     */
+    static boolean nearly(String a, String b) {
+        if (a == null || b == null) return a == b;
+        if (a.equals(b)) return true;
+        java.util.Map<String, Integer> had = new java.util.HashMap<>();
+        String[] x = a.split("\n"), y = b.split("\n");
+        for (String l : x) had.merge(l, 1, Integer::sum);
+        int same = 0;
+        for (String l : y) {
+            Integer n = had.get(l);
+            if (n == null || n == 0) continue;
+            had.put(l, n - 1);
+            same++;
+        }
+        return same * 10 >= Math.max(x.length, y.length) * 9;
+    }
+
+    /** Does a line of this look (see Tools.print) have exactly want as its text or description? */
+    static boolean says(String print, String want) {
+        if (print == null || want == null || want.trim().isEmpty()) return false;
+        String w = want.trim();
+        for (String l : print.split("\n")) {
+            String[] part = l.split("\\|", -1);
+            if (part.length < 3) continue;
+            // (the first part begins with the place and the marks: "0,0,10,10 c s Text")
+            String text = part[0].replaceFirst("^-?\\d+,-?\\d+,-?\\d+,-?\\d+(?: c)?(?: s)?(?: f)?(?: d)? ", "");
+            if (text.trim().equalsIgnoreCase(w) || part[1].trim().equalsIgnoreCase(w)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Has collect read enough? null: scroll on. added: the new lines this look brought, onPage: all it showed;
+     * total: lines so far; enough: how many were asked for (0: not said).
+     */
+    static String collectStop(int scrolls, int max, int added, int onPage, int total, int enough) {
+        if (enough > 0 && total >= enough) return "enough";
+        if (total > 1500) return "full";
+        if (scrolls > 0 && added * 10 <= onPage) return "little";
+        return scrolls >= max ? "max" : null;
     }
 
     static final String WEB = "android.webkit.WebView";
