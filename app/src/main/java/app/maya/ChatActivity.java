@@ -225,6 +225,21 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private TextView hint;
     private Button mic;
     private LinearLayout pill;
+    private UnsentLine unsentLine;
+
+    private void showUnsent() {
+        if (unsentLine != null && ses != null) unsentLine.show(UnsentLine.read(this, ses.id));
+    }
+
+    private void resumeUnsent() {
+        String back = UnsentLine.read(this, ses.id), now = input.getText().toString().trim();
+        if (back.isEmpty()) return;
+        if (now.isEmpty()) UnsentLine.drop(this, ses.id);
+        else UnsentLine.keep(this, ses.id, ses.incognito, now);
+        input.setText(back);
+        input.setSelection(input.length());
+        showUnsent();
+    }
     private VoiceBar voiceBar;
     /** In place of the composer while this chat has a live voice call (see CodexLive). */
     private VoiceBar liveBar;
@@ -659,7 +674,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         inputRow.addView(attach, new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         inputRow.addView(input, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        unsentLine = new UnsentLine(this, chatStyle.muted, chatStyle.accent, this::resumeUnsent, () -> {
+            UnsentLine.drop(this, ses.id);
+            showUnsent();
+        });
+        pill.addView(unsentLine, full());
         pill.addView(inputRow, full());
+        showUnsent();
         live = chatStyle.iconButton(this, R.drawable.ms_graphic_eq, getString(R.string.live_option), chatStyle.muted);
         live.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         live.setOnClickListener(v -> startLive());
@@ -1190,6 +1211,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         ManualMic m = MICS.remove(id);
         if (m != null) m.close();
         KEPT.remove(id);
+        if (MayaService.get() != null) UnsentLine.drop(MayaService.get(), id);
         PENDING_FILES.remove(id);
         LINUX_CHIPS.remove(id);
     }
@@ -4077,6 +4099,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         @Override
         public android.widget.EditText box() {
             return input;
+        }
+
+        @Override
+        public boolean setAside(String typed) {
+            UnsentLine.keep(ChatActivity.this, ses.id, ses.incognito, typed);
+            showUnsent();
+            return true;
         }
 
         @Override

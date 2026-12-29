@@ -247,7 +247,12 @@ final class MicServer {
      * and the end of the stream once the capture has stopped and all of it is written (the recognizer then finishes).
      */
     static void pump(Capture k, OutputStream out) {
-        int i = 0;
+        pump(k, out, 0);
+    }
+
+    /** As above, from the from-th piece of the capture (a later recognizer run goes on where the last one stopped). */
+    static void pump(Capture k, OutputStream out, int from) {
+        int i = from;
         try (OutputStream o = out) {
             while (k.on) {
                 byte[] next = null;

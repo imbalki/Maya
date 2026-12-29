@@ -432,6 +432,7 @@ public class TapToTalkFlowTest {
         rig.lastCb().onPartial("book a cab to the station");
         assertEquals("book a cab to the station", rig.lastSnap().words);
 
+        rig.controller.stop();
         int before = rig.emitted.size();
         assertTrue(rig.deliverFromRecognizerFinal("book a cab to the station"));
         assertEquals(1, rig.emitted.size() - before);
@@ -505,8 +506,10 @@ public class TapToTalkFlowTest {
         TestRig longRun = new TestRig();
         assertTrue(longRun.controller.start(longRun.owner));
         longRun.lastCb().onReady();
-        longRun.lastCb().onPartial("still speaking");
-        longRun.scheduler.advanceBy(TapToTalk.MAX_SESSION_MS);
+        for (long t = 0; t < TapToTalk.MAX_SESSION_MS; t += 2000) { // talking all the way to the cap
+            longRun.lastCb().onPartial(t % 4000 == 0 ? "still" : "still speaking");
+            longRun.scheduler.advanceBy(2000);
+        }
         longRun.assertRecognizerStillActiveWaitingForFinal();
         assertEquals(TapToTalk.State.WORKING, longRun.lastSnap().state);
         assertEquals(TapToTalk.StopReason.MAX_DURATION, longRun.lastSnap().stopReason);
@@ -621,6 +624,7 @@ public class TapToTalkFlowTest {
         rig.nextSupport = TapToTalk.LanguageSupport.READY;
         assertTrue(rig.controller.start(rig.owner));
         assertEquals(1, rig.supportProbes);
+        rig.controller.stop();
         rig.lastCb().onFinal("done");
         assertEquals(1, rig.supportProbes);
 
@@ -630,6 +634,7 @@ public class TapToTalkFlowTest {
         assertTrue(rig.controller.isListening());
         rig.lastCb().onReady();
         rig.lastCb().onPartial("second tap");
+        rig.controller.stop();
         assertTrue(rig.deliverFromRecognizerFinal("second tap works"));
         assertEquals("second tap works", rig.lastSnap().words);
         rig.assertMicFullyReleased();
@@ -758,6 +763,7 @@ public class TapToTalkFlowTest {
         assertEquals("still here", rig.lastSnap().words);
         assertEquals(0, rig.probeDestroyed(probe));
 
+        rig.controller.stop();
         assertTrue(rig.deliverFromRecognizerFinal("still here at the end"));
         assertEquals("still here at the end", rig.lastSnap().words);
         assertEquals(1, rig.probeDestroyed(probe));
@@ -1254,23 +1260,168 @@ public class TapToTalkFlowTest {
     }
 
     @Test
-    public void endOfSpeechStartsSixSecondWaitAndAcceptsFinal() {
+    public void endOfSpeechKeepsListeningAndAResultNeverComingStartsANewRun() {
         TestRig rig = new TestRig();
         assertTrue(rig.controller.start(rig.owner));
         rig.lastCb().onReady();
         rig.lastCb().onPartial("hello there");
         assertTrue(rig.deliverFromRecognizerEndOfSpeech());
-        assertEquals(TapToTalk.State.WORKING, rig.lastSnap().state);
-        assertEquals(Voice.TapGate.State.FINISHING, rig.lastHandle().gate.state());
-        assertTrue(rig.controller.isListening());
-        assertFalse(rig.lastHandle().destroyed);
-        rig.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS - 1);
-        assertTrue(rig.controller.isListening());
-        assertTrue("final inside 6 s after end of speech is accepted",
-                rig.deliverFromRecognizerFinal("hello there friend"));
+        assertEquals(TapToTalk.State.HEARD, rig.controller.machine.state());
+        rig.controller.stop();
+        assertTrue(rig.deliverFromRecognizerFinal("hello there friend"));
         assertEquals("hello there friend", rig.lastSnap().words);
-        assertFalse(rig.lastSnap().possiblyCutShort);
         rig.assertMicFullyReleased();
+    }
+
+    // ------------------------------------------------------------------ listening through pauses
+
+    /** The user is heard (by loudness), then ms pass. */
+    private static void speakThen(TestRig rig, long ms) {
+        rig.lastCb().onLevel(0f);
+        for (int i = 0; i < EndOfSpeech.SPEECH_FRAMES; i++) rig.lastCb().onLevel(1f);
+        rig.scheduler.advanceBy(ms);
+    }
+
+    private static TestRig listening() {
+        TestRig rig = new TestRig();
+        assertTrue(rig.controller.start(rig.owner));
+        rig.lastCb().onReady();
+        return rig;
+    }
+
+    /** The service ends its run; the next one starts. */
+    private static void serviceEnds(TestRig rig, String words) {
+        assertTrue(rig.deliverFromRecognizerFinal(words));
+        rig.scheduler.advanceBy(0);
+        rig.lastCb().onReady();
+    }
+
+    @Test
+    public void aLongRequestWithPausesIsJoinedAndSentOnceAfterSilence() {
+        TestRig rig = listening();
+        rig.lastCb().onPartial("send a message");
+        rig.scheduler.advanceBy(2000);
+        serviceEnds(rig, "send a message");
+        rig.lastCb().onPartial("to my friend");
+        rig.scheduler.advanceBy(2000);
+        serviceEnds(rig, "to my friend");
+        rig.lastCb().onPartial("saying hello");
+        assertEquals("send a message to my friend saying hello", rig.lastSnap().words);
+        assertNull("not over yet", rig.controller.takeSpoken());
+        rig.scheduler.advanceBy(3500);
+        assertTrue("silence asks the run for its last words", rig.lastHandle().finished);
+        assertTrue(rig.deliverFromRecognizerFinal("saying hello"));
+        assertEquals("send a message to my friend saying hello", rig.controller.takeSpoken());
+        assertNull("once only", rig.controller.takeSpoken());
+        assertFalse("a second answer changes nothing", rig.deliverFromRecognizerFinal("saying hello"));
+        assertNull(rig.controller.takeSpoken());
+        assertEquals(3, rig.startCalls);
+        rig.assertMicFullyReleased();
+    }
+
+    @Test
+    public void silenceIsCountedFromTheLastSpeechNotFromTheRestart() {
+        TestRig rig = listening();
+        rig.lastCb().onPartial("play music");
+        rig.scheduler.advanceBy(2000);
+        serviceEnds(rig, "play music");
+        rig.scheduler.advanceBy(1500);
+        assertTrue("3 s after the last words, not after the restart", rig.lastHandle().finished);
+    }
+
+    @Test
+    public void oneMinuteOfTalkingPassesAndAnOlderRunsCallbackIsDropped() {
+        TestRig rig = listening();
+        StringBuilder said = new StringBuilder();
+        for (int i = 0; i < 30; i++) {
+            rig.lastCb().onPartial("word" + i);
+            rig.scheduler.advanceBy(2000);
+            said.append(said.length() == 0 ? "" : " ").append("word").append(i);
+            serviceEnds(rig, "word" + i);
+        }
+        assertTrue(rig.controller.isListening());
+        rig.callbacks.get(0).onPartial("stale");
+        rig.callbacks.get(0).onFinal("stale");
+        assertEquals(said.toString(), rig.controller.machine.words());
+    }
+
+    @Test
+    public void noWordAtAllEndsAfterEightSecondsWithNothingToSend() {
+        TestRig rig = listening();
+        rig.scheduler.advanceBy(3000);
+        assertTrue(rig.deliverFromRecognizerError(TapToTalk.ERR_SPEECH_TIMEOUT));
+        rig.scheduler.advanceBy(0);
+        assertTrue(rig.controller.isListening());
+        rig.lastCb().onReady();
+        rig.scheduler.advanceBy(5500);
+        assertTrue(rig.lastHandle().finished);
+        assertTrue(rig.deliverFromRecognizerError(TapToTalk.ERR_NO_MATCH));
+        assertEquals(TapToTalk.State.NOTHING_HEARD, rig.lastSnap().state);
+        assertNull(rig.controller.takeSpoken());
+        rig.assertMicFullyReleased();
+    }
+
+    @Test
+    public void passingErrorsStartAgainButARealOneEndsWithNothingSent() {
+        TestRig rig = listening();
+        rig.lastCb().onPartial("call the");
+        for (int code : new int[]{TapToTalk.ERR_CLIENT, TapToTalk.ERR_RECOGNIZER_BUSY}) {
+            assertTrue(rig.deliverFromRecognizerError(code));
+            rig.scheduler.advanceBy(300);
+            assertTrue(rig.controller.isListening());
+        }
+        assertTrue(rig.deliverFromRecognizerError(TapToTalk.ERR_NETWORK));
+        assertEquals(TapToTalk.State.NO_INTERNET, rig.lastSnap().state);
+        assertEquals("call the", rig.lastSnap().words);
+        assertNull("words before a failure are not sent", rig.controller.takeSpoken());
+        rig.assertMicFullyReleased();
+    }
+
+    @Test
+    public void aServiceThatKeepsFailingIsGivenUp() {
+        TestRig rig = listening();
+        for (int i = 0; i <= MicRules.FAILS; i++) {
+            assertTrue(rig.deliverFromRecognizerError(TapToTalk.ERR_CLIENT));
+            rig.scheduler.advanceBy(300);
+        }
+        assertEquals(TapToTalk.State.ERROR, rig.lastSnap().state);
+        rig.assertMicFullyReleased();
+    }
+
+    @Test
+    public void tapSendsWhatWasHeardAlsoBetweenTwoRunsAndOnASecondTapWhileWaiting() {
+        TestRig between = listening();
+        between.lastCb().onPartial("open maps");
+        assertTrue(between.deliverFromRecognizerFinal("open maps"));
+        between.controller.stop();
+        assertEquals("open maps", between.controller.takeSpoken());
+        between.assertMicFullyReleased();
+
+        TestRig twice = listening();
+        twice.lastCb().onPartial("open maps");
+        twice.controller.stop();
+        twice.controller.stop();
+        assertEquals("open maps", twice.controller.takeSpoken());
+    }
+
+    @Test
+    public void leavingLockingAndCallsSendNothing() {
+        TestRig left = listening();
+        left.lastCb().onPartial("pay the bill");
+        left.controller.stop();
+        left.owner.leave();
+        assertNull(left.controller.takeSpoken());
+
+        TestRig call = listening();
+        call.lastCb().onPartial("pay the bill");
+        call.audioMode = TapToTalk.AUDIO_MODE_RINGTONE;
+        call.scheduler.advanceBy(TapToTalk.CALL_POLL_MS);
+        assertNull(call.controller.takeSpoken());
+
+        TestRig locked = listening();
+        locked.lastCb().onPartial("pay the bill");
+        locked.lockCallbacks.get(locked.activeLockToken).run();
+        assertNull(locked.controller.takeSpoken());
     }
 
     @Test
@@ -1367,40 +1518,40 @@ public class TapToTalkFlowTest {
         // Late first recording is normal.
         rig.recordings = Collections.singletonList(a42);
         rig.captureCallbacks.get(rig.activeCaptureSession).run();
-        rig.scheduler.advanceBy(2000);
+        speakThen(rig, 2000);
         assertTrue("late first recording must not stop", rig.controller.isListening());
 
         // Replaced recorder (changed session id, still one unsilenced recorder) is normal.
         rig.recordings = Collections.singletonList(a99);
         rig.captureCallbacks.get(rig.activeCaptureSession).run();
-        rig.scheduler.advanceBy(2000);
+        speakThen(rig, 2000);
         assertTrue("replaced recorder session id must not stop", rig.controller.isListening());
 
         // Brief silenced state (< 1.5 s) then unsilenced again: break resets grace.
         rig.recordings = Collections.singletonList(a99Silenced);
         rig.captureCallbacks.get(rig.activeCaptureSession).run();
-        rig.scheduler.advanceBy(1000);
+        speakThen(rig, 1000);
         rig.recordings = Collections.singletonList(a99);
         rig.captureCallbacks.get(rig.activeCaptureSession).run();
-        rig.scheduler.advanceBy(2000);
+        speakThen(rig, 2000);
         assertTrue("transient silenced state must not stop", rig.controller.isListening());
 
         // One-to-two-to-one within 1.5 s: break resets grace.
         rig.recordings = Arrays.asList(a99, other);
         rig.captureCallbacks.get(rig.activeCaptureSession).run();
-        rig.scheduler.advanceBy(1000);
+        speakThen(rig, 1000);
         rig.recordings = Collections.singletonList(a99);
         rig.captureCallbacks.get(rig.activeCaptureSession).run();
-        rig.scheduler.advanceBy(3000);
+        speakThen(rig, 3000);
         assertTrue("one-to-two-to-one within 1.5 s must not stop", rig.controller.isListening());
         assertEquals("dictate this", rig.controller.machine.words());
 
         // Two recordings sustained for 1.5 s without a break end the session and keep words.
         rig.recordings = Arrays.asList(a99, other);
         rig.captureCallbacks.get(rig.activeCaptureSession).run();
-        rig.scheduler.advanceBy(TapToTalk.RECORDER_CONFLICT_GRACE_MS - 1);
+        speakThen(rig, TapToTalk.RECORDER_CONFLICT_GRACE_MS - 1);
         assertTrue("sustained conflict needs the full 1.5 s", rig.controller.isListening());
-        rig.scheduler.advanceBy(1);
+        speakThen(rig, 1);
         rig.assertMicFullyReleased();
         assertEquals(TapToTalk.State.BUSY, rig.lastSnap().state);
         assertEquals(TapToTalk.StopReason.OTHER_APP_RECORDING, rig.lastSnap().stopReason);

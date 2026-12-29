@@ -301,6 +301,11 @@
     <string name="maya_home_ask">What can I do for you?</string>
     <string name="maya_home_anything_else">Anything else?</string>
     <string name="maya_home_speak">Tap and speak</string>
+    <string name="maya_home_voice_stop">Stop and send</string>
+    <string name="maya_home_voice_not_sent">Not sent. Your words are in the box.</string>
+    <string name="maya_unsent_line">Unsent: %1$s</string>
+    <string name="maya_unsent_continue">Continue</string>
+    <string name="maya_unsent_clear">Clear</string>
     <string name="maya_home_stop_listening">Stop listening</string>
     <string name="maya_home_type">Or type here</string>
     <string name="maya_home_message_maya">Message Maya</string>

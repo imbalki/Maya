@@ -54,18 +54,13 @@ final class MayaHomeLogic {
         return exists && !isPrivate && !archived;
     }
 
-    static String pickDraftTarget(String draftTarget, String visibleTarget, boolean draftTargetValid) {
-        return draftTarget != null && draftTargetValid ? draftTarget : visibleTarget;
+    /** Files picked from Home go to the chat shown; a team's start a new one. */
+    static String attachmentTarget(String shownChat, boolean forTeam) {
+        return forTeam ? null : shownChat;
     }
 
-    static String attachmentTarget(String draftTarget, String visibleTarget, boolean forTeam) {
-        if (forTeam) return null;
-        return draftTarget != null ? draftTarget : visibleTarget;
-    }
-
-    static boolean shouldChooseCurrentChat(Style style, String draft, String draftTarget) {
-        boolean empty = draft == null || draft.isEmpty();
-        return style == Style.CHAT && empty && draftTarget == null;
+    static boolean shouldChooseCurrentChat(Style style, String draft) {
+        return style == Style.CHAT && (draft == null || draft.isEmpty());
     }
 
     static boolean shouldClearDraftAfterHandoff(boolean intentCreated, String draft) {
@@ -110,46 +105,6 @@ final class MayaHomeLogic {
     static boolean canSend(Availability availability, String draft) {
         return (availability == Availability.READY || availability == Availability.FREE_BUSY)
                 && draft != null && !draft.trim().isEmpty();
-    }
-
-    /** Keep the text the person had before speaking and replace only this recording's partial result. */
-    static String dictatedDraft(String before, String heard) {
-        if (heard == null || heard.trim().isEmpty()) return before;
-        if (before.trim().isEmpty()) return heard;
-        return before + (Character.isWhitespace(before.charAt(before.length() - 1)) ? "" : " ") + heard;
-    }
-
-    /** A dictation session is really running only in these three states. */
-    static boolean voiceSessionActive(TapToTalk.State state) {
-        return state == TapToTalk.State.LISTENING || state == TapToTalk.State.HEARD
-                || state == TapToTalk.State.WORKING;
-    }
-
-    /**
-     * Keep the words typed before a mic tap while the permission wait emits READY. Clear them only once a real
-     * listening session finishes (READY after an active state), is cancelled, or fails in another state.
-     */
-    static boolean shouldClearBeforeSpeech(TapToTalk.State previous, TapToTalk.State next) {
-        if (next == null) return true;
-        if (voiceSessionActive(next)) return false;
-        if (next == TapToTalk.State.READY) return voiceSessionActive(previous);
-        return true;
-    }
-
-    /** Spoken words count only once a real listening session has started for this tap. */
-    static boolean voiceCanDictate(TapToTalk.State previous, TapToTalk.State next) {
-        return voiceSessionActive(previous) || voiceSessionActive(next);
-    }
-
-    /**
-     * "New chat" with words in Home's box: words tied to an existing chat move into that chat; words not tied
-     * to any chat stay in the box for the fresh new chat. Returns the chat id to move them to, or null.
-     */
-    static String newChatDraftTarget(String draft, String draftTarget, String visibleTarget,
-                                     boolean targetExists) {
-        if (draft == null || draft.isEmpty()) return null;
-        String target = draftTarget != null ? draftTarget : visibleTarget;
-        return target != null && targetExists ? target : null;
     }
 
     /** What Maya said last to the last request (its answer, or why it didn't work); -1: nothing yet. */

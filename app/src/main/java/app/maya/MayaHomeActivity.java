@@ -11,9 +11,11 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -61,19 +63,22 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     private View tabs;
     private AlertDialog openSheet;
     private String chatId;
-    private String draftTarget;
-    private String visibleTarget;
     private boolean changingDraft;
     private boolean freshChat;
     /** The chat a request was just sent to (first run), so Home shows what comes of it. */
     static final String EXTRA_SENT = "maya_sent";
-    /** Words typed here and not sent, and the chat they answer; kept when Android closes Maya. */
-    private static final String DRAFT = "maya_home", DRAFT_TARGET = "maya_home_target";
+    /** The box's words, should Android close Maya in front; and what was left unsent (see {@link UnsentText}). */
+    private static final String DRAFT = "maya_home", UNSENT = "unsent";
+    private final UnsentText text = new UnsentText();
+    private UnsentLine unsentLine;
+    private View voiceStop;
+    /** The microphone was tapped here; then: its listening is on. */
+    private boolean armed, listening;
+    /** Why spoken words were not sent, under the box till the next try or send. */
+    private String voiceNote = "";
     private String lastSentId;
     /** What came of the last request sent here, for the styles that don't show the chat itself. */
     private MayaChats.Message answer;
-    private String beforeSpeech;
-    private String speechPreview;
     private TapToTalk.Snapshot speech;
     private boolean observing;
     private boolean resumed;
@@ -97,18 +102,18 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             chatId = state.getString("chat");
             lastSentId = state.getString("last_sent");
             freshChat = state.getBoolean("fresh");
-            draftTarget = state.getString("draft_target");
+            text.kind = UnsentText.Kind.values()[state.getInt("kind", 0)];
         }
         homeStyle = readStyle();
         SharedPreferences kept = getSharedPreferences(DRAFT, MODE_PRIVATE);
-        if (state == null && !kept.getString(DRAFT, "").isEmpty()) {
-            // words kept from before go where they were meant to: the chat they answer is shown, or they start a new one
-            draftTarget = kept.getString(DRAFT_TARGET, null);
-            chatId = draftTarget;
-            freshChat = draftTarget == null;
+        text.unsent = kept.getString(UNSENT, "");
+        // Home opens empty: words kept from before (an older version's too) wait on the Unsent line
+        if (state == null) {
+            text.left(kept.getString(DRAFT, ""));
+            kept.edit().remove(DRAFT).remove("maya_home_target").putString(UNSENT, text.unsent).apply();
         }
         if (state == null && homeStyle == MayaHomeLogic.Style.CHAT) chooseCurrentChat();
-        build(state == null ? kept.getString(DRAFT, "") : state.getString("draft", ""));
+        build(state == null ? "" : state.getString("draft", ""));
         switch (MayaFirstRunLogic.firstRunGate(Prefs.onboarded(this), new SetupState(this).count())) {
             case MARK_ONBOARDED:
                 Prefs.setOnboarded(this, true);
@@ -140,22 +145,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         if (intent == null) return;
         if (intent.getBooleanExtra("update", false)) Updates.showSheet(this);
         if (intent.getBooleanExtra("newChat", false)) {
-            String text = draft();
-            String target = draftTarget != null ? draftTarget : visibleTarget;
-            MayaChats.ChatSummary targetChat = target == null ? null : MayaChats.chat(this, target);
-            boolean targetExists = targetChat != null
-                    && MayaHomeLogic.isValidTarget(true, targetChat.isPrivate, targetChat.archived);
-            String handoff = MayaHomeLogic.newChatDraftTarget(text, draftTarget, visibleTarget, targetExists);
-            boolean moved = handoff != null && MayaChats.keepDraftForChat(this, handoff, text);
             freshChat = true;
             chatId = null;
-            draftTarget = null;
-            if (moved) {
-                replaceDraft("");
-                beforeSpeech = null;
-                speechPreview = null;
-            }
-            updateSend();
             refresh();
             input.post(this::focusInput);
         }
@@ -255,23 +246,37 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         TapToTalk.removeListener(voiceListener);
         body.removeCallbacks(refreshLater);
         refreshQueued = false;
+        // Left for another app or screen (not turning, not the screen going off): the box empties
+        PowerManager power = getSystemService(PowerManager.class);
+        if (UnsentText.leaves(isChangingConfigurations(), power == null || power.isInteractive())) {
+            armed = listening = false;
+            voiceNote = "";
+            replaceDraft(text.left(draft()));
+            keepDraft();
+            showUnsent();
+            renderVoice();
+        }
         super.onStop();
     }
 
     @Override public void onAccountChanged() { runOnUiThread(this::scheduleRefresh); }
 
     private void keepDraft() {
-        String text = draft();
+        String box = text.keep(draft());
         SharedPreferences.Editor kept = getSharedPreferences(DRAFT, MODE_PRIVATE).edit();
-        if (text.isEmpty()) kept.remove(DRAFT).remove(DRAFT_TARGET);
-        else kept.putString(DRAFT, text).putString(DRAFT_TARGET, draftTarget);
-        kept.apply();
+        if (box.isEmpty()) kept.remove(DRAFT);
+        else kept.putString(DRAFT, box);
+        kept.putString(UNSENT, text.unsent).apply();
+    }
+
+    private void showUnsent() {
+        if (unsentLine != null) unsentLine.show(listening ? "" : text.unsent);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("draft", draft());
-        state.putString("draft_target", draftTarget);
+        state.putInt("kind", text.kind.ordinal());
         state.putString("chat", chatId);
         state.putBoolean("fresh", freshChat);
         state.putString("last_sent", lastSentId);
@@ -322,7 +327,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         body.removeCallbacks(refreshLater);
         refreshQueued = false;
         homeStyle = style;
-        if (MayaHomeLogic.shouldChooseCurrentChat(style, draft, draftTarget)) chooseCurrentChat();
+        if (MayaHomeLogic.shouldChooseCurrentChat(style, draft)) chooseCurrentChat();
         build(draft);
     }
 
@@ -359,6 +364,22 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         voiceFeedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         voiceFeedback.setVisibility(View.GONE);
         area.addView(voiceFeedback);
+        voiceStop = MayaLook.secondaryButton(this, look, getString(R.string.maya_home_voice_stop), v -> tapVoice());
+        voiceStop.setVisibility(View.GONE);
+        area.addView(voiceStop);
+        unsentLine = new UnsentLine(this, look.p.ink, look.p.blue, () -> {
+            stopSpeaking();
+            replaceDraft(text.resume(draft()));
+            keepDraft();
+            showUnsent();
+            focusInput();
+        }, () -> {
+            text.clear();
+            keepDraft();
+            showUnsent();
+        });
+        area.addView(unsentLine);
+        showUnsent();
         LinearLayout row = MayaLook.row(this, 4);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(icon("plus", R.string.maya_home_add_label, look.p.ink, this::showAdd));
@@ -379,9 +400,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             @Override public void afterTextChanged(Editable text) {
                 if (!changingDraft) {
                     CodexLive.stopSpeech(); // the person's own typing (not Maya's restored draft)
-                    if (draftTarget == null && text.length() != 0) draftTarget = visibleTarget;
-                    if (text.length() == 0) draftTarget = null;
-                    beforeSpeech = null;
+                    MayaHomeActivity.this.text.kind = UnsentText.Kind.TYPED;
+                    if (listening) stopSpeaking(); // typing ends the listening; nothing is sent
                 }
                 updateSend();
             }
@@ -404,18 +424,8 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             MayaChats.ChatSummary chat = MayaChats.chat(this, chatId);
             if (chat == null || chat.isPrivate || chat.archived) chatId = null;
         }
-        if (draftTarget != null) {
-            MayaChats.ChatSummary d = MayaChats.chat(this, draftTarget);
-            if (!MayaHomeLogic.isValidTarget(d != null, d != null && d.isPrivate, d != null && d.archived)) {
-                draftTarget = null;
-                freshChat = true; // its chat is gone: the words start a new one, never go to another
-                chatId = null;
-            }
-        }
-        visibleTarget = homeStyle == MayaHomeLogic.Style.CHAT ? chatId
-                : !freshChat && task != null && task.chatId.equals(lastSentId) ? task.chatId : null;
         syncViewing();
-        String target = MayaHomeLogic.pickDraftTarget(draftTarget, visibleTarget, draftTarget != null);
+        String target = shownChat();
         String failureChat = homeStyle == MayaHomeLogic.Style.CHAT ? chatId : lastSentId;
         availability = MayaHomeLogic.availability(FreeModels.hasInternet(this),
                 MayaChats.homeCanSendOffline(this, target), status.agentReady, status.serviceOn,
@@ -835,24 +845,27 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         }
     }
 
+    /** The chat a request goes to: the one Chat style shows; else each starts a new chat. */
+    private String shownChat() {
+        return homeStyle == MayaHomeLogic.Style.CHAT ? chatId : null;
+    }
+
     private void openDraftPicker(int option, boolean team) {
-        String target = MayaHomeLogic.attachmentTarget(draftTarget, visibleTarget, team);
+        stopSpeaking();
+        String target = MayaHomeLogic.attachmentTarget(shownChat(), team);
         Intent intent = MayaChats.homeDraft(this, target);
         if (intent == null) {
             toast(R.string.maya_home_no_brain);
             open(MayaBrainActivity.class);
             return;
         }
-        String text = draft();
-        if (!text.isEmpty()) intent.putExtra("draft", text);
+        String words = draft();
+        if (!words.isEmpty()) intent.putExtra("draft", words);
         intent.putExtra(ChatActivity.EXTRA_HOME_PICK, option);
         intent.putExtra(ChatActivity.EXTRA_HOME_TEAM, team);
         startActivity(intent);
-        if (MayaHomeLogic.shouldClearDraftAfterHandoff(true, text)) {
+        if (MayaHomeLogic.shouldClearDraftAfterHandoff(true, words)) {
             replaceDraft("");
-            draftTarget = null;
-            beforeSpeech = null;
-            speechPreview = null;
             updateSend();
         }
     }
@@ -861,32 +874,33 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         CodexLive.stopSpeech();
         if (speech != null && speech.active()) return;
         refresh();
-        String text = draft();
-        if (!MayaHomeLogic.canSend(availability, text)) return;
-        String target = draftTarget != null ? draftTarget : visibleTarget;
-        MayaChats.SendResult result = target == null ? MayaChats.sendRequest(this, text)
-                : MayaChats.sendMessage(this, target, text);
+        String words = draft();
+        if (!MayaHomeLogic.canSend(availability, words)) return;
+        send(words);
+    }
+
+    /** Sends to the chat shown (Chat style) or starts a new one; true when taken. */
+    private boolean send(String words) {
+        String target = shownChat();
+        MayaChats.SendResult result = target == null ? MayaChats.sendRequest(this, words)
+                : MayaChats.sendMessage(this, target, words);
         if (!result.accepted) {
             Toast.makeText(this, result.error.isEmpty() ? getString(R.string.maya_home_send_error) : result.error,
                     Toast.LENGTH_LONG).show();
-            return;
+            return false;
         }
         lastSentId = result.chatId;
         chatId = result.chatId;
         freshChat = false;
-        draftTarget = null;
-        changingDraft = true;
-        try {
-            input.setText("");
-        } finally {
-            changingDraft = false;
-        }
+        replaceDraft("");
+        text.kind = UnsentText.Kind.TYPED;
         keepDraft();
-        beforeSpeech = null;
         speech = null;
+        voiceNote = "";
         hideKeyboard();
         refresh();
         renderVoice();
+        return true;
     }
 
     private void tapVoice() {
@@ -905,26 +919,63 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                 return;
             }
         }
-        if (beforeSpeech == null) {
-            beforeSpeech = draft();
-            speechPreview = beforeSpeech;
-            if (draftTarget == null) draftTarget = visibleTarget;
-        }
+        armed = true;
+        voiceNote = "";
         hideKeyboard();
         TapToTalk.tap(this);
     }
 
+    /** Listening ends and nothing is sent. */
+    private void stopSpeaking() {
+        if (!listening) return;
+        armed = listening = false;
+        TapToTalk.cancel(this, TapToTalk.StopReason.TYPED);
+        showUnsent();
+    }
+
     private void onVoiceChanged(TapToTalk.Snapshot snapshot) {
-        TapToTalk.State previous = speech == null ? null : speech.state;
         speech = snapshot;
-        if (beforeSpeech != null) {
-            if (MayaHomeLogic.voiceCanDictate(previous, snapshot.state) && draft().equals(speechPreview)) {
-                speechPreview = MayaHomeLogic.dictatedDraft(beforeSpeech, snapshot.words);
-                if (!draft().equals(speechPreview)) replaceDraft(speechPreview);
-                if (!speechPreview.equals(beforeSpeech)) SpokenAsk.heard(beforeSpeech, speechPreview);
+        if (armed && snapshot.active()) {
+            if (!listening) { // the box starts empty; typed words wait on the Unsent line
+                listening = true;
+                text.speaking(draft());
+                replaceDraft("");
+                keepDraft();
+                showUnsent();
             }
-            if (MayaHomeLogic.shouldClearBeforeSpeech(previous, snapshot.state)) beforeSpeech = null;
+            if (!draft().equals(snapshot.words)) replaceDraft(snapshot.words);
+        } else if (listening) {
+            armed = listening = false;
+            finishSpeaking(snapshot);
+            return;
+        } else if (snapshot.state != TapToTalk.State.READY) {
+            armed = false; // it could not start (READY: still asking for the microphone)
         }
+        renderVoice();
+    }
+
+    /** A tap or silence ended it: the new words are sent by themselves. Otherwise they stay, unsent. */
+    private void finishSpeaking(TapToTalk.Snapshot snapshot) {
+        String spoken = TapToTalk.takeSpoken(); // once, whatever calls back again
+        String heard = spoken != null ? spoken : snapshot.words;
+        replaceDraft(text.spoken(heard));
+        if (!heard.isEmpty()) SpokenAsk.heard(heard);
+        keepDraft();
+        showUnsent();
+        if (spoken != null) {
+            refresh();
+            if (!MayaHomeLogic.canSend(availability, spoken)) {
+                Log.i("MayaMic", "not sent: no AI available");
+            } else if (send(spoken)) {
+                Log.i("MayaMic", "sent");
+                return;
+            } else {
+                Log.i("MayaMic", "not sent: refused");
+            }
+        } else {
+            Log.i("MayaMic", heard.isEmpty() ? "not sent: nothing heard" : "not sent: listening did not finish");
+        }
+        if (!heard.isEmpty()) voiceNote = getString(R.string.maya_home_voice_not_sent);
         renderVoice();
     }
 
@@ -938,6 +989,10 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         if (micLabel != null) micLabel.setText(label);
         if (unavailableMic != null) unavailableMic.setText(label);
         String feedback = speech == null ? "" : speech.message;
+        if (!voiceNote.isEmpty()) {
+            feedback = speech == null || speech.state == TapToTalk.State.READY ? voiceNote : feedback + " " + voiceNote;
+        }
+        voiceStop.setVisibility(active ? View.VISIBLE : View.GONE);
         voiceFeedback.setText(feedback);
         voiceFeedback.setVisibility(feedback.isEmpty() ? View.GONE : View.VISIBLE);
         updateSend();
@@ -945,11 +1000,10 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
 
     private void fill(int suggestion) {
         CodexLive.stopSpeech();
-        String text = getString(suggestion);
+        stopSpeaking();
         String existing = draft();
-        if (existing.isEmpty()) draftTarget = visibleTarget;
-        replaceDraft(MayaHomeLogic.appendSuggestion(existing, text));
-        beforeSpeech = null;
+        text.suggested(existing);
+        replaceDraft(MayaHomeLogic.appendSuggestion(existing, getString(suggestion)));
         focusInput();
     }
 
