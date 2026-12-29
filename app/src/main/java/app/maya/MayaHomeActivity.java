@@ -995,6 +995,9 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         if (!voiceNote.isEmpty()) {
             feedback = speech == null || speech.state == TapToTalk.State.READY ? voiceNote : feedback + " " + voiceNote;
         }
+        CharSequence stop = getString(MayaHomeLogic.stopLabel(speech != null && speech.doubting));
+        ((TextView) voiceStop).setText(stop);
+        voiceStop.setContentDescription(stop);
         voiceStop.setVisibility(active ? View.VISIBLE : View.GONE);
         voiceFeedback.setText(feedback);
         voiceFeedback.setVisibility(feedback.isEmpty() ? View.GONE : View.VISIBLE);

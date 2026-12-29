@@ -533,6 +533,8 @@ final class TapToTalk {
         boolean ready = true;
         /** Words may be missing: nothing is sent by itself. */
         boolean doubted;
+        /** Already, while listening: a tap now would not send. */
+        boolean doubting;
 
         Snapshot(State state, String words, String language, int errorCode, Action action,
                  String message, StopReason stopReason, String fallbackFrom) {
@@ -836,10 +838,17 @@ final class TapToTalk {
         private boolean supportUnknown;
         private boolean startFailed;
         private boolean possiblyCutShort;
-        private boolean ready, doubted;
+        private boolean ready, doubted, doubting;
 
         void ready(boolean is) {
             ready = is;
+        }
+
+        /** True when this changed. */
+        boolean doubting(boolean is) {
+            boolean changed = doubting != is;
+            doubting = is;
+            return changed;
         }
 
         void doubted() {
@@ -876,6 +885,7 @@ final class TapToTalk {
             possiblyCutShort = false;
             ready = false;
             doubted = false;
+            doubting = false;
             this.supportUnknown = supportUnknown;
             lastStartTapMs = nowMs;
             state = State.LISTENING;
@@ -1128,6 +1138,7 @@ final class TapToTalk {
                     fallbackFrom, languageSupport, supportUnknown, startFailed, possiblyCutShort);
             s.ready = ready;
             s.doubted = doubted;
+            s.doubting = doubting;
             return s;
         }
     }
@@ -1758,6 +1769,7 @@ final class TapToTalk {
                     } else {
                         doubt.ended(clock.nowMs());
                     }
+                    if (machine.doubting(doubt.reason() != null)) emit();
                 }
 
                 @Override
@@ -2203,6 +2215,7 @@ final class TapToTalk {
         }
 
         private void emit() {
+            machine.doubting(doubt.reason() != null);
             env.onChanged(machine.snapshot(""));
         }
     }
