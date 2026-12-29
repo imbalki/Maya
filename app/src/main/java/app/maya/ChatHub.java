@@ -4025,6 +4025,12 @@ final class ChatHub {
         return s != null && s.search != null && s.search.wantsAll();
     }
 
+    /** The chat's request asks to compare (false when it isn't known). */
+    boolean askedToCompare(String chat) {
+        Sessions.Session s = byId(chat);
+        return s != null && s.search != null && s.search.comparing();
+    }
+
     /** One shop/look-up search reminder for this request, appended to a phone tool's answer (any thread). */
     String takeSearchReminder(String chat) {
         Sessions.Session s = byId(chat);

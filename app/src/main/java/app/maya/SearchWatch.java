@@ -36,6 +36,7 @@ final class SearchWatch {
     /** "Do not book or sign in", "without paying": what is not to be done is no action. */
     private static final Pattern NEGATED = Pattern.compile("(?iu)\\b(?:do\\s+not|don['’]?t|without|no\\s+need\\s+to|never)\\s+"
             + NOT_DONE + "(?:(?:\\s*,\\s*|\\s+)(?:(?:or|and|nor)\\s+)?" + NOT_DONE + ")*");
+    private static final Pattern COMPARE = Pattern.compile("(?iu)\\bcompar(?:e|es|ing|ison)\\b");
     private static final Pattern LONG_SEARCH = Pattern.compile("(?iu)\\b(all|every|each|complete|completing|full|"
             + "thorough|thoroughly|exhaustive|exhaustively|deep|research|detailed|in\\s+detail|everything|comprehensive|"
             + "entire|take\\s+your\\s+time|long\\s+search)\\b");
@@ -55,7 +56,7 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll;
+    private final boolean watch, wantsAll, compare;
     private final Set<String> sites = new LinkedHashSet<>();
     private boolean searching, answered, keepLooking, delivered;
 
@@ -64,7 +65,12 @@ final class SearchWatch {
         String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
         this.keepLooking = saysKeepLooking(q);
         this.wantsAll = longSearch(q);
+        this.compare = asksToCompare(q);
         this.watch = !keepLooking && isLookUp(q) && !appAction(q) && !longSearch(q);
+    }
+
+    boolean comparing() {
+        return compare;
     }
 
     /** The request asks for everything, or to keep looking. */
@@ -89,6 +95,10 @@ final class SearchWatch {
 
     static boolean longSearch(String q) {
         return q != null && LONG_SEARCH.matcher(q).find();
+    }
+
+    static boolean asksToCompare(String q) {
+        return q != null && COMPARE.matcher(q).find();
     }
 
     static boolean saysKeepLooking(String q) {

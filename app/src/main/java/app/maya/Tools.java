@@ -694,7 +694,7 @@ final class Tools {
 
     private static final ResultsHint RESULTS = new ResultsHint();
 
-    /** ResultsHint's words when the front app is a browser and its screen lists results. */
+    /** ResultsHint's words when the front app is a browser and its screen has something to say about. */
     private String resultsHint(String chat, String screen) {
         String pkg = frontPkg();
         if (pkg == null || !Guard.browser(svc, pkg)) return null;
@@ -706,7 +706,8 @@ final class Tools {
                 if (bar.getText() != null) site = SearchWatch.site(bar.getText().toString());
             }
         }
-        return RESULTS.hint(chat, site.isEmpty() ? pkg : site, screen, android.os.SystemClock.elapsedRealtime());
+        return RESULTS.hint(chat, site.isEmpty() ? pkg : site, screen, ChatHub.get(svc).askedToCompare(chat),
+                android.os.SystemClock.elapsedRealtime());
     }
 
     /** What the user added while the agent works, as the agent gets it: with this run's mark, so it is the user's. */
