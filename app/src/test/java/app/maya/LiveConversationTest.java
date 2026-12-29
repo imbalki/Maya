@@ -217,8 +217,8 @@ public class LiveConversationTest {
                 LiveTurns.Do.SPEAK, t.next(5_000, false, false, false, "", 0, 0, false, false, false));
         LiveProgress p = new LiveProgress();
         p.start(0);
-        assertTrue(p.due(40_000, true, false, false, false, true));
-        assertFalse("no progress line while someone speaks", p.due(40_000, true, false, false, true, true));
+        assertTrue("a new step while working and quiet", p.due(40_000, true, false, false, false, true, "1|web"));
+        assertFalse("no progress line while someone speaks", p.due(40_000, true, false, false, true, true, "1|web"));
     }
 
     @Test

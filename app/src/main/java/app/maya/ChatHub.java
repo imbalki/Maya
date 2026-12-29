@@ -4268,6 +4268,7 @@ final class ChatHub {
 
     private void startRun(Sessions.Session ses) {
         foldThought(ses); // (one an earlier run left open, which never said it ended)
+        GraceRules.Job.clear();
         ses.running = true;
         ses.stepsShown.clear();
         ses.stepsReported.clear();

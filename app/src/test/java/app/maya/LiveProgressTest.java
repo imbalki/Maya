@@ -7,7 +7,6 @@ import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -34,19 +33,13 @@ public class LiveProgressTest {
         assertFalse(line.contains("="));
         assertFalse(line.contains("secret"));
 
-        // No new step: a different short line each time, never the same twice running.
-        String second = p.next(Arrays.asList(previous, current));
-        String third = p.next(Arrays.asList(previous, current));
-        assertEquals(LiveProgress.STILL, second);
-        assertNotEquals(line, second);
-        assertNotEquals(second, third);
-        assertEquals("Still working on it.", second);
-        assertEquals("Still on it.", third);
-
+        // No new step: stay silent. No filler about still working.
+        assertEquals("", p.next(Arrays.asList(previous, current)));
+        assertEquals("", p.next(Arrays.asList(previous, current)));
         LiveProgress fresh = new LiveProgress();
         fresh.start(0);
-        assertEquals("Still working on it.", fresh.next(Collections.<LiveProgress.Step>emptyList()));
-        assertEquals("Still on it.", fresh.next(Collections.<LiveProgress.Step>emptyList()));
+        assertEquals("", fresh.next(Collections.<LiveProgress.Step>emptyList()));
+        assertEquals("", fresh.next(Collections.<LiveProgress.Step>emptyList()));
     }
 
     @Test
@@ -93,23 +86,19 @@ public class LiveProgressTest {
     }
 
     @Test
-    public void dueOnlyWhileWorkingAndQuietWithNoCardPauseOrSpeech() {
+    public void dueOnlyOnANewStepWhileWorkingAndQuiet() {
         LiveProgress p = new LiveProgress();
         p.start(1_000);
-        long due = 1_000 + LiveProgress.EVERY_MS;
-        assertFalse(p.due(due - 1, true, false, false, false, true));
-        assertTrue(p.due(due, true, false, false, false, true));
-        assertFalse("not while idle", p.due(due, false, false, false, false, true));
-        assertFalse("not while paused", p.due(due, true, true, false, false, true));
-        assertFalse("not while a card waits", p.due(due, true, false, true, false, true));
-        assertFalse("not while the person speaks", p.due(due, true, false, false, true, true));
-        assertFalse("not while the speaker is off", p.due(due, true, false, false, false, false));
-
-        p.spoke(due);
-        assertFalse(p.due(due + LiveProgress.EVERY_MS - 1, true, false, false, false, true));
-        assertTrue(p.due(due + LiveProgress.EVERY_MS, true, false, false, false, true));
-        p.active(due + LiveProgress.EVERY_MS + 50);
-        assertFalse(p.due(due + 2 * LiveProgress.EVERY_MS, true, false, false, false, true));
-        assertTrue(p.due(due + 2 * LiveProgress.EVERY_MS + 50, true, false, false, false, true));
+        assertFalse("no step yet", p.due(1_000, true, false, false, false, true, ""));
+        assertTrue("first result", p.due(1_000, true, false, false, false, true, "1|web"));
+        assertFalse("not while idle", p.due(1_000, false, false, false, false, true, "1|web"));
+        assertFalse("not while paused", p.due(1_000, true, true, false, false, true, "1|web"));
+        assertFalse("not while a card waits", p.due(1_000, true, false, true, false, true, "1|web"));
+        assertFalse("not while the person speaks", p.due(1_000, true, false, false, true, true, "1|web"));
+        assertFalse("not while the speaker is off", p.due(1_000, true, false, false, false, false, "1|web"));
+        p.next(Collections.singletonList(new LiveProgress.Step("1|web", "Checked Example", "looking at Example", false)));
+        assertFalse("same step stays silent", p.due(40_000, true, false, false, false, true, "1|web"));
+        assertTrue("a new step is a change for the owner",
+                p.due(40_000, true, false, false, false, true, "2|open"));
     }
 }

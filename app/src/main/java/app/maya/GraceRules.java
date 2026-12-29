@@ -8,8 +8,35 @@ import java.util.regex.Pattern;
 /** Grace's rules, with nothing of Android in them: who reads, what is cut where, when to give up and let go. */
 final class GraceRules {
     static final String GRACE = "grace", PHONE = "phone";
-    /** No sound this long after a reply was to be read: the phone's voice reads it. */
-    static final long FIRST_SOUND_MS = 2_500;
+    /** No sound this long after a reply was to be read: stay silent; the phone's voice is for a real error. */
+    static final long FIRST_SOUND_MS = 8_000;
+
+    /** One job, one voice: the first utterance locks Grace or the phone until the next run. */
+    static final class Job {
+        private static String locked;
+
+        static synchronized void clear() {
+            locked = null;
+        }
+
+        static synchronized String peek() {
+            return locked;
+        }
+
+        static synchronized String lock(boolean graceOk) {
+            if (locked != null) return locked;
+            locked = graceOk ? GRACE : PHONE;
+            return locked;
+        }
+
+        static synchronized void stayPhone() {
+            locked = PHONE;
+        }
+
+        static synchronized boolean phone() {
+            return PHONE.equals(locked);
+        }
+    }
     /** The model leaves memory after this long without use. */
     static final long IDLE_MS = 5 * 60_000L;
     /** After this many failures in a row, the phone's voice until Maya restarts. */

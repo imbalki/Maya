@@ -1218,8 +1218,10 @@ final class CodexLive {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         boolean card = b != null && b.pendingCardId() != null;
-        if (!progress.due(now, ses.running, taskPaused, card, midTurn(), liveSound(app))) return;
-        String line = progress.next(liveSteps(ses));
+        List<LiveProgress.Step> steps = liveSteps(ses);
+        if (!progress.due(now, ses.running, taskPaused, card, midTurn(), liveSound(app),
+                LiveProgress.latestKey(steps))) return;
+        String line = progress.next(steps);
         if (!line.isEmpty()) tell(AGENT + line);
     }
 

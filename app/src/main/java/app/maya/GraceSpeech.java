@@ -158,10 +158,11 @@ final class GraceSpeech {
             late = true;
             GraceReply g = reply;
             if (g != null) g.tooSlow();
-            else if (!dead() && !closed) { // the thread is still busy loading: don't wait for it
+            else if (!dead() && !closed) { // still loading: wait is over, stay silent, never the phone for slowness
                 closed = true;
-                strikes.failed();
-                hand(text, "slow");
+                main.removeCallbacks(deadline);
+                pending--;
+                if (listener != null) listener.finished();
             }
         }
 
@@ -268,6 +269,9 @@ final class GraceSpeech {
         private void hand(String rest, String why) {
             if (gen != generation) return;
             Log.i(TAG, "engine=phone why=" + why + " firstSoundMs=" + firstSound);
+            if ("files".equals(why) || "load".equals(why) || "run".equals(why) || "speaker".equals(why)) {
+                GraceRules.Job.stayPhone();
+            }
             if (Hush.stale(ticket)) listener.finished(); // (superseded: it ends here)
             else listener.phone(rest);
             pending--;

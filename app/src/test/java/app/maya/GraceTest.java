@@ -182,13 +182,14 @@ public class GraceTest {
     }
 
     @Test
-    public void noSoundInTimeHandsItAllToThePhoneAndGraceStaysSilent() {
+    public void noSoundInTimeStaysSilentAndNeverHandsToThePhone() {
         Fake f = new Fake();
         GraceReply r = f.reply(THREE);
         f.whileMaking = () -> assertTrue(r.tooSlow());
         r.run();
-        assertEquals(list("phone slow: One is here.\nTwo is here.\nThree is here."), f.events);
+        assertEquals(list(), f.events);
         assertTrue(f.cancelled);
+        for (String e : f.events) assertFalse(e, e.startsWith("phone"));
     }
 
     @Test
@@ -268,6 +269,44 @@ public class GraceTest {
             n++;
         }
         assertEquals(16, n);
+    }
+
+    @Test
+    public void firstSoundWaitsLongerAndSlownessDoesNotHandToThePhone() throws Exception {
+        assertTrue("wait longer for Grace than 2.5 s", GraceRules.FIRST_SOUND_MS >= 8_000);
+        String speech = TestFiles.read("src/main/java/app/maya/GraceSpeech.java");
+        String late = speech.substring(speech.indexOf("private void late("),
+                speech.indexOf("void cut("));
+        assertFalse("loading too slow does not hand to the phone", late.contains("hand(text, \"slow\")"));
+        assertFalse("slowness is not a strike", late.contains("strikes.failed()"));
+        assertTrue(late.contains("tooSlow()") && late.contains("finished()"));
+        String hand = speech.substring(speech.indexOf("private void hand("),
+                speech.indexOf("public void ready("));
+        assertTrue("a real error locks the job on the phone", hand.contains("Job.stayPhone") || hand.contains("stayPhone("));
+    }
+
+    @Test
+    public void aJobKeepsTheVoiceItBeganWith() throws Exception {
+        GraceRules.Job.clear();
+        assertEquals(GraceRules.GRACE, GraceRules.Job.lock(true));
+        assertEquals(GraceRules.GRACE, GraceRules.Job.lock(false));
+        assertFalse(GraceRules.Job.phone());
+        GraceRules.Job.stayPhone();
+        assertTrue(GraceRules.Job.phone());
+        assertEquals(GraceRules.PHONE, GraceRules.Job.lock(true));
+        GraceRules.Job.clear();
+        assertEquals(GraceRules.PHONE, GraceRules.Job.lock(false));
+        assertTrue(GraceRules.Job.phone());
+        GraceRules.Job.clear();
+        assertEquals(GraceRules.GRACE, GraceRules.Job.lock(true));
+        assertFalse(GraceRules.Job.phone());
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        String start = hub.substring(hub.indexOf("private void startRun("), hub.indexOf("ses.runLog.clear()"));
+        assertTrue("a new job picks its voice again", start.contains("Job.clear"));
+        String voice = TestFiles.read("src/main/java/app/maya/Voice.java");
+        String phone = voice.substring(voice.indexOf("static void speakPhone("),
+                voice.indexOf("private static Spoken startsOnce("));
+        assertTrue(phone.contains("Job.lock") || phone.contains("Job.phone"));
     }
 
     @Test

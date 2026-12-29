@@ -58,13 +58,11 @@ final class GraceReply {
         this.end = end;
     }
 
-    /** No sound in time: the whole reply goes to the phone's voice. From any thread; true when this call did it. */
+    /** No sound in time: give Grace up and stay silent. The phone's voice is for a real error, not for slowness. */
     boolean tooSlow() {
         synchronized (this) {
             if (sounding || gaveUp || stopped.getAsBoolean()) return false;
             gaveUp = true;
-            // (inside the lock: the reading's thread can't end before the hand-over is on its way)
-            end.phone(GraceRules.rest(chunks, 0), "slow");
         }
         synth.cancel();
         return true;

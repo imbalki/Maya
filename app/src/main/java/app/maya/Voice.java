@@ -1609,8 +1609,11 @@ final class Voice {
         }
         spokenTo = startsOnce(to);
         spokenId = spokenLast = null;
-        spokenByPhone = !GraceSpeech.chosen(c);
-        if (GraceSpeech.chosen(c)) graceSpeak(c, clean, stop, spokenTo);
+        boolean grace = GraceSpeech.chosen(c);
+        if (GraceRules.Job.peek() == null) GraceRules.Job.lock(grace);
+        if (!grace) GraceRules.Job.stayPhone();
+        spokenByPhone = GraceRules.Job.phone() || !grace;
+        if (GraceRules.GRACE.equals(GraceRules.Job.peek()) && grace) graceSpeak(c, clean, stop, spokenTo);
         else phoneSpeak(c, clean, stop);
     }
 

@@ -12,11 +12,6 @@ import java.util.regex.Pattern;
  * speaking.
  */
 final class LiveProgress {
-    /** Nothing spoken for about this long while the agent works: one short line of where it is. */
-    static final long EVERY_MS = 35_000;
-    static final String STILL = "Still working on it.";
-    static final String STILL_AGAIN = "Still on it.";
-
     /** One chat step reduced to safe words: its key (for change detection) and past/now phrases. */
     static final class Step {
         final String key, past, now;
@@ -52,13 +47,23 @@ final class LiveProgress {
         active(now);
     }
 
+    /** A line is due when the latest step changed, not on a timer. */
     boolean due(long now, boolean working, boolean paused, boolean cardWaiting, boolean personSpeaking,
-                boolean soundOn) {
+                boolean soundOn, String stepKey) {
         return started && working && !paused && !cardWaiting && !personSpeaking && soundOn
-                && now - lastAt >= EVERY_MS;
+                && stepKey != null && !stepKey.isEmpty() && !stepKey.equals(lastStep);
     }
 
-    /** The next line for these steps (oldest first), never the same twice running. */
+    static String latestKey(List<Step> steps) {
+        if (steps == null) return "";
+        for (int i = steps.size() - 1; i >= 0; i--) {
+            Step s = steps.get(i);
+            if (s != null && s.key != null && !s.key.isEmpty()) return s.key;
+        }
+        return "";
+    }
+
+    /** The next line for these steps (oldest first). Empty when nothing new changed for the owner. */
     String next(List<Step> steps) {
         Step latest = null, previous = null;
         if (steps != null) {
@@ -83,7 +88,7 @@ final class LiveProgress {
             }
             lastStep = latest.key;
         }
-        if (line.isEmpty() || line.equals(lastLine)) line = STILL.equals(lastLine) ? STILL_AGAIN : STILL;
+        if (line.isEmpty() || line.equals(lastLine)) return "";
         lastLine = line;
         return line;
     }
