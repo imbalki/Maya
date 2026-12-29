@@ -14,22 +14,30 @@ public class ApprovalLimitsTest {
 
     @Test
     public void sendingCardOffersNoAlways() throws Exception {
+        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
         String phone = TestFiles.read("src/main/java/app/maya/DirectPhone.java");
         String card = phone.substring(phone.indexOf("public DirectRules.Answer card("),
                 phone.indexOf("static boolean asksNewWords"));
-        assertFalse("Always is not a choice when sending to a person", card.contains("ALWAYS"));
-        assertFalse(card.contains("maya_contact_always"));
+        int gate = card.indexOf("ASK_EVERY_MESSAGE");
+        int always = card.indexOf("maya_contact_always_this");
+        assertTrue("Always on the sending card is behind the switch", gate >= 0 && always > gate);
         assertTrue(card.contains("maya_contact_this_time"));
         assertTrue(card.contains("maya_contact_never"));
         assertFalse("Only while using the app is not a sending choice",
                 card.contains("while using") || card.contains("WHILE_USING"));
+        assertTrue("spoken always is this time", card.contains("Pick.THIS_TIME") && card.contains("!a.tapped"));
     }
 
     @Test
     public void sendingDoesNotSkipOnOlderAlwaysAndDoesNotStoreIt() throws Exception {
+        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        DirectRules.Target t = new DirectRules.Target("Anna Example", "+15550101234");
+        assertFalse("default: an older Always does not skip",
+                DirectRules.skipByAlways(true, null, false, SendRules.Channel.SMS, null, t));
+        DirectRules.Answer tap = new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 0, true);
+        assertFalse("default: Always is not stored", DirectRules.keepAlwaysFromTap(true, tap, t));
         String rules = TestFiles.read("src/main/java/app/maya/DirectRules.java");
-        assertFalse("an older Always must not skip the sending card", rules.contains("rules.always("));
-        assertFalse("Always is not stored for a send or a call", rules.contains("putAlways"));
+        assertTrue("the switch is one constant", rules.contains("ASK_EVERY_MESSAGE = true"));
         assertTrue("Never is still remembered", rules.contains("Pick.NEVER"));
     }
 

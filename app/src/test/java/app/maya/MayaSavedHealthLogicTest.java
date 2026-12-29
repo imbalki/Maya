@@ -109,8 +109,10 @@ public class MayaSavedHealthLogicTest {
         String saved = readSource("MayaSavedActivity.java");
         assertTrue("the Saved row asks the shared label helper",
                 saved.contains("getString(MayaSavedHealthLogic.savedRowLabelRes(item))"));
-        assertFalse("an older Always must not skip sending",
-                readSource("DirectRules.java").contains("rules.always(t.name, t.number)"));
+        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        assertFalse("an older Always must not skip sending on the shipped value",
+                DirectRules.skipByAlways(true, null, false, SendRules.Channel.SMS, null,
+                        new DirectRules.Target("Gamma", "+919876543210")));
     }
 
     @Test

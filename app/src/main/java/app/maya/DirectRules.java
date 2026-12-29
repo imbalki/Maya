@@ -191,6 +191,12 @@ final class DirectRules {
 
     // ------------------------------------------------------------------ the way from the request to the phone
 
+    /**
+     * Shipped: every message asks. False: Always for one exact contact in one app, from a tap only.
+     * Tests cover both values. Pay, order, delete and security ask every time either way.
+     */
+    static final boolean ASK_EVERY_MESSAGE = true;
+
     enum Pick { THIS_TIME, ALWAYS, NEVER, CHANGE, ONE, WORDS, NO }
 
     /** What the user answered on a card. words: their own, for WORDS; index: which, for ONE. */
@@ -321,11 +327,17 @@ final class DirectRules {
         String now = text, what;
         Went earlier;
         boolean changed = false;
+        boolean usedAlways = false;
         while (true) {
             what = ch + "|" + t.number + "|" + now;
             earlier = memory.tried(chat, what);
+            usedAlways = skipByAlways(ASK_EVERY_MESSAGE, earlier, changed, ch, rules, t);
+            if (usedAlways) break;
             Answer a = p.card(ch, t, now, earlier);
-            // sending to a person never stores Always; an older Always does not skip the card
+            if (keepAlwaysFromTap(ASK_EVERY_MESSAGE, a, t)) {
+                rules.putAlways(t.name, t.number);
+                break;
+            }
             if (a.pick == Pick.THIS_TIME || a.pick == Pick.ALWAYS) break;
             if (a.pick == Pick.WORDS && !VoiceAnswers.refuses(a.words)) return words(ch, a.words);
             if (a.pick == Pick.CHANGE && !call) {
@@ -348,7 +360,8 @@ final class DirectRules {
         }
         if (p.over()) return over(ch);
         memory.tried(chat, what, Went.UNSURE); // until it is known better
-        Went w = p.go(ch, t.number, now, () -> still(p, rules, memory, ch, t, mark));
+        final boolean skipAlways = usedAlways;
+        Went w = p.go(ch, t.number, now, () -> still(p, rules, memory, ch, t, mark, skipAlways));
         boolean nothing = w == Went.FAILED || w == Went.NOT_TAKEN || w == Went.CHANGED || w == Went.ALTERED;
         memory.tried(chat, what, nothing && earlier != null ? earlier : nothing ? Went.FAILED : w);
         return went(ch, w, !call && !now.equals(text)) + past(ch, earlier);
@@ -356,13 +369,46 @@ final class DirectRules {
 
     /** Is all as it was when the card was shown? */
     static boolean still(Phone p, SendRules.Store rules, Memory memory, SendRules.Channel ch, Target t, String mark) {
+        return still(p, rules, memory, ch, t, mark, false);
+    }
+
+    static boolean still(Phone p, SendRules.Store rules, Memory memory, SendRules.Channel ch, Target t, String mark,
+                         boolean usedAlways) {
         try {
             return !p.over() && !p.locked() && !p.paused() && (p.chat() == null || mark != null && mark.equals(p.mark()))
-                    && !never(rules, ch, t) && !memory.refused(p.chat(), mark, t.number) && p.has(t);
+                    && !never(rules, ch, t) && !memory.refused(p.chat(), mark, t.number) && p.has(t)
+                    && alwaysStillOn(ASK_EVERY_MESSAGE, usedAlways, rules, t);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
         }
+    }
+
+    /**
+     * The other switch value: skip the card for a new text to one exact named number in this app.
+     * Calls, groups, attachments, a missing id, an older Always without the exact number, and a
+     * repeat of the same text, still ask.
+     */
+    static boolean skipByAlways(boolean askEvery, Went earlier, boolean changed, SendRules.Channel ch,
+                                SendRules.Store rules, Target t) {
+        if (askEvery) return false;
+        if (earlier != null || changed) return false;
+        if (ch != SendRules.Channel.SMS) return false;
+        if (t == null || t.name == null || t.name.isEmpty() || t.number == null || t.number.isEmpty()) return false;
+        return rules != null && rules.always(t.name, t.number);
+    }
+
+    /** Always is stored only from a tap, and only when the switch allows it. */
+    static boolean keepAlwaysFromTap(boolean askEvery, Answer a, Target t) {
+        if (askEvery || a == null || t == null) return false;
+        return a.pick == Pick.ALWAYS && a.tapped && t.name != null && !t.name.isEmpty()
+                && t.number != null && !t.number.isEmpty();
+    }
+
+    /** A send that skipped the card because of Always must still have that Always when it goes. */
+    static boolean alwaysStillOn(boolean askEvery, boolean usedAlways, SendRules.Store rules, Target t) {
+        if (askEvery || !usedAlways) return true;
+        return t != null && rules != null && rules.always(t.name, t.number);
     }
 
     private static boolean never(SendRules.Store rules, SendRules.Channel ch, Target t) {

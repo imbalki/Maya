@@ -3906,17 +3906,18 @@ final class Tools {
             String t = qa == null || qa.text == null ? "" : qa.text;
             int from = t.indexOf('\u201c'), to = t.lastIndexOf('\u201d');
             String said = t.startsWith("ANSWER") && from >= 0 && to > from ? t.substring(from + 1, to) : "";
+            boolean tap = Guard.ownerTap(qa == null ? null : qa.origin);
             if (said.equals(svc.getString(R.string.card_just_this_time))) return null;
             if (said.equals(svc.getString(R.string.card_while_using))) {
-                if (ord.named) Guard.keepWhileUsing(ord.key());
-                return null;
+                if (ord.named && tap) Guard.keepWhileUsing(ord.key());
+                return null; // spoken: Just this time
             }
             if (said.equals(svc.getString(R.string.card_always))) {
-                if (ord.named) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir);
-                return null;
+                if (ord.named && tap) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir);
+                return null; // spoken always: Just this time
             }
             if (said.equals(svc.getString(R.string.card_never))) {
-                if (ord.named) Guard.keepNever(svc, ord.label, ord.pkg, ord.app, ord.dir);
+                if (ord.named && tap) Guard.keepNever(svc, ord.label, ord.pkg, ord.app, ord.dir);
                 return "BLOCKED by Maya's safety rule: the user chose Never for “" + what
                         + "”. Don't retry it; ask the user what they want.";
             }

@@ -127,6 +127,24 @@ public class GuardOrdinaryTest {
     }
 
     @Test
+    public void alwaysAndWhileUsingPersistOnlyFromATap() throws Exception {
+        assertTrue(Guard.ownerTap(CardAnswer.Origin.TAP));
+        for (CardAnswer.Origin o : CardAnswer.Origin.values()) {
+            if (o != CardAnswer.Origin.TAP) assertFalse(o.name(), Guard.ownerTap(o));
+        }
+        assertFalse(Guard.ownerTap(null));
+        String ga = method(src("Tools.java"),
+                "boolean byRule, boolean otherRisk, Guard.Must must, String match, Guard.Choice ord) throws InterruptedException {");
+        int tap = at(ga, "boolean tap = Guard.ownerTap");
+        assertTrue("while-using is stored only from a tap", tap < at(ga, "keepWhileUsing"));
+        assertTrue("Always is stored only from a tap", tap < at(ga, "keepAlways"));
+        assertTrue("Never is stored only from a tap", tap < at(ga, "keepNever"));
+        assertTrue(ga.contains("if (ord.named && tap) Guard.keepWhileUsing"));
+        assertTrue(ga.contains("if (ord.named && tap) Guard.keepAlways"));
+        assertTrue(ga.contains("if (ord.named && tap) Guard.keepNever"));
+    }
+
+    @Test
     public void unnamedNeverIsNotStored() throws Exception {
         String tools = src("Tools.java");
         String ga = method(tools,
@@ -190,12 +208,14 @@ public class GuardOrdinaryTest {
 
     @Test
     public void sendingStaysEveryMessageAsks() throws Exception {
+        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
         String phone = src("DirectPhone.java");
         String card = phone.substring(phone.indexOf("public DirectRules.Answer card("),
                 phone.indexOf("static boolean asksNewWords"));
         assertFalse(card.contains("card_while_using"));
         assertFalse(card.contains("card_always"));
         assertTrue(card.contains("maya_contact_this_time"));
+        assertTrue("Always on the sending card is behind the switch", card.contains("ASK_EVERY_MESSAGE"));
         String tools = src("Tools.java");
         String ga = method(tools,
                 "boolean byRule, boolean otherRisk, Guard.Must must, String match, Guard.Choice ord) throws InterruptedException {");

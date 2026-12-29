@@ -385,6 +385,11 @@ final class Guard {
         return kind == null || kind.isEmpty();
     }
 
+    /** Always, Only-while-using and Never are stored only from a tap on Maya's card. */
+    static boolean ownerTap(CardAnswer.Origin origin) {
+        return origin == CardAnswer.Origin.TAP;
+    }
+
     static boolean namedOrdinary(String label, String pkg) {
         if (label == null || label.trim().isEmpty()) return false;
         if ("this".equalsIgnoreCase(label.trim())) return false;

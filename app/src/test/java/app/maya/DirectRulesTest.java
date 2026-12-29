@@ -499,6 +499,58 @@ public class DirectRulesTest {
     }
 
     @Test
+    public void bothSwitchValuesForAlways() throws Exception {
+        assertTrue("shipped default: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        DirectRules.Target t = new DirectRules.Target("Anna Example", ANNA);
+        rules.putAlways("Anna Example", ANNA);
+        assertFalse("default: every message asks",
+                DirectRules.skipByAlways(true, null, false, SMS, rules, t));
+        assertTrue("other value: exact contact skips a new text",
+                DirectRules.skipByAlways(false, null, false, SMS, rules, t));
+        assertFalse("a call is never covered",
+                DirectRules.skipByAlways(false, null, false, CALL, rules, t));
+        assertFalse("the same text again still asks",
+                DirectRules.skipByAlways(false, DirectRules.Went.OUT, false, SMS, rules, t));
+        assertFalse("changed words still ask",
+                DirectRules.skipByAlways(false, null, true, SMS, rules, t));
+        assertFalse("another number asks",
+                DirectRules.skipByAlways(false, null, false, SMS, rules,
+                        new DirectRules.Target("Anna Example", ANNA2)));
+        assertFalse("the same person in another name asks",
+                DirectRules.skipByAlways(false, null, false, SMS, rules,
+                        new DirectRules.Target("Ann Example", ANNA)));
+        assertFalse("a missing name asks",
+                DirectRules.skipByAlways(false, null, false, SMS, rules, new DirectRules.Target(null, ANNA)));
+        assertFalse("a missing number asks",
+                DirectRules.skipByAlways(false, null, false, SMS, rules, new DirectRules.Target("Anna Example", null)));
+
+        DirectRules.Answer tap = new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 0, true);
+        DirectRules.Answer spoken = new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 0, false);
+        assertFalse("default does not store Always", DirectRules.keepAlwaysFromTap(true, tap, t));
+        assertTrue("other value stores Always from a tap", DirectRules.keepAlwaysFromTap(false, tap, t));
+        assertFalse("spoken always is this time", DirectRules.keepAlwaysFromTap(false, spoken, t));
+        assertFalse(DirectRules.keepAlwaysFromTap(false, tap, new DirectRules.Target(null, ANNA)));
+
+        assertTrue(DirectRules.alwaysStillOn(true, true, rules, t));
+        assertTrue(DirectRules.alwaysStillOn(false, true, rules, t));
+        rules.remove(SMS, "=" + ANNA);
+        assertFalse("undo on Saved takes effect at once", DirectRules.alwaysStillOn(false, true, rules, t));
+        assertTrue("a send that showed its card is not cancelled",
+                DirectRules.alwaysStillOn(false, false, rules, t));
+
+        java.nio.file.Files.write(new File(dir.getRoot().listFiles()[0], "rules.tsv").toPath(),
+                ("v1\tSMS\tALWAYS\t" + java.net.URLEncoder.encode(SendRules.key(ANNA), "UTF-8")
+                        + "\tAnna Example\n").getBytes("UTF-8"));
+        SendRules.Store older = new SendRules.Store(new File(dir.getRoot().listFiles()[0], "rules.tsv"));
+        assertFalse("an older Always without the exact number asks again",
+                DirectRules.skipByAlways(false, null, false, SMS, older, t));
+        assertFalse("pay/order/delete/security stay every-time either value",
+                Guard.ordinary(Guard.Must.PAY, false, null) || Guard.ordinary(Guard.Must.DELETE, false, null)
+                        || Guard.ordinary(Guard.Must.SEND, false, null) || Guard.ordinary(null, true, null)
+                        || Guard.ordinary(null, false, "notification access"));
+    }
+
+    @Test
     public void alwaysDoesNotSkipSendingAndIsNotStored() throws Exception {
         phone.says(DirectRules.Pick.ALWAYS);
         assertTrue(text("Anna Example", "hi").startsWith("Sent."));
