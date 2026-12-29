@@ -1456,6 +1456,30 @@ public class TapToTalkFlowTest {
     // ------------------------------------------------------------------ words shown are not lost
 
     @Test
+    public void aLateFinalResultKeepsBothPartsAndNothingIsSent() {
+        TestRig r = listening();
+        String first = "and also how much does a ticket cost";
+        r.lastCb().onPartial(first);
+        r.lastCb().onPartial("please tell me which day is crowded");
+        r.controller.stop();
+        r.lastCb().onFinal(first);
+        assertEquals(first + " please tell me which day is crowded", r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void aWholeRequestTappedRightAfterSpeakingIsSentOnce() {
+        TestRig r = listening();
+        r.lastCb().onPartial("turn on the lights");
+        r.controller.stop();
+        r.lastCb().onFinal("turn on the lights");
+        assertEquals("turn on the lights", r.controller.takeSpoken());
+        assertNull(r.controller.takeSpoken());
+    }
+
+
+    @Test
     public void aPartDroppedByTheNextPartialStaysAndNothingIsSent() {
         TestRig r = session();
         last(r).onPartial(ShownWordsTest.BEFORE);

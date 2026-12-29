@@ -152,7 +152,7 @@ public class GracePlayerTest {
         assertFalse(Voice.phoneBusy());
         queued.put("maya-1-0", new Object[]{"one", 0});
         assertTrue(Voice.phoneBusy());
-        Voice.forgetQueued();
+        Voice.dropPhoneSpeech();
         assertFalse(Voice.phoneBusy());
     }
 
@@ -167,6 +167,17 @@ public class GracePlayerTest {
 
     @Test
     public void aSilentEngineDoesNotHoldGraceForEver() {
+        String grace = TestFiles.read("src/main/java/app/maya/GraceSpeech.java").replace("\r\n", "\n");
+        assertTrue("Grace waits till the phone voice is silenced", grace.contains("silencePhoneVoice();")
+                && grace.contains("done.await(") && grace.contains("Voice.dropPhoneSpeech();"));
+        String said = TestFiles.read("src/main/java/app/maya/Voice.java").replace("\r\n", "\n");
+        int from = said.indexOf("static void dropPhoneSpeech() {");
+        String drop = said.substring(from, said.indexOf("\n    }", from));
+        for (String gone : new String[]{"phoneDrops++", "sayGen++", "sayPending = 0", "waitingSay.clear()",
+                "queuedSaid.clear()", "tts.stop()"}) assertTrue(gone, drop.contains(gone));
+        for (String kept : new String[]{"Hush.", "GraceSpeech", "silenceOutputs", "stopSpeaking"}) {
+            assertFalse(kept, drop.contains(kept));
+        }
         assertFalse(GraceRules.lost(9_999));
         assertTrue(GraceRules.lost(10_000));
     }

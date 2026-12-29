@@ -1831,7 +1831,7 @@ final class TapToTalk {
                     called();
                     if (SpeechDoubt.SESSION.equals(doubt.way())) doubt.way(SpeechDoubt.RUNS); // (request ignored)
                     // (an empty final of a plain run is usual, its partials stand; a shorter one has lost words)
-                    String words = text == null || text.trim().isEmpty() ? "" : shown.result(text);
+                    String words = text == null || text.trim().isEmpty() ? "" : shown.finalResult(text);
                     if (shown.lost()) doubt.disappeared();
                     doubt.result(words);
                     if (machine.state() != State.WORKING) {

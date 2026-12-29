@@ -1001,7 +1001,7 @@ final class Voice {
                     String t = best(b);
                     if ((t == null || t.trim().isEmpty()) && keepHeard && !phonePartial.trim().isEmpty()) t = phonePartial;
                     else if (t != null && !t.trim().isEmpty()) {
-                        t = shown.result(t);
+                        t = shown.finalResult(t);
                         if (shown.lost()) phoneDoubt.disappeared();
                     }
                     if (session) phoneDoubt.way(SpeechDoubt.RUNS); // (the service ignored the request)
@@ -1606,6 +1606,7 @@ final class Voice {
         }
         spokenTo = startsOnce(to);
         spokenId = spokenLast = null;
+        spokenByPhone = !GraceSpeech.chosen(c);
         if (GraceSpeech.chosen(c)) graceSpeak(c, clean, stop, spokenTo);
         else phoneSpeak(c, clean, stop);
     }
@@ -1651,6 +1652,7 @@ final class Voice {
                     return;
                 }
                 SpeechPause.begin(app);
+                if (mine != null && spokenTo == mine) spokenByPhone = true;
                 phoneSpeak(app, rest, stop);
             }
         });
@@ -1666,15 +1668,30 @@ final class Voice {
         return tts != null && ttsReady && tts.isSpeaking();
     }
 
-    /** The engine never said how these ended (it died, say). Main thread. */
-    static void forgetQueued() {
+    /** Set when a reading with a listener is in the phone's voice (and not Grace's). Main thread. */
+    private static boolean spokenByPhone;
+    /** Goes up when Grace takes over from a silent phone voice: what was on its way to the phone voice doesn't come. */
+    private static volatile int phoneDrops;
+
+    /**
+     * Grace goes ahead of a phone voice that never said it ended: nothing of the phone voice may sound after. Only
+     * the phone voice: no other output is stopped and Hush's count stays. Main thread.
+     */
+    static void dropPhoneSpeech() {
+        phoneDrops++; // (posted by a chat's thread, not yet run)
+        sayGen++; // (its language still being found)
+        sayPending = 0;
+        waitingSay.clear(); // (the engine still starting)
         queuedSaid.clear();
+        if (spokenByPhone) spokenEnded(false); // (an earlier reading's listener; never the one Grace now reads)
+        if (tts != null && ttsReady) tts.stop();
     }
 
     private static void spokenEnded(boolean ok) {
         Spoken to = spokenTo;
         spokenTo = null;
         spokenId = spokenLast = null;
+        spokenByPhone = false;
         if (to != null) to.finished(ok);
     }
 
@@ -1754,8 +1771,9 @@ final class Voice {
         final Context app = c.getApplicationContext();
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             // a reply arrives on the chat's worker thread: every TextToSpeech call and its callback stay on one thread
+            final int drops = phoneDrops;
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-                if (Hush.stale(stop)) return;
+                if (Hush.stale(stop) || drops != phoneDrops) return;
                 phoneSpeak(app, clean, stop);
             });
             return;

@@ -64,6 +64,21 @@ final class ShownWords {
         return out;
     }
 
+    /**
+     * The last text there will be (not a segment's): a late result comes with the newer words still open, in the
+     * order spoken, and nothing stays open.
+     */
+    String finalResult(String text) {
+        String newer = drop(last, skip); // (taken first: without what the dropped words already had of it)
+        String out = result(text);
+        if (!last.isEmpty()) { // (the late case: the newer part was left open)
+            out = MicRules.join(out, newer);
+            held = last = "";
+            skip = 0;
+        }
+        return out;
+    }
+
     /** What is shown of the part still open; "" when none. */
     String open() {
         return MicRules.join(held, drop(last, skip));

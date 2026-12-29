@@ -49,6 +49,28 @@ public class ShownWordsTest {
     }
 
     @Test
+    public void aLateFinalResultBringsTheNewerWordsWithIt() {
+        String first = "and also how much does a ticket cost";
+        ShownWords w = new ShownWords();
+        w.partial(first);
+        w.partial("please tell me which day is crowded");
+        assertEquals(first + " please tell me which day is crowded", w.finalResult(first));
+        assertEquals("", w.open());
+        assertTrue(w.lost());
+
+        ShownWords v = new ShownWords(); // the newer text begins with words the dropped part already had
+        v.partial(BEFORE);
+        v.partial(START + " please tell me");
+        assertEquals(BEFORE + " please tell me", v.finalResult(BEFORE));
+        assertEquals("", v.open());
+
+        ShownWords plain = new ShownWords();
+        plain.partial("turn on the");
+        assertEquals("turn on the lights", plain.finalResult("turn on the lights"));
+        assertFalse(plain.lost());
+    }
+
+    @Test
     public void aGrowingPartialIsNoLoss() {
         ShownWords w = new ShownWords();
         w.partial("I want to");

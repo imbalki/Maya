@@ -181,7 +181,7 @@ final class GraceSpeech {
                     long now = SystemClock.elapsedRealtime();
                     if (Voice.phoneAudible()) quietSince = now;
                     else if (GraceRules.lost(now - quietSince)) {
-                        main.post(Voice::forgetQueued);
+                        silencePhoneVoice();
                         break;
                     }
                     SystemClock.sleep(50);
@@ -231,6 +231,23 @@ final class GraceSpeech {
                 main.removeCallbacks(deadline);
                 main.post(this::done);
                 main.postDelayed(GraceSpeech::unloadIfIdle, GraceRules.IDLE_MS);
+            }
+        }
+
+        /** The phone voice's waiting and queued speech is gone, on the main thread, before Grace makes a sound. */
+        private void silencePhoneVoice() {
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            main.post(() -> {
+                if (!dead() && !closed) Voice.dropPhoneSpeech();
+                done.countDown();
+            });
+            try {
+                while (!done.await(50, java.util.concurrent.TimeUnit.MILLISECONDS) && !dead() && !closed) {
+                    // (the main thread is busy)
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                closed = true;
             }
         }
 
