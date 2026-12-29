@@ -4019,6 +4019,12 @@ final class ChatHub {
         }
     }
 
+    /** The chat's request asks for everything (false when it isn't known). */
+    boolean wantsAllResults(String chat) {
+        Sessions.Session s = byId(chat);
+        return s != null && s.search != null && s.search.wantsAll();
+    }
+
     /** One shop/look-up search reminder for this request, appended to a phone tool's answer (any thread). */
     String takeSearchReminder(String chat) {
         Sessions.Session s = byId(chat);

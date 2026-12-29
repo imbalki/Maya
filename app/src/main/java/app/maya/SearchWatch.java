@@ -23,6 +23,19 @@ final class SearchWatch {
     private static final Pattern APP_ACTION = Pattern.compile("(?iu)\\b(send|reply|open|tap|type|play|pause|resume|set|"
             + "turn\\s+(?:on|off)|delete|remove|install|uninstall|post|comment|follow|subscribe|pay|checkout|remind|"
             + "navigate|share|forward|call|message|book|order|add\\s+to\\s+cart)\\b");
+    /** A travel look-up stays one when it says "book": nothing is chosen yet. */
+    private static final Pattern TRAVEL = Pattern.compile("(?iu)\\b(trains?|flights?|bus|buses|hotels?|tickets?|seats?|"
+            + "availability)\\b");
+    /** In a travel request these words don't make it an app action: only a command that starts with "open" or "set" does. */
+    private static final Pattern TRAVEL_WORDS = Pattern.compile("(?iu)\\b(book|open|set)\\b");
+    private static final Pattern COMMAND = Pattern.compile("(?iu)^\\s*(?:(?:please|maya)[\\s,]+)*(?:open|set)\\b");
+    private static final Pattern CHOSEN = Pattern.compile("(?iu)^\\s*(?:(?:please|maya|ok|okay|yes)[\\s,]+)*book\\s+"
+            + "(?:this|that|it|the\\s+(?:first|second|third|last|cheapest)|number\\s*\\d)\\b");
+    private static final String NOT_DONE = "(?:book(?:ing)?|order(?:ing)?|pay(?:ing)?|buy(?:ing)?|sign(?:ing)?[\\s-]*in|"
+            + "log(?:ging)?[\\s-]*in)(?:\\s+(?:anything|it|them|one|yet))?";
+    /** "Do not book or sign in", "without paying": what is not to be done is no action. */
+    private static final Pattern NEGATED = Pattern.compile("(?iu)\\b(?:do\\s+not|don['’]?t|without|no\\s+need\\s+to|never)\\s+"
+            + NOT_DONE + "(?:(?:\\s*,\\s*|\\s+)(?:(?:or|and|nor)\\s+)?" + NOT_DONE + ")*");
     private static final Pattern LONG_SEARCH = Pattern.compile("(?iu)\\b(all|every|each|complete|completing|full|"
             + "thorough|thoroughly|exhaustive|exhaustively|deep|research|detailed|in\\s+detail|everything|comprehensive|"
             + "entire|take\\s+your\\s+time|long\\s+search)\\b");
@@ -42,7 +55,7 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch;
+    private final boolean watch, wantsAll;
     private final Set<String> sites = new LinkedHashSet<>();
     private boolean searching, answered, keepLooking, delivered;
 
@@ -50,15 +63,28 @@ final class SearchWatch {
         this.start = startMs;
         String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
         this.keepLooking = saysKeepLooking(q);
+        this.wantsAll = longSearch(q);
         this.watch = !keepLooking && isLookUp(q) && !appAction(q) && !longSearch(q);
     }
 
+    /** The request asks for everything, or to keep looking. */
+    boolean wantsAll() {
+        return wantsAll || keepLooking;
+    }
+
     static boolean isLookUp(String q) {
-        return q != null && LOOK_UP.matcher(q).find();
+        return q != null && (LOOK_UP.matcher(q).find() || travel(q));
+    }
+
+    private static boolean travel(String q) {
+        return TRAVEL.matcher(q).find() && !CHOSEN.matcher(q).find();
     }
 
     static boolean appAction(String q) {
-        return q != null && APP_ACTION.matcher(q).find();
+        if (q == null) return false;
+        String s = NEGATED.matcher(q).replaceAll(" ");
+        if (travel(s) && !COMMAND.matcher(s).find()) s = TRAVEL_WORDS.matcher(s).replaceAll(" ");
+        return APP_ACTION.matcher(s).find();
     }
 
     static boolean longSearch(String q) {

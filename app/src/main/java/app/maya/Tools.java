@@ -156,11 +156,11 @@ final class Tools {
                 .put("properties", props().put("text", strProp("Text that should appear")).put("gone", strProp("Text that should go"))
                         .put("app", strProp("App name or package that should be in front"))
                         .put("settled", boolProp("Until the screen stops changing"))
-                        .put("timeout_ms", intProp("Default 8000, max 30000")));
+                        .put("timeout_ms", intProp("Default 8000, max 10000")));
         t.put(tool("wait_for",
                 "Wait until something happens on the screen, instead of guessing a delay: text appears (a page loaded, "
                         + "a message arrived), text goes (a spinner, \"Sending…\"), an app comes to the front, or the "
-                        + "screen settles. Returns OK with how long it took, or TIMED OUT. Not needed just to let a tap or "
+                        + "screen settles. One call waits 10 s at most (installs have wait_for_install). Returns OK with how long it took, or TIMED OUT. Not needed just to let a tap or "
                         + "a page finish: every action waits for that itself, so never call it right after tap or "
                         + "open_url just to let the screen settle." + FreshScreen.NOTE,
                 until.getJSONObject("properties")));
@@ -687,8 +687,26 @@ final class Tools {
         String notes = hub.takeNotes(caller);
         if (notes != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + noteText(mark, notes)));
         String reminder = hub.takeSearchReminder(caller);
+        if (reminder == null && fresh != null && !hub.wantsAllResults(caller)) reminder = resultsHint(caller, fresh);
         if (reminder != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + reminder));
         return r;
+    }
+
+    private static final ResultsHint RESULTS = new ResultsHint();
+
+    /** ResultsHint's words when the front app is a browser and its screen lists results. */
+    private String resultsHint(String chat, String screen) {
+        String pkg = frontPkg();
+        if (pkg == null || !Guard.browser(svc, pkg)) return null;
+        String site = "";
+        for (AccessibilityWindowInfo w : windows()) {
+            AccessibilityNodeInfo root = FreshTree.root(w);
+            if (root == null || !pkg.contentEquals(String.valueOf(root.getPackageName()))) continue;
+            for (AccessibilityNodeInfo bar : root.findAccessibilityNodeInfosByViewId(pkg + ":id/url_bar")) {
+                if (bar.getText() != null) site = SearchWatch.site(bar.getText().toString());
+            }
+        }
+        return RESULTS.hint(chat, site.isEmpty() ? pkg : site, screen, android.os.SystemClock.elapsedRealtime());
     }
 
     /** What the user added while the agent works, as the agent gets it: with this run's mark, so it is the user's. */
@@ -1349,6 +1367,7 @@ final class Tools {
         steps.remove(chat);
         lastStep.remove(chat);
         if (chat != null) TAPS.remove(chat);
+        RESULTS.runStarted(chat);
         lastBody = null; // (a new run's agent may not have the screen the last one was given)
         Routines.runStarted(chat);
     }
@@ -2086,7 +2105,7 @@ final class Tools {
         String text = c.optString("text"), gone = c.optString("gone"), app = c.optString("app");
         boolean settled = c.optBoolean("settled");
         if (text.isEmpty() && gone.isEmpty() && app.isEmpty() && !settled) return "Say what to wait for: text, gone, app or settled.";
-        long timeout = Math.max(500, Math.min(30000, c.optLong("timeout_ms", 8000)));
+        long timeout = Settle.waitTimeout(c.optLong("timeout_ms", 8000));
         long start = android.os.SystemClock.elapsedRealtime();
         Settle.Quiet quiet = new Settle.Quiet();
         // the action before this already waited for the screen: still as it left it, there is nothing to wait out
@@ -2962,12 +2981,14 @@ final class Tools {
         int scrolls = 0;
         String stop = null;
         List<String> first = null;
+        final long began = android.os.SystemClock.elapsedRealtime();
         for (List<String> page = visibleTexts(); ; page = visibleTexts()) {
             if (first == null) first = page;
             List<String> fresh = new ArrayList<>();
             for (String t : page) if (seen.add(t)) fresh.add(t);
             pages.add(fresh);
             stop = Settle.collectStop(scrolls, max, fresh.size(), page.size(), seen.size(), enough);
+            if (stop == null && Settle.collectLate(android.os.SystemClock.elapsedRealtime() - began)) stop = "time";
             if (stop != null) break;
             if (app != null && !app.equals(frontPkg())) break;
             String capped = countStep("scroll", sc);
@@ -2977,7 +2998,8 @@ final class Tools {
             if (!r.startsWith("Scrolled")) break;
             scrolls++;
         }
-        boolean back = scrolls > 0 && (app == null || app.equals(frontPkg())) && scrollBack(sc, first, scrolls);
+        // (out of time: going back would take as long again)
+        boolean back = !"time".equals(stop) && scrolls > 0 && (app == null || app.equals(frontPkg())) && scrollBack(sc, first, scrolls);
         if ("up".equals(dir)) java.util.Collections.reverse(pages); // older first
         StringBuilder b = new StringBuilder();
         int given = 0;
@@ -2989,6 +3011,7 @@ final class Tools {
         return "<collected>\n" + b + "</collected>\n" + seen.size() + " lines over " + scrolls + " scrolls"
                 + ("little".equals(stop) ? ", until little new came up." : "enough".equals(stop) ? ", as many as asked for."
                 : "max".equals(stop) ? ", stopped at max_scrolls (there may be more)."
+                : "time".equals(stop) ? ", stopped after 15 s: there is more " + ("up".equals(dir) ? "above." : "below.")
                 : "full".equals(stop) ? ", stopped at 1,500 lines (there may be more: collect again from here)." : ".")
                 + (scrolls == 0 ? "" : back ? " The list is back where it started."
                 : " The list is now scrolled " + dir + " from where it started.")

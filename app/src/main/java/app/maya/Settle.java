@@ -120,6 +120,20 @@ final class Settle {
         return "com.android.systemui".equals(pkg) && top <= 0 && height < screenHeight / 8;
     }
 
+    /** The longest one wait_for goes on, whatever is asked (installs have wait_for_install). */
+    static final long WAIT_MAX_MS = 10_000;
+
+    static long waitTimeout(long asked) {
+        return Math.max(500, Math.min(WAIT_MAX_MS, asked));
+    }
+
+    /** collect stops scrolling here and returns what it has. */
+    static final long COLLECT_MS = 15_000;
+
+    static boolean collectLate(long ms) {
+        return ms >= COLLECT_MS;
+    }
+
     /** How long the words on screen have to read nearly the same for wait_for's "settled". */
     static final long SETTLED_MS = 700;
 

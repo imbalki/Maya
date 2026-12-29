@@ -111,4 +111,33 @@ public class SearchWatchTest {
         w.sawUrl("mailto:shop@example.com");
         assertFalse(w.due(T0 + 1_000));
     }
+
+    @Test
+    public void whatIsNotToBeDoneAndTravelLookUpsAreStillWatched() {
+        for (String q : new String[]{"Find a train from Alpha to Beta on Friday, 1 passenger. Show me the trains with "
+                + "seats that day so I can pick one. Do not book and do not sign in.",
+                "Book a flight to Beta on Friday", "Show me buses with open seats", "Hotel availability for this set of dates",
+                "Compare prices of kettles, don't order anything", "Find the price of a lamp without signing in or paying"}) {
+            SearchWatch w = new SearchWatch(q, T0);
+            w.sawSearch();
+            assertTrue(q, w.due(T0 + SearchWatch.LIMIT_MS));
+        }
+        for (String q : new String[]{"Open the train app", "Please set an alarm for my flight", "Book that train",
+                "Send Sam the train time", "Find soap and add to cart", "Order the cheapest pizza"}) {
+            SearchWatch w = new SearchWatch(q, T0);
+            w.sawSearch();
+            assertFalse(q, w.due(T0 + SearchWatch.LIMIT_MS));
+        }
+        assertTrue(new SearchWatch("Show me all the trains to Beta", T0).wantsAll());
+        assertFalse(new SearchWatch("Show me trains to Beta", T0).wantsAll());
+    }
+
+    @Test
+    public void oneWaitAndOneCollectAreShort() {
+        assertEquals(10_000, Settle.waitTimeout(30_000));
+        assertEquals(8_000, Settle.waitTimeout(8_000));
+        assertEquals(500, Settle.waitTimeout(0));
+        assertFalse(Settle.collectLate(14_999));
+        assertTrue(Settle.collectLate(15_000));
+    }
 }
