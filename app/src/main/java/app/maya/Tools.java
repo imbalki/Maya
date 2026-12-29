@@ -3698,15 +3698,11 @@ final class Tools {
             return ownScreen("taps");
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
-        String front = frontPkg();
-        Guard.noteSettingsFront(front);
-        Guard.noteSettingsFront(windowPkg);
         if (target == null) {
-            String owner = windowPkg != null && !windowPkg.isEmpty() ? windowPkg : front;
-            return Guard.unreadRefuse(owner, svc.foregroundClass(), System.currentTimeMillis());
+            return Guard.unreadRefuse(windowPkg);
         }
+        Guard.clearUnread();
         String pkg = str(target.getPackageName());
-        if (pkg != null) Guard.noteSettingsFront(pkg);
         if (mailSend(pkg, target) || mailSend(pkg, hit)) return MAIL_SEND_REFUSAL;
         // deleting, paying and sending ask in every app, on every setting
         Guard.Must a = Guard.must(svc, target), b = Guard.must(svc, hit);
@@ -3718,7 +3714,8 @@ final class Tools {
         String kind = Guard.settingsKind(target, activity);
         if (kind == null && hit != null) kind = Guard.settingsKind(hit, activity);
         boolean settingsAsk = kind != null || Guard.mustAskNode(target, request, activity)
-                || (hit != null && Guard.mustAskNode(hit, request, activity));
+                || (hit != null && Guard.mustAskNode(hit, request, activity))
+                || Guard.systemuiStrokeAsks(target) || (hit != null && Guard.systemuiStrokeAsks(hit));
         if ("trust".equals(mode) && must == null && !settingsAsk) return null;
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
@@ -4232,21 +4229,20 @@ final class Tools {
             String request = ChatHub.get(svc).currentRequest();
             String activity = svc.foregroundClass();
             if (start == null) {
-                String unread = Guard.unreadRefuse(startOwner != null ? startOwner : frontPkg(), activity,
-                        System.currentTimeMillis());
+                String unread = Guard.unreadSwipe(startOwner);
                 if (unread != null) return unread;
             }
             if (end == null) {
-                String unread = Guard.unreadRefuse(endOwner != null ? endOwner : frontPkg(), activity,
-                        System.currentTimeMillis());
+                String unread = Guard.unreadSwipe(endOwner);
                 if (unread != null) return unread;
             }
             boolean startAsk = Guard.mustAskNode(start, request, activity);
             boolean endAsk = Guard.mustAskNode(end, request, activity);
             boolean settings = startAsk || endAsk;
+            boolean qsStroke = Guard.systemuiStrokeAsks(start) || Guard.systemuiStrokeAsks(end);
             AccessibilityNodeInfo named = endAsk ? end : start;
             AccessibilityNodeInfo other = named == end ? start : end;
-            String blocked = tap || Guard.slider(start) || settings
+            String blocked = tap || Guard.slider(start) || settings || qsStroke
                     ? guard(named, other, endAsk ? endOwner : startOwner) : guardStroke(null, x1, y1, x2, y2);
             if (blocked != null) return blocked;
             if (WAITED.get()) { // as for a tap

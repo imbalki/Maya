@@ -983,53 +983,72 @@ final class Guard {
             "com.samsung.android.packageinstaller",
             "com.samsung.android.lool", "com.samsung.android.rampart"));
 
-    /** Unreadable settings: do not press and do not show a card. */
+    /** Unreadable settings or an unknown window: do not press and do not show a card. */
     static final String UNREAD = "the screen can't be read right now, wait and read it again";
-    static final long SETTINGS_SEEN_MS = 8_000;
-    private static volatile String lastSettingsPkg;
-    private static volatile long lastSettingsAt;
+    static final String UNREAD_STOP = "the screen can't be read right now, three times in a row. Don't retry the same tap; go another way or ask the owner.";
+    private static final java.util.concurrent.atomic.AtomicInteger unreadStreak =
+            new java.util.concurrent.atomic.AtomicInteger();
 
-    static void noteSettingsFront(String pkg) {
-        noteSettingsFront(pkg, System.currentTimeMillis());
-    }
-
-    static void noteSettingsFront(String pkg, long now) {
-        if (pkg == null || pkg.isEmpty()) return;
-        String p = pkg.toLowerCase(Locale.ROOT);
-        if (SETTINGS_PKGS.contains(p)) {
-            lastSettingsPkg = p;
-            lastSettingsAt = now;
-        }
-    }
-
-    /** Tests: forget which settings package was last in front. */
-    static void clearSettingsFront() {
-        lastSettingsPkg = null;
-        lastSettingsAt = 0;
+    static void clearUnread() {
+        unreadStreak.set(0);
     }
 
     /**
-     * When nothing readable is under the finger: refuse on a settings window, or when the owner of the
-     * window cannot be told and a settings package was in front in the last few seconds. Other apps pass.
-     * activity: the class last seen in front (may name Settings when the window has no package).
+     * When nothing readable is under the finger: refuse on a settings window, or when the owner of that
+     * window cannot be told (never guess from the app in front). A known game, map, picture or browser
+     * window stays as today.
      */
     static String unreadRefuse(String windowPkg) {
-        return unreadRefuse(windowPkg, null, System.currentTimeMillis());
+        String w = windowPkg == null ? "" : windowPkg.toLowerCase(Locale.ROOT);
+        if (w.isEmpty() || SETTINGS_PKGS.contains(w)) {
+            int n = unreadStreak.incrementAndGet();
+            return n >= 3 ? UNREAD_STOP : UNREAD;
+        }
+        unreadStreak.set(0);
+        return null;
     }
 
     static String unreadRefuse(String windowPkg, long now) {
-        return unreadRefuse(windowPkg, null, now);
+        return unreadRefuse(windowPkg);
     }
 
     static String unreadRefuse(String windowPkg, String activity, long now) {
-        String w = windowPkg == null ? null : windowPkg.toLowerCase(Locale.ROOT);
-        if (w != null && SETTINGS_PKGS.contains(w)) return UNREAD;
-        if (w == null || w.isEmpty()) {
-            if (settingsNamed(activity)) return UNREAD;
-            if (lastSettingsAt != 0 && now - lastSettingsAt >= 0 && now - lastSettingsAt < SETTINGS_SEEN_MS)
-                return UNREAD;
+        return unreadRefuse(windowPkg);
+    }
+
+    /**
+     * A swipe with nothing readable under the finger: unknown owner refuses; a system panel with an
+     * empty start (opening from the top, closing, scrolling empty) may go; other settings packages refuse.
+     */
+    static String unreadSwipe(String windowPkg) {
+        String w = windowPkg == null ? "" : windowPkg.toLowerCase(Locale.ROOT);
+        if (w.contains("systemui")) return null;
+        return unreadRefuse(windowPkg);
+    }
+
+    /** A swipe/drag/long-press on Quick Settings that hits a tile, switch, slider or grid item asks. */
+    static boolean systemuiStrokeAsks(String pkg, boolean pressable, String parentCls) {
+        if (pkg == null || !pkg.toLowerCase(Locale.ROOT).contains("systemui")) return false;
+        if (pressable) return true;
+        if (parentCls == null) return false;
+        String x = parentCls.toLowerCase(Locale.ROOT);
+        return x.contains("gridview") || x.contains("recyclerview") || x.contains("qs_panel")
+                || x.contains("tilelayout") || x.contains("grid");
+    }
+
+    static boolean systemuiStrokeAsks(AccessibilityNodeInfo n) {
+        if (n == null) return false;
+        String pkg = str(n.getPackageName());
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; pkg == null && cur != null && i < 8; i++, cur = cur.getParent()) pkg = str(cur.getPackageName());
+        boolean pressable = n.isClickable() || n.isCheckable() || n.isLongClickable()
+                || sliderClass(str(n.getClassName()));
+        if (systemuiStrokeAsks(pkg, pressable, null)) return true;
+        AccessibilityNodeInfo p = n.getParent();
+        for (int i = 0; p != null && i < 6; i++, p = p.getParent()) {
+            if (systemuiStrokeAsks(pkg, false, str(p.getClassName()))) return true;
         }
-        return null;
+        return false;
     }
 
     /** Package or activity class that is a settings surface. */
@@ -1451,11 +1470,17 @@ final class Guard {
 
     private static boolean harmlessNav(String label, String viewId) {
         String id = idTail(viewId);
-        if (id.equals("up") || id.equals("home") || id.contains("search") || id.contains("collapse")
-                || id.contains("expand") || id.contains("close") || id.contains("dismiss")
-                || id.contains("qs_footer") || id.contains("quick_settings_panel")) return true;
-        return en(label, "back") || "up".equalsIgnoreCase(label) || en(label, "search")
-                || en(label, "close") || en(label, "dismiss");
+        if (id.equals("up") || id.equals("home") || id.equals("search") || id.equals("search_src_text")
+                || id.equals("search_button") || id.equals("collapse") || id.equals("expand")
+                || id.equals("close") || id.equals("dismiss") || id.equals("qs_footer")
+                || id.equals("quick_settings_panel")) return true;
+        String l = label == null ? "" : label.trim();
+        return eqWord(l, "back") || eqWord(l, "up") || eqWord(l, "search") || eqWord(l, "close")
+                || eqWord(l, "dismiss") || eqWord(l, "navigate up");
+    }
+
+    private static boolean eqWord(String label, String word) {
+        return label != null && label.equalsIgnoreCase(word);
     }
 
     private static boolean sliderClass(String cls) {

@@ -25,6 +25,7 @@ public class GuardSettingsTest {
         McpServer.CALLER_RUN.remove();
         Guard.forget("t");
         Guard.takeApproval(false);
+        Guard.clearUnread();
     }
 
     @Test
@@ -331,23 +332,27 @@ public class GuardSettingsTest {
 
     @Test
     public void unreadableSettingsDoesNotPressAndDoesNotShowACard() {
-        Guard.clearSettingsFront();
-        assertEquals(Guard.UNREAD, Guard.unreadRefuse(SETTINGS, 1_000));
-        assertEquals(Guard.UNREAD, Guard.unreadRefuse(SYSUI, 1_000));
-        assertNull("a game stays as today", Guard.unreadRefuse("com.example.game", 1_000));
-        assertNull("maps stay as today", Guard.unreadRefuse("com.google.android.apps.maps", 1_000));
-        Guard.noteSettingsFront(SYSUI, 5_000);
-        Guard.noteSettingsFront(null, 6_000);
-        assertEquals("unknown owner does not forget settings was in front", Guard.UNREAD, Guard.unreadRefuse(null, 8_000));
-        assertEquals("QS class when the window has no package", Guard.UNREAD,
-                Guard.unreadRefuse(null, "com.android.systemui.qs.QSPanel", 1_000));
-        Guard.clearSettingsFront();
-        assertNull("owner unknown and no recent settings", Guard.unreadRefuse(null, 1_000));
-        Guard.noteSettingsFront(SYSUI, 5_000);
-        assertNull("settings in front too long ago", Guard.unreadRefuse(null, 5_000 + Guard.SETTINGS_SEEN_MS + 1));
-        assertNull("Chrome unreadable is not settings", Guard.unreadRefuse("com.android.chrome", 8_000));
+        Guard.clearUnread();
+        assertEquals(Guard.UNREAD, Guard.unreadRefuse(SETTINGS));
+        Guard.clearUnread();
+        assertEquals(Guard.UNREAD, Guard.unreadRefuse(SYSUI));
+        assertNull("a game stays as today", Guard.unreadRefuse("com.example.game"));
+        assertNull("maps stay as today", Guard.unreadRefuse("com.google.android.apps.maps"));
+        Guard.clearUnread();
+        assertEquals("unknown owner is never a guess", Guard.UNREAD, Guard.unreadRefuse(null));
+        assertEquals(Guard.UNREAD, Guard.unreadRefuse(""));
+        assertEquals("three UNREAD in a row: stop looping", Guard.UNREAD_STOP, Guard.unreadRefuse(null));
+        assertEquals(Guard.UNREAD_STOP, Guard.unreadRefuse(SETTINGS));
+        assertNull(Guard.unreadRefuse("com.example.game"));
+        assertEquals("a readable known app resets the streak", Guard.UNREAD, Guard.unreadRefuse(null));
+        assertNull("Chrome unreadable is not settings", Guard.unreadRefuse("com.android.chrome"));
         assertNull("a payment window with a known owner stays as today",
-                Guard.unreadRefuse("com.google.android.apps.walletnfcrel", 8_000));
+                Guard.unreadRefuse("com.google.android.apps.walletnfcrel"));
+        assertNull("opening QS from the top is not an unreadable tap",
+                Guard.unreadSwipe(SYSUI));
+        assertEquals("an unreadable swipe with no owner still refuses", Guard.UNREAD, Guard.unreadSwipe(null));
+        Guard.clearUnread();
+        assertEquals(Guard.UNREAD, Guard.unreadSwipe(SETTINGS));
     }
 
     @Test
@@ -357,7 +362,9 @@ public class GuardSettingsTest {
                 tools.indexOf("\n    private String tapCard"));
         assertFalse("unreadable must not fail open", g.contains("if (target == null) return null;"));
         assertTrue(g.contains("unreadRefuse"));
-        assertTrue(g.contains("noteSettingsFront"));
+        assertFalse("do not guess the window from the app in front",
+                g.contains("windowPkg != null && !windowPkg.isEmpty() ? windowPkg : front"));
+        assertFalse(g.contains("noteSettingsFront"));
         assertTrue("the window at the point, not only the app under QS",
                 g.contains("windowPkg") && tools.contains("windowOwner") && tools.contains("windowAt"));
         String tapPoint = tools.substring(tools.indexOf("private String tapPoint("),
@@ -369,7 +376,10 @@ public class GuardSettingsTest {
                 swipe.contains("endAsk") || swipe.contains("mustAskNode(end"));
         assertTrue("unreadable swipe start and end refuse",
                 swipe.contains("if (start == null)") && swipe.contains("if (end == null)")
-                        && swipe.contains("unreadRefuse"));
+                        && (swipe.contains("unreadSwipe") || swipe.contains("unreadRefuse")));
+        assertTrue("a QS tile swipe asks", swipe.contains("systemuiStrokeAsks"));
+        assertFalse("swipe does not guess the owner from the app in front",
+                swipe.contains("startOwner != null ? startOwner : frontPkg()"));
         String guardSrc = TestFiles.read("src/main/java/app/maya/Guard.java");
         assertTrue("unreadable system chrome is settings",
                 guardSrc.contains("TYPE_SYSTEM") && guardSrc.contains("com.android.systemui"));
@@ -401,6 +411,16 @@ public class GuardSettingsTest {
                         "Wi-Fi", "android.widget.Switch", true, "turn on Wi-Fi"));
         assertFalse(Guard.settingsButton("android.widget.Switch", "Wi-Fi", ""));
         assertFalse(Guard.settingsButton("android.widget.CompoundButton", "Wi-Fi", ""));
+        assertTrue("Close account is not navigation",
+                Guard.mustAskSettings(SETTINGS, "com.android.settings:id/close_account",
+                        "Close account", "android.widget.Button", false, "take a screenshot"));
+        assertTrue("Backup is not navigation",
+                Guard.mustAskSettings(SETTINGS, "", "Backup", "android.widget.Button", false, "take a screenshot"));
+        assertTrue(Guard.systemuiStrokeAsks(SYSUI, true, ""));
+        assertTrue("a tile in the QS grid asks", Guard.systemuiStrokeAsks(SYSUI, true, "android.widget.GridView"));
+        assertFalse("scrolling an empty place in QS does not ask",
+                Guard.systemuiStrokeAsks(SYSUI, false, ""));
+        assertFalse(Guard.systemuiStrokeAsks("com.example.game", true, "android.widget.GridView"));
     }
 
     @Test
