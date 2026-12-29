@@ -55,6 +55,8 @@ final class DirectRules {
     static final String UNREAD = "Maya couldn't read all the contacts, so it can't be sure who this is. Ask the user for the number.";
     static final String TOO_MANY = "many contacts fit that name. Ask the user for the full name.";
     static final String NOT_GIVEN = "that number is neither in the user's own words nor in the contacts. Ask the user who it is for.";
+    static final String SEVERAL = "several contacts match that name. Ask the user which one.";
+    static final String FOUND_ONE = "one saved contact matches. Use send_text or call_contact with the name the user said; do not open Contacts.";
 
     static final String NO_CODE = "Maya can't tell which country that number is in. Ask the user for the number with its country code (like +1 ...).";
 
@@ -96,6 +98,17 @@ final class DirectRules {
         }
         if (fit.isEmpty()) return Found.none(NOBODY);
         return fit.size() > MAX_CHOICES ? Found.none(TOO_MANY) : new Found(new ArrayList<>(fit.values()), null);
+    }
+
+    /**
+     * What the agent is told when it only looks up a person: one, several (ask), or none.
+     * Never a number or a phone-book name.
+     */
+    static String lookup(Found f) {
+        if (f == null || f.why != null) return f == null ? NOBODY : f.why;
+        if (f.targets.isEmpty()) return NOBODY;
+        if (f.targets.size() > 1) return SEVERAL;
+        return FOUND_ONE;
     }
 
     private static boolean hasNumber(ContactNames.Person p) {

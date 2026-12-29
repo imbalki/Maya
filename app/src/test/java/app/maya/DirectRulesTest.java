@@ -128,6 +128,16 @@ public class DirectRulesTest {
     }
 
     @Test
+    public void lookupOneIsFoundSeveralAskAndNobodyIsNotGuessed() {
+        assertTrue(DirectRules.lookup(find("Anna Example", null)).contains("one saved contact"));
+        phone.people.add(person("Anna Other", ANNA2));
+        String several = DirectRules.lookup(find("Anna", null));
+        assertTrue(several.contains("several") && several.toLowerCase().contains("ask"));
+        assertEquals(DirectRules.NOBODY, DirectRules.lookup(find("Carl", null)));
+        assertFalse(several.contains(ANNA) || several.contains("Anna Other"));
+    }
+
+    @Test
     public void severalPeopleAndSeveralNumbersAreForTheUserToPick() throws Exception {
         phone.people.add(person("Anna Example", ANNA2));
         assertEquals(2, find("Anna Example", null).targets.size());

@@ -28,7 +28,7 @@ import org.json.JSONArray;
  * call. The rules are DirectRules. Nothing here writes a number or the words anywhere.
  */
 final class DirectPhone implements DirectRules.Phone {
-    static final String TEXT = "send_text", CALL = "call_contact";
+    static final String TEXT = "send_text", CALL = "call_contact", SEARCH = "contacts_search";
     private static final long SENT_MS = 60_000L, START_MS = 5000L;
 
     private final MayaService svc;
@@ -51,6 +51,10 @@ final class DirectPhone implements DirectRules.Phone {
         t.put(Tools.tool(CALL, "Place a phone call, only when the user asked for a call. For a call use this first, never "
                 + "the Phone app's screen. Maya finds the contact and asks the user on its own card: don't call confirm before it.",
                 Tools.props().put("to", Tools.strProp("The contact's name as the user said it, or the number the user gave")), "to"));
+        t.put(Tools.tool(SEARCH, "Search the phone's saved contacts for a person. Use this first when you need to find someone, "
+                + "never the Contacts app or a chat app. Returns whether one, several or none match; it never returns numbers. "
+                + "Several matches: ask the user which one. Messages still only go to approved contacts.",
+                Tools.props().put("name", Tools.strProp("The name as the user said it, or the number they gave")), "name"));
     }
 
     static String run(MayaService svc, SendRules.Channel ch, String to, String text) throws InterruptedException {
@@ -61,6 +65,13 @@ final class DirectPhone implements DirectRules.Phone {
             if (Triggers.locked(svc)) return "Phone is locked: nothing was sent or called. Tell the user to unlock the phone, or stop here.";
         }
         return DirectRules.run(new DirectPhone(svc), Tools.contactRules(svc), DirectRules.MEMORY, ch, to, text);
+    }
+
+    static String search(MayaService svc, String name) throws InterruptedException {
+        DirectPhone p = new DirectPhone(svc);
+        DirectRules.Found f = DirectRules.find(name, p.contacts(SendRules.digits(name) == null),
+                p.ownWords(), p.numbers(), p.region());
+        return DirectRules.lookup(f);
     }
 
     // ------------------------------------------------------------------ the user's words, and what they said no to
