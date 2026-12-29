@@ -1,21 +1,24 @@
 package app.maya;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
  * Shop and look-up searches: plain rules, no Android. A shopping or look-up request should get what the agent found
- * within about 3 minutes or 5 different sites; if not, the agent is reminded once in that request to stop here for
- * now, give a short answer with what it could not check, and ask whether to keep looking. It never cuts the job off.
- * App actions, requests for a long or complete search, and a user who already said to keep looking are left alone.
+ * within about 3 minutes or 5 different sites; two shops (or sites) that brought a result count as done, so Maya
+ * does not ask whether to keep looking. If not done in time, the agent is reminded once in that request to stop here
+ * for now, give a short answer with what it could not check, and ask whether to keep looking. It never cuts the job
+ * off. App actions, requests for a long or complete search, and a user who already said to keep looking are left alone.
  */
 final class SearchWatch {
     static final long LIMIT_MS = 3 * 60_000;
     static final int LIMIT_SITES = 5;
     /** The page reads (not on the phone) a watched look-up gets in a run; see linux/maya-opencode-notes.js. */
-    static final int PAGE_READS = 3;
+    static final int PAGE_READS = 5;
     /** The one reminder Maya gives in a request (exact wording). */
     static final String REMINDER = "You have been searching for a while. Stop here for now: give what you have found "
             + "in a short answer, say what you could not check, and ask whether to keep looking.";
@@ -64,7 +67,10 @@ final class SearchWatch {
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
     private boolean searching, answered, keepLooking, delivered, pageRead;
-    private final Set<String> reading = new LinkedHashSet<>();
+    /** Page reads in flight: step id → the page's address (may be empty). */
+    private final Map<String, String> reading = new LinkedHashMap<>();
+    /** Shops or sites that brought a result (a successful page read or a site opened on the phone). */
+    private final Set<String> found = new LinkedHashSet<>();
 
     SearchWatch(String request, long startMs) {
         this.start = startMs;
@@ -185,7 +191,8 @@ final class SearchWatch {
      * waits for a card left out. Only once, and never where the reminder isn't watched or the job fills a basket.
      */
     boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
-        if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
+        if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped || twoShops())
+            return false;
         if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
         if (dueAt == 0 && (now - start >= LIMIT_MS || sites() >= LIMIT_SITES))
             dueAt = sites() >= LIMIT_SITES ? now : start + LIMIT_MS;
@@ -225,13 +232,23 @@ final class SearchWatch {
 
     /** A page read (not on the phone) started. */
     void pageReading(String id) {
+        pageReading(id, "");
+    }
+
+    /** A page read started; url is the page's address when the tool named one. */
+    void pageReading(String id, String url) {
         sawSearch();
-        if (watch) reading.add(id);
+        if (watch) reading.put(id, url == null ? "" : url);
     }
 
     /** A step ended. All page reads that brought something count as one site; refused and failed ones as none. */
     void pageResult(String id, boolean failed) {
-        if (reading.remove(id) && !failed) pageRead = true;
+        if (!reading.containsKey(id)) return;
+        String url = reading.remove(id);
+        if (failed) return;
+        pageRead = true;
+        String h = site(url);
+        if (!h.isEmpty()) found.add(h);
     }
 
     /** A site was opened on the phone. Search engines, mail links and deep links don't count as shops or sites. */
@@ -241,6 +258,7 @@ final class SearchWatch {
         if (!h.isEmpty()) {
             searching = true;
             sites.add(h);
+            found.add(h);
         }
     }
 
@@ -275,8 +293,13 @@ final class SearchWatch {
     }
 
     boolean due(long now) {
-        return watch && searching && !answered && !keepLooking && !delivered
+        return watch && searching && !answered && !keepLooking && !delivered && !twoShops()
                 && (now - start >= LIMIT_MS || sites() >= LIMIT_SITES);
+    }
+
+    /** Two shops (or sites) that brought a result: the job is done, not a reason to ask to keep looking. */
+    boolean twoShops() {
+        return found.size() >= 2;
     }
 
     /** The reminder's exact words when it is due, else null; stays due until {@link #reminderDelivered()}. */

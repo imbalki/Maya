@@ -10,22 +10,28 @@ public class ShoppingPromptTest {
 
     private static void sameRules(String path) throws Exception {
         String p = TestFiles.read(path);
-        assertTrue(path, p.contains("model, size, storage, colour if it changes the price"));
+        assertTrue(path, p.contains("Look-ups and shopping: be fast, do not wander"));
+        assertTrue(path, p.contains("model, size, storage"));
+        assertTrue(path, p.contains("colour if it changes the price"));
         assertTrue(path, p.contains("before opening anything"));
-        assertTrue(path, p.contains("do not mix exchange, PIN or cards unless they mentioned them"));
-        assertTrue(path, p.contains("exchange \"up to\""));
+        assertTrue(path, p.contains("A clear product: start at once"));
+        assertTrue(path, p.contains("delivery PIN code"));
+        assertFalse(path, p.contains("mix exchange, PIN or cards"));
+        assertTrue(path, p.contains("exchange \"up to\"") || p.contains("\"up to\" amount"));
         assertTrue(path, p.contains("no form"));
-        assertTrue(path, p.contains("never take a shop-app-saved model"));
+        assertTrue(path, p.contains("phone saved in a shop's app"));
         assertTrue(path, p.contains("webfetch"));
-        assertTrue(path, p.contains("3 page reads"));
+        assertTrue(path, p.contains("5 page reads"));
+        assertFalse(path, p.contains("3 page reads"));
         assertTrue(path, p.contains("both ends"));
-        assertTrue(path, p.contains("Two shops"));
-        assertTrue(path, p.contains("2 shops"));
+        assertTrue(path, p.contains("shops: two"));
         assertFalse(path, p.contains("5 shops"));
+        assertFalse(path, p.contains("After about 3 minutes or 2 shops"));
+        assertTrue(path, p.contains("first site that answers"));
         assertTrue(path, p.contains("best bank offer"));
-        assertTrue(path, p.contains("no EMI"));
+        assertTrue(path, p.contains("No EMI") || p.contains("no EMI"));
         assertTrue(path, p.contains("screenshot is taken once"));
-        assertTrue(path, p.contains("first shop's result as soon as"));
+        assertTrue(path, p.contains("first shop's result at once"));
         assertTrue(path, p.contains("Add to cart, Apply or Submit"));
         assertTrue(path, p.contains("never open offers again through a Buy button"));
         assertTrue(path, p.contains("In the background"));
@@ -41,11 +47,14 @@ public class ShoppingPromptTest {
         sameRules("linux/system-prompt.md");
         sameRules("linux/lite-prompt.md");
         String sys = TestFiles.read("linux/system-prompt.md");
-        assertTrue(sys.contains("Shopping: the product itself (model, size, storage, colour if it changes the price)"));
+        assertTrue(sys.contains("Shopping: only the product itself when it is unclear (model, size, storage, colour if it changes the price)"));
+        assertFalse(sys.contains("don't ask for a quick look-up"));
         assertTrue(sys.contains(SearchWatch.REMINDER));
         String browser = TestFiles.read("linux/browser-prompt.md");
-        assertTrue(browser.contains("2 shops"));
+        assertTrue(browser.contains("3 minutes"));
+        assertFalse(browser.contains("After about 3 minutes or 2 shops"));
         assertFalse(browser.contains("5 shops"));
+        assertTrue(browser.contains("Two shops with results is the answer, not a reason to ask"));
         assertTrue(browser.contains("never open offers again through a Buy button"));
     }
 }

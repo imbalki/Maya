@@ -4056,7 +4056,8 @@ final class ChatHub {
         if (!search) return;
         ses.search.sawSearch();
         if ("webfetch".equals(lower) || "web_fetch".equals(lower)) {
-            ses.search.pageReading(id); // (counted when it has brought something: see result)
+            String url = in == null ? "" : in.optString("url", in.optString("uri", ""));
+            ses.search.pageReading(id, url); // (counted when it has brought something: see result)
             return;
         }
         if (in == null || !("open_url".equals(lower) || "browser_open".equals(lower))) return;

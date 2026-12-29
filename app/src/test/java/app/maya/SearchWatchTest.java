@@ -22,15 +22,19 @@ public class SearchWatchTest {
         assertFalse("only once in a request", w.due(T0 + SearchWatch.LIMIT_MS + 60_000));
 
         SearchWatch s = new SearchWatch("Compare prices for headphones", T0);
-        for (int i = 1; i <= 4; i++) {
-            s.sawUrl("https://shop" + i + ".example/product");
-            assertFalse("only " + i + " sites", s.due(T0 + 1_000));
-        }
+        s.sawUrl("https://shop1.example/product");
+        assertEquals(1, s.sites());
+        assertTrue("one shop still reminds after 3 minutes", s.due(T0 + SearchWatch.LIMIT_MS));
         s.sawUrl("https://shop1.example/other"); // the same site again
-        assertFalse(s.due(T0 + 1_000));
+        assertTrue("the same shop twice is still one", s.due(T0 + SearchWatch.LIMIT_MS));
+        s.sawUrl("https://shop2.example/product");
+        assertEquals(2, s.sites());
+        assertFalse("two shops with results are done", s.due(T0 + SearchWatch.LIMIT_MS));
+        s.sawUrl("https://shop3.example/product");
+        s.sawUrl("https://shop4.example/product");
         s.sawUrl("https://shop5.example/product");
         assertEquals(5, s.sites());
-        assertTrue("the 5th different site", s.due(T0 + 1_000));
+        assertFalse("five sites after two shops with results still do not ask", s.due(T0 + SearchWatch.LIMIT_MS));
     }
 
     @Test
@@ -147,9 +151,11 @@ public class SearchWatchTest {
         w.pageResult("another-step", false);
         assertEquals("all page reads together are one", 1, w.sites());
         for (int i = 1; i <= 3; i++) w.sawUrl("https://site" + i + ".example/");
-        assertFalse(w.due(T0 + 1_000));
+        assertEquals(4, w.sites());
+        assertFalse("two shops with results are done", w.due(T0 + SearchWatch.LIMIT_MS));
         w.sawUrl("https://site4.example/");
-        assertTrue(w.due(T0 + 1_000));
+        assertEquals(5, w.sites());
+        assertFalse("five sites do not ask once two shops have results", w.due(T0 + SearchWatch.LIMIT_MS));
         SearchWatch noResult = new SearchWatch("Find a train to Beta", T0);
         noResult.pageReading("r");
         noResult.pageResult("x", false);
@@ -157,8 +163,41 @@ public class SearchWatchTest {
     }
 
     @Test
+    public void twoShopsWithResultsAreDoneNotAReasonToAsk() {
+        SearchWatch web = new SearchWatch("Find the cheapest kettle", T0);
+        web.pageReading("a", "https://shop-a.example/k");
+        web.pageResult("a", false);
+        assertTrue("one shop still reminds after 3 minutes", web.due(T0 + SearchWatch.LIMIT_MS));
+        web.pageReading("b", "https://shop-b.example/k");
+        web.pageResult("b", false);
+        assertEquals("page reads together are still one site", 1, web.sites());
+        assertFalse("two webfetch shops with results are done", web.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch same = new SearchWatch("Find the cheapest kettle", T0);
+        same.pageReading("a", "https://shop-a.example/k");
+        same.pageResult("a", false);
+        same.pageReading("b", "https://shop-a.example/other");
+        same.pageResult("b", false);
+        assertTrue("the same shop twice is one", same.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch failed = new SearchWatch("Find the cheapest kettle", T0);
+        failed.pageReading("a", "https://shop-a.example/k");
+        failed.pageResult("a", true);
+        failed.pageReading("b", "https://shop-b.example/k");
+        failed.pageResult("b", true);
+        assertTrue("failed reads are not results", failed.due(T0 + SearchWatch.LIMIT_MS));
+
+        WaitTimes none = new WaitTimes();
+        SearchWatch wrap = searching("Find a train to Beta");
+        wrap.sawUrl("https://a.example/");
+        wrap.sawUrl("https://b.example/");
+        wrap.handed(T0);
+        assertFalse("two shops with results are not wrapped up to ask", wrap(wrap, none, T0 + 100_000));
+    }
+
+    @Test
     public void onlyAWatchedLookUpHasItsPageReadsLimited() {
-        assertEquals(3, SearchWatch.pageReads("Find a train to Beta on Friday. Do not book."));
+        assertEquals(5, SearchWatch.pageReads("Find a train to Beta on Friday. Do not book."));
         for (String q : new String[]{"Open the train app", "Find all the trains to Beta",
                 "Find a train to Beta and keep looking", "Find soap and put it in my basket", "Send Sam the address",
                 "Set an alarm for 7", "", null}) {
