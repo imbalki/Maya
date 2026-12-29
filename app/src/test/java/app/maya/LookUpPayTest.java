@@ -103,6 +103,38 @@ public class LookUpPayTest {
     }
 
     @Test
+    public void unreadableBuyingAsksOnceAndALookUpStillRefuses() throws Exception {
+        Guard.clearPaySeen();
+        assertTrue(Guard.buyingUnread(null, "com.example.bank", 1_000));
+        assertTrue(Guard.buyingUnread(null, "com.phonepe.app", 1_000));
+        assertFalse("a game stays as today", Guard.buyingUnread(null, "com.example.game", 1_000));
+        assertFalse(Guard.buyingUnread(null, "com.google.android.apps.maps", 1_000));
+        assertFalse(Guard.buyingUnread(null, "com.android.chrome", 1_000));
+        Guard.notePaySeen("com.shop.app", 5_000);
+        assertTrue("a shop that just showed a Buy control asks",
+                Guard.buyingUnread(null, "com.shop.app", 5_000 + 1_000));
+        assertFalse("a different app is not that shop",
+                Guard.buyingUnread(null, "com.other.shop", 5_000 + 1_000));
+        assertFalse("older than a minute is not recent",
+                Guard.buyingUnread(null, "com.shop.app", 5_000 + Guard.PAY_SEEN_MS + 1));
+        Guard.clearPaySeen();
+        assertFalse(Guard.buyingUnread(null, "com.shop.app", 6_000));
+
+        String tools = src("Tools.java");
+        String g = tools.substring(tools.indexOf("private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit, String windowPkg)"),
+                tools.indexOf("\n    private String tapCard"));
+        assertTrue(g.contains("buyingUnread"));
+        int refuse = at(g, "SearchWatch.payRefusal");
+        int ask = at(g, "unreadBuy");
+        assertTrue("a look-up refuses instead of a card", refuse < ask);
+        assertTrue(g.contains("card_unread_buy"));
+        assertFalse("no Always on the unreadable buying card",
+                g.substring(ask).contains("card_always") || g.substring(ask).contains("card_while_using"));
+        String look = "What is the price of a kettle, and what offers are there";
+        assertEquals("look-up taps add no extra buying cards", SearchWatch.LOOK_UP_PAY, SearchWatch.payRefusal(look));
+    }
+
+    @Test
     public void instructionsSayNotToOpenOffersThroughABuyButton() throws Exception {
         String line = "never open offers again through a Buy button";
         assertTrue(TestFiles.read("linux/system-prompt.md").contains(line));

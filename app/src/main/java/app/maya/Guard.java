@@ -993,6 +993,41 @@ final class Guard {
         unreadStreak.set(0);
     }
 
+    /** Last readable buying control in this app or site, for an unreadable press about 60 s later. */
+    static final long PAY_SEEN_MS = 60_000;
+    private static volatile String lastPayPkg;
+    private static volatile long lastPayAt;
+
+    static void clearPaySeen() {
+        lastPayPkg = null;
+        lastPayAt = 0;
+    }
+
+    static void notePaySeen(String pkg) {
+        notePaySeen(pkg, System.currentTimeMillis());
+    }
+
+    static void notePaySeen(String pkg, long now) {
+        if (pkg == null || pkg.isEmpty()) return;
+        lastPayPkg = pkg;
+        lastPayAt = now;
+    }
+
+    /**
+     * An unreadable press in a payment/bank app, or in an app that just showed a Buy/Pay/Order control.
+     * Unknown owner is UNREAD instead. Games, maps, pictures and ordinary shops without a recent control pass.
+     */
+    static boolean buyingUnread(android.content.Context c, String pkg, long now) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (HARD_NAME.matcher(pkg).find()) return true;
+        if (c != null && moneyApp(c, pkg)) return true;
+        return lastPayPkg != null && pkg.equals(lastPayPkg) && now - lastPayAt >= 0 && now - lastPayAt < PAY_SEEN_MS;
+    }
+
+    static boolean buyingUnread(android.content.Context c, String pkg) {
+        return buyingUnread(c, pkg, System.currentTimeMillis());
+    }
+
     /**
      * When nothing readable is under the finger: refuse on a settings window, or when the owner of that
      * window cannot be told (never guess from the app in front). A known game, map, picture or browser

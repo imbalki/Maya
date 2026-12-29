@@ -432,6 +432,8 @@
     <string name="card_always">Always</string>
     <!-- Ordinary Guard card: do not do this, and do not ask again, for this setting on this page and direction. -->
     <string name="card_never">Never</string>
+    <!-- One-time card when a buying screen cannot be read. %1$s: the app's name. -->
+    <string name="card_unread_buy">I can\'t read this screen. Tap here in %1$s?</string>
     <!-- Hint in the text field after tapping Change. -->
     <string name="card_change_hint">What should change?</string>
     <!-- Hint in the text field when typing an answer to a question. -->

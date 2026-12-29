@@ -3665,6 +3665,7 @@ final class Tools {
                 .append(n.getText()).append('|').append(n.getContentDescription()).append('|').append(n.getStateDescription()).append('\n');
         if (web) seen[3] = false; // (its own name is the page's title, there before the page is)
         else seen[3] |= n.isClickable() || n.isEditable() || !empty(n.getText()) || !empty(n.getContentDescription());
+        if (Guard.must(svc, n) == Guard.Must.PAY) Guard.notePaySeen(str(n.getPackageName()));
         for (AccessibilityNodeInfo c : FreshTree.parts(n)) print(c, b, r, seen);
         boolean blank = Settle.emptyPage(cls, share, seen[3]);
         seen[0] |= blank;
@@ -3699,7 +3700,14 @@ final class Tools {
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) {
-            return Guard.unreadRefuse(windowPkg);
+            String unread = Guard.unreadRefuse(windowPkg);
+            if (unread != null) return unread;
+            if (Guard.buyingUnread(svc, windowPkg)) {
+                String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
+                if (no != null) return no;
+                return unreadBuy(windowPkg);
+            }
+            return null;
         }
         Guard.clearUnread();
         String pkg = str(target.getPackageName());
@@ -3707,6 +3715,7 @@ final class Tools {
         // deleting, paying and sending ask in every app, on every setting
         Guard.Must a = Guard.must(svc, target), b = Guard.must(svc, hit);
         final Guard.Must must = a == Guard.Must.PAY || b == null || a == Guard.Must.DELETE && b == Guard.Must.SEND ? a : b;
+        if (must == Guard.Must.PAY) Guard.notePaySeen(pkg);
         String mode = mode(pkg);
         String label = Guard.buttonLabel(target);
         String request = ChatHub.get(svc).currentRequest();
@@ -3796,6 +3805,21 @@ final class Tools {
                 d.by, d.reason);
         return guardAction(what, card, (draft == null || draft.isEmpty() ? "" : svc.getString(R.string.tools_card_quote, draft) + "\n") + why,
                 false, byRule);
+    }
+
+    /** One-time card: an unreadable press in a buying app or on a page that just showed a Buy control. No Always. */
+    private String unreadBuy(String pkg) throws InterruptedException {
+        String app = frontName();
+        if (app == null || app.isEmpty()) app = pkg == null || pkg.isEmpty() ? "this app" : pkg;
+        String summary = svc.getString(R.string.card_unread_buy, app);
+        CARD_SHOWN.set(true);
+        waits();
+        MayaCards.next(MayaCards.Action.PAYMENT);
+        String answer = ask(summary, false, summary);
+        if (answer.startsWith("APPROVED")) return null;
+        if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
+        return "BLOCKED by Maya's safety rule: the user did not approve “" + summary + "”. Don't retry it; "
+                + "ask the user what they want.";
     }
 
     /** The card's line for a tap on label (null: a button without one) in the app named app (null: not known). */
