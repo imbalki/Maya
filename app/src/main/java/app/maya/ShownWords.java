@@ -25,7 +25,8 @@ final class ShownWords {
     private static final Set<String> NUMBER_WORDS = new HashSet<>(Arrays.asList("thirteen", "fourteen", "fifteen",
             "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
             "eighty", "ninety", "hundred", "thousand", "lakh", "crore", "million", "billion"));
-    private static final Set<String> SCALE = new HashSet<>(Arrays.asList("hundred", "thousand", "lakh", "crore"));
+    private static final Set<String> SCALE = new HashSet<>(Arrays.asList("hundred", "thousand", "lakh", "crore",
+            "million", "billion"));
 
     /** Words the recognizer dropped, kept as they were; "" for none. */
     private String held = "";
@@ -122,7 +123,7 @@ final class ShownWords {
             while (i < a.size() && !ma[i]) i++;
             while (j < b.size() && !mb[j]) j++;
             int gone = 0;
-            for (int k = i0; k < i; k++) if (meaningful(a.get(k))) gone++;
+            for (int k = i0; k < i; k++) if (meaningful(a.get(k), letterAligned(before))) gone++;
             int came = j - j0;
             if (came == 0 && gone >= 1) return true;
             if (gone - came >= 2) return true;
@@ -241,10 +242,20 @@ final class ShownWords {
         return !b.isEmpty() && b.size() < a.size() && inOrder(b, a) == b.size();
     }
 
+    private static boolean letterAligned(String text) {
+        List<String> chars = letters(text);
+        return chars.size() >= 2 && words(text).size() <= 1;
+    }
+
     private static boolean meaningful(String w) {
+        return meaningful(w, false);
+    }
+
+    private static boolean meaningful(String w, boolean fromLetters) {
         if (w.isEmpty() || FILLER.contains(w) || SMALL.contains(w)) return false;
+        if (!fromLetters) return true; // "vitamin C", "plan B": a letter in a sentence of words
         int cp = w.codePointAt(0);
-        // one Latin letter from letter-alignment is not a word; "or" and "Al" are
+        // only the letter-by-letter comparison of one unspaced word is exempt
         if (w.offsetByCodePoints(0, 1) == w.length() && Character.isLetter(cp)
                 && Character.getType(cp) != Character.OTHER_LETTER) return false;
         return true;

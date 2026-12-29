@@ -337,6 +337,9 @@ public class ShownWordsTest {
     public void orAndTwoLetterNamesAreALossWhenGone() {
         assertTrue(ShownWords.isLoss("tea or coffee", "tea coffee"));
         assertTrue(ShownWords.isLoss("call Al now please", "call now please"));
+        assertTrue(ShownWords.isLoss("take vitamin C tablets tonight", "take vitamin tablets tonight"));
+        assertTrue(ShownWords.isLoss("use plan B tonight please", "use plan tonight please"));
+        assertFalse(ShownWords.isLoss("still", "still speaking"));
         ShownWords or = new ShownWords();
         or.partial("tea or coffee");
         assertEquals("tea or coffee", or.finalResult("tea coffee"));
@@ -351,6 +354,8 @@ public class ShownWordsTest {
     public void aNumberAfterAndIsALossUnlessTheAndFollowsAScaleWord() {
         assertTrue(ShownWords.isLoss("buy two and three", "buy two"));
         assertFalse(ShownWords.isLoss("two hundred and five seats", "205 seats"));
+        assertFalse(ShownWords.isLoss("two million and five seats", "2000005 seats"));
+        assertFalse(ShownWords.isLoss("two billion and one seats", "2000000001 seats"));
         ShownWords n = new ShownWords();
         n.partial("buy two and three");
         assertEquals("buy two and three", n.finalResult("buy two"));
@@ -371,7 +376,10 @@ public class ShownWordsTest {
         assertTrue(foldFrom >= 0 && foldTo > foldFrom);
         String fold = src.substring(foldFrom, foldTo);
         assertTrue(src.contains("\"hundred\"") && src.contains("\"thousand\"") && src.contains("\"lakh\"")
-                && src.contains("\"crore\""));
+                && src.contains("\"crore\"") && src.contains("\"million\"") && src.contains("\"billion\""));
+        int scale = src.indexOf("SCALE = new HashSet");
+        assertTrue(src.substring(scale, src.indexOf(";", scale)).contains("million")
+                && src.substring(scale, src.indexOf(";", scale)).contains("billion"));
         assertTrue(fold.contains("SCALE") && fold.contains("\"and\""));
         assertFalse("SMALL must not treat or as a small function word",
                 src.contains("\"or\"") && src.substring(src.indexOf("SMALL"), src.indexOf("NUMBER_WORDS")).contains("\"or\""));
