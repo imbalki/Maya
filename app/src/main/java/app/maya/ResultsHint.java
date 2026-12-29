@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 final class ResultsHint {
     static final String HINT = "Results are on this page. If this is a look-up, answer the user from them now: the best "
             + "3 to 5 that fit, or fewer when fewer fit, and say what you did not check. Open another site only if the "
-            + "user named it or nothing here fits.";
+            + "user asked to compare or named it, or nothing here fits.";
     static final long AGAIN_MS = 3 * 60_000;
 
     private static final Pattern PRICE = Pattern.compile("(?iu)(?:₹|\\bRs\\.?|\\bINR\\b|[$€£])\\s?(\\d[\\d,]*(?:\\.\\d+)?)"
