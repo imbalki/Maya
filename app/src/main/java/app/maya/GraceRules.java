@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 final class GraceRules {
     static final String GRACE = "grace", PHONE = "phone";
     /** No sound this long after a reply was to be read: the phone's voice reads it. */
-    static final long FIRST_SOUND_MS = 2_500;
+    static final long FIRST_SOUND_MS = 60_000;
     /** The model leaves memory after this long without use. */
     static final long IDLE_MS = 5 * 60_000L;
     /** After this many failures in a row, the phone's voice until Maya restarts. */
