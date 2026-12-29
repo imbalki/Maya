@@ -227,6 +227,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     }
 
     @Override protected void onPause() {
+        if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech();
         keepDraft();
         resumed = false;
         syncViewing();

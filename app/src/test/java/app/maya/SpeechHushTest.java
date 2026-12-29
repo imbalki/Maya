@@ -163,6 +163,35 @@ public class SpeechHushTest {
     }
 
     @Test
+    public void leavingOrHomeStopsPhoneAndGraceSpeechAndNotLiveVoice() throws Exception {
+        String bubble = src("Bubble.java");
+        String collapse = method(bubble, "void collapse() {");
+        has("folding the floating chat", collapse, "if (!CodexLive.on()) CodexLive.stopSpeech()");
+        String home = method(bubble, "void onLauncherShown() {");
+        has("Home on the floating chat still folds it", home, "collapse()");
+
+        String chat = src("ChatActivity.java");
+        String leave = method(chat, "protected void onUserLeaveHint() {");
+        has("leaving the full chat", leave, "if (!CodexLive.on()) CodexLive.stopSpeech()");
+        String pause = method(chat, "protected void onPause() {");
+        has("a config change does not stop the reading", pause, "isChangingConfigurations()");
+        has("leaving the full chat on pause", pause, "if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech()");
+
+        String mayaHome = src("MayaHomeActivity.java");
+        String homePause = method(mayaHome, "protected void onPause() {");
+        has("leaving Home", homePause, "if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech()");
+
+        String voice = src("Voice.java");
+        String grace = method(voice, "private static void graceSpeak(Context c, String clean, int stop, Spoken mine) {");
+        has("Grace's phone fallback dropped if already stopped", grace, "if (Hush.stale(stop)) return;");
+        String stop = method(voice, "static void stopSpeaking() {");
+        has("phone and Grace both stop", stop, "silenceOutputs()");
+        String quiet = method(voice, "private static void silenceOutputs() {");
+        has("Grace", quiet, "GraceSpeech.stop()");
+        has("phone TTS", quiet, "tts.stop()");
+    }
+
+    @Test
     public void everyTalkBoxAndMicStartInTheAppStopsSpeech() throws Exception {
         String bubble = src("Bubble.java");
         String build = bubble.substring(at(bubble, "input = field;"), at(bubble, "input.addTextChangedListener("));

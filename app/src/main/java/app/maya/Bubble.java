@@ -1344,6 +1344,7 @@ final class Bubble implements ChatHub.Listener {
 
     void collapse() {
         if (!expanded) return;
+        if (!CodexLive.on()) CodexLive.stopSpeech(); // Home or any fold: Grace and the phone voice stop; a live call keeps talking
         // The mic's bar pauses (Resume when back); other listening keeps the words as a draft
         // (paused with every word in, the listening on now is someone else's, a card's say: that too)
         boolean bar = manualMic.interrupt();
