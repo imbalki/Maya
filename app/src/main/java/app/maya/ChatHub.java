@@ -1320,6 +1320,15 @@ final class ChatHub {
 
     /** The run is over without the helper's maya_done: ended here as failed, with why and the agent's last error. */
     private void failRun(Sessions.Session ses, String why) {
+        if (ses.search != null && ses.search.needsWrap()) {
+            foldThought(ses);
+            ses.running = false;
+            ses.status = "";
+            if (!sessions.all.contains(ses)) return; // deleted meanwhile: a message would bring the chat back
+            if (!answerTurn(ses)) wrapUpFinds(ses);
+            changed();
+            return;
+        }
         foldThought(ses); // (the run is over: so is its thinking)
         ses.running = false;
         ses.status = "";
@@ -3014,6 +3023,10 @@ final class ChatHub {
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under
                     if (left0 != null && !left0.isEmpty()) add(ses, Bubble.Kind.MAYA, "", left0);
                     if (answerTurn(ses)) break;
+                    if (ses.search != null && ses.search.needsWrap()) {
+                        wrapUpFinds(ses);
+                        break;
+                    }
                     if (ses.answerTurn && !ses.gotText && ses.outcome == null) { // the chat's usual "no answer" line
                         ses.outcome = "failed";
                         String none = app.getString(R.string.hub_agent_stopped, ses.brainName());
@@ -4283,8 +4296,8 @@ final class ChatHub {
     private void haltForAnswer(Sessions.Session ses) {
         try {
             Helper.run(app, "stop", ses.id, McpServer.runTag(ses.id));
-        } catch (Exception e) {
-            return; // (it goes on as it was)
+        } catch (Exception ignored) {
+            // the helper may already be gone; the answer or the finds so far still follow
         }
         ses.search.halt();
         ses.outcome = "stopped";
@@ -4296,8 +4309,11 @@ final class ChatHub {
             ses.status = "";
             if (!sessions.all.contains(ses)) return;
             if (!answerTurn(ses)) {
-                runEnded(ses);
-                settleNotes(ses, false);
+                if (ses.search != null && ses.search.needsWrap()) wrapUpFinds(ses);
+                else {
+                    runEnded(ses);
+                    settleNotes(ses, false);
+                }
             }
             changed();
         }, HALT_MS);
@@ -4313,13 +4329,13 @@ final class ChatHub {
     private boolean answerTurn(Sessions.Session ses) {
         SearchWatch watch = ses.search;
         if (watch == null || !watch.halting()) return false;
-        ses.outcome = null; // (the halt was Maya's: no "Stopped")
-        if (!watch.takeAnswerTurn()) return false;
         if (AgentUpdates.updating(ses.backend)) return false;
         FreeModels.Selection sel = "opencode".equals(ses.backend) ? resolveOpenCodeBeforeStart(ses, false, "") : null;
         if (sel != null && !sel.allowed()) return false;
         String runModel = sel != null ? sel.model : model(app, ses);
         if (OpenRouterSetup.refusal(app, ses.backend, runModel) != null) return false;
+        ses.outcome = null; // (the halt was Maya's: no "Stopped")
+        if (!watch.takeAnswerTurn()) return false;
         ses.autoRun = ses.autoHold = false;
         ses.heldErrors.clear();
         ses.runErrors.clear();
@@ -4361,6 +4377,22 @@ final class ChatHub {
         sessions.save(ses);
         watch(ses);
         return true;
+    }
+
+    /** The answer turn could not start: the owner still gets what was found so far, not a helper-gone fail. */
+    private void wrapUpFinds(Sessions.Session ses) {
+        if (ses.search != null) {
+            ses.search.takeAnswerTurn();
+            ses.search.answered();
+        }
+        ses.outcome = null;
+        ses.running = false;
+        ses.status = "";
+        add(ses, Bubble.Kind.MAYA, SearchWatch.WRAP_UP);
+        runEnded(ses);
+        settleNotes(ses, false);
+        if (!ses.member.isEmpty()) Team.reported(this, ses);
+        changed();
     }
 
     /**

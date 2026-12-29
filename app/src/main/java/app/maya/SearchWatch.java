@@ -124,6 +124,9 @@ final class SearchWatch {
     static final String ANSWER_NOW = "Time is up for this search. Use no more tools. Answer the user's request now "
             + "from what you have already found: the best 3 to 5 that fit, say what you could not check, and offer to "
             + "look further.";
+    /** Shown in the chat when the answer turn cannot start after the halt (helper gone, stop threw, or the start failed). */
+    static final String WRAP_UP = "Time was up for this search. What was found is in the steps above. "
+            + "Say if you want Maya to look further.";
 
     static String answerPrompt(String notes) {
         return notes == null || notes.trim().isEmpty() ? ANSWER_NOW
@@ -155,6 +158,11 @@ final class SearchWatch {
 
     boolean halting() {
         return halting && !userStopped;
+    }
+
+    /** Halted, and neither an answer turn nor the finds-so-far line has closed it (the person's Stop never wraps). */
+    boolean needsWrap() {
+        return wrapped && !answered && !userStopped && !keepLooking;
     }
 
     /** The person's Stop: nothing starts after it. */
