@@ -674,7 +674,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         inputRow.addView(attach, new LinearLayout.LayoutParams(dp(this, 48), dp(this, 48)));
         inputRow.addView(input, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        unsentLine = new UnsentLine(this, chatStyle.muted, chatStyle.accent, this::resumeUnsent, () -> {
+        unsentLine = new UnsentLine(this, chatStyle.muted, chatStyle.accentText, this::resumeUnsent, () -> {
             UnsentLine.drop(this, ses.id);
             showUnsent();
         });

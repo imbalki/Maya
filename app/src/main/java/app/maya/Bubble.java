@@ -898,7 +898,7 @@ final class Bubble implements ChatHub.Listener {
                 paintSend.run();
             }
         });
-        unsentLine = new UnsentLine(svc, st.muted, st.accent, this::resumeUnsent, () -> {
+        unsentLine = new UnsentLine(svc, st.muted, st.accentText, this::resumeUnsent, () -> {
             if (sessions.current != null) UnsentLine.drop(svc, sessions.current.id);
             showUnsent();
         });

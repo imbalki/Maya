@@ -83,7 +83,7 @@ public class GuardWordsTest {
     public void puttingSomethingInABasketNeedsNoOk() {
         for (String w : new String[]{"Add to cart", "ADD TO BASKET", "Add to bag", "Add to trolley", "Ajouter au panier",
                 "In den Warenkorb", "Añadir al carrito", "Sepete ekle", "Toevoegen aan winkelwagen", "कार्ट में जोड़ें",
-                "cartil ser", "கார்ட்டில் சேர்", "в корзину", "カートに追加", "장바구니 담기", "加入购物车", "thêm vào giỏ hàng"}) {
+                "cartil ser", "கார்ட்டில் சேர்", "добавить в корзину", "додати в кошик", "додати до кошика", "カートに追加", "장바구니 담기", "加入购物车", "thêm vào giỏ hàng"}) {
             assertNull(w, Guard.riskyText(w));
             assertNull(w, Guard.mustLabel(w));
             assertNull(w, Guard.must(w, false));
@@ -93,6 +93,12 @@ public class GuardWordsTest {
         for (String w : new String[]{"Checkout", "Proceed to checkout", "Place order", "Order", "Buy now", "Pay", "Send", "Delete"})
             assertNotNull(w, Guard.riskyText(w));
         for (String id : new String[]{"buy", "com.shop:id/pay", "btn_send", "delete"}) assertTrue(id, Guard.riskyId(id));
+    }
+
+    @Test
+    public void theBareBasketWordsThatAlsoMeanTheBinStillAsk() {
+        // Russian and Ukrainian apps use these very words for "move to the bin": deleting may not lose its question
+        for (String w : new String[]{"В корзину", "У кошик"}) assertNotNull(w, Guard.riskyText(w));
     }
 
     @Test
