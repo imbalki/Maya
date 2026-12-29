@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -13,6 +14,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.Display;
@@ -25,8 +27,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
@@ -142,12 +147,15 @@ final class Tools {
                 "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs), or "
                         + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
                         + "with your reply (don't look for screenshot files). The reply says how to convert image "
-                        + "coordinates to screen pixels.",
+                        + "coordinates to screen pixels. keep=true saves a copy in Pictures/Maya (default off); private, "
+                        + "OTP, bank and password screens are never kept. Sharing or sending that picture still asks.",
                 props().put("screen", strProp("Only in background mode, where you work on a hidden screen of your own: "
                         + "\"own\" (the default) reads that screen; \"user\" reads the user's real screen instead, read only, "
                         + "e.g. when they ask about what they're looking at. Taps and typing always go to your own screen."))
                         .put("show", boolProp("Put the screenshot in the chat with your reply (true when the user asks "
-                                + "for a screenshot or picture)"))));
+                                + "for a screenshot or picture)"))
+                        .put("keep", boolProp("Save a copy in the phone gallery Pictures/Maya (default off). Private, OTP, "
+                                + "bank and password screens are never kept."))));
         t.put(tool("wait", "Wait for the UI to settle, up to 10000 ms. To wait for something to happen, wait_for is "
                         + "quicker and surer.",
                 props().put("ms", intProp("Milliseconds")), "ms"));
@@ -989,7 +997,7 @@ final class Tools {
             case "open_app": return text(openApp(a.getString("app")));
             case "list_apps": return text(listApps());
             case "open_url": return text(openUrlChecked(a.getString("url")));
-            case "screenshot": return screenshot(a.optBoolean("show"));
+            case "screenshot": return screenshot(a.optBoolean("show"), a.optBoolean("keep"));
             case "wait_for": return text(waitFor(a));
             case "do_steps": return text(doSteps(a.getJSONArray("steps")));
             case "routine": return text(routine(a));
@@ -5080,22 +5088,26 @@ final class Tools {
     }
 
     private JSONObject screenshot(boolean show) throws Exception {
+        return screenshot(show, false);
+    }
+
+    private JSONObject screenshot(boolean show, boolean keep) throws Exception {
         if (background()) {
             byte[] jpg = Background.frame(svc, screenKey(), 0, 92);
             Bitmap full = jpg == null ? null : android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
             if (full == null) return text("The background screen shows nothing yet. Open an app with open_app first.");
-            return picture(full, show);
+            return picture(full, show, keep);
         }
         try {
-            return screenshotOnce(show);
+            return screenshotOnce(show, keep);
         } catch (IllegalStateException e) { // too soon after "View steps" took its own: once more, a second later
             if (!String.valueOf(e.getMessage()).startsWith("Screenshots are rate-limited")) throw e;
             Thread.sleep(1100);
-            return screenshotOnce(show);
+            return screenshotOnce(show, keep);
         }
     }
 
-    private JSONObject screenshotOnce(boolean show) throws Exception {
+    private JSONObject screenshotOnce(boolean show, boolean keep) throws Exception {
         svc.setBubblePassThrough(true);
         Thread.sleep(150);
         final CountDownLatch done = new CountDownLatch(1);
@@ -5132,7 +5144,7 @@ final class Tools {
         }
         Bitmap full = shot.get();
         if (full == null) throw new IllegalStateException(error.get() != null ? error.get() : "Screenshot timed out.");
-        return picture(full, show);
+        return picture(full, show, keep);
     }
 
     /**
@@ -5155,7 +5167,7 @@ final class Tools {
         return null;
     }
 
-    private JSONObject picture(Bitmap full, boolean show) throws JSONException {
+    private JSONObject picture(Bitmap full, boolean show, boolean keep) throws JSONException {
         float scale = Math.min(1f, (float) SCREENSHOT_SHORT_SIDE / Math.min(full.getWidth(), full.getHeight()));
         Bitmap small = scale < 1f
                 ? Bitmap.createScaledBitmap(full, Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true)
@@ -5169,10 +5181,86 @@ final class Tools {
         if (small != full) small.recycle();
         full.recycle();
         if (show && showInChat(jpgBytes)) note += " It is shown in the chat with your reply; don't look for a screenshot file.";
+        if (keep) note += keepNote(jpgBytes);
         return new JSONObject().put("content", new JSONArray()
                 .put(new JSONObject().put("type", "image").put("mimeType", "image/jpeg")
                         .put("data", Base64.encodeToString(jpgBytes, Base64.NO_WRAP)))
                 .put(new JSONObject().put("type", "text").put("text", note)));
+    }
+
+    /**
+     * Private, OTP, bank and password screens stay out of the gallery. Unknown owner is private.
+     * moneyApp/buyingUnread cover bank, pay and wallet names even without a context.
+     */
+    static boolean keepForbidden(String pkg, boolean passwordField) {
+        if (pkg == null || pkg.isEmpty() || passwordField) return true;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        if (p.contains("password") || p.contains("keepass") || p.contains("bitwarden")
+                || p.contains("lastpass") || p.contains("1password") || p.contains("authenticator")
+                || p.contains("otp")) return true;
+        return Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg);
+    }
+
+    private boolean passwordOnScreen() {
+        try {
+            int[] left = {400};
+            for (AccessibilityWindowInfo w : windows()) {
+                if (passwordIn(FreshTree.root(w), left)) return true;
+            }
+        } catch (Exception e) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean passwordIn(AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0] <= 0) return false;
+        left[0]--;
+        if (n.isPassword()) return true;
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            if (passwordIn(c, left)) return true;
+        }
+        return false;
+    }
+
+    private String keepNote(byte[] jpg) {
+        if (keepForbidden(frontPkg(), passwordOnScreen())) {
+            return " Not kept: that screen is private, a password, a bank, or an OTP.";
+        }
+        String name = keepToGallery(jpg);
+        if (name == null) return " Could not keep it in the gallery.";
+        return " Kept as Pictures/Maya/" + name + ".";
+    }
+
+    /** Writes JPEG bytes into Pictures/Maya as Maya_yyyyMMdd_HHmmss.jpg. Gallery only: share wants a Linux path. */
+    private String keepToGallery(byte[] jpg) {
+        String name = "Maya_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new Date()) + ".jpg";
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Maya");
+        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri u;
+        try {
+            u = svc.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        } catch (Exception e) {
+            return null;
+        }
+        if (u == null) return null;
+        try (OutputStream o = svc.getContentResolver().openOutputStream(u)) {
+            if (o == null) {
+                svc.getContentResolver().delete(u, null, null);
+                return null;
+            }
+            o.write(jpg);
+        } catch (Exception e) {
+            svc.getContentResolver().delete(u, null, null);
+            return null;
+        }
+        v.clear();
+        v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        svc.getContentResolver().update(u, v, null, null);
+        return name;
     }
 
     /** Puts the screenshot in this chat under the agent's next reply (C6), if it is a Maya chat. */

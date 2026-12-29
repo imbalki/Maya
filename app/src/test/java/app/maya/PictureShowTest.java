@@ -33,7 +33,7 @@ public class PictureShowTest {
     @Test
     public void screenshotToolHasShowOptionAndTellsTheAi() throws Exception {
         String tools = read("Tools.java");
-        assertTrue(tools.contains("case \"screenshot\": return screenshot(a.optBoolean(\"show\"))"));
+        assertTrue(tools.contains("case \"screenshot\": return screenshot(a.optBoolean(\"show\"), a.optBoolean(\"keep\"))"));
         assertTrue(tools.contains(".put(\"show\", boolProp("));
         assertTrue(tools.contains("showInChat(jpgBytes)"));
         assertTrue(tools.contains("let show=true") || tools.contains("set show=true")
