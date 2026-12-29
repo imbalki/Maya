@@ -79,4 +79,10 @@ public class CardLayoutTest {
         assertTrue("message box stays whole", tight + 280 + 16 + 72 <= 400);
         assertFalse(CardLayout.wholeCardScrolls(400, 200));
     }
+
+    @org.junit.Test
+    public void aLongQuestionIsCutBetweenLines() {
+        org.junit.Assert.assertEquals(66, CardLayout.wholeLines(75, 6, 20));
+        org.junit.Assert.assertEquals(15, CardLayout.wholeLines(15, 6, 20)); // not even one line: as it is
+    }
 }

@@ -31,6 +31,11 @@ final class CardLayout {
         return Math.max(0, shortest) > Math.max(1, room);
     }
 
+    /** A text area cut down to whole lines under its top padding (less than one line of room is left as it is). */
+    static int wholeLines(int room, int top, int line) {
+        return line > 0 && room - top >= line ? top + (room - top) / line * line : room;
+    }
+
     /** The most heights the two scrolling areas may take, in pixels: {textMax, optionsMax}. */
     static int[] fit(int available, int textFull, int[] optionHeights) {
         int avail = Math.max(1, available);

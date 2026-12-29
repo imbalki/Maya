@@ -56,10 +56,12 @@ abstract class Screen extends Activity {
 
     static void activityResumed(Activity a) {
         if (a != null && COUNTED.containsKey(a)) front = a;
+        if (a instanceof ChatActivity) bubbleFollows(0); // it stays off the full chat (see Bubble.applyEnabled)
     }
 
     static void activityPaused(Activity a) {
         if (front == a) front = null;
+        if (a instanceof ChatActivity) bubbleFollows(300);
     }
 
     /**

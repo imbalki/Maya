@@ -15,12 +15,15 @@ function check(name, ok) {
   if (ok) console.log("ok   opencode-notes " + name);
   else { console.log("FAIL opencode-notes " + name); failed++; }
 }
-let hook, sessionCalls = 0, failSession = null;
+let hook, beforeHook, sessionCalls = 0, failSession = null;
 const ctx = {
   tool: {
     async hook(name, fn) {
-      check("registers execute.after", name === "execute.after");
-      hook = fn;
+      if (name === "execute.before") beforeHook = fn;
+      else {
+        check("registers execute.after", name === "execute.after");
+        hook = fn;
+      }
     },
   },
   session: {
@@ -33,6 +36,19 @@ const ctx = {
 };
 await plugin.setup(ctx);
 check("hook registered", typeof hook === "function");
+check("page read hook registered", typeof beforeHook === "function");
+let read = { tool: "webfetch", input: { url: "http://example.invalid/" } };
+await beforeHook(read);
+check("page read limited to 8 s", read.input.timeout === 8 && read.input.url === "http://example.invalid/");
+read = { tool: "webfetch", input: { url: "x", timeout: 120 } };
+await beforeHook(read);
+check("longer page read cut to 8 s", read.input.timeout === 8);
+read = { tool: "webfetch", input: { url: "x", timeout: 3 } };
+await beforeHook(read);
+check("shorter page read kept", read.input.timeout === 3);
+read = { tool: "shell", input: { command: "ls" } };
+await beforeHook(read);
+check("other tools untouched", read.input.timeout === undefined);
 
 const origFetch = globalThis.fetch;
 const origUrl = process.env.MAYA_NOTES_URL, origToken = process.env.MAYA_NOTES_TOKEN;

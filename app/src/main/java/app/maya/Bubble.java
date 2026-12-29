@@ -396,6 +396,8 @@ final class Bubble implements ChatHub.Listener {
                 if (budget >= total && !changing) return;
                 int[] opts = optsShown ? optionHeights() : new int[0];
                 int[] lim = CardLayout.fit(budget, confirmText.getMeasuredHeight(), opts);
+                if (lim[0] < confirmText.getMeasuredHeight())
+                    lim[0] = CardLayout.wholeLines(lim[0], confirmText.getPaddingTop(), confirmText.getLineHeight());
                 cardTextMax = Math.max(dp(24), lim[0]);
                 cardOptionsMax = Math.max(dp(24), lim[1]);
                 confirmCard.forceLayout();
@@ -730,6 +732,7 @@ final class Bubble implements ChatHub.Listener {
         confirmOwn = optionButton(svc.getString(R.string.chat_type_own_answer), true, v -> startChange());
         LinearLayout.LayoutParams ownLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2);
         ownLp.setMarginStart(dp(8));
+        confirmOwn.setBackground(rounded(st.card2, 16, Theme.withAlpha(st.accent, 0x40), 1));
         confirmOwn.setVisibility(View.GONE);
         row.addView(confirmOwn, ownLp);
         LinearLayout.LayoutParams changeLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
@@ -1416,11 +1419,13 @@ final class Bubble implements ChatHub.Listener {
         // a chat's card while Maya itself lists or shows it (the Chats list's Waiting rows, its own chat's inline card,
         // Settings' waiting bar, Activity's waiting rows, or the task screen's own waiting banner): it's there, so no
         // bubble over it (issue #73). A card from outside Maya has no chat to show it in: the bubble does
-        boolean cardListed = pendingConfirm != null && inMaya && waitingVisibleOnTop(cardChat);
+        boolean fullChat = Screen.current() instanceof ChatActivity;
+        boolean cardListed = pendingConfirm != null && (inMaya || fullChat) && waitingVisibleOnTop(cardChat);
         // (the assistant asked on the lock screen: it stays up there till that listening is done, issue #160)
-        boolean show = talkLocked || (!locked && (((Prefs.bubbleEnabled(svc) || controlling) && !inMaya) || expanded
+        boolean show = talkLocked || (!locked && (WaitingScreens.bubbleWanted(Prefs.bubbleEnabled(svc) || controlling,
+                        inMaya, fullChat, pendingConfirm != null, cardListed)
+                || expanded
                 || (liveNowShow && !liveOnOwnScreen) // live voice always lets the bubble end it
-                || (pendingConfirm != null && !cardListed)
                 || (svc.paused() && !hiddenInPause) || talkListening)); // (it listens: it stays till that's done)
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
         root.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -3539,7 +3544,8 @@ final class Bubble implements ChatHub.Listener {
         // a question only needs Skip in the bottom row
         confirmDeny.setText(asking ? R.string.chat_skip : R.string.card_deny);
         confirmDeny.setTextColor(asking ? st.text : st.err);
-        confirmDeny.setBackground(rounded(asking ? st.card : st.errSoft, 16, 0, 0));
+        confirmDeny.setBackground(asking ? rounded(st.card2, 16, Theme.withAlpha(st.accent, 0x40), 1)
+                : rounded(st.errSoft, 16, 0, 0));
         confirmChange.setVisibility(asking ? View.GONE : View.VISIBLE);
         boolean offersApprove = !asking && VoiceAnswers.offersApprove(card.action, VoiceAnswers.Place.BUBBLE);
         confirmApprove.setVisibility(offersApprove ? View.VISIBLE : View.GONE);

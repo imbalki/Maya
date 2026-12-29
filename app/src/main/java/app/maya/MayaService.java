@@ -1416,8 +1416,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     private static synchronized int cardsOpen(String chat, int by) {
         String k = String.valueOf(chat);
         int n = Math.max(0, (openCards.containsKey(k) ? openCards.get(k) : 0) + by);
-        if (n == 0) openCards.remove(k);
-        else openCards.put(k, n);
+        if (n == 0) {
+            openCards.remove(k);
+            WaitTimes.CARDS.ended(k, android.os.SystemClock.elapsedRealtime());
+        } else {
+            if (!openCards.containsKey(k)) WaitTimes.CARDS.began(k, android.os.SystemClock.elapsedRealtime());
+            openCards.put(k, n);
+        }
         return n;
     }
 

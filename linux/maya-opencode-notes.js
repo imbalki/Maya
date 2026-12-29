@@ -100,10 +100,31 @@ async function after(ctx, event, cache) {
   if (text) append(event.result, text);
 }
 
+// One page read waits 8 s at most (OpenCode's webfetch waits 30 by default; its timeout argument is in seconds).
+const PAGE_SECONDS = 8;
+
+function limitPageRead(event) {
+  if (!event || event.tool !== "webfetch" || !event.input || typeof event.input !== "object") return;
+  const t = event.input.timeout;
+  if (typeof t === "number" && t > 0 && t <= PAGE_SECONDS) return;
+  event.input = { ...event.input, timeout: PAGE_SECONDS };
+}
+
 export default {
   id: "maya.notes",
   async setup(ctx) {
     const cache = new Map();
+    try {
+      await ctx.tool.hook("execute.before", (event) => {
+        try {
+          limitPageRead(event);
+        } catch (e) {
+          // the read goes on with its own limit
+        }
+      });
+    } catch (e) {
+      // an OpenCode without this hook: the notes below still work
+    }
     await ctx.tool.hook("execute.after", async (event) => {
       try {
         await after(ctx, event, cache);

@@ -4242,7 +4242,7 @@ final class ChatHub {
             if (m.madeAt < ses.runFrom) break;
             if (m.kind != Bubble.Kind.STEP) continue;
             hasStep = true;
-            m.ranMs = Math.max(1, SystemClock.elapsedRealtime() - ses.runFrom);
+            m.ranMs = Math.max(1, WaitTimes.CARDS.working(ses.id, ses.runFrom, SystemClock.elapsedRealtime()));
             m.ranEnd = handed || ses.outcome == null ? "" : ses.outcome;
             sessions.save(ses);
             break;

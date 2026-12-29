@@ -224,7 +224,9 @@ final class WorkLine {
     /** The line and how long the run goes on (when timed); for a team at work, how many work and how many need the user. */
     static String words(Context c, ChatHub hub, Sessions.Session ses, String line, boolean timed, List<Sessions.Session> crew) {
         if (crew.isEmpty()) {
-            String t = timed && ses.running && ses.runFrom > 0 ? WorkUi.time(c, SystemClock.elapsedRealtime() - ses.runFrom) : "";
+            if (ses.running && MayaService.cardWaiting(ses.id)) return c.getString(R.string.bubble_pill_waiting_answer);
+            String t = timed && ses.running && ses.runFrom > 0
+                    ? WorkUi.time(c, WaitTimes.CARDS.working(ses.id, ses.runFrom, SystemClock.elapsedRealtime())) : "";
             return t.isEmpty() ? line : line + " · " + t;
         }
         int needs = 0, busy = ses.running && !Team.waits(hub, ses) ? 1 : 0;
@@ -411,7 +413,8 @@ final class WorkLine {
                 view.setBackground(outlined(a, CARD2, 20, needs ? 0xFFF0CF78 : CARD2, 2));
             }
             does.setText(needs ? a.getString(R.string.work_waiting_you) : h.running ? h.status : TeamUi.state(a, h));
-            long at = h.running && h.runFrom > 0 ? SystemClock.elapsedRealtime() - h.runFrom : -1;
+            long at = h.running && h.runFrom > 0
+                    ? WaitTimes.CARDS.working(h.id, h.runFrom, SystemClock.elapsedRealtime()) : -1;
             more.setText(h.running ? WorkUi.time(a, at) : h.lastReply.replace('\n', ' ').trim());
             more.setTextColor(needs ? DARK ? 0xFFF0CF78 : 0xFF7A5600 : MUTED);
             pane.look(false);

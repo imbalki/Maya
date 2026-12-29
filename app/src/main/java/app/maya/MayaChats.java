@@ -2104,7 +2104,7 @@ final class MayaChats {
         }
         long elapsed = 0;
         if (s.running && s.runFrom > 0) {
-            elapsed = Math.max(0, SystemClock.elapsedRealtime() - s.runFrom);
+            elapsed = WaitTimes.CARDS.working(s.id, s.runFrom, SystemClock.elapsedRealtime());
         } else {
             for (int i = s.messages.size() - 1; i >= 0; i--) {
                 Sessions.Msg m = s.messages.get(i);
