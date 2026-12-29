@@ -18,6 +18,7 @@ final class SpeechDoubt {
     static final String AT_RESTART = "speech at a restart";
     static final String NO_FINAL = "last part had no final result";
     static final String LOST = "speech before the other recogniser started";
+    static final String GONE = "shown words disappeared";
 
     /** Speech that begins this soon after a restarted run is ready may have lost its start. */
     static final long RESTART_MS = 700;
@@ -119,6 +120,11 @@ final class SpeechDoubt {
     /** Speech is in Maya's recording that the recogniser now listening cannot get. */
     void lost() {
         mark(LOST);
+    }
+
+    /** Words that were shown vanished from the recognizer's text (see ShownWords). */
+    void disappeared() {
+        mark(GONE);
     }
 
     /** For the log: how it listened and whether it doubts; empty when no run was made. */

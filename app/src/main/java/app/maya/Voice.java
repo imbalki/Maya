@@ -896,6 +896,7 @@ final class Voice {
         phoneRun = run;
         phoneSessionEnd = null;
         final String[] segments = {""};
+        final ShownWords shown = new ShownWords();
         final boolean[] speech = {false};
         final long startedAt = android.os.SystemClock.uptimeMillis();
         // Recording starts now, in Maya; the recognizer gets it all once it's up (no first words lost)
@@ -958,6 +959,8 @@ final class Voice {
                     if (phoneRun != run) return; // (abandoned: started again on its own microphone)
                     String t = best(b);
                     if (t != null && !t.trim().isEmpty() && current == l) {
+                        t = shown.partial(t);
+                        if (shown.lost()) phoneDoubt.disappeared();
                         if (!t.equals(phonePartial)) phonePartialAt = android.os.SystemClock.uptimeMillis();
                         phonePartial = t;
                         phoneDoubt.partial(t);
@@ -969,14 +972,17 @@ final class Voice {
                 public void onSegmentResults(Bundle b) {
                     if (phoneRun != run) return;
                     String t = best(b);
-                    if (t == null || t.trim().isEmpty()) t = phonePartial;
-                    else if (fed) fedWorked();
-                    else sessionWorked(c);
+                    if (t != null && !t.trim().isEmpty()) {
+                        if (fed) fedWorked();
+                        else sessionWorked(c);
+                    }
+                    t = shown.result(t);
+                    if (shown.lost()) phoneDoubt.disappeared();
                     phoneDoubt.result(t);
-                    phonePartial = "";
+                    phonePartial = shown.open(); // (a newer part still open)
                     if (t.trim().isEmpty()) return;
                     segments[0] = MicRules.join(segments[0], t.trim());
-                    if (current == l) l.onPartial(segments[0]);
+                    if (current == l) l.onPartial(MicRules.join(segments[0], phonePartial));
                 }
 
                 @Override
@@ -994,6 +1000,10 @@ final class Voice {
                     if (phoneRun != run) return; // (abandoned: started again on its own microphone)
                     String t = best(b);
                     if ((t == null || t.trim().isEmpty()) && keepHeard && !phonePartial.trim().isEmpty()) t = phonePartial;
+                    else if (t != null && !t.trim().isEmpty()) {
+                        t = shown.result(t);
+                        if (shown.lost()) phoneDoubt.disappeared();
+                    }
                     if (session) phoneDoubt.way(SpeechDoubt.RUNS); // (the service ignored the request)
                     phoneDoubt.result(t);
                     t = MicRules.join(segments[0], t == null ? "" : t);

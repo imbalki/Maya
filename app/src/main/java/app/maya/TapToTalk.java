@@ -1292,6 +1292,8 @@ final class TapToTalk {
         private EndOfSpeech ears;
         private final MicRules.Retries retries = new MicRules.Retries();
         private final SpeechDoubt doubt = new SpeechDoubt();
+        /** The words of the part now being heard, so that none shown gets lost. */
+        private ShownWords shown = new ShownWords();
         /** Whether the run now heard speech or words; how often a session failed at once in this listening. */
         private boolean runHeard;
         private int sessionFailures;
@@ -1623,6 +1625,7 @@ final class TapToTalk {
             ears = new EndOfSpeech(0, openedAt);
             doubt.reset();
             doubt.run(SpeechDoubt.RUNS);
+            shown = new ShownWords();
             runHeard = false;
             sessionFailures = 0;
             // No audio focus request or listener: the speech service manages focus itself while it listens.
@@ -1727,7 +1730,9 @@ final class TapToTalk {
                     if (!current()) return;
                     called();
                     String before = machine.words();
-                    if (!machine.onPartial(id, text)) return;
+                    String now = shown.partial(text);
+                    if (shown.lost()) doubt.disappeared();
+                    if (!machine.onPartial(id, now)) return;
                     doubt.partial(text);
                     runHeard = true;
                     machine.ready(true);
@@ -1780,8 +1785,11 @@ final class TapToTalk {
                 public void onSegment(String text) {
                     if (!current()) return;
                     called();
-                    doubt.result(text);
-                    machine.keepRun(text);
+                    String words = shown.result(text);
+                    if (shown.lost()) doubt.disappeared();
+                    doubt.result(words);
+                    machine.keepRun(words);
+                    machine.onPartial(id, shown.open()); // (a newer part still open)
                     machine.ready(true);
                     if (text != null && !text.trim().isEmpty()) {
                         runHeard = true;
@@ -1810,10 +1818,13 @@ final class TapToTalk {
                     if (!current()) return;
                     called();
                     if (SpeechDoubt.SESSION.equals(doubt.way())) doubt.way(SpeechDoubt.RUNS); // (request ignored)
-                    doubt.result(text);
+                    // (an empty final of a plain run is usual, its partials stand; a shorter one has lost words)
+                    String words = text == null || text.trim().isEmpty() ? "" : shown.result(text);
+                    if (shown.lost()) doubt.disappeared();
+                    doubt.result(words);
                     if (machine.state() != State.WORKING) {
-                        runEnded(id, owner, lang, langs, text, 0);
-                    } else if (machine.onFinal(id, text)) {
+                        runEnded(id, owner, lang, langs, words, 0);
+                    } else if (machine.onFinal(id, words)) {
                         teardownSession(true);
                         emit();
                     }
@@ -1915,6 +1926,7 @@ final class TapToTalk {
             runAt = clock.nowMs();
             runHeard = false;
             doubt.run(doubt.way());
+            shown = new ShownWords();
             RecognizerStartResult res = recognizer.start(lang, langs, callbacks(id, ++run, owner, lang, langs), null);
             if (res.started()) {
                 activeHandle = res.handle;

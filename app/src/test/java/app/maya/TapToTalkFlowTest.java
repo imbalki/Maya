@@ -1430,6 +1430,35 @@ public class TapToTalkFlowTest {
         assertTrue(r.controller.machine.snapshot("").ready);
     }
 
+    // ------------------------------------------------------------------ words shown are not lost
+
+    @Test
+    public void aPartDroppedByTheNextPartialStaysAndNothingIsSent() {
+        TestRig r = session();
+        last(r).onPartial(ShownWordsTest.BEFORE);
+        last(r).onPartial(ShownWordsTest.AFTER);
+        assertEquals(ShownWordsTest.KEPT, r.controller.machine.words());
+        r.controller.stop();
+        last(r).onSegment(ShownWordsTest.AFTER);
+        last(r).onEndSegmented();
+        assertEquals(ShownWordsTest.KEPT, r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void anEmptySegmentAfterWordsKeepsThemAndNothingIsSent() {
+        TestRig r = session();
+        last(r).onPartial("how much does it cost");
+        last(r).onSegment("");
+        last(r).onPartial("which day is crowded");
+        r.controller.stop();
+        last(r).onSegment("which day is crowded");
+        last(r).onEndSegmented();
+        assertEquals("how much does it cost which day is crowded", r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+    }
+
     // ------------------------------------------------------------------ Maya's recording into the on-device session
 
     private static TestRig fedSession() {
