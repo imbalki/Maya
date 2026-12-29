@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace (trên điện thoại này)</string>
+    <string name="maya_voice_phone">Giọng của điện thoại</string>
+    <string name="setup_voice_output_grace">Grace là giọng đọc có sẵn trong Maya. Giọng này đọc tiếng Anh ngay trên điện thoại, không cần internet; các ngôn ngữ khác dùng giọng của điện thoại.</string>
+    <string name="maya_voice_grace_failed">Grace đã ngừng hoạt động, nên giọng của điện thoại sẽ đọc cho đến khi Maya khởi động lại.</string>
+    <string name="maya_privacy_speech_service_grace">Grace, giọng đọc có sẵn trong Maya trên điện thoại này</string>
+</resources>

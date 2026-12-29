@@ -56,6 +56,24 @@ clshim() {
     -Wl,--no-undefined -o "$WORK/clshim.so" "$HERE/clshim.c" -ldl
   finish "$WORK/clshim.so" libmayaopencl.so
 }
+# For the emulator's APK only (MAYA_EMULATOR=1), after a normal build. Android unpacks just one ABI's libraries, so
+# lib/x86_64 has to hold everything: the programs Maya runs stay arm64 (the emulator translates a program it starts,
+# as before), and the terminal's helper, which is loaded into the app, is built for x86_64. Needs ANDROID_NDK_HOME.
+emulator() {
+  local x=$HERE/../app/src/main/jniLibs/x86_64
+  mkdir -p "$x"
+  cp "$OUT"/*.so "$x/"
+  local J
+  J=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")/include
+  "$BIN/clang" --target=x86_64-linux-android$API -shared -fPIC -O2 -Wall $LDPAGE -I"$J" -I"$J/linux" \
+    -o "$x/libmayapty.so" "$HERE/pty.c"
+  "$BIN/llvm-strip" --strip-unneeded "$x/libmayapty.so"
+  echo "Built the emulator's x86_64 folder"
+}
+if [[ ${1:-} == emulator ]]; then
+  emulator
+  exit 0
+fi
 if [[ ${1:-} == stt ]]; then
   stt
   exit 0

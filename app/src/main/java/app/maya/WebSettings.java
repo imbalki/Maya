@@ -633,7 +633,8 @@ final class WebSettings {
         phone(t(R.string.chat_talk), mic ? state(true) : t(R.string.voice_mic_needed));
         ArrayList<String[]> in = new ArrayList<>(), out = new ArrayList<>();
         in.add(new String[]{"phone", t(R.string.setup_voice_phone)});
-        out.addAll(in);
+        if (GraceSpeech.available(c)) out.add(new String[]{"grace", t(R.string.maya_voice_grace)});
+        out.add(new String[]{"phone", t(R.string.maya_voice_phone)});
         in.add(new String[]{"parakeet", "Parakeet"});
         if (SetupState.planSignedIn(c, "claude")) in.add(new String[]{"claude", "Claude"});
         if (SetupState.planSignedIn(c, "codex")) {
@@ -672,8 +673,8 @@ final class WebSettings {
                 v -> Prefs.setVoiceMaxMs(c, Long.parseLong(v)));
         // Another speech service gets what Maya reads aloud (replies, cards): the phone agrees to it.
         ArrayList<String> outside = new ArrayList<>();
-        for (String[] o : out) if (!"phone".equals(o[0]) && !o[0].equals(Prefs.speechEngine(c))) outside.add(o[0]);
-        choice("output", t(R.string.setup_voice_output), t(res("setup_voice_output_" + Prefs.speechEngine(c))), Prefs.speechEngine(c), out.toArray(new String[0][]),
+        for (String[] o : out) if (!VoiceChoices.onPhone(o[0]) && !o[0].equals(Prefs.speechEngine(c))) outside.add(o[0]);
+        choice("output", t(R.string.setup_voice_output), t(VoiceChoices.info(Prefs.speechEngine(c))), Prefs.speechEngine(c), out.toArray(new String[0][]),
                 v -> Prefs.setSpeechEngine(c, v), outside.toArray(new String[0]));
         if ("phone".equals(Prefs.speechEngine(c))) {
             java.util.List<String[]> engines = Voice.engines(c);
@@ -690,7 +691,7 @@ final class WebSettings {
         else phone(t(R.string.voice_elevenlabs_sign_in), t(R.string.voice_elevenlabs_not_signed_in));
         action("sample", t(R.string.setup_voice_output), t(R.string.setup_voice_sample), R.string.chat_read_reply, v -> {
             Voice.stopSpeaking();
-            Voice.speak(c, t(R.string.setup_voice_sample));
+            VoiceChoices.sample(c, Prefs.speechEngine(c));
         }, false);
         if (eleven) action("signout", "ElevenLabs", t(R.string.voice_elevenlabs_sign_out_info), R.string.voice_elevenlabs_sign_out,
                 v -> ElevenLabs.signOut(c), false);
@@ -716,9 +717,9 @@ final class WebSettings {
         toggle("speak", R.string.setup_read_aloud, R.string.setup_read_aloud_info, Prefs.speakReplies(c), on -> {
             Prefs.setSpeakReplies(c, on);
             if (!on) Voice.stopSpeaking();
-        }, Prefs.voiceCards(c) || !"phone".equals(Prefs.speechEngine(c)) ? "true" : "");
+        }, Prefs.voiceCards(c) || !VoiceChoices.onPhone(Prefs.speechEngine(c)) ? "true" : "");
         // (the card names the service the replies go to)
-        if (!"phone".equals(Prefs.speechEngine(c))) changes.get("speak").detail = t(R.string.setup_voice_output) + " · "
+        if (!VoiceChoices.onPhone(Prefs.speechEngine(c))) changes.get("speak").detail = t(R.string.setup_voice_output) + " · "
                 + ("chatgpt".equals(Prefs.speechEngine(c)) ? "ChatGPT" : "ElevenLabs");
         // (spoken requests are read aloud with the typed switch off, so these two always show)
         toggle("media", R.string.setup_pause_media, R.string.setup_pause_media_info, Prefs.pauseMediaForSpeech(c),

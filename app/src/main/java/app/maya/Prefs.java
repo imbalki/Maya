@@ -1197,7 +1197,7 @@ final class Prefs {
      * (an ElevenLabs voice, from the user's ElevenLabs account: issue #98).
      */
     static String speechEngine(Context c) {
-        return sp(c).getString("speech_engine", "phone");
+        return GraceRules.engine(sp(c).getString("speech_engine", null), GraceSpeech.available(c));
     }
 
     static void setSpeechEngine(Context c, String e) {

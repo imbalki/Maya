@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace（本机）</string>
+    <string name="maya_voice_phone">手机语音</string>
+    <string name="setup_voice_output_grace">Grace 是 Maya 内置的声音，无需联网即可在本机朗读英语；其他语言使用手机语音。</string>
+    <string name="maya_voice_grace_failed">Grace 已停止工作，重启 Maya 之前将用手机语音朗读。</string>
+    <string name="maya_privacy_speech_service_grace">本机 Maya 内置的 Grace 声音</string>
+</resources>

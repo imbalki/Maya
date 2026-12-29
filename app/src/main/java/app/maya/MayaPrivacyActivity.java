@@ -213,6 +213,7 @@ public class MayaPrivacyActivity extends Activity {
             case CLAUDE: return getString(R.string.maya_privacy_speech_service_claude);
             case CHATGPT: return getString(R.string.maya_privacy_speech_service_chatgpt);
             case ELEVENLABS: return getString(R.string.maya_privacy_speech_service_elevenlabs);
+            case GRACE: return getString(R.string.maya_privacy_speech_service_grace);
             default: return getString(R.string.maya_privacy_speech_service_unknown);
         }
     }

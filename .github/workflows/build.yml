@@ -69,11 +69,33 @@ jobs:
           cp "$apk" "dist/maya-debug-${GITHUB_SHA::7}.apk"
           # the built-in Linux can't start without proot in the APK
           unzip -l dist/*.apk | grep -q 'lib/arm64-v8a/libproot.so'
-          unzip -lv dist/*.apk | grep ' lib/' || true
+          unzip -lv dist/*.apk | grep -E ' (lib|assets/grace)/' || true
+          # phones get arm64 only, with Grace
+          if unzip -l dist/*.apk | grep -q 'lib/x86_64/'; then echo 'x86_64 in the phone APK'; exit 1; fi
+          unzip -l dist/*.apk | grep -q 'lib/arm64-v8a/libonnxruntime.so'
+          unzip -l dist/*.apk | grep -q 'assets/grace/model.onnx'
           ls -l dist
 
       - uses: actions/upload-artifact@v7
         with:
           name: maya-debug-apk
           path: dist/*.apk
+          if-no-files-found: error
+
+      # the same app with x86_64 as well, for the emulator (see app/build.gradle.kts and native/build.sh)
+      - name: Build the emulator's APK
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" native/build.sh emulator
+          MAYA_EMULATOR=1 ./gradlew --no-daemon assembleGithubDebug
+          mkdir -p dist-emulator
+          apk=$(find app/build/outputs/apk/github/debug -name '*.apk' | head -1)
+          cp "$apk" "dist-emulator/maya-emulator-${GITHUB_SHA::7}.apk"
+          unzip -l dist-emulator/*.apk | grep -q 'lib/x86_64/libonnxruntime.so'
+          unzip -l dist-emulator/*.apk | grep -q 'lib/x86_64/libproot.so'
+          ls -l dist-emulator
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: maya-emulator-apk
+          path: dist-emulator/*.apk
           if-no-files-found: error

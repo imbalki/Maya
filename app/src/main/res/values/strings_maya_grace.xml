@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace (on this phone)</string>
+    <string name="maya_voice_phone">Phone voice</string>
+    <string name="setup_voice_output_grace">Grace is a voice inside Maya. It reads English on this phone, without internet; other languages use the phone\'s voice.</string>
+    <string name="maya_voice_grace_failed">Grace stopped working, so the phone\'s voice reads until Maya is restarted.</string>
+    <string name="maya_privacy_speech_service_grace">Grace, a voice inside Maya on this phone</string>
+    <!-- English in every language: Grace reads English only -->
+    <string name="maya_voice_grace_sample" translatable="false">Hi, I\'m Maya. This is how I sound.</string>
+</resources>
