@@ -166,7 +166,7 @@ public class GracePlayerTest {
     }
 
     @Test
-    public void aSilentEngineDoesNotHoldGraceForEver() {
+    public void aSilentEngineDoesNotHoldGraceForEver() throws Exception {
         String grace = TestFiles.read("src/main/java/app/maya/GraceSpeech.java").replace("\r\n", "\n");
         assertTrue("Grace waits till the phone voice is silenced", grace.contains("silencePhoneVoice();")
                 && grace.contains("done.await(") && grace.contains("Voice.dropPhoneSpeech();"));
