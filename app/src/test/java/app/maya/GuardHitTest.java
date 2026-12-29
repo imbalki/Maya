@@ -24,6 +24,7 @@ public class GuardHitTest {
                 "[overlay L20 pkg=app.maya read=1 hit=1 skipped] [system L12 pkg=com.android.systemui read=1 hit=1 chosen]",
                 "none",
                 "{pkg=com.android.systemui class=android.widget.Button id=com.android.systemui:id/reset click=1 check=0}",
+                "none",
                 "none", "quick settings", true, true, "", "smart",
                 true, false, false, false, false, "settingsAsk", "ask");
         assertTrue(line.contains("tool=tap"));
@@ -32,6 +33,7 @@ public class GuardHitTest {
         assertTrue(line.contains("skipped"));
         assertTrue(line.contains("chosen"));
         assertTrue(line.contains("hit={pkg=com.android.systemui"));
+        assertTrue(line.contains("reach="));
         assertTrue(line.contains("kind=quick settings"));
         assertTrue(line.contains("mustAsk=1"));
         assertTrue(line.contains("qsStroke=1"));

@@ -1628,7 +1628,8 @@ final class Guard {
         String tool = "";
         int[] xy;
         List<AccessibilityWindowInfo> windows;
-        AccessibilityNodeInfo element, hit, own;
+        AccessibilityNodeInfo element, hit, own, reach;
+        boolean reachCapped;
         String kind = "";
         boolean mustAsk, qsStroke;
         String must = "";
@@ -1645,7 +1646,7 @@ final class Guard {
                 wins = xy[0] + "," + xy[1] + ":" + wins + " " + xy[2] + "," + xy[3] + ":"
                         + windowsLine(windowsAt(windows, xy[2], xy[3]));
             }
-            return hitLine(tool, xyLine(xy), wins, nodeChain(element), nodeChain(hit), nodeChain(own),
+            return hitLine(tool, xyLine(xy), wins, nodeChain(element), nodeChain(hit), nodeChain(reach), nodeChain(own),
                     kind, mustAsk, qsStroke, must, mode, pending, listedAllow, session, runRule, took, why, outcome);
         }
     }
@@ -1756,7 +1757,7 @@ final class Guard {
                 n.isClickable(), n.isCheckable());
     }
 
-    static String hitLine(String tool, String xy, String windows, String element, String hit, String own,
+    static String hitLine(String tool, String xy, String windows, String element, String hit, String reach, String own,
                           String kind, boolean mustAsk, boolean qsStroke, String must, String mode,
                           boolean pending, boolean listedAllow, boolean session, boolean runRule, boolean took,
                           String why, String outcome) {
@@ -1765,6 +1766,7 @@ final class Guard {
                 + " windows=" + nz(windows)
                 + " element=" + nz(element)
                 + " hit=" + nz(hit)
+                + " reach=" + nz(reach)
                 + " own=" + nz(own)
                 + " kind=" + (kind == null ? "" : kind)
                 + " mustAsk=" + (mustAsk ? 1 : 0)
@@ -1839,6 +1841,151 @@ final class Guard {
             n = next;
         }
         return n;
+    }
+
+    /** Cap on nodes walked for a safety reach: if it runs out on a settings or buying surface, ask. */
+    static final int REACH_LIMIT = 400;
+
+    /**
+     * A node the safety walk can see: bounds and flags, no screen text. Tests build these; the live walk uses
+     * {@link #reachAt(List, int, int)}.
+     */
+    static final class Spot {
+        final int l, t, r, b;
+        boolean vis = true, click, longClick, check, edit, slider, maya;
+        String pkg = "", cls = "", id = "", label = "", parentCls = "";
+        final java.util.ArrayList<Spot> kids = new java.util.ArrayList<>();
+
+        Spot(int l, int t, int r, int b) {
+            this.l = l;
+            this.t = t;
+            this.r = r;
+            this.b = b;
+        }
+
+        Spot kid(Spot c) {
+            kids.add(c);
+            return this;
+        }
+
+        boolean contains(int x, int y) {
+            return x >= l && x < r && y >= t && y < b;
+        }
+
+        boolean pressable() {
+            return click || longClick || check || edit || slider;
+        }
+    }
+
+    static boolean pressable(AccessibilityNodeInfo n) {
+        return n != null && (n.isClickable() || n.isLongClickable() || n.isCheckable() || n.isEditable()
+                || sliderClass(str(n.getClassName())));
+    }
+
+    static Spot pressableAt(Spot n, int x, int y) {
+        return pressableAt(n, x, y, new int[]{REACH_LIMIT});
+    }
+
+    /**
+     * Within one tree, the topmost pressable at (x, y): later children draw on top; an empty or non-pressable
+     * branch is see-through. {@code left} counts nodes; 0 or less means the cap was hit.
+     */
+    static Spot pressableAt(Spot n, int x, int y, int[] left) {
+        if (n == null || !n.vis || !n.contains(x, y) || left[0] <= 0) return null;
+        left[0]--;
+        for (int i = n.kids.size() - 1; i >= 0; i--) {
+            Spot ch = n.kids.get(i);
+            if (ch == null || !ch.vis || !ch.contains(x, y)) continue;
+            Spot found = pressableAt(ch, x, y, left);
+            if (found != null) return found;
+            if (left[0] <= 0) return null;
+            if (ch.pressable() && !seeThroughClass(ch.cls)) return ch;
+        }
+        return n.pressable() && !seeThroughClass(n.cls) ? n : null;
+    }
+
+    /**
+     * Windows from top to bottom: a window with nothing pressable at the point does not hide the one below,
+     * unless it is Maya's own.
+     */
+    static Spot reachWindows(List<Spot> topFirst, int x, int y) {
+        if (topFirst == null) return null;
+        int[] left = {REACH_LIMIT};
+        for (Spot w : topFirst) {
+            if (w == null || !w.contains(x, y)) continue;
+            Spot found = pressableAt(w, x, y, left);
+            if (found != null) return found;
+            if (left[0] <= 0) return w.maya || settingsNamed(w.pkg) || buyingUnread(null, w.pkg) ? w : null;
+            if (w.maya) return null;
+        }
+        return null;
+    }
+
+    /**
+     * What a press at (x, y) could reach for the safety check: the first pressable under the finger, looking
+     * through empty layers. nodeAt still returns the deepest last child for TapMemory.
+     */
+    static AccessibilityNodeInfo reachAt(List<AccessibilityWindowInfo> windows, int x, int y) {
+        if (windows == null) return null;
+        AccessibilityWindowInfo[] list = windows.toArray(new AccessibilityWindowInfo[0]);
+        java.util.Arrays.sort(list, (a, b) -> Integer.compare(b.getLayer(), a.getLayer()));
+        int[] left = {REACH_LIMIT};
+        Rect r = new Rect();
+        Hit note = current();
+        for (AccessibilityWindowInfo w : list) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+            w.getBoundsInScreen(r);
+            if (!r.contains(x, y)) continue;
+            AccessibilityNodeInfo root = FreshTree.root(w);
+            if (root == null) {
+                if (isMayaWindow(w)) {
+                    if (note != null) note.reachCapped = false;
+                    return null;
+                }
+                continue;
+            }
+            AccessibilityNodeInfo found = pressableAt(root, x, y, left);
+            if (found != null) return found;
+            if (left[0] <= 0) {
+                if (note != null) note.reachCapped = true;
+                String pkg = windowOwner(w);
+                return settingsNamed(pkg) || buyingUnread(null, pkg) ? root : null;
+            }
+            if (isMaya(root)) return null;
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo pressableAt(AccessibilityNodeInfo n, int x, int y, int[] left) {
+        if (n == null || left[0] <= 0) return null;
+        left[0]--;
+        if (!n.isVisibleToUser()) return null;
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        if (!r.contains(x, y)) return null;
+        java.util.List<AccessibilityNodeInfo> parts = FreshTree.underFinger(n);
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            AccessibilityNodeInfo ch = parts.get(i);
+            if (ch == null) continue;
+            AccessibilityNodeInfo found = pressableAt(ch, x, y, left);
+            if (found != null) return found;
+            if (left[0] <= 0) return null;
+            if (pressable(ch) && !seeThroughClass(str(ch.getClassName()))) {
+                ch.getBoundsInScreen(r);
+                if (r.contains(x, y) && ch.isVisibleToUser()) return ch;
+            }
+        }
+        return pressable(n) && !seeThroughClass(str(n.getClassName())) ? n : null;
+    }
+
+    /** A full-window click catcher (QS editor's root View): not a button, tile or dialog. */
+    static boolean seeThroughClass(String cls) {
+        return cls != null && "android.view.view".equals(cls.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean isMayaWindow(AccessibilityWindowInfo w) {
+        String pkg = windowOwner(w);
+        return pkg != null && pkg.equals(BuildInfo.class.getPackage().getName());
     }
 
     /** Is this Maya's own UI (its screens, the bubble, its approval card)? */

@@ -3241,6 +3241,7 @@ final class Tools {
         String owner = Guard.windowOwner(Guard.windowAt(ws, x, y));
         Guard.Hit note = Guard.begin(longPress ? "long_press" : "tap", new int[]{x, y}, ws);
         note.hit = hit;
+        note.reach = Guard.reachAt(ws, x, y);
         String screen = TapMemory.lines(was);
         // (a map, a picture, a game: one element for every point of it, not followed)
         String key = longPress || hit == null || !aimedAt(hit, x, y) ? null : tapKey(hit);
@@ -3356,6 +3357,7 @@ final class Tools {
         note.hit = way == TapPlan.Way.CLICK ? aim.own : aim.hit;
         note.own = aim.own;
         if (way == TapPlan.Way.CLICK) note.tool = longPress ? "long_press_click" : "tap_click";
+        else note.reach = Guard.reachAt(windows(), aim.x, aim.y);
         final String was = button(n), press = press(way, aim); // (read before anyone is asked: a button's text can be a part of it, read live)
         String blocked = guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit);
         if (blocked != null) return blocked;
@@ -3745,7 +3747,10 @@ final class Tools {
             Guard.log("off_limits", "block");
             return ownScreen("taps");
         }
-        AccessibilityNodeInfo target = element != null ? element : hit;
+        AccessibilityNodeInfo reach = note != null ? note.reach : null;
+        AccessibilityNodeInfo picked = element != null ? element : hit;
+        if (picked == null) picked = reach;
+        final AccessibilityNodeInfo target = picked;
         if (target == null) {
             String unread = Guard.unreadRefuse(windowPkg);
             if (unread != null) {
@@ -3772,7 +3777,11 @@ final class Tools {
         }
         // deleting, paying and sending ask in every app, on every setting
         Guard.Must a = Guard.must(svc, target), b = Guard.must(svc, hit);
-        final Guard.Must must = a == Guard.Must.PAY || b == null || a == Guard.Must.DELETE && b == Guard.Must.SEND ? a : b;
+        Guard.Must c = reach != null ? Guard.must(svc, reach) : null;
+        Guard.Must must = a == Guard.Must.PAY || b == null || a == Guard.Must.DELETE && b == Guard.Must.SEND ? a : b;
+        if (c == Guard.Must.PAY) must = Guard.Must.PAY;
+        else if (must == null) must = c;
+        else if (c == Guard.Must.DELETE && must == Guard.Must.SEND) must = Guard.Must.DELETE;
         if (must == Guard.Must.PAY) Guard.notePaySeen(pkg);
         String mode = mode(pkg);
         String label = Guard.buttonLabel(target);
@@ -3780,10 +3789,15 @@ final class Tools {
         String activity = svc.foregroundClass();
         String kind = Guard.settingsKind(target, activity);
         if (kind == null && hit != null) kind = Guard.settingsKind(hit, activity);
+        if (kind == null && reach != null) kind = Guard.settingsKind(reach, activity);
         boolean mustAsk = Guard.mustAskNode(target, request, activity)
-                || (hit != null && Guard.mustAskNode(hit, request, activity));
-        boolean qsStroke = Guard.systemuiStrokeAsks(target) || (hit != null && Guard.systemuiStrokeAsks(hit));
-        boolean settingsAsk = kind != null || mustAsk || qsStroke;
+                || (hit != null && Guard.mustAskNode(hit, request, activity))
+                || (reach != null && Guard.mustAskNode(reach, request, activity));
+        boolean qsStroke = Guard.systemuiStrokeAsks(target) || (hit != null && Guard.systemuiStrokeAsks(hit))
+                || (reach != null && Guard.systemuiStrokeAsks(reach));
+        boolean settingsAsk = kind != null || mustAsk || qsStroke
+                || (note != null && note.reachCapped && (Guard.settingsNamed(windowPkg)
+                || Guard.buyingUnread(svc, windowPkg)));
         if (note != null) {
             note.kind = kind == null ? "" : kind;
             note.mustAsk = mustAsk;
@@ -3810,16 +3824,19 @@ final class Tools {
         java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
         boolean ask = must != null || userAsks || settingsAsk
-                || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)));
+                || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)
+                || (reach != null && Guard.riskyLabel(reach) != null)));
         if (ask) {
-            boolean send = must == Guard.Must.SEND || must == null && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
+            boolean send = must == Guard.Must.SEND || must == null && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit))
+                    || (reach != null && Guard.sends(svc, reach)));
             // the run rule covers a button that only opens an editor ("Reply all"), never one that sends or pays
             boolean byRule = must == null && !userAsks && match == null && Guard.sends(svc, target)
                     && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
             // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
             // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
             // switch or a button on the user's list, which have no such word. kind == null still stays otherRisk.
-            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit) || settingsAsk);
+            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit)
+                    || (reach != null && Guard.otherRisk(reach)) || settingsAsk);
             Boolean checked = Guard.switchChecked(pressed);
             String dir = Guard.pressDir(checked);
             Guard.Choice ord = Guard.ordinary(must, send, kind)
@@ -4348,11 +4365,14 @@ final class Tools {
             List<AccessibilityWindowInfo> windows = windows();
             AccessibilityNodeInfo start = Guard.nodeAt(windows, x1, y1);
             AccessibilityNodeInfo end = Guard.nodeAt(windows, x2, y2);
+            AccessibilityNodeInfo startReach = Guard.reachAt(windows, x1, y1);
+            AccessibilityNodeInfo endReach = Guard.reachAt(windows, x2, y2);
             String startOwner = Guard.windowOwner(Guard.windowAt(windows, x1, y1));
             String endOwner = Guard.windowOwner(Guard.windowAt(windows, x2, y2));
             Guard.Hit note = Guard.begin("swipe", new int[]{x1, y1, x2, y2}, windows);
             note.element = start;
             note.hit = end;
+            note.reach = endReach != null ? endReach : startReach;
             final String press = button(start);
             String request = ChatHub.get(svc).currentRequest();
             String activity = svc.foregroundClass();
@@ -4370,10 +4390,13 @@ final class Tools {
                     return unread;
                 }
             }
-            boolean startAsk = Guard.mustAskNode(start, request, activity);
-            boolean endAsk = Guard.mustAskNode(end, request, activity);
+            boolean startAsk = Guard.mustAskNode(start, request, activity)
+                    || Guard.mustAskNode(startReach, request, activity);
+            boolean endAsk = Guard.mustAskNode(end, request, activity)
+                    || Guard.mustAskNode(endReach, request, activity);
             boolean settings = startAsk || endAsk;
-            boolean qsStroke = Guard.systemuiStrokeAsks(start) || Guard.systemuiStrokeAsks(end);
+            boolean qsStroke = Guard.systemuiStrokeAsks(start) || Guard.systemuiStrokeAsks(end)
+                    || Guard.systemuiStrokeAsks(startReach) || Guard.systemuiStrokeAsks(endReach);
             note.mustAsk = settings;
             note.qsStroke = qsStroke;
             AccessibilityNodeInfo named = endAsk ? end : start;
@@ -4396,7 +4419,7 @@ final class Tools {
      * The checks every touch gets, for a scroll or swipe (element: what it was aimed at, may be null; then the
      * points it touches): no touching while a card waits, and never on Maya's own screens. null when it may go.
      */
-    private String guardStroke(AccessibilityNodeInfo element, int... xy) {
+    private String guardStroke(AccessibilityNodeInfo element, int... xy) throws InterruptedException {
         if (Guard.current() == null) Guard.begin("stroke", xy, windows());
         Guard.Hit h = Guard.current();
         if (h != null) h.element = element;
@@ -4406,7 +4429,22 @@ final class Tools {
         }
         boolean off = element != null && Guard.offLimits(svc, element);
         List<AccessibilityWindowInfo> windows = windows();
-        for (int i = 0; !off && i + 1 < xy.length; i += 2) off = Guard.offLimits(svc, Guard.nodeAt(windows, xy[i], xy[i + 1]));
+        String request = ChatHub.get(svc).currentRequest();
+        String activity = svc.foregroundClass();
+        for (int i = 0; i + 1 < xy.length; i += 2) {
+            AccessibilityNodeInfo n = Guard.nodeAt(windows, xy[i], xy[i + 1]);
+            AccessibilityNodeInfo r = Guard.reachAt(windows, xy[i], xy[i + 1]);
+            if (h != null && r != null) h.reach = r;
+            off = off || Guard.offLimits(svc, n) || Guard.offLimits(svc, r);
+            String owner = Guard.windowOwner(Guard.windowAt(windows, xy[i], xy[i + 1]));
+            boolean settings = Guard.settingsNamed(owner)
+                    || (n != null && Guard.settingsNamed(str(n.getPackageName())))
+                    || (r != null && Guard.settingsNamed(str(r.getPackageName())));
+            if (settings && (Guard.mustAskNode(n, request, activity) || Guard.mustAskNode(r, request, activity)
+                    || Guard.systemuiStrokeAsks(n) || Guard.systemuiStrokeAsks(r))) {
+                return guard(n != null ? n : r, r, owner);
+            }
+        }
         if (off) {
             Guard.log("off_limits", "block");
             return ownScreen("touches");
