@@ -467,7 +467,11 @@ final class McpServer {
 
             if ("/event".equals(path) && "POST".equals(method)) {
                 try {
-                    handler.onEvent(new JSONObject(new String(body, StandardCharsets.UTF_8)));
+                    // an event of an old run (maya_done, maya_stopped, maya_error, assistant, result) must not
+                    // end the newer one; Maya's own token and the chat's latest run still apply
+                    if (chat == null || !RunToken.stale(LATEST.get(chat), shown)) {
+                        handler.onEvent(new JSONObject(new String(body, StandardCharsets.UTF_8)));
+                    }
                 } catch (JSONException e) {
                     Log.w(TAG, "bad event", e);
                 }
