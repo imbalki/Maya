@@ -11,6 +11,8 @@ import android.provider.MediaStore;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,7 +44,9 @@ final class GalleryAttach {
                         + "check the new mail with read_screen, then tap Send (Maya asks the user on its card). Use this "
                         + "instead of tapping through Gmail's attach menu.",
                 Tools.props().put("which", Tools.enumProp("latest_photo", "latest_screenshot", "named", "day"))
-                        .put("name", Tools.strProp("For named: the picture's file name, e.g. IMG_20261223_101500.jpg"))
+                        .put("name", Tools.strProp("For named: the picture's file name, e.g. IMG_20261223_101500.jpg, "
+                                + "or a picture this chat kept (Maya_….jpg)"))
+                        .put("path", Tools.strProp("Optional: the path screenshot keep returned, in this chat's files"))
                         .put("day", Tools.strProp("For day: today, yesterday or YYYY-MM-DD"))
                         .put("screenshot", Tools.boolProp("For day: only screenshots count"))
                         .put("to", Tools.strProp("Optional: the email address it goes to"))
@@ -52,8 +56,30 @@ final class GalleryAttach {
                 "which"));
     }
 
+    /**
+     * A picture this chat kept itself (screenshot keep), asked for by its returned name or path. Null when it is
+     * another chat's, a latest-picture search, or the file is not there.
+     */
+    static File keptPicture(File filesDir, String chat, String name, String path) {
+        if (filesDir == null) return null;
+        String asked = path != null && !path.trim().isEmpty() ? path.trim()
+                : name != null ? name.trim() : "";
+        if (!Tools.keepBelongsToChat(chat, asked)) return null;
+        File f = new File(filesDir, Tools.keepAskedName(asked));
+        return f.isFile() ? f : null;
+    }
+
     /** Runs attach_picture: the answer for the agent. */
     static String run(MayaService svc, JSONObject a) throws Exception {
+        String chat = McpServer.CALLER_CHAT.get();
+        File kept = null;
+        try {
+            if (chat != null) kept = keptPicture(FilePlaces.attachments(svc, chat), chat, a.optString("name"),
+                    a.optString("path"));
+        } catch (Exception e) {
+            kept = null;
+        }
+        if (kept != null) return sendKept(svc, a, kept);
         String perm = android.os.Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES"
                 : android.Manifest.permission.READ_EXTERNAL_STORAGE;
         if (svc.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
@@ -117,6 +143,54 @@ final class GalleryAttach {
                 + GalleryPick.whenSaid(pick, System.currentTimeMillis(), ZoneId.systemDefault()) + (GalleryPick.isScreenshot(pick) ? ", a screenshot" : "")
                 + "). Call read_screen: check To, the subject, the words and the attachment, fill in what's missing, then "
                 + "tap Send. Nothing has been sent yet.";
+    }
+
+    /** Attach a picture this chat kept (the path screenshot keep returned). */
+    private static String sendKept(MayaService svc, JSONObject a, File kept) throws Exception {
+        File out = FilesProvider.shareFile(svc, kept.getName());
+        try (FileInputStream in = new FileInputStream(kept);
+             java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        }
+        Uri u = FilesProvider.shareUri(kept.getName());
+        String app = a.optString("app", GMAIL).trim();
+        if (app.isEmpty()) app = GMAIL;
+        Intent send = new Intent(Intent.ACTION_SEND).setType("image/jpeg")
+                .putExtra(Intent.EXTRA_STREAM, u)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        send.setClipData(ClipData.newRawUri(kept.getName(), u));
+        String to = a.optString("to").trim();
+        if (!to.isEmpty()) send.putExtra(Intent.EXTRA_EMAIL, new String[]{to});
+        if (!a.optString("subject").isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, a.optString("subject"));
+        if (!a.optString("body").isEmpty()) send.putExtra(Intent.EXTRA_TEXT, a.optString("body"));
+        try {
+            svc.getPackageManager().getPackageInfo(app, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            return "The mail app " + app + " isn't installed. Nothing was opened.";
+        }
+        send.setPackage(app);
+        final Intent go = send;
+        final Exception[] failed = new Exception[1];
+        final java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        HandBack.act();
+        svc.runOnMain(() -> {
+            try {
+                if (HandBack.taken()) throw new IllegalStateException("the user took control of the phone");
+                svc.startActivity(go);
+            } catch (Exception e) {
+                failed[0] = e;
+            } finally {
+                started.countDown();
+            }
+        });
+        started.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        if (failed[0] != null) return "The mail app didn't open: " + failed[0].getMessage() + ". Nothing was sent.";
+        Thread.sleep(2000);
+        return "A new email is open in the mail app with the picture " + kept.getName()
+                + " attached (this chat kept it). Call read_screen: check To, the subject, the words and the attachment, "
+                + "fill in what's missing, then tap Send. Nothing has been sent yet.";
     }
 
     /** The newest images in the gallery (MediaStore, newest first), or null when it can't be read. */

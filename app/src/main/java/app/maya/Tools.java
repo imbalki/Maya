@@ -27,6 +27,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -147,15 +148,16 @@ final class Tools {
                 "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs), or "
                         + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
                         + "with your reply (don't look for screenshot files). The reply says how to convert image "
-                        + "coordinates to screen pixels. keep=true saves a copy in Pictures/Maya (default off); private, "
-                        + "OTP, bank and password screens are never kept. Sharing or sending that picture still asks.",
+                        + "coordinates to screen pixels. keep=true saves a copy in Pictures/Maya and this chat's files "
+                        + "(default off); private, OTP, bank and password screens are never kept. Sharing or sending that "
+                        + "picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
                 props().put("screen", strProp("Only in background mode, where you work on a hidden screen of your own: "
                         + "\"own\" (the default) reads that screen; \"user\" reads the user's real screen instead, read only, "
                         + "e.g. when they ask about what they're looking at. Taps and typing always go to your own screen."))
                         .put("show", boolProp("Put the screenshot in the chat with your reply (true when the user asks "
                                 + "for a screenshot or picture)"))
-                        .put("keep", boolProp("Save a copy in the phone gallery Pictures/Maya (default off). Private, OTP, "
-                                + "bank and password screens are never kept."))));
+                        .put("keep", boolProp("Save a copy in Pictures/Maya and this chat's files (default off). Private, OTP, "
+                                + "bank and password screens are never kept. The reply names the path for share and attach_picture."))));
         t.put(tool("wait", "Wait for the UI to settle, up to 10000 ms. To wait for something to happen, wait_for is "
                         + "quicker and surer.",
                 props().put("ms", intProp("Milliseconds")), "ms"));
@@ -3759,6 +3761,7 @@ final class Tools {
         AccessibilityNodeInfo picked = element != null ? element : hit;
         if (picked == null) picked = reach;
         final AccessibilityNodeInfo target = picked;
+        final AccessibilityNodeInfo named = reach != null ? reach : target;
         if (target == null) {
             String unread = Guard.unreadRefuse(windowPkg);
             if (unread != null) {
@@ -3792,7 +3795,8 @@ final class Tools {
         else if (c == Guard.Must.DELETE && must == Guard.Must.SEND) must = Guard.Must.DELETE;
         if (must == Guard.Must.PAY) Guard.notePaySeen(pkg);
         String mode = mode(pkg);
-        String label = Guard.buttonLabel(target);
+        String reachLabel = Guard.buttonLabel(named);
+        final String label = reachLabel != null ? reachLabel : Guard.buttonLabel(target);
         String request = ChatHub.get(svc).currentRequest();
         String activity = svc.foregroundClass();
         String kind = Guard.settingsKind(target, activity);
@@ -3804,8 +3808,7 @@ final class Tools {
         boolean qsStroke = Guard.systemuiStrokeAsks(target) || (hit != null && Guard.systemuiStrokeAsks(hit))
                 || (reach != null && Guard.systemuiStrokeAsks(reach));
         boolean settingsAsk = kind != null || mustAsk || qsStroke
-                || (note != null && note.reachCapped && (Guard.settingsNamed(windowPkg)
-                || Guard.buyingUnread(svc, windowPkg)));
+                || (note != null && note.reachCapped && Guard.reachCappedAsks(svc, windowPkg));
         if (note != null) {
             note.kind = kind == null ? "" : kind;
             note.mustAsk = mustAsk;
@@ -3827,7 +3830,10 @@ final class Tools {
             Guard.log("listed_allow", "go");
             return null; // the user said: never ask for this one
         }
-        String match = settingsAsk ? Guard.securityCard(Guard.grantName(target, Guard.appLabels(svc)), kind) : null;
+        String grant = Guard.grantName(named, Guard.appLabels(svc));
+        if (grant == null) grant = Guard.grantName(target, Guard.appLabels(svc));
+        String who = grant != null ? grant : label;
+        String match = settingsAsk ? Guard.securityCard(who, kind) : null;
         String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
         java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
@@ -4371,13 +4377,15 @@ final class Tools {
         try {
             String before = ready();
             List<AccessibilityWindowInfo> windows = windows();
+            Guard.Hit note = Guard.begin("swipe", new int[]{x1, y1, x2, y2}, windows);
             AccessibilityNodeInfo start = Guard.nodeAt(windows, x1, y1);
             AccessibilityNodeInfo end = Guard.nodeAt(windows, x2, y2);
             AccessibilityNodeInfo startReach = Guard.reachAt(windows, x1, y1);
+            boolean capped = note.reachCapped;
             AccessibilityNodeInfo endReach = Guard.reachAt(windows, x2, y2);
+            note.reachCapped = capped || note.reachCapped;
             String startOwner = Guard.windowOwner(Guard.windowAt(windows, x1, y1));
             String endOwner = Guard.windowOwner(Guard.windowAt(windows, x2, y2));
-            Guard.Hit note = Guard.begin("swipe", new int[]{x1, y1, x2, y2}, windows);
             note.element = start;
             note.hit = end;
             note.reach = endReach != null ? endReach : startReach;
@@ -4409,7 +4417,7 @@ final class Tools {
             note.qsStroke = qsStroke;
             AccessibilityNodeInfo named = endAsk ? end : start;
             AccessibilityNodeInfo other = named == end ? start : end;
-            String blocked = tap || Guard.slider(start) || settings || qsStroke
+            String blocked = tap || Guard.slider(start) || settings || qsStroke || note.reachCapped
                     ? guard(named, other, endAsk ? endOwner : startOwner) : guardStroke(null, x1, y1, x2, y2);
             if (blocked != null) return blocked;
             if (WAITED.get()) { // as for a tap
@@ -5229,10 +5237,53 @@ final class Tools {
         }
         String name = keepToGallery(jpg);
         if (name == null) return " Could not keep it in the gallery.";
-        return " Kept as Pictures/Maya/" + name + ".";
+        String path = keepToChat(jpg, name);
+        if (path == null) return " Kept as Pictures/Maya/" + name + ".";
+        return " Kept as Pictures/Maya/" + name + ". Path for share or attach_picture: " + path + ".";
     }
 
-    /** Writes JPEG bytes into Pictures/Maya as Maya_yyyyMMdd_HHmmss.jpg. Gallery only: share wants a Linux path. */
+    /** Linux path share and attach_picture accept for a picture this chat kept. Null when the chat or name is not theirs. */
+    static String keepChatPath(String chat, String name) {
+        if (chat == null || !chat.matches("[A-Za-z0-9_-]{1,64}")) return null;
+        if (name == null || name.isEmpty() || name.indexOf('/') >= 0 || name.contains("..") || !name.startsWith("Maya_")
+                || !name.endsWith(".jpg")) return null;
+        return "/root/.maya/sessions/" + chat + "/files/" + name;
+    }
+
+    static String keepAskedName(String asked) {
+        if (asked == null) return null;
+        String a = asked.trim();
+        int slash = a.lastIndexOf('/');
+        return slash >= 0 ? a.substring(slash + 1) : a;
+    }
+
+    /** True when asked is this chat's kept name or the exact path keepChatPath returns for it. */
+    static boolean keepBelongsToChat(String chat, String asked) {
+        if (asked == null) return false;
+        String a = asked.trim();
+        if (a.isEmpty()) return false;
+        String name = keepAskedName(a);
+        String path = keepChatPath(chat, name);
+        if (path == null) return false;
+        return a.equals(name) || a.equals(path);
+    }
+
+    private String keepToChat(byte[] jpg, String name) {
+        String path = keepChatPath(McpServer.CALLER_CHAT.get(), name);
+        if (path == null) return null;
+        try {
+            java.io.File dir = FilePlaces.attachments(svc, McpServer.CALLER_CHAT.get());
+            if (!(dir.isDirectory() || dir.mkdirs())) return null;
+            try (OutputStream o = new java.io.FileOutputStream(new java.io.File(dir, name))) {
+                o.write(jpg);
+            }
+            return path;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Writes JPEG bytes into Pictures/Maya as Maya_yyyyMMdd_HHmmss.jpg. */
     private String keepToGallery(byte[] jpg) {
         String name = "Maya_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new Date()) + ".jpg";
         ContentValues v = new ContentValues();

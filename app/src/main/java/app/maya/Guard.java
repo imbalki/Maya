@@ -1891,17 +1891,21 @@ final class Guard {
      * branch is see-through. {@code left} counts nodes; 0 or less means the cap was hit.
      */
     static Spot pressableAt(Spot n, int x, int y, int[] left) {
+        return pressableAt(n, x, y, left, n);
+    }
+
+    static Spot pressableAt(Spot n, int x, int y, int[] left, Spot win) {
         if (n == null || !n.vis || !n.contains(x, y) || left[0] <= 0) return null;
         left[0]--;
         for (int i = n.kids.size() - 1; i >= 0; i--) {
             Spot ch = n.kids.get(i);
             if (ch == null || !ch.vis || !ch.contains(x, y)) continue;
-            Spot found = pressableAt(ch, x, y, left);
+            Spot found = pressableAt(ch, x, y, left, win);
             if (found != null) return found;
             if (left[0] <= 0) return null;
-            if (ch.pressable() && !seeThroughClass(ch.cls)) return ch;
+            if (ch.pressable() && !seeThrough(ch, win)) return ch;
         }
-        return n.pressable() && !seeThroughClass(n.cls) ? n : null;
+        return n.pressable() && !seeThrough(n, win) ? n : null;
     }
 
     /**
@@ -1915,7 +1919,7 @@ final class Guard {
             if (w == null || !w.contains(x, y)) continue;
             Spot found = pressableAt(w, x, y, left);
             if (found != null) return found;
-            if (left[0] <= 0) return w.maya || settingsNamed(w.pkg) || buyingUnread(null, w.pkg) ? w : null;
+            if (left[0] <= 0) return w.maya || reachCappedAsks(null, w.pkg) ? w : null;
             if (w.maya) return null;
         }
         return null;
@@ -1949,7 +1953,7 @@ final class Guard {
             if (left[0] <= 0) {
                 if (note != null) note.reachCapped = true;
                 String pkg = windowOwner(w);
-                return settingsNamed(pkg) || buyingUnread(null, pkg) ? root : null;
+                return reachCappedAsks(MayaService.get(), pkg) ? root : null;
             }
             if (isMaya(root)) return null;
         }
@@ -1957,30 +1961,96 @@ final class Guard {
     }
 
     private static AccessibilityNodeInfo pressableAt(AccessibilityNodeInfo n, int x, int y, int[] left) {
+        Rect win = new Rect();
+        if (n != null) n.getBoundsInScreen(win);
+        return pressableAt(n, x, y, left, win);
+    }
+
+    private static AccessibilityNodeInfo pressableAt(AccessibilityNodeInfo n, int x, int y, int[] left, Rect win) {
         if (n == null || left[0] <= 0) return null;
-        left[0]--;
         if (!n.isVisibleToUser()) return null;
         Rect r = new Rect();
         n.getBoundsInScreen(r);
         if (!r.contains(x, y)) return null;
+        left[0]--;
         java.util.List<AccessibilityNodeInfo> parts = FreshTree.underFinger(n);
         for (int i = parts.size() - 1; i >= 0; i--) {
             AccessibilityNodeInfo ch = parts.get(i);
             if (ch == null) continue;
-            AccessibilityNodeInfo found = pressableAt(ch, x, y, left);
+            AccessibilityNodeInfo found = pressableAt(ch, x, y, left, win);
             if (found != null) return found;
             if (left[0] <= 0) return null;
-            if (pressable(ch) && !seeThroughClass(str(ch.getClassName()))) {
+            if (pressable(ch) && !seeThrough(ch, win)) {
                 ch.getBoundsInScreen(r);
                 if (r.contains(x, y) && ch.isVisibleToUser()) return ch;
             }
         }
-        return pressable(n) && !seeThroughClass(str(n.getClassName())) ? n : null;
+        return pressable(n) && !seeThrough(n, win) ? n : null;
     }
 
     /** A full-window click catcher (QS editor's root View): not a button, tile or dialog. */
     static boolean seeThroughClass(String cls) {
         return cls != null && "android.view.view".equals(cls.toLowerCase(Locale.ROOT));
+    }
+
+    /** Unlabeled layer over most of the window: look through it. A labelled button or dialog still ends. */
+    static boolean seeThrough(Spot n, Spot win) {
+        if (n == null) return false;
+        if (seeThroughClass(n.cls)) return true;
+        if (n.label != null && !n.label.trim().isEmpty()) return false;
+        return coversMost(n, win);
+    }
+
+    static boolean seeThrough(AccessibilityNodeInfo n, Rect win) {
+        if (n == null) return false;
+        if (seeThroughClass(str(n.getClassName()))) return true;
+        if (ownLabel(n)) return false;
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        return coversMost(r, win);
+    }
+
+    private static boolean ownLabel(AccessibilityNodeInfo n) {
+        CharSequence t = n.getText();
+        if (t != null && t.length() > 0) return true;
+        CharSequence d = n.getContentDescription();
+        if (d != null && d.length() > 0) return true;
+        CharSequence p = n.getPaneTitle();
+        return p != null && p.length() > 0;
+    }
+
+    static boolean coversMost(Spot n, Spot win) {
+        if (n == null || win == null) return false;
+        long a = (long) (n.r - n.l) * (n.b - n.t);
+        long w = (long) (win.r - win.l) * (win.b - win.t);
+        return w > 0 && a * 5 >= w * 4;
+    }
+
+    static boolean coversMost(Rect n, Rect win) {
+        if (n == null || win == null) return false;
+        long a = (long) n.width() * n.height();
+        long w = (long) win.width() * win.height();
+        return w > 0 && a * 5 >= w * 4;
+    }
+
+    /**
+     * Node limit reached: ask on settings, banking/payment, and a browser or shop where a buying control was
+     * seen in the last 60 s or none could be ruled out because the search was cut.
+     */
+    static boolean reachCappedAsks(android.content.Context c, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return true;
+        if (settingsNamed(pkg)) return true;
+        if (buyingUnread(c, pkg)) return true;
+        return shopOrBrowser(pkg);
+    }
+
+    static boolean shopOrBrowser(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        if (p.contains("chrome") || p.contains("firefox") || p.contains("browser") || p.contains("sbrowser")
+                || p.contains("opera") || p.contains("brave")) return true;
+        return p.contains("shop") || p.contains("store") || p.contains("amazon") || p.contains("ebay")
+                || p.contains("flipkart") || p.contains("walmart") || p.contains("myntra") || p.contains("vending");
     }
 
     private static boolean isMayaWindow(AccessibilityWindowInfo w) {

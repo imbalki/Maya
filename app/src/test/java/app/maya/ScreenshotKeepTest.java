@@ -1,12 +1,21 @@
 package app.maya;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+
+import java.io.File;
+import java.nio.file.Files;
 
 import org.junit.Test;
 
-/** Screenshot keep=true saves to Pictures/Maya unless the screen is private, OTP, bank or password. */
+/** Screenshot keep=true saves to Pictures/Maya and this chat's files, with a share path. */
 public class ScreenshotKeepTest {
+
+    private static final String CHAT = "c1abc2";
+    private static final String NAME = "Maya_20261230_120000.jpg";
+    private static final String PATH = "/root/.maya/sessions/" + CHAT + "/files/" + NAME;
 
     @Test
     public void keepIsOffByDefaultAndNamedInTheTool() throws Exception {
@@ -19,6 +28,8 @@ public class ScreenshotKeepTest {
                 tools.contains("screenshot(a.optBoolean(\"show\"), a.optBoolean(\"keep\"))"));
         assertTrue(tools.contains("Pictures/Maya"));
         assertTrue(tools.contains("Maya_"));
+        assertTrue("keep once, then pass the returned path",
+                spec.contains("pass the returned path") && spec.contains("do not search the gallery"));
     }
 
     @Test
@@ -42,5 +53,63 @@ public class ScreenshotKeepTest {
         assertTrue(GalleryPick.own(maya));
         assertTrue(GalleryPick.isScreenshot(new GalleryPick.Image(2, "Screenshot_1.png", "Screenshots",
                 "Pictures/Screenshots/", 2, "image/png", "content://img/2", 100)));
+        assertNull("latest_photo still skips Maya's own",
+                GalleryPick.choose(java.util.Collections.singletonList(maya), "latest_photo",
+                        null, null, false, 2, java.time.ZoneOffset.UTC));
+    }
+
+    @Test
+    public void keepPathIsWhatShareAcceptsAndAnotherChatCannotUseIt() {
+        assertEquals(PATH, Tools.keepChatPath(CHAT, NAME));
+        assertTrue(Tools.keepBelongsToChat(CHAT, NAME));
+        assertTrue(Tools.keepBelongsToChat(CHAT, PATH));
+        assertFalse("another chat cannot use the path",
+                Tools.keepBelongsToChat("other", PATH));
+        assertFalse(Tools.keepBelongsToChat(CHAT, "/root/.maya/sessions/other/files/" + NAME));
+        assertFalse(Tools.keepBelongsToChat(CHAT, "../" + NAME));
+        assertNull(Tools.keepChatPath(null, NAME));
+        assertNull(Tools.keepChatPath("../x", NAME));
+        assertNull(Tools.keepChatPath(CHAT, "photo.jpg"));
+        assertNull(Tools.keepChatPath(CHAT, "Maya_/evil.jpg"));
+    }
+
+    @Test
+    public void attachTakesThisChatKeptPictureByNameOrPath() throws Exception {
+        File dir = Files.createTempDirectory("maya-keep").toFile();
+        File pic = new File(dir, NAME);
+        Files.write(pic.toPath(), new byte[]{1, 2, 3});
+        assertEquals(pic.getCanonicalFile(), GalleryAttach.keptPicture(dir, CHAT, NAME, null).getCanonicalFile());
+        assertEquals(pic.getCanonicalFile(),
+                GalleryAttach.keptPicture(dir, CHAT, null, PATH).getCanonicalFile());
+        assertNull(GalleryAttach.keptPicture(dir, CHAT, null, "/root/.maya/sessions/other/files/" + NAME));
+        assertNull("another chat cannot use this chat's path even if the file is in the folder",
+                GalleryAttach.keptPicture(dir, "other", null, PATH));
+        File gone = Files.createTempDirectory("maya-keep-empty").toFile();
+        assertNull("name only looks in that chat's own folder",
+                GalleryAttach.keptPicture(gone, "other", NAME, null));
+        assertNull(GalleryAttach.keptPicture(gone, CHAT, NAME, null));
+    }
+
+    @Test
+    public void screenshotAnswerPathGoesIntoShareAndAttach() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String keep = tools.substring(tools.indexOf("private String keepNote("),
+                tools.indexOf("private String keepToGallery("));
+        assertTrue("the chat copy uses the same path share accepts",
+                keep.contains("keepChatPath") && keep.contains("keepToChat"));
+        assertTrue(keep.contains("/root/.maya/sessions/") || keep.contains("keepChatPath("));
+        String phone = TestFiles.read("src/main/java/app/maya/PhoneTools.java");
+        String agent = phone.substring(phone.indexOf("private File agentFile("),
+                phone.indexOf("private String share("));
+        assertTrue("share accepts this chat's files",
+                agent.contains("root/.maya/sessions/") && agent.contains("/files"));
+        String attach = TestFiles.read("src/main/java/app/maya/GalleryAttach.java");
+        String run = attach.substring(attach.indexOf("static String run("),
+                attach.indexOf("private static List<GalleryPick.Image> gallery("));
+        assertTrue("attach_picture takes a kept picture by name or path before the gallery",
+                run.contains("keptPicture") && run.indexOf("keptPicture") < run.indexOf("gallery(svc"));
+        assertTrue(attach.contains("\"path\""));
+        assertTrue("latest still skips Maya's own",
+                attach.contains("GalleryPick.own") || attach.contains("GalleryPick.choose"));
     }
 }
