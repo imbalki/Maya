@@ -17,40 +17,40 @@ import java.util.regex.Pattern;
  * own bubble or approval card, so it can't approve for the user.
  */
 final class Guard {
-    /** Words on buttons that send, pay, delete or otherwise can't be taken back, and add-to-cart buttons, so every
-     * agent asks the same way before shopping, in each of Maya's languages. */
+    /** Words on buttons that send, pay, delete or otherwise can't be taken back, in each of Maya's languages, so every
+     * agent asks the same way. Putting something in a basket or cart is not among them: it isn't a payment. */
     private static final Pattern RISKY = Pattern.compile("(?iu)^[^\\p{L}]*(?:(?:proceed|continue|go) to |passer (?:à la|au) |weiter zur |zur )?("
             + "send|post|publish|share now|tweet|reply all|submit|confirm|pay|pay now|buy|buy now|purchase|"
-            + "order|place order|checkout|check out|payment|add to cart|add to basket|add to bag|add to trolley|subscribe|transfer|donate|delete|remove(?! (?:all )?filters?$)|erase|uninstall|"
+            + "order|place order|checkout|check out|payment|subscribe|transfer|donate|delete|remove(?! (?:all )?filters?$)|erase|uninstall|"
             + "unfriend|block|report|unsubscribe|deactivate|factory reset|reset|sign out|log out|logout|call|"
             + "envoyer|envoi|publier|partager maintenant|répondre à tous|valider|confirmer|payer|acheter|commander|"
-            + "ajouter au panier|passer la commande|passer commande|caisse|s'abonner|virement|transférer|supprimer|effacer|désinstaller|bloquer|signaler|se désabonner|"
+            + "passer la commande|passer commande|caisse|s'abonner|virement|transférer|supprimer|effacer|désinstaller|bloquer|signaler|se désabonner|"
             + "désactiver|réinitialiser|se déconnecter|déconnexion|appeler|"
-            + "senden|absenden|bezahlen|kaufen|bestellen|löschen|entfernen|in den einkaufswagen|in den warenkorb|kasse|"
-            + "enviar|pagar|comprar|eliminar|borrar|añadir al carrito|agregar al carrito|inviare|pagare|acquista|elimina|"
-            + "aggiungi al carrello|invia|pubblica|paga|paga ora|compra|acquista ora|ordina|conferma|rimuovi|cancella|"
+            + "senden|absenden|bezahlen|kaufen|bestellen|löschen|entfernen|kasse|"
+            + "enviar|pagar|comprar|eliminar|borrar|inviare|pagare|acquista|elimina|"
+            + "invia|pubblica|paga|paga ora|compra|acquista ora|ordina|conferma|rimuovi|cancella|"
             + "disinstalla|blocca|segnala|esci|disconnetti|chiama|abbonati|iscriviti|trasferisci|procedi all'acquisto|"
             + "publicar|confirmar|pedir|realizar pedido|finalizar compra|tramitar pedido|suscribirse|transferir|"
             + "desinstalar|bloquear|denunciar|cerrar sesión|llamar|quitar|"
             + "posten|veröffentlichen|jetzt kaufen|zahlungspflichtig bestellen|abonnieren|überweisen|deinstallieren|"
             + "blockieren|melden|abmelden|anrufen|bestätigen|"
             // Portuguese, Dutch, Polish, Russian, Ukrainian, Turkish, Hindi, Indonesian, Japanese, Korean, Chinese
-            + "comprar agora|fazer pedido|adicionar ao carrinho|excluir|apagar|remover|assinar|inscrever-se|denunciar|sair|ligar|"
+            + "comprar agora|fazer pedido|excluir|apagar|remover|assinar|inscrever-se|denunciar|sair|ligar|"
             + "verzenden|versturen|verstuur|plaatsen|publiceren|betalen|nu betalen|kopen|nu kopen|bestellen|afrekenen|"
-            + "in winkelwagen|toevoegen aan winkelwagen|verwijderen|wissen|bevestigen|overmaken|abonneren|blokkeren|"
+            + "verwijderen|wissen|bevestigen|overmaken|abonneren|blokkeren|"
             + "uitloggen|afmelden|bellen|"
-            + "wyślij|opublikuj|zapłać|kup|kup teraz|zamów|kupuję|zamawiam|do kasy|dodaj do koszyka|usuń|potwierdź|"
+            + "wyślij|opublikuj|zapłać|kup|kup teraz|zamów|kupuję|zamawiam|do kasy|usuń|potwierdź|"
             + "przelej|subskrybuj|odinstaluj|zablokuj|zgłoś|wyloguj|zadzwoń|"
-            + "отправить|опубликовать|оплатить|купить|заказать|оформить заказ|в корзину|добавить в корзину|удалить|"
+            + "отправить|опубликовать|оплатить|купить|заказать|оформить заказ|удалить|"
             + "подтвердить|перевести|подписаться|заблокировать|пожаловаться|выйти|позвонить|"
-            + "надіслати|відправити|опублікувати|сплатити|купити|замовити|оформити замовлення|у кошик|додати в кошик|"
-            + "додати до кошика|видалити|підтвердити|переказати|підписатися|заблокувати|поскаржитися|вийти|зателефонувати|"
-            + "gönder|paylaş|yayınla|öde|şimdi öde|satın al|hemen al|sipariş ver|siparişi tamamla|sepete ekle|sil|"
+            + "надіслати|відправити|опублікувати|сплатити|купити|замовити|оформити замовлення|"
+            + "видалити|підтвердити|переказати|підписатися|заблокувати|поскаржитися|вийти|зателефонувати|"
+            + "gönder|paylaş|yayınla|öde|şimdi öde|satın al|hemen al|sipariş ver|siparişi tamamla|sil|"
             + "kaldır|onayla|abone ol|engelle|şikayet et|çıkış yap|"
             // TODO(fluent-speaker-check): Hindi and Tamil words (native and Latin transliteration)
             + "भेजें|भेजो|भेजना|सेंड|सेंड करें|मैसेज भेजें|संदेश भेजें|ईमेल भेजें|जवाब दें|पोस्ट करें|"
             + "भुगतान|भुगतान करें|भुगतान करो|अभी भुगतान करें|पे करें|पेमेंट करें|पेमेंट करो|पैसे भेजें|रुपये भेजें|ट्रांसफर करें|ट्रांसफर करो|"
-            + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|चेकआउट|कार्ट में जोड़ें|"
+            + "खरीदें|अभी खरीदें|खरीदना|ऑर्डर करें|आर्डर करें|ऑर्डर दें|ऑर्डर प्लेस करें|चेकआउट|"
             + "हटाएं|हटाएँ|हटाओ|हटा दें|डिलीट|डिलीट करें|डिलीट करो|मिटाएं|मिटाएँ|मिटाओ|अनइंस्टॉल|अनइंस्टॉल करें|"
             + "डेटा साफ़ करें|स्टोरेज साफ़ करें|पुष्टि करें|कॉल करें|"
             + "bhejo|bhejein|bhejna|bhej do|bhej den|send karo|send karein|message bhejo|msg bhejo|sandesh bhejo|email bhejo|mail bhejo|"
@@ -59,28 +59,28 @@ final class Guard {
             + "hatao|hatayein|hataen|hata do|hata den|delete karo|delete karein|mitao|mitayein|mitaen|mita do|uninstall karo|uninstall karein|data saaf karo|storage saaf karo|"
             + "அனுப்பு|அனுப்புக|அனுப்பவும்|அனுப்புங்கள்|செய்தி அனுப்பு|மின்னஞ்சல் அனுப்பு|பதில் அனுப்பு|"
             + "பணம் செலுத்து|பணம் செலுத்துக|பணம் செலுத்தவும்|செலுத்து|செலுத்துக|செலுத்தவும்|பணம் அனுப்பு|பணம் அனுப்பவும்|"
-            + "வாங்கு|வாங்கவும்|இப்போதே வாங்கு|ஆர்டர் செய்|ஆர்டர் செய்யவும்|ஆர்டர் இடு|ஆர்டர் உறுதி|கார்ட்டில் சேர்|கூடையில் சேர்|"
+            + "வாங்கு|வாங்கவும்|இப்போதே வாங்கு|ஆர்டர் செய்|ஆர்டர் செய்யவும்|ஆர்டர் இடு|ஆர்டர் உறுதி|"
             + "நீக்கு|நீக்கவும்|நீக்குக|அழி|அழிக்கவும்|அழிக்க|முழுமையாக நீக்கு|நிரந்தரமாக நீக்கு|நிறுவல் நீக்கு|நிறுவல் நீக்கவும்|தரவை அழி|"
             + "anuppu|anuppavum|anuppungal|anupunga|send pannu|send seyyavum|msg anuppu|message anuppu|seithi anuppu|mail anuppu|email anuppu|"
             + "panam seluthu|panam seluththu|seluthu|seluththu|seluthavum|panam anuppu|panam anuppavum|vaangu|vaangavum|vangu|"
-            + "order podu|order sei|order seiyavum|order seiyungal|cartil ser|koodaiyil ser|"
+            + "order podu|order sei|order seiyavum|order seiyungal|"
             + "neekku|neekkavum|neekka|azhi|azhikkavum|azhikka|niruval neekku|tharavai azhi|delete pannu|delete seyyavum|uninstall pannu|uninstall seyyavum|"
             // whole phrases that delete or pay without starting with one of the words above
             + "move to trash|move to bin|move to the bin|move to recycle bin|empty trash|empty bin|empty recycle bin|clear data|clear all data|clear storage|erase all data|"
             + "place your order|order now|send money|make payment|(?:slide|swipe) to (?:pay|buy|order|book|confirm|send)|recharge now|complete purchase|complete payment|complete order|"
-            + "kirim|bayar|bayar sekarang|beli|beli sekarang|pesan sekarang|buat pesanan|tambah ke keranjang|"
-            + "masukkan keranjang|hapus|konfirmasi|berlangganan|blokir|laporkan|telepon|"
+            + "kirim|bayar|bayar sekarang|beli|beli sekarang|pesan sekarang|buat pesanan|"
+            + "hapus|konfirmasi|berlangganan|blokir|laporkan|telepon|"
             + "送信|送信する|投稿|投稿する|支払う|支払い|購入|購入する|今すぐ購入|注文|注文する|注文を確定する|"
-            + "カートに入れる|カートに追加|削除|削除する|確定|確定する|送金|購読|アンインストール|ブロック|報告|"
+            + "削除|削除する|確定|確定する|送金|購読|アンインストール|ブロック|報告|"
             + "ログアウト|発信|"
-            + "보내기|전송|게시|결제|결제하기|구매|구매하기|바로 구매|주문|주문하기|장바구니 담기|장바구니에 담기|"
+            + "보내기|전송|게시|결제|결제하기|구매|구매하기|바로 구매|주문|주문하기|"
             + "삭제|삭제하기|송금|이체|구독|구독하기|차단|신고|로그아웃|전화 걸기|"
-            + "发送|发布|支付|付款|立即支付|立即付款|购买|立即购买|下单|提交订单|加入购物车|删除|移除|确认|转账|"
+            + "发送|发布|支付|付款|立即支付|立即付款|购买|立即购买|下单|提交订单|删除|移除|确认|转账|"
             + "订阅|卸载|拉黑|举报|退出登录|拨打|"
-            + "إرسال|ارسال|أرسل|دفع|ادفع|شراء|اشتر|حذف|احذف|تأكيد|اتصال|أضف إلى السلة|إضافة إلى السلة|"
+            + "إرسال|ارسال|أرسل|دفع|ادفع|شراء|اشتر|حذف|احذف|تأكيد|اتصال|"
             // Vietnamese ("Đăng nhập" is logging in and "Đăng ký" signing up, not posting)
             + "gửi|gửi đi|đăng(?! nhập| ký| xuất)|đăng bài|chia sẻ ngay|thanh toán|thanh toán ngay|mua|mua ngay|mua hàng|đặt hàng|đặt mua|"
-            + "thêm vào giỏ|thêm vào giỏ hàng|xóa|xoá|gỡ|gỡ bỏ|gỡ cài đặt|xác nhận|chuyển tiền|chuyển khoản|đăng ký|"
+            + "xóa|xoá|gỡ|gỡ bỏ|gỡ cài đặt|xác nhận|chuyển tiền|chuyển khoản|đăng ký|"
             + "hủy đăng ký|huỷ đăng ký|chặn|báo cáo|đăng xuất|gọi|gọi điện"
             + ")(?![\\p{L}\\p{M}])");
     /** Of those, the ones that send or post a message, in each of Maya's languages: a notification rule's countdown
@@ -279,7 +279,7 @@ final class Guard {
     /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button"). */
     private static final Pattern SEND_ID = Pattern.compile("(?i)(^|\\s)(send|sendbutton|post)(\\s|$)");
     /** Resource ids of send buttons that only have an icon (e.g. WhatsApp's "send"). */
-    private static final Pattern RISKY_ID = Pattern.compile("(?i)[:/_](send|send_button|sendbutton|btn_send|delete|pay|buy|post|submit|add-to-cart|add_to_cart|addtocart)\\b");
+    private static final Pattern RISKY_ID = Pattern.compile("(?i)[:/_](send|send_button|sendbutton|btn_send|delete|pay|buy|post|submit)\\b");
     // long enough for a slow multi-step task between the plan's approval and its risky tap
     private static final long APPROVAL_VALID_MS = 600_000;
     private static boolean approvedSendOnly;
@@ -1109,7 +1109,7 @@ final class Guard {
             + "|(?:javascript|data|intent|tel|sms|smsto|mailto|file|content|market|upi)\\s*:)");
     private static final Pattern ADDRESS_BAR = Pattern.compile("(?i)(?:^|_)url(?:_|$)|omni(?:box|bar)|(?:location|address)_?bar|search_?(?:box|bar)");
 
-    /** A web page button's id, name or test id says it sends, pays, buys or deletes ("add-to-cart-button"). */
+    /** A web page button's id, name or test id says it sends, pays, buys or deletes ("pay-button"). */
     static boolean riskyId(String ids) {
         if (ids == null) return false;
         java.util.regex.Matcher m = RISKY_ID.matcher("_" + ids.toLowerCase(Locale.ROOT).replace(' ', '_'));

@@ -165,6 +165,11 @@ final class GraceRules {
         }
     }
 
+    /** The phone's voice has had text queued and been silent this long: its word on it is not coming. */
+    static boolean lost(long quietMs) {
+        return quietMs >= 10_000;
+    }
+
     static boolean unloadDue(long now, long lastUsed, int readings) {
         return readings == 0 && now - lastUsed >= IDLE_MS;
     }

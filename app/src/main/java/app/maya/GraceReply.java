@@ -63,9 +63,10 @@ final class GraceReply {
         synchronized (this) {
             if (sounding || gaveUp || stopped.getAsBoolean()) return false;
             gaveUp = true;
+            // (inside the lock: the reading's thread can't end before the hand-over is on its way)
+            end.phone(GraceRules.rest(chunks, 0), "slow");
         }
         synth.cancel();
-        end.phone(GraceRules.rest(chunks, 0), "slow");
         return true;
     }
 

@@ -14,8 +14,6 @@ import android.util.Log;
 import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.function.BooleanSupplier;
 
 import app.maya.g2p.G2p;
 import app.maya.g2p.Source;
@@ -126,7 +124,7 @@ final class GraceSpeech {
         final int ticket, gen;
         final Listener listener;
         final long asked = SystemClock.elapsedRealtime();
-        private final Player player;
+        private final GracePlayer player;
         private final Runnable deadline = this::late;
         private volatile GraceReply reply;
         private volatile GraceModel using;
@@ -139,7 +137,7 @@ final class GraceSpeech {
             this.ticket = ticket;
             this.gen = gen;
             this.listener = listener;
-            this.player = new Player(() -> {
+            this.player = new GracePlayer(GraceSpeech::openTrack, () -> {
                 firstSound = SystemClock.elapsedRealtime() - asked;
                 main.post(() -> {
                     if (gen == generation && listener != null) listener.started();
@@ -178,7 +176,16 @@ final class GraceSpeech {
         public void run() {
             try {
                 // never over a phone voice still reading (an earlier reply that fell back, or another language)
-                while (!dead() && !closed && Voice.phoneBusy()) SystemClock.sleep(50);
+                long quietSince = SystemClock.elapsedRealtime();
+                while (!dead() && !closed && Voice.phoneBusy()) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (Voice.phoneAudible()) quietSince = now;
+                    else if (GraceRules.lost(now - quietSince)) {
+                        main.post(Voice::forgetQueued);
+                        break;
+                    }
+                    SystemClock.sleep(50);
+                }
                 if (dead() || closed) return;
                 current = this;
                 if (!watched) watch();
@@ -204,6 +211,19 @@ final class GraceSpeech {
                 reply = g;
                 if (late) g.tooSlow();
                 else g.run();
+            } catch (Throwable e) { // (nothing may end this thread, or leave the reply unsaid)
+                Log.w(TAG, "grace failed: " + e.getClass().getSimpleName());
+                main.post(() -> {
+                    if (closed || gen != generation) return;
+                    closed = true;
+                    main.removeCallbacks(deadline);
+                    strikes.failed();
+                    if (firstSound < 0) hand(text, "run");
+                    else {
+                        pending--;
+                        if (listener != null) listener.finished();
+                    }
+                });
             } finally {
                 lastUsed = SystemClock.elapsedRealtime();
                 current = null;
@@ -231,7 +251,8 @@ final class GraceSpeech {
         private void hand(String rest, String why) {
             if (gen != generation) return;
             Log.i(TAG, "engine=phone why=" + why + " firstSoundMs=" + firstSound);
-            if (!Hush.stale(ticket)) listener.phone(rest);
+            if (Hush.stale(ticket)) listener.finished(); // (superseded: it ends here)
+            else listener.phone(rest);
             pending--;
         }
 
@@ -338,142 +359,57 @@ final class GraceSpeech {
         g2p = null;
     }
 
-    /** One reply's speaker: audio is queued and a thread of its own feeds the track. */
-    private static final class Player implements GraceReply.Sound {
-        private static final float[] END = new float[0];
-
-        private final Runnable onStart;
-        private final LinkedBlockingQueue<float[]> queue = new LinkedBlockingQueue<>();
-        private AudioTrack track;
-        private Thread writer;
-        private volatile boolean stopped, broken;
-        private volatile long queued;
-        private boolean began;
-
-        Player(Runnable onStart) {
-            this.onStart = onStart;
-        }
-
-        @Override
-        public void play(float[] audio) {
-            synchronized (this) {
-                if (stopped) return;
-                if (broken) throw new IllegalStateException("speaker");
-                if (track == null) open();
+    private static GracePlayer.Track openTrack() {
+        AudioFormat format = new AudioFormat.Builder().setSampleRate(GraceReply.RATE)
+                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build();
+        int min = AudioTrack.getMinBufferSize(GraceReply.RATE, AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_FLOAT);
+        final AudioTrack track = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(format).setBufferSizeInBytes(Math.max(min, GraceReply.RATE / 5 * 4))
+                .setTransferMode(AudioTrack.MODE_STREAM).build();
+        return new GracePlayer.Track() {
+            @Override
+            public void play() {
+                if (android.os.Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(GraceReply.RATE / 50);
+                track.play();
             }
-            queued += audio.length;
-            queue.add(audio);
-        }
 
-        private void open() {
-            AudioFormat format = new AudioFormat.Builder().setSampleRate(GraceReply.RATE)
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build();
-            int min = AudioTrack.getMinBufferSize(GraceReply.RATE, AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_FLOAT);
-            track = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setAudioFormat(format).setBufferSizeInBytes(Math.max(min, GraceReply.RATE / 5 * 4))
-                    .setTransferMode(AudioTrack.MODE_STREAM).build();
-            if (android.os.Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(GraceReply.RATE / 50);
-            track.play();
-            writer = new Thread(this::write, "maya-grace-speaker");
-            writer.start();
-        }
-
-        private void write() {
-            try {
-                while (!stopped) {
-                    float[] a = queue.take();
-                    if (a == END) break;
-                    int off = 0;
-                    while (off < a.length && !stopped) {
-                        int n = track.write(a, off, Math.min(2400, a.length - off), AudioTrack.WRITE_BLOCKING);
-                        if (n < 0) {
-                            broken = true;
-                            return;
-                        }
-                        off += n;
-                        if (!began) began();
-                        if (n == 0) Thread.sleep(2);
-                    }
-                }
-                if (!stopped) track.stop(); // plays out what is buffered
-            } catch (InterruptedException ignored) {
-            } catch (IllegalStateException e) {
-                broken = true;
+            @Override
+            public int write(float[] audio, int from, int length) {
+                return track.write(audio, from, length, AudioTrack.WRITE_BLOCKING);
             }
-        }
 
-        private void began() throws InterruptedException {
-            for (int i = 0; i < 500 && !stopped && track.getPlaybackHeadPosition() == 0; i++) Thread.sleep(2);
-            if (stopped) return;
-            began = true;
-            onStart.run();
-        }
-
-        @Override
-        public boolean drain(BooleanSupplier over) throws InterruptedException {
-            if (track == null) return !over.getAsBoolean();
-            queue.add(END);
-            long limit = SystemClock.elapsedRealtime() + queued * 1000 / GraceReply.RATE + 3000;
-            while (!broken) {
-                if (stopped || over.getAsBoolean()) {
-                    cut();
-                    return false;
-                }
-                long head = track.getPlaybackHeadPosition();
-                // (some phones reset the position after stop())
-                if (!writer.isAlive() && (head >= queued || head == 0 && began)) break;
-                if (SystemClock.elapsedRealtime() > limit) broken = true;
-                else Thread.sleep(10);
-            }
-            if (broken) throw new IllegalStateException("speaker");
-            Thread.sleep(150); // the speaker's own path: the microphone reopens after this
-            return !stopped && !over.getAsBoolean();
-        }
-
-        @Override
-        public synchronized long heard() {
-            return track == null ? 0 : track.getPlaybackHeadPosition();
-        }
-
-        @Override
-        public synchronized void cut() {
-            stopped = true;
-            queue.add(END);
-            if (track == null) return;
-            try {
+            @Override
+            public void pause() {
                 track.pause();
+            }
+
+            @Override
+            public void flush() {
                 track.flush();
-            } catch (IllegalStateException ignored) {
             }
-        }
 
-        synchronized int underruns() {
-            return track == null ? 0 : track.getUnderrunCount();
-        }
+            @Override
+            public void stop() {
+                track.stop();
+            }
 
-        /** The reading's thread, at its end. */
-        void close() {
-            synchronized (this) {
-                stopped = true;
-                queue.add(END);
-                if (track == null) return;
-                try {
-                    track.pause();
-                    track.flush();
-                } catch (IllegalStateException ignored) {
-                }
-            }
-            try {
-                writer.join(1000);
-            } catch (InterruptedException ignored) {
-            }
-            synchronized (this) {
+            @Override
+            public void release() {
                 track.release();
-                track = null;
             }
-        }
+
+            @Override
+            public long head() {
+                return track.getPlaybackHeadPosition();
+            }
+
+            @Override
+            public int underruns() {
+                return track.getUnderrunCount();
+            }
+        };
     }
 }

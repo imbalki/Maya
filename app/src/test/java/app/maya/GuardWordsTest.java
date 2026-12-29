@@ -27,13 +27,13 @@ public class GuardWordsTest {
     @Test
     public void hindiAndTamilPayOrderAndDeleteMatchRiskyButNotSend() {
         String[] nonSendWords = {
-                "भुगतान करें", "पे करें", "पैसे भेजें", "खरीदें", "ऑर्डर करें", "कार्ट में जोड़ें",
+                "भुगतान करें", "पे करें", "पैसे भेजें", "खरीदें", "ऑर्डर करें",
                 "हटाएं", "डिलीट करें", "मिटाओ", "अनइंस्टॉल करें", "डेटा साफ़ करें",
                 "bhugtan karein", "paise bhejo", "khareedo", "order karo", "payment karo",
                 "hatao", "mitao", "delete karo", "uninstall karo", "data saaf karo",
-                "பணம் செலுத்து", "பணம் அனுப்பு", "வாங்கவும்", "ஆர்டர் செய்", "கார்ட்டில் சேர்",
+                "பணம் செலுத்து", "பணம் அனுப்பு", "வாங்கவும்", "ஆர்டர் செய்",
                 "நீக்கு", "அழிக்கவும்", "நிறுவல் நீக்கு", "தரவை அழி",
-                "panam seluthu", "panam anuppu", "vaangu", "order podu", "cartil ser",
+                "panam seluthu", "panam anuppu", "vaangu", "order podu",
                 "neekku", "azhi", "niruval neekku", "delete pannu", "uninstall pannu"
         };
         for (String word : nonSendWords) {
@@ -73,10 +73,26 @@ public class GuardWordsTest {
 
     @Test
     public void otherRiskyWordsAreBuddysOwn() {
-        for (String w : new String[]{"Confirm", "Submit", "Block", "Report", "Call", "Sign out", "Add to cart"}) {
+        for (String w : new String[]{"Confirm", "Submit", "Block", "Report", "Call", "Sign out", "Checkout"}) {
             assertNotNull(w, Guard.riskyText(w));
             assertNull(w, Guard.must(w, false));
         }
+    }
+
+    @Test
+    public void puttingSomethingInABasketNeedsNoOk() {
+        for (String w : new String[]{"Add to cart", "ADD TO BASKET", "Add to bag", "Add to trolley", "Ajouter au panier",
+                "In den Warenkorb", "Añadir al carrito", "Sepete ekle", "Toevoegen aan winkelwagen", "कार्ट में जोड़ें",
+                "cartil ser", "கார்ட்டில் சேர்", "в корзину", "カートに追加", "장바구니 담기", "加入购物车", "thêm vào giỏ hàng"}) {
+            assertNull(w, Guard.riskyText(w));
+            assertNull(w, Guard.mustLabel(w));
+            assertNull(w, Guard.must(w, false));
+        }
+        for (String id : new String[]{"add-to-cart-button", "add_to_cart", "com.shop:id/addtocart"})
+            assertFalse(id, Guard.riskyId(id));
+        for (String w : new String[]{"Checkout", "Proceed to checkout", "Place order", "Order", "Buy now", "Pay", "Send", "Delete"})
+            assertNotNull(w, Guard.riskyText(w));
+        for (String id : new String[]{"buy", "com.shop:id/pay", "btn_send", "delete"}) assertTrue(id, Guard.riskyId(id));
     }
 
     @Test
@@ -177,7 +193,7 @@ public class GuardWordsTest {
     @Test
     public void payingAndSendingCanNotBePutOnNeverAsk() {
         for (String w : new String[]{"Send", "Pay now", "Send money", "Buy", "\u092d\u0947\u091c\u0947\u0902"}) assertFalse(w, Guard.skippable(w));
-        for (String w : new String[]{"Delete", "Confirm", "Call", "Add to cart"}) assertTrue(w, Guard.skippable(w));
+        for (String w : new String[]{"Delete", "Confirm", "Call", "Checkout"}) assertTrue(w, Guard.skippable(w));
     }
 
     @Test

@@ -1648,7 +1648,17 @@ final class Voice {
 
     /** The phone's own voice is reading, or about to. */
     static boolean phoneBusy() {
-        return !waitingSay.isEmpty() || sayPending > 0 || (tts != null && ttsReady && tts.isSpeaking());
+        // (queuedSaid: between two pieces the engine can say it isn't speaking)
+        return !waitingSay.isEmpty() || sayPending > 0 || !queuedSaid.isEmpty() || phoneAudible();
+    }
+
+    static boolean phoneAudible() {
+        return tts != null && ttsReady && tts.isSpeaking();
+    }
+
+    /** The engine never said how these ended (it died, say). Main thread. */
+    static void forgetQueued() {
+        queuedSaid.clear();
     }
 
     private static void spokenEnded(boolean ok) {
@@ -1681,17 +1691,20 @@ final class Voice {
 
         @Override
         public void onStop(String id, boolean interrupted) { // (something else stopped it)
+            ends.post(() -> queuedSaid.remove(id));
             on(id, () -> spokenEnded(true));
         }
 
         @Override
         @SuppressWarnings("deprecation")
         public void onError(String id) {
+            ends.post(() -> queuedSaid.remove(id));
             on(id, () -> spokenEnded(false));
         }
 
         @Override
         public void onError(String id, int error) {
+            ends.post(() -> queuedSaid.remove(id));
             on(id, () -> spokenEnded(false));
         }
     };
@@ -1748,6 +1761,7 @@ final class Voice {
             }
             tts = null;
             ttsReady = false;
+            queuedSaid.clear(); // (the old engine's: it won't report on them)
         }
         if (tts == null) {
             boundEngine = wanted;
