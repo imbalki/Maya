@@ -553,4 +553,50 @@ public class SmoothStepsTest {
         assertEquals(TapPlan.Way.REFUSE, TapPlan.choose(TapPlan.Over.MAYBE, true, false, TapMemory.Verdict.REFUSE, false));
         assertEquals("under a bar, with no click of its own", TapPlan.Way.CLEAR, TapPlan.choose(TapPlan.Over.MAYBE, false, false, TapMemory.Verdict.GO, true));
     }
+
+    @Test
+    public void aTapOnAFieldOrAMadeChoiceCountsAsDone() {
+        assertTrue(FreshScreen.tapDone(true, true, false).contains("ready to type"));
+        assertTrue(FreshScreen.tapDone(false, true, true).contains("already selected"));
+        assertNull(FreshScreen.tapDone(false, true, false));
+        assertNull(FreshScreen.tapDone(true, false, false));
+        assertFalse(FreshScreen.tapDone(true, true, false).contains("NOTHING CHANGED"));
+    }
+
+    @Test
+    public void theTypeStepGoesToTheTappedField() {
+        assertTrue(FreshScreen.typeIntoTapped(true, true, true));
+        assertTrue(FreshScreen.typeIntoTapped(true, false, false));
+        assertFalse(FreshScreen.typeIntoTapped(true, false, true)); // the tap opened the box that has the focus now
+        assertFalse(FreshScreen.typeIntoTapped(false, true, false));
+    }
+
+    @Test
+    public void aFieldThatGoneOrEmptiedBySubmitIsNotReadBack() {
+        assertFalse(FreshScreen.fieldDiffers(true, true, "", "red shoes"));
+        assertFalse(FreshScreen.fieldDiffers(true, false, "", "red shoes"));
+        assertFalse(FreshScreen.fieldDiffers(false, false, "old", "red shoes"));
+        assertFalse(FreshScreen.fieldDiffers(false, true, "Red  shoes", "red shoes"));
+        assertFalse(FreshScreen.fieldDiffers(false, true, "(123) 456-7890", "1234567890"));
+        assertTrue(FreshScreen.fieldDiffers(false, true, "", "red shoes"));
+        assertTrue(FreshScreen.fieldDiffers(true, true, "red", "red shoes"));
+        assertTrue(FreshScreen.fieldDiffers(false, true, "15", "1-5"));
+    }
+
+    @Test
+    public void onlyAScreenThatIsReallyLoadingIsToldSo() {
+        assertTrue(Settle.stillLoading(Settle.Verdict.GIVE_UP, true));
+        assertFalse(Settle.stillLoading(Settle.Verdict.GIVE_UP, false)); // it only keeps moving
+        assertFalse(Settle.stillLoading(Settle.Verdict.READY, false));
+        assertFalse(FreshScreen.part("a", null, "", true).contains("still loading"));
+    }
+
+    @Test
+    public void theStatusBarIsLeftOutAndTheShadeIsNot() {
+        assertTrue(Settle.statusBar("com.android.systemui", 0, 80, 2000));
+        assertFalse(Settle.statusBar("com.android.systemui", 0, 2000, 2000)); // shade, quick settings
+        assertFalse(Settle.statusBar("com.android.systemui", 1850, 150, 2000)); // the navigation bar
+        assertFalse(Settle.statusBar("com.android.systemui", 700, 200, 2000)); // a system dialog
+        assertFalse(Settle.statusBar("com.example.shop", 0, 80, 2000));
+    }
 }

@@ -161,7 +161,8 @@ final class Tools {
                 "Wait until something happens on the screen, instead of guessing a delay: text appears (a page loaded, "
                         + "a message arrived), text goes (a spinner, \"Sending…\"), an app comes to the front, or the "
                         + "screen settles. Returns OK with how long it took, or TIMED OUT. Not needed just to let a tap or "
-                        + "a page finish: every action waits for that itself." + FreshScreen.NOTE,
+                        + "a page finish: every action waits for that itself, so never call it right after tap or "
+                        + "open_url just to let the screen settle." + FreshScreen.NOTE,
                 until.getJSONObject("properties")));
         t.put(tool("do_steps",
                 "Do several phone actions in one call. Use it whenever you are sure of the next two steps or more (fill in a "
@@ -251,6 +252,7 @@ final class Tools {
         t.put(tool("confirm",
                 "Ask the user to approve an action in the Maya bubble and wait for the answer. "
                         + "REQUIRED before sending messages, posting, buying, deleting, or changing settings. "
+                        + "Not for putting something the user asked for in a basket or cart: that is not buying. "
                         + "One approval covers one named place (site or app) and action: name the site and what is "
                         + "uploaded, sent or run there (commands like curl too). Another site, or a second try "
                         + "somewhere else, needs a new confirm first; never upload full content as a test. "
@@ -951,7 +953,7 @@ final class Tools {
             case "read_screen": return text(readScreen());
             case "tap": return text(tap(a, false) + mailHint());
             case "long_press": return text(tap(a, true));
-            case "type_text": return text(typeText(a));
+            case "type_text": FIELD.remove(); return text(typeText(a));
             case "scroll": return text(scroll(a));
             case "swipe": return text(swipe(a));
             case "press": return text(press(a.getString("button")));
@@ -1741,7 +1743,7 @@ final class Tools {
             if (early) v = Settle.Verdict.READY;
             if (v != Settle.Verdict.WAIT || stoppedNow() != null || !background() && svc.paused()) {
                 Rest rest = new Rest();
-                rest.ready = v != Settle.Verdict.GIVE_UP;
+                rest.ready = !Settle.stillLoading(v, seen[0] || blank);
                 rest.moved = s.moved() || v == Settle.Verdict.WAIT; // (broken off: not known)
                 rest.print = print;
                 REST.set(rest);
@@ -1793,6 +1795,11 @@ final class Tools {
                     continue;
                 }
                 AccessibilityNodeInfo root = FreshTree.root(w);
+                if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM && root != null) {
+                    Rect bar = new Rect();
+                    w.getBoundsInScreen(bar);
+                    if (Settle.statusBar(str(root.getPackageName()), bar.top, bar.height(), dm.heightPixels)) continue;
+                }
                 CharSequence title = w.getTitle();
                 mayaShown |= Guard.isMaya(root);
                 if (root == null) {
@@ -2201,6 +2208,7 @@ final class Tools {
     private String doSteps(JSONArray steps) throws Exception {
         StringBuilder out = new StringBuilder();
         int done = 0;
+        FIELD.remove();
         for (int i = 0; i < steps.length() && i < 12; i++) {
             JSONObject st = steps.getJSONObject(i);
             String action = st.optString("action");
@@ -2291,6 +2299,7 @@ final class Tools {
         REST.remove();
         AIM.remove();
         CARD_SHOWN.set(false);
+        if (!"type".equals(action)) FIELD.remove();
         try {
             switch (action) {
                 case "tap":
@@ -3155,6 +3164,7 @@ final class Tools {
         if (n == null && a.has("found")) n = AIM.get();
         CARD_SHOWN.set(false);
         WAITED.set(false);
+        FIELD.remove();
         try {
             if (n != null) return tapElement(n, longPress, false);
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
@@ -3292,7 +3302,9 @@ final class Tools {
                     + ". Scroll it to the middle of the screen, or try another route.";
             passThrough(false);
             String after = afterAction(print, 1200);
-            keepTap(key, aim.x, aim.y, screen, print, false);
+            String done = tapDone(after, longPress);
+            if (done != null) after = done;
+            else keepTap(key, aim.x, aim.y, screen, print, false);
             return "Clicked it directly" + (aim.keyboard ? " (the keyboard is over it)" : aim.over != TapPlan.Over.NOTHING ? " (something lies over it)"
                     : aim.hidden ? " (it isn't in view)" : " (a finger tap didn't do it before)") + "."
                     + (after.isEmpty() ? " Call read_screen to see the result." : after)
@@ -3340,11 +3352,45 @@ final class Tools {
         String done = (ok ? (longPress ? "Long-pressed" : "Tapped") : "Gesture was cancelled at") + " (" + x + ", " + y + ").";
         if (!ok) return done + " Call read_screen to see the result.";
         String after = afterAction(print, 1200);
+        String did = tapDone(after, longPress);
+        if (did != null) return done + did;
         if (after.contains(NOTHING_CHANGED) && inWeb(REC_NODE.get())
                 && TapPlan.underBar(y, svc.getResources().getDisplayMetrics().heightPixels, true))
             after += " It may lie under a bar that stays at the top of this page: scroll up a little, then tap it.";
         keepTap(key, cx, cy, screen, print, true);
         return done + (after.isEmpty() ? " Call read_screen to see the result." : after);
+    }
+
+    /** The field the last tap was on, for a type step that follows it in do_steps. */
+    private static final ThreadLocal<Tapped> FIELD = new ThreadLocal<>();
+
+    private static final class Tapped {
+        AccessibilityNodeInfo node;
+        boolean changedNothing;
+    }
+
+    /** Notes a tapped field; returns what to say when a tap that changed nothing did its job all the same, or null. */
+    private String tapDone(String after, boolean longPress) {
+        AccessibilityNodeInfo n = REC_NODE.get();
+        if (longPress || n == null) return null;
+        boolean same = after.contains(NOTHING_CHANGED);
+        if (n.isEditable()) {
+            Tapped t = new Tapped();
+            t.node = AccessibilityNodeInfo.obtain(n);
+            t.changedNothing = same;
+            FIELD.set(t);
+        }
+        boolean chosen = n.isSelected() || n.isChecked() && String.valueOf(n.getClassName()).endsWith("RadioButton");
+        return same ? FreshScreen.tapDone(n.isEditable(), n.isEnabled(), chosen) : null;
+    }
+
+    /** The field tapped just before, when the typing belongs there (see FreshScreen.typeIntoTapped). */
+    private AccessibilityNodeInfo tappedField() {
+        Tapped t = FIELD.get();
+        if (t == null) return null;
+        FIELD.remove();
+        return FreshScreen.typeIntoTapped(t.node.refresh() && t.node.isVisibleToUser() && t.node.isEditable(),
+                t.changedNothing, findFocusedInput() != null) ? t.node : null;
     }
 
     /** TapMemory's note of a tap just made and what it led to, by the sample afterAction took. */
@@ -3802,6 +3848,7 @@ final class Tools {
     private String typeText(JSONObject a) throws Exception {
         String text = a.getString("text");
         AccessibilityNodeInfo target = node(a);
+        if (target == null) target = tappedField();
         if (target == null) target = findFocusedInput();
         // the tap just before may not have given a page's field the focus yet
         for (long end = android.os.SystemClock.elapsedRealtime() + 2000; target == null
@@ -3840,10 +3887,10 @@ final class Tools {
         if (!text.isEmpty() && !target.isPassword() && inWeb(target) && paste(target, cur, text, a.optBoolean("append"))) {
             result = "Typed " + text.length() + " characters (pasted, as this is a web page; the clipboard now holds them).";
             Thread.sleep(300);
-            target.refresh();
+            boolean there = target.refresh();
             CharSequence now = target.isShowingHintText() ? "" : target.getText();
             String got = now == null ? "" : now.toString();
-            if (!got.replaceAll("\\s+", " ").trim().equals(value.replaceAll("\\s+", " ").trim())) {
+            if (FreshScreen.fieldDiffers(a.optBoolean("submit"), there, got, value)) {
                 result += " The field now reads “" + ChatHub.clip(got, 200) + "”: check it with read_screen.";
             }
         } else {
@@ -3855,10 +3902,10 @@ final class Tools {
             result = "Typed " + text.length() + " characters.";
             if (!target.isPassword()) { // some fields take the text and then change or drop it
                 Thread.sleep(150);
-                target.refresh();
+                boolean there = target.refresh();
                 CharSequence now = target.isShowingHintText() ? "" : target.getText();
                 String got = now == null ? "" : now.toString();
-                if (!got.replaceAll("\\s+", " ").trim().equals(value.replaceAll("\\s+", " ").trim())) {
+                if (FreshScreen.fieldDiffers(a.optBoolean("submit"), there, got, value)) {
                     result += " The field now reads “" + ChatHub.clip(got, 200) + "”: check it with read_screen.";
                 }
             }
@@ -3894,9 +3941,14 @@ final class Tools {
             if (blocked != null) return result + " Not sent: " + blocked;
             Thread.sleep(150);
             HandBack.act();
+            CharSequence sendsIn = target.getPackageName();
+            String before = screenPrint();
             boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
-            if (sent) used(target.getPackageName());
-            result += sent ? " Pressed enter." : " Enter action not supported here; tap the send button instead.";
+            if (sent) {
+                used(sendsIn);
+                settle(before, false, Settle.APPEAR_MS); // the screen given with the answer is the one it led to
+            }
+            result += sent ? " Pressed enter: submitted." : " Enter action not supported here; tap the send button instead.";
         }
         return result;
     }
@@ -4682,14 +4734,17 @@ final class Tools {
 
     /** Waits, up to PAGE_MS from since, for the browser to show something readable; true: it never did. */
     private boolean notOpened(long since) throws InterruptedException {
-        while (true) {
+        for (boolean waited = false; ; waited = true) {
             boolean[] seen = new boolean[5];
             String print = screenPrint(seen);
             String front = frontPkg();
             // (only what can be told: a page with nothing on it, or Chrome with no page at all; a link can open an app)
             boolean blank = print != null && front != null && Guard.browser(svc, front)
                     && (seen[4] || !seen[1] && front.contains("chrome"));
-            if (!blank || stoppedNow() != null || !background() && svc.paused()) return false;
+            if (!blank || stoppedNow() != null || !background() && svc.paused()) {
+                if (waited && !blank) settle(null, false, 0);
+                return false;
+            }
             if (android.os.SystemClock.elapsedRealtime() - since >= PAGE_MS) return true;
             Thread.sleep(500);
         }
