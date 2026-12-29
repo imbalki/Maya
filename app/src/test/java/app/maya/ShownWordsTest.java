@@ -150,6 +150,7 @@ public class ShownWordsTest {
         assertFalse(ShownWords.isLoss("please please book a table", "please book a table"));
         assertFalse(ShownWords.isLoss("please book a table for to night", "Please book a table for tonight."));
         assertFalse(ShownWords.isLoss("two adults and one child", "2 adults and 1 child"));
+        assertFalse(ShownWords.isLoss("still", "still speaking"));
         assertFalse(ShownWords.isLoss("turn on the lights", "turn on the lights"));
         assertFalse(ShownWords.isLoss("please get ice cream", "please get I scream"));
         assertFalse(ShownWords.isLoss("please book a table for tea", "please book a table forty"));
@@ -330,6 +331,50 @@ public class ShownWordsTest {
         year.partial("meet at two thousand and twenty six");
         assertEquals("meet at 2026", year.finalResult("meet at 2026"));
         assertFalse(year.lost());
+    }
+
+    @Test
+    public void orAndTwoLetterNamesAreALossWhenGone() {
+        assertTrue(ShownWords.isLoss("tea or coffee", "tea coffee"));
+        assertTrue(ShownWords.isLoss("call Al now please", "call now please"));
+        ShownWords or = new ShownWords();
+        or.partial("tea or coffee");
+        assertEquals("tea or coffee", or.finalResult("tea coffee"));
+        assertTrue(or.lost());
+        ShownWords name = new ShownWords();
+        name.partial("call Al now please");
+        assertEquals("call Al now please", name.finalResult("call now please"));
+        assertTrue(name.lost());
+    }
+
+    @Test
+    public void aNumberAfterAndIsALossUnlessTheAndFollowsAScaleWord() {
+        assertTrue(ShownWords.isLoss("buy two and three", "buy two"));
+        assertFalse(ShownWords.isLoss("two hundred and five seats", "205 seats"));
+        ShownWords n = new ShownWords();
+        n.partial("buy two and three");
+        assertEquals("buy two and three", n.finalResult("buy two"));
+        assertTrue(n.lost());
+    }
+
+    @Test
+    public void meaningfulHasNoLengthTestAndAndFoldsOnlyAfterAScaleWord() throws Exception {
+        String src = TestFiles.read("src/main/java/app/maya/ShownWords.java");
+        int from = src.indexOf("private static boolean meaningful(String w) {");
+        int to = src.indexOf("\n    private static boolean numberish", from);
+        assertTrue(from >= 0 && to > from);
+        String meaningful = src.substring(from, to);
+        assertFalse(meaningful.contains(">= 3"));
+        assertTrue(meaningful.contains("FILLER.contains(w)") && meaningful.contains("SMALL.contains(w)"));
+        int foldFrom = src.indexOf("private static List<String> numberFold(List<String> in) {");
+        int foldTo = src.indexOf("\n    private static void markLcs", foldFrom);
+        assertTrue(foldFrom >= 0 && foldTo > foldFrom);
+        String fold = src.substring(foldFrom, foldTo);
+        assertTrue(src.contains("\"hundred\"") && src.contains("\"thousand\"") && src.contains("\"lakh\"")
+                && src.contains("\"crore\""));
+        assertTrue(fold.contains("SCALE") && fold.contains("\"and\""));
+        assertFalse("SMALL must not treat or as a small function word",
+                src.contains("\"or\"") && src.substring(src.indexOf("SMALL"), src.indexOf("NUMBER_WORDS")).contains("\"or\""));
     }
 
     @Test

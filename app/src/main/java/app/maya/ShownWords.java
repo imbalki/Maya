@@ -24,7 +24,8 @@ final class ShownWords {
             "at", "to", "go", "up", "was", "has", "but"));
     private static final Set<String> NUMBER_WORDS = new HashSet<>(Arrays.asList("thirteen", "fourteen", "fifteen",
             "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
-            "eighty", "ninety", "hundred", "thousand", "million", "billion"));
+            "eighty", "ninety", "hundred", "thousand", "lakh", "crore", "million", "billion"));
+    private static final Set<String> SCALE = new HashSet<>(Arrays.asList("hundred", "thousand", "lakh", "crore"));
 
     /** Words the recognizer dropped, kept as they were; "" for none. */
     private String held = "";
@@ -139,8 +140,17 @@ final class ShownWords {
         for (int i = 0; i < in.size(); ) {
             if (numberish(in.get(i))) {
                 out.add("0");
+                String last = in.get(i);
                 i++;
-                while (i < in.size() && (numberish(in.get(i)) || "and".equals(in.get(i)))) i++;
+                while (i < in.size()) {
+                    if (numberish(in.get(i))) {
+                        last = in.get(i);
+                        i++;
+                    } else if ("and".equals(in.get(i)) && SCALE.contains(last)
+                            && i + 1 < in.size() && numberish(in.get(i + 1))) {
+                        i++;
+                    } else break;
+                }
             } else {
                 out.add(in.get(i++));
             }
@@ -233,14 +243,11 @@ final class ShownWords {
 
     private static boolean meaningful(String w) {
         if (w.isEmpty() || FILLER.contains(w) || SMALL.contains(w)) return false;
-        if ("no".equals(w) || "not".equals(w) || "n't".equals(w) || w.endsWith("n't")) return true;
-        if (numberish(w)) return true;
-        for (int i = 0; i < w.length(); ) {
-            int cp = w.codePointAt(i);
-            i += Character.charCount(cp);
-            if (Character.getType(cp) == Character.OTHER_LETTER) return true;
-        }
-        return w.length() >= 3;
+        int cp = w.codePointAt(0);
+        // one Latin letter from letter-alignment is not a word; "or" and "Al" are
+        if (w.offsetByCodePoints(0, 1) == w.length() && Character.isLetter(cp)
+                && Character.getType(cp) != Character.OTHER_LETTER) return false;
+        return true;
     }
 
     private static boolean numberish(String w) {
