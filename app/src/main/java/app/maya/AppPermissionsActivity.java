@@ -249,7 +249,8 @@ public class AppPermissionsActivity extends Screen {
         body.addView(switchRow(this, getString(R.string.perms_builtin_title), getString(R.string.perms_builtin_sub),
                 Prefs.guardBuiltin(this), on -> Prefs.setGuardBuiltin(this, on)), gap(8));
         List<Guard.Rule> seen = Guard.rules(this, "seen");
-        for (String[] l : new String[][]{{"ask", getString(R.string.perms_always_ask)}, {"allow", getString(R.string.perms_never_ask)}}) {
+        for (String[] l : new String[][]{{"ask", getString(R.string.perms_always_ask)},
+                {"allow", getString(R.string.perms_never_ask)}, {"never", getString(R.string.perms_never_do)}}) {
             final String list = l[0];
             body.addView(label(l[1]), gap(18));
             for (final Guard.Rule r : Guard.rules(this, list)) {
@@ -258,7 +259,8 @@ public class AppPermissionsActivity extends Screen {
                 chip.setBackground(rounded(this, CARD2, 10));
                 chip.setOnClickListener(v -> {
                     List<Guard.Rule> rs = Guard.rules(this, list);
-                    rs.removeIf(x -> x.label.equals(r.label) && java.util.Objects.equals(x.pkg, r.pkg));
+                    rs.removeIf(x -> x.label.equals(r.label) && java.util.Objects.equals(x.pkg, r.pkg)
+                            && java.util.Objects.equals(x.dir == null ? "" : x.dir, r.dir == null ? "" : r.dir));
                     Guard.saveRules(this, list, rs);
                     renderRules();
                 });
@@ -281,6 +283,7 @@ public class AppPermissionsActivity extends Screen {
             final java.util.Map<String, Guard.Rule> bySuggestion = new java.util.HashMap<>();
             for (Guard.Rule r : seen) {
                 if ("allow".equals(list) && !Guard.skippable(r.label)) continue;
+                if ("never".equals(list) && !Guard.skippable(r.label)) continue;
                 String k = r.describe();
                 if (bySuggestion.containsKey(k)) continue;
                 labels.add(k);

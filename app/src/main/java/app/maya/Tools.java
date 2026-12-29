@@ -3740,7 +3740,19 @@ final class Tools {
             // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
             // switch or a button on the user's list, which have no such word. kind == null still stays otherRisk.
             boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit) || settingsAsk);
-            return guardAction(what, card, draft(), send, byRule, other, must, match);
+            Boolean checked = Guard.switchChecked(pressed);
+            String dir = Guard.pressDir(checked);
+            Guard.Choice ord = Guard.ordinary(must, send, kind)
+                    ? new Guard.Choice(label, pkg, app, dir, request, checked) : null;
+            if (ord != null && ord.named) {
+                if (Guard.sessionAllows(ord.key())) return null;
+                if (Guard.listed(svc, "allow", label, pkg, dir)) return null;
+                if (Guard.neverApplies(svc, request, label, checked, pkg, dir)) {
+                    return "BLOCKED by Maya's safety rule: the user chose Never for “" + what
+                            + "”. Don't retry it; ask the user what they want.";
+                }
+            }
+            return guardAction(what, card, draft(), send, byRule, other, must, match, ord);
         }
         if (!"smart".equals(mode)) return null;
         return review(what, card, target, draft(),
@@ -3836,6 +3848,11 @@ final class Tools {
 
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk, Guard.Must must, String match) throws InterruptedException {
+        return guardAction(what, card, detail, send, byRule, otherRisk, must, match, null);
+    }
+
+    private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
+                               boolean byRule, boolean otherRisk, Guard.Must must, String match, Guard.Choice ord) throws InterruptedException {
         if (must == Guard.Must.PAY) {
             String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
@@ -3853,6 +3870,41 @@ final class Tools {
         CARD_SHOWN.set(true);
         waits();
         MayaCards.next(must == null && send ? MayaCards.Action.MESSAGE : Guard.cardKind(must));
+        if (ord != null && Guard.ordinary(must, send, null)) {
+            java.util.List<String> options = new java.util.ArrayList<>();
+            options.add(svc.getString(R.string.card_just_this_time));
+            if (!ord.named) {
+                options.add(svc.getString(R.string.card_never));
+            } else {
+                options.add(svc.getString(R.string.card_while_using));
+                options.add(svc.getString(R.string.card_always));
+                options.add(svc.getString(R.string.card_never));
+            }
+            options.add(svc.getString(R.string.card_change));
+            MayaService.QuestionAnswer qa = svc.askQuestionWithOrigin(summary, options, false, null);
+            String t = qa == null || qa.text == null ? "" : qa.text;
+            int from = t.indexOf('\u201c'), to = t.lastIndexOf('\u201d');
+            String said = t.startsWith("ANSWER") && from >= 0 && to > from ? t.substring(from + 1, to) : "";
+            if (said.equals(svc.getString(R.string.card_just_this_time))) return null;
+            if (said.equals(svc.getString(R.string.card_while_using))) {
+                if (ord.named) Guard.keepWhileUsing(ord.key());
+                return null;
+            }
+            if (said.equals(svc.getString(R.string.card_always))) {
+                if (ord.named) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir);
+                return null;
+            }
+            if (said.equals(svc.getString(R.string.card_never))) {
+                if (ord.named) Guard.keepNever(svc, ord.label, ord.pkg, ord.app, ord.dir);
+                return "BLOCKED by Maya's safety rule: the user chose Never for “" + what
+                        + "”. Don't retry it; ask the user what they want.";
+            }
+            if (said.equals(svc.getString(R.string.card_change)) || t.startsWith("ANSWER (typed")) {
+                return "Not tapped: the user wants changes first. " + t;
+            }
+            return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "
+                    + "ask the user what they want.";
+        }
         String answer = ask(summary, send, what);
         if (answer.startsWith("APPROVED")) return null;
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;

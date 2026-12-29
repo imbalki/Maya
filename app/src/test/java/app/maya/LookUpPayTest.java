@@ -77,7 +77,7 @@ public class LookUpPayTest {
     @Test
     public void phoneAndBrowserRefuseBeforeTheyAskAndNothingIsPressed() throws Exception {
         String tools = src("Tools.java");
-        String guard = method(tools, "boolean byRule, boolean otherRisk, Guard.Must must, String match) throws InterruptedException {");
+        String guard = method(tools, "boolean byRule, boolean otherRisk, Guard.Must must, String match, Guard.Choice ord) throws InterruptedException {");
         assertTrue("a look-up's Buy tap is refused to the AI", guard.contains("SearchWatch.payRefusal"));
         assertTrue(guard.contains("must == Guard.Must.PAY"));
         int refuse = at(guard, "SearchWatch.payRefusal");

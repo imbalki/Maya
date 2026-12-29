@@ -424,6 +424,14 @@
     <!-- Verb: the user says what the agent should change instead of approving. -->
     <string name="card_change">Change</string>
     <string name="card_approve">Approve</string>
+    <!-- Ordinary Guard card: this one press only. -->
+    <string name="card_just_this_time">Just this time</string>
+    <!-- Ordinary Guard card: same thing again until Maya is closed or the phone restarts. -->
+    <string name="card_while_using">Only while using the app</string>
+    <!-- Ordinary Guard card: keep this yes for this setting on this page and direction. -->
+    <string name="card_always">Always</string>
+    <!-- Ordinary Guard card: do not do this, and do not ask again, for this setting on this page and direction. -->
+    <string name="card_never">Never</string>
     <!-- Hint in the text field after tapping Change. -->
     <string name="card_change_hint">What should change?</string>
     <!-- Hint in the text field when typing an answer to a question. -->
@@ -1784,6 +1792,8 @@
     <string name="perms_always_ask">Always ask</string>
     <!-- List title, and an option in a small segmented control (keep it short): buttons the agent may tap without asking. -->
     <string name="perms_never_ask">Never ask</string>
+    <!-- List title: things Maya must not do, from Never on an ordinary Guard card. -->
+    <string name="perms_never_do">Never</string>
     <!-- Option in a small segmented control next to “Never ask” (keep it short): put this button on the “Always ask” list. Verb. -->
     <string name="perms_ask">Ask</string>
     <!-- Hint in the field where the user types a button's label, as their apps show it. -->

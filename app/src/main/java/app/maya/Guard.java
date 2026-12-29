@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
 /**
@@ -319,38 +320,170 @@ final class Guard {
 
     // ------------------------------------------------------------------ the user's button lists
 
-    /** A rule: a button label, in one app (pkg) or in all apps (pkg null). */
+    /** A rule: a button label, in one app (pkg) or in all apps (pkg null). dir: "on"/"off"/"" for this setting. */
     static final class Rule {
-        final String label, pkg, app;
+        final String label, pkg, app, dir;
 
         Rule(String label, String pkg, String app) {
+            this(label, pkg, app, "");
+        }
+
+        Rule(String label, String pkg, String app, String dir) {
             this.label = label;
             this.pkg = pkg;
             this.app = app;
+            this.dir = dir == null ? "" : dir;
         }
 
         org.json.JSONObject json() throws org.json.JSONException {
-            return new org.json.JSONObject().put("label", label).put("pkg", pkg == null ? "" : pkg).put("app", app == null ? "" : app);
+            return new org.json.JSONObject().put("label", label).put("pkg", pkg == null ? "" : pkg)
+                    .put("app", app == null ? "" : app).put("dir", dir == null ? "" : dir);
         }
 
         static Rule of(org.json.JSONObject o) {
             String pkg = o.optString("pkg");
-            return new Rule(o.optString("label"), pkg.isEmpty() ? null : pkg, o.optString("app"));
+            return new Rule(o.optString("label"), pkg.isEmpty() ? null : pkg, o.optString("app"), o.optString("dir"));
         }
 
         String describe() {
-            return pkg == null ? MayaApp.str(R.string.guard_rule_all_apps, label) : label + " · " + (app == null || app.isEmpty() ? pkg : app);
+            String who = pkg == null ? MayaApp.str(R.string.guard_rule_all_apps, label)
+                    : label + " · " + (app == null || app.isEmpty() ? pkg : app);
+            return dir == null || dir.isEmpty() ? who : who + " · " + dir;
         }
     }
 
-    /** "allow" (never ask) or "ask" (always ask), or "seen" (buttons the agent tapped, newest first). */
+    /**
+     * An ordinary Guard card: not paying, ordering, sending, deleting or a security setting.
+     * named: the setting, page and direction are known, so Always / Never / Only-while can be kept.
+     */
+    static final class Choice {
+        final String label, pkg, app, dir, request;
+        final Boolean checked;
+        final boolean named;
+
+        Choice(String label, String pkg, String app, String dir, String request, Boolean checked) {
+            this.label = label;
+            this.pkg = pkg;
+            this.app = app;
+            this.dir = dir == null ? "" : dir;
+            this.request = request;
+            this.checked = checked;
+            this.named = namedOrdinary(label, pkg);
+        }
+
+        String key() {
+            return thingKey(label, pkg, dir);
+        }
+    }
+
+    /** In memory until Maya is closed or the phone restarts. */
+    private static final CopyOnWriteArrayList<String> SESSION = new CopyOnWriteArrayList<>();
+
+    static boolean ordinary(Must must, boolean send, String kind) {
+        if (must == Must.PAY || must == Must.SEND || must == Must.DELETE) return false;
+        if (send) return false;
+        return kind == null || kind.isEmpty();
+    }
+
+    static boolean namedOrdinary(String label, String pkg) {
+        if (label == null || label.trim().isEmpty()) return false;
+        if ("this".equalsIgnoreCase(label.trim())) return false;
+        return pkg != null && !pkg.trim().isEmpty();
+    }
+
+    /** The way this press would take a switch: on, off, or unknown. */
+    static String pressDir(Boolean checked) {
+        if (checked == null) return "";
+        return checked ? "off" : "on";
+    }
+
+    static Boolean switchChecked(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo sw = switchNode(n);
+        return sw == null ? null : sw.isChecked();
+    }
+
+    static String thingKey(String label, String pkg, String dir) {
+        return norm(label) + "\n" + (pkg == null ? "" : pkg) + "\n" + (dir == null ? "" : dir);
+    }
+
+    static void keepWhileUsing(String key) {
+        if (key == null || key.isEmpty()) return;
+        if (!SESSION.contains(key)) SESSION.add(key);
+    }
+
+    static boolean sessionAllows(String key) {
+        return key != null && SESSION.contains(key);
+    }
+
+    static void clearSession() {
+        SESSION.clear();
+    }
+
+    static boolean ruleMatches(Rule r, String label, String pkg, String dir) {
+        if (r == null || label == null) return false;
+        if (r.pkg != null && !r.pkg.equals(pkg)) return false;
+        String x = norm(r.label), l = norm(label);
+        if (x.isEmpty() || !(l.equals(x) || l.startsWith(x + " "))) return false;
+        return dirMatch(r.dir, dir);
+    }
+
+    /** An older Always/Never with no direction still matches any; a stored direction matches only that way. */
+    static boolean dirMatch(String ruleDir, String want) {
+        String r = ruleDir == null ? "" : ruleDir;
+        String w = want == null ? "" : want;
+        if (r.isEmpty()) return true;
+        return r.equals(w);
+    }
+
+    static boolean neverApplies(String request, String label, Boolean checked, java.util.List<Rule> never,
+                                String pkg, String dir) {
+        if (never == null || never.isEmpty()) return false;
+        if (askedOrdinary(request, label, checked)) return false;
+        for (Rule r : never) if (ruleMatches(r, label, pkg, dir)) return true;
+        return false;
+    }
+
+    static boolean neverApplies(android.content.Context c, String request, String label, Boolean checked,
+                                String pkg, String dir) {
+        return neverApplies(request, label, checked, rules(c, "never"), pkg, dir);
+    }
+
+    static void keepAlways(android.content.Context c, String label, String pkg, String app, String dir) {
+        if (!namedOrdinary(label, pkg)) return;
+        addRule(c, "allow", new Rule(label, pkg, app, dir));
+    }
+
+    static void keepNever(android.content.Context c, String label, String pkg, String app, String dir) {
+        if (!namedOrdinary(label, pkg)) return;
+        addRule(c, "never", new Rule(label, pkg, app, dir));
+    }
+
+    private static boolean sameThing(Rule a, Rule b) {
+        return norm(a.label).equals(norm(b.label)) && java.util.Objects.equals(a.pkg, b.pkg)
+                && dirEq(a.dir, b.dir);
+    }
+
+    private static boolean dirEq(String a, String b) {
+        String x = a == null ? "" : a, y = b == null ? "" : b;
+        return x.equals(y);
+    }
+
+    /** Never-do is not for paying, sending or deleting: those keep asking every time. */
+    private static boolean neverSkippable(String label) {
+        Must m = mustLabel(label);
+        return m != Must.PAY && m != Must.SEND && m != Must.DELETE;
+    }
+
+    /** "allow" (never ask), "ask" (always ask), "never" (do not do it), or "seen" (buttons the agent tapped, newest first). */
     static java.util.List<Rule> rules(android.content.Context c, String list) {
         java.util.List<Rule> out = new java.util.ArrayList<>();
         try {
             org.json.JSONArray a = new org.json.JSONArray(Prefs.guardList(c, list));
             for (int i = 0; i < a.length(); i++) {
                 Rule r = Rule.of(a.getJSONObject(i));
-                if (!"allow".equals(list) || skippable(r.label)) out.add(r); // (an older "never ask" for Send or Pay)
+                if ("allow".equals(list) && !skippable(r.label)) continue; // (an older "never ask" for Send or Pay)
+                if ("never".equals(list) && !neverSkippable(r.label)) continue;
+                out.add(r);
             }
         } catch (Exception ignored) {
         }
@@ -368,25 +501,26 @@ final class Guard {
 
     static void addRule(android.content.Context c, String list, Rule r) {
         if ("allow".equals(list) && !skippable(r.label)) return;
+        if ("never".equals(list) && !neverSkippable(r.label)) return;
         java.util.List<Rule> rules = rules(c, list);
         for (java.util.Iterator<Rule> it = rules.iterator(); it.hasNext(); ) {
-            Rule x = it.next();
-            if (norm(x.label).equals(norm(r.label)) && java.util.Objects.equals(x.pkg, r.pkg)) it.remove();
+            if (sameThing(it.next(), r)) it.remove();
         }
         rules.add(0, r);
         saveRules(c, list, rules);
-        // a button is on one list at most
-        String other = "allow".equals(list) ? "ask" : "allow";
-        java.util.List<Rule> o = rules(c, other);
-        boolean changed = false;
-        for (java.util.Iterator<Rule> it = o.iterator(); it.hasNext(); ) {
-            Rule x = it.next();
-            if (norm(x.label).equals(norm(r.label)) && java.util.Objects.equals(x.pkg, r.pkg)) {
-                it.remove();
-                changed = true;
+        // this setting on this page and direction is on one list at most
+        for (String other : new String[]{"allow", "ask", "never"}) {
+            if (other.equals(list) || "seen".equals(list)) continue;
+            java.util.List<Rule> o = rules(c, other);
+            boolean changed = false;
+            for (java.util.Iterator<Rule> it = o.iterator(); it.hasNext(); ) {
+                if (sameThing(it.next(), r)) {
+                    it.remove();
+                    changed = true;
+                }
             }
+            if (changed) saveRules(c, other, o);
         }
-        if (changed) saveRules(c, other, o);
     }
 
     /** Remember a button the agent tapped, for the lists' suggestions. */
@@ -404,12 +538,13 @@ final class Guard {
 
     /** Is this button on the list, for this app or all apps? */
     static boolean listed(android.content.Context c, String list, String label, String pkg) {
+        return listed(c, list, label, pkg, null);
+    }
+
+    static boolean listed(android.content.Context c, String list, String label, String pkg, String dir) {
         if (label == null) return false;
-        String l = norm(label);
         for (Rule r : rules(c, list)) {
-            if (r.pkg != null && !r.pkg.equals(pkg)) continue;
-            String x = norm(r.label);
-            if (!x.isEmpty() && (l.equals(x) || l.startsWith(x + " "))) return true;
+            if (ruleMatches(r, label, pkg, dir)) return true;
         }
         return false;
     }
