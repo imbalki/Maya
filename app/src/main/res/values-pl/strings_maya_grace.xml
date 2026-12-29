@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace (na tym telefonie)</string>
+    <string name="maya_voice_phone">Głos telefonu</string>
+    <string name="setup_voice_output_grace">Grace to głos wbudowany w Maya. Czyta po angielsku na tym telefonie, bez internetu; inne języki czyta głos telefonu.</string>
+    <string name="maya_voice_grace_failed">Grace przestała działać, więc do ponownego uruchomienia Maya czyta głos telefonu.</string>
+    <string name="maya_privacy_speech_service_grace">Grace, głos wbudowany w Maya na tym telefonie</string>
+</resources>

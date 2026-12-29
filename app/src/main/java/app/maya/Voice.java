@@ -1544,6 +1544,10 @@ final class Voice {
         String clean = spoken(c, text);
         if (clean.isEmpty()) return;
         SpeechPause.begin(c);
+        if (GraceSpeech.chosen(c)) {
+            graceSpeak(c, clean, stop, null);
+            return;
+        }
         if ("elevenlabs".equals(Prefs.speechEngine(c)) && ElevenLabs.signedIn(c)) {
             final Context app = c.getApplicationContext();
             final int said = stop; // (stopped since: the phone's voice doesn't read it instead)
@@ -1579,8 +1583,8 @@ final class Voice {
     private static String spokenId, spokenLast;
 
     /**
-     * Reads this with the phone's own voice whatever the speech settings say: live voice without an account
-     * (LiveTalk). Main thread.
+     * Reads this with a voice on this phone (Grace when chosen, else the phone's own) whatever account voices the
+     * speech settings name: live voice without an account (LiveTalk). Main thread.
      */
     static void speakPhone(Context c, String text, Spoken to) {
         final int stop = Hush.count();
@@ -1590,9 +1594,61 @@ final class Voice {
             to.finished(true);
             return;
         }
-        spokenTo = to;
+        spokenTo = startsOnce(to);
         spokenId = spokenLast = null;
-        phoneSpeak(c, clean, stop);
+        if (GraceSpeech.chosen(c)) graceSpeak(c, clean, stop, spokenTo);
+        else phoneSpeak(c, clean, stop);
+    }
+
+    /** started() is heard once, also when the phone's voice goes on after Grace. */
+    private static Spoken startsOnce(Spoken to) {
+        return new Spoken() {
+            private boolean begun;
+
+            @Override
+            public void started() {
+                if (begun) return;
+                begun = true;
+                to.started();
+            }
+
+            @Override
+            public void finished(boolean ok) {
+                to.finished(ok);
+            }
+        };
+    }
+
+    /** Grace reads it; the phone's voice takes over where Grace can't (see GraceReply). Main thread. */
+    private static void graceSpeak(Context c, String clean, int stop, Spoken mine) {
+        final Context app = c.getApplicationContext();
+        GraceSpeech.speak(app, clean, stop, new GraceSpeech.Listener() {
+            @Override
+            public void started() {
+                if (mine != null && spokenTo == mine) mine.started();
+            }
+
+            @Override
+            public void finished() {
+                if (mine != null && spokenTo == mine) spokenEnded(true);
+            }
+
+            @Override
+            public void phone(String rest) {
+                if (Hush.stale(stop)) return;
+                if (rest.isEmpty()) {
+                    finished();
+                    return;
+                }
+                SpeechPause.begin(app);
+                phoneSpeak(app, rest, stop);
+            }
+        });
+    }
+
+    /** The phone's own voice is reading, or about to. */
+    static boolean phoneBusy() {
+        return !waitingSay.isEmpty() || sayPending > 0 || (tts != null && ttsReady && tts.isSpeaking());
     }
 
     private static void spokenEnded(boolean ok) {
@@ -2185,7 +2241,7 @@ final class Voice {
         return out;
     }
 
-    private static java.util.Locale detectLanguage(Context c, String text) {
+    static java.util.Locale detectLanguage(Context c, String text) {
         try {
             android.view.textclassifier.TextClassificationManager m =
                     c.getSystemService(android.view.textclassifier.TextClassificationManager.class);
@@ -2207,7 +2263,7 @@ final class Voice {
 
     /** Maya is reading something aloud (phone voice or ChatGPT's). */
     static boolean isSpeaking() {
-        return CodexSpeech.active() || ElevenLabs.active() || !waitingSay.isEmpty() || sayPending > 0
+        return CodexSpeech.active() || ElevenLabs.active() || GraceSpeech.active() || !waitingSay.isEmpty() || sayPending > 0
                 || (tts != null && ttsReady && tts.isSpeaking());
     }
 
@@ -2225,6 +2281,7 @@ final class Voice {
         queuedSaid.clear();
         CodexSpeech.stop();
         ElevenLabs.stop();
+        GraceSpeech.stop();
         if (tts != null && ttsReady) tts.stop();
         spokenEnded(true);
     }

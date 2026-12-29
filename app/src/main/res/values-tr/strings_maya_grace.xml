@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace (bu telefonda)</string>
+    <string name="maya_voice_phone">Telefonun sesi</string>
+    <string name="setup_voice_output_grace">Grace, Maya’nın içindeki bir sestir. İngilizceyi bu telefonda internetsiz okur; diğer dilleri telefonun sesi okur.</string>
+    <string name="maya_voice_grace_failed">Grace çalışmayı bıraktı; Maya yeniden başlatılana kadar telefonun sesi okuyacak.</string>
+    <string name="maya_privacy_speech_service_grace">bu telefondaki Maya’nın içindeki Grace sesi</string>
+</resources>

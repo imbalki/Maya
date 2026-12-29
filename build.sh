@@ -23,6 +23,12 @@ if [[ ! -f $SRC/jniLibs/arm64-v8a/libproot.so ]]; then bash native/build.sh
 elif [[ ! -f $SRC/jniLibs/arm64-v8a/libmayastt.so ]]; then bash native/build.sh stt; fi
 if [[ ! -f $SRC/jniLibs/arm64-v8a/libmayaopencl.so ]]; then bash native/build.sh clshim; fi
 
+# Grace (the voice inside the app) needs ONNX Runtime from Maven, which this build can't fetch: it is left out, with
+# its model and data, and Maya reads with the phone's voice.
+rm -rf "$OUT/assets"
+cp -rL "$SRC/assets" "$OUT/assets"
+rm -rf "$OUT/assets/grace"
+
 echo "1/6 Compiling resources"
 aapt2 compile --dir "$SRC/res" -o "$OUT/res.zip"
 
@@ -32,11 +38,11 @@ sed "s|<manifest |<manifest package=\"$PACKAGE\" |" "$SRC/AndroidManifest.xml" >
 aapt2 link -I "$SDK_JAR" --manifest "$OUT/AndroidManifest.xml" \
   --min-sdk-version 30 --target-sdk-version 36 \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
-  -A "$SRC/assets" --java "$OUT/gen" -o "$OUT/base.apk" "$OUT/res.zip"
+  -A "$OUT/assets" --java "$OUT/gen" -o "$OUT/base.apk" "$OUT/res.zip"
 
 echo "3/6 Compiling Java"
 javac --release 8 -classpath "$SDK_JAR" -Xlint:-options -encoding UTF-8 \
-  -d "$OUT/classes" $(find "$SRC/java" "app/src/$FLAVOR/java" third_party/jlatexmath/java "$OUT/gen" -name '*.java')
+  -d "$OUT/classes" $(find "$SRC/java" "app/src/$FLAVOR/java" third_party/jlatexmath/java "$OUT/gen" -name '*.java' ! -name OrtGrace.java)
 
 echo "4/6 Dexing"
 d8 --release --min-api 30 --lib "$SDK_JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')

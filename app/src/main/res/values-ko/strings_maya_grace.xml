@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace (이 휴대전화)</string>
+    <string name="maya_voice_phone">휴대전화 음성</string>
+    <string name="setup_voice_output_grace">Grace는 Maya에 내장된 목소리입니다. 인터넷 없이 이 휴대전화에서 영어를 읽고, 다른 언어는 휴대전화 음성이 읽습니다.</string>
+    <string name="maya_voice_grace_failed">Grace가 작동을 멈춰 Maya를 다시 시작할 때까지 휴대전화 음성이 읽습니다.</string>
+    <string name="maya_privacy_speech_service_grace">이 휴대전화의 Maya에 내장된 목소리 Grace</string>
+</resources>

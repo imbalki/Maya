@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace（この端末）</string>
+    <string name="maya_voice_phone">端末の音声</string>
+    <string name="setup_voice_output_grace">Grace は Maya に内蔵された声です。インターネットなしで、この端末で英語を読み上げます。ほかの言語は端末の音声が読み上げます。</string>
+    <string name="maya_voice_grace_failed">Grace が動かなくなったため、Maya を再起動するまで端末の音声で読み上げます。</string>
+    <string name="maya_privacy_speech_service_grace">この端末の Maya に内蔵された声 Grace</string>
+</resources>

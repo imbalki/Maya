@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace (op deze telefoon)</string>
+    <string name="maya_voice_phone">Stem van de telefoon</string>
+    <string name="setup_voice_output_grace">Grace is een stem in Maya. Ze leest Engels voor op deze telefoon, zonder internet; andere talen gebruiken de stem van de telefoon.</string>
+    <string name="maya_voice_grace_failed">Grace werkt niet meer, dus de stem van de telefoon leest voor tot Maya opnieuw is gestart.</string>
+    <string name="maya_privacy_speech_service_grace">Grace, een stem van Maya op deze telefoon</string>
+</resources>

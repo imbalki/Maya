@@ -700,7 +700,7 @@ final class MayaYouLogic {
 
     /** The cloud services that read replies fall back to the phone's own voice when they fail (Voice.speak does). */
     static boolean speakFallsBack(SpeechService speak) {
-        return speak == SpeechService.CHATGPT || speak == SpeechService.ELEVENLABS;
+        return speak == SpeechService.CHATGPT || speak == SpeechService.ELEVENLABS || speak == SpeechService.GRACE;
     }
 
     /** The Auto sentence is shown only when at least one free route is ready to be picked. */
@@ -710,7 +710,7 @@ final class MayaYouLogic {
 
     // ------------------------------------------------------------------ Who gets what: your speech service
 
-    enum SpeechService { PHONE, ON_PHONE_MODEL, CLAUDE, CHATGPT, ELEVENLABS, NEEDS_SIGN_IN, NEEDS_DOWNLOAD, UNKNOWN }
+    enum SpeechService { PHONE, ON_PHONE_MODEL, CLAUDE, CHATGPT, ELEVENLABS, NEEDS_SIGN_IN, NEEDS_DOWNLOAD, UNKNOWN, GRACE }
 
     /**
      * Preserved for callers that only know the engine and language: treats sign-in as done and the speech model as
@@ -755,6 +755,7 @@ final class MayaYouLogic {
         if (speechEngine == null) return SpeechService.UNKNOWN;
         String e = speechEngine.trim();
         if ("phone".equals(e)) return SpeechService.PHONE;
+        if ("grace".equals(e)) return SpeechService.GRACE;
         if ("chatgpt".equals(e)) return chatgptSignedIn ? SpeechService.CHATGPT : SpeechService.PHONE;
         if ("elevenlabs".equals(e)) return elevenlabsSignedIn ? SpeechService.ELEVENLABS : SpeechService.PHONE;
         return SpeechService.UNKNOWN;

@@ -15,6 +15,10 @@ uses (`talloc.c`, `talloc.h`, `lib/replace/replace.h`), unchanged from the tallo
 | `libandroid-shmem.so` | libandroid-shmem | 0.7 | BSD-3-Clause ([text](libandroid-shmem-LICENSE.txt)) | [`libandroid-shmem/`](libandroid-shmem), https://github.com/termux/libandroid-shmem (tag v0.7) |
 | `libmayastt.so` | Maya's own on-phone speech to text ([`native/stt.c`](../native/stt.c)), built with sherpa-onnx's C API header | 2.0.1 | Apache-2.0 ([text](sherpa-onnx-LICENSE.txt)) | [`sherpa-onnx/c-api.h`](sherpa-onnx), unchanged from https://github.com/k2-fsa/sherpa-onnx (tag v2.0.1) |
 | `classes.dex`, `assets/third_party/jlatexmath/res` | JLaTeXMath (Scilab), Android port by noties | 0.2.0, changed (see its README) | GPL-2.0-or-later with a linking exception; fonts: Knuth's licence, the dsrom licence and SIL OFL 1.1 ([texts](jlatexmath-LICENSE.txt)) | [`jlatexmath/`](jlatexmath), https://github.com/noties/jlatexmath-android (tag v0.2.0) |
+| `assets/grace/model.onnx`, `voice.bin` | KittenTTS 2 nano (int8) and its voice "grace" (voice converted to raw floats) | 2 nano | Apache-2.0 ([text](grace-voice-LICENSE.txt)) | https://huggingface.co/KittenML/kitten-tts-2-nano |
+| `assets/grace/gold.tsv`, `silver.tsv`, `cmu.tsv`, `vocab.tsv` | misaki's dictionaries and the CMU Pronouncing Dictionary, converted to sorted text | misaki 0.9.4 | Apache-2.0; CMUdict: BSD-2-Clause ([texts](grace-voice-LICENSE.txt)) | https://github.com/hexgrad/misaki, KittenML's g2p files |
+| `assets/grace/bart.bin`, `bart.txt` | graphemes_to_phonemes_en_us (tiny BART), weights converted to raw floats | | Apache-2.0 ([text](grace-voice-LICENSE.txt)) | https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us |
+| `libonnxruntime.so`, `libonnxruntime4j_jni.so` | ONNX Runtime, the prebuilt Android library from Maven Central | 1.32.0 | MIT ([text](onnxruntime-LICENSE.txt)) | https://github.com/microsoft/onnxruntime |
 
 Downloaded at runtime, not bundled: Alpine Linux (minirootfs and packages, various open-source licences,
 https://alpinelinux.org), Claude Code (Anthropic, installed with Anthropic's official installer under

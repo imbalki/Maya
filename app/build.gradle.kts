@@ -26,6 +26,16 @@ android {
         versionName = appVersionName
     }
 
+    // Phones are arm64. MAYA_EMULATOR=1 also packs x86_64, for the emulator only (native/build.sh emulator first):
+    // ONNX Runtime (Grace's voice) crashes there when arm64 is translated.
+    val emulator = System.getenv("MAYA_EMULATOR") == "1"
+    defaultConfig {
+        ndk {
+            abiFilters += "arm64-v8a"
+            if (emulator) abiFilters += "x86_64"
+        }
+    }
+
     // Release signing comes from environment variables (set as GitHub Actions secrets).
     // Without them, assembleRelease produces an unsigned APK.
     val keystorePath = System.getenv("MAYA_KEYSTORE")?.takeIf { it.isNotBlank() }
@@ -99,6 +109,8 @@ android {
 }
 
 dependencies {
+    // Grace, the voice inside the app, runs on it (MIT; see third_party/README.md). Pinned.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

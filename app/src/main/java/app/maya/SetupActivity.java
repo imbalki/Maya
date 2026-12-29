@@ -1172,15 +1172,12 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                 }), topGap(8));
         vc.addView(fieldLabel(getString(R.string.setup_voice_output), null), topGap(16));
         String speech = Prefs.speechEngine(this);
-        vc.addView(segmented(this, new String[][]{{"phone", getString(R.string.setup_voice_phone)}, {"chatgpt", "ChatGPT"},
-                        {"elevenlabs", "ElevenLabs"}},
-                speech, false, v -> {
+        vc.addView(wrapChoices(this, VoiceChoices.output(this), speech, v -> {
             Prefs.setSpeechEngine(this, v);
             render();
+            VoiceChoices.sample(this, v);
         }, noVoice, this::needSignIn), topGap(8));
-        vc.addView(text(this, getString("chatgpt".equals(speech) ? R.string.setup_voice_output_chatgpt
-                : "elevenlabs".equals(speech) ? R.string.setup_voice_output_elevenlabs
-                : R.string.setup_voice_output_phone), 13, MUTED), topGap(8));
+        vc.addView(text(this, getString(VoiceChoices.info(speech)), 13, MUTED), topGap(8));
         if ("phone".equals(speech)) {
             // which installed engine reads (Marmalade, Google…): by default the phone's own choice, followed when it changes
             String pkg = Voice.wantedEngine(this); // (drops a pin whose engine is gone)
@@ -2560,7 +2557,8 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     static String licenceText(android.content.Context c) {
         StringBuilder sb = new StringBuilder();
         for (String f : new String[]{"README.md", "proot-LICENSE.txt", "talloc-LICENSE.txt", "libandroid-shmem-LICENSE.txt",
-                "jlatexmath-LICENSE.txt", "sherpa-onnx-LICENSE.txt"}) {
+                "jlatexmath-LICENSE.txt", "sherpa-onnx-LICENSE.txt",
+                "grace-voice-LICENSE.txt", "onnxruntime-LICENSE.txt"}) {
             try (java.io.InputStream in = c.getAssets().open("third_party/" + f)) {
                 java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
                 byte[] buf = new byte[8192];

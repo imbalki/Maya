@@ -3080,13 +3080,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (!SetupState.planSignedIn(this, "codex")) noVoice.add("chatgpt");
         if (!ElevenLabs.signedIn(this)) noVoice.add("elevenlabs");
         String speech = Prefs.speechEngine(this);
-        LinearLayout pick = segmented(this, new String[][]{{"phone", getString(R.string.setup_voice_phone)},
-                        {"chatgpt", "ChatGPT"}, {"elevenlabs", "ElevenLabs"}},
-                speech, false, v -> {
+        android.view.View pick = wrapChoices(this, VoiceChoices.output(this), speech, v -> {
                     Prefs.setSpeechEngine(this, v);
                     CodexLive.stopSpeech();
                     if (sheet[0] != null) sheet[0].dismiss();
-                    if ("phone".equals(v)) Voice.speak(this, getString(R.string.setup_voice_sample));
+                    VoiceChoices.sample(this, v);
                     refresh();
                 }, noVoice, v -> { // a cloud voice not signed in: its setup is where it is signed in
                     if (sheet[0] != null) sheet[0].dismiss();
@@ -3098,9 +3096,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         c.addView(pick, pickParams);
         LinearLayout.LayoutParams noteParams = full();
         noteParams.topMargin = dp(this, 8);
-        c.addView(text(this, getString("chatgpt".equals(speech) ? R.string.setup_voice_output_chatgpt
-                : "elevenlabs".equals(speech) ? R.string.setup_voice_output_elevenlabs
-                : R.string.setup_voice_output_phone), 13, MUTED), noteParams);
+        c.addView(text(this, getString(VoiceChoices.info(speech)), 13, MUTED), noteParams);
         if ("phone".equals(speech)) { // which installed engine, and where to change it
             String pkg = Voice.wantedEngine(this); // (drops a pin whose engine is gone)
             String pinned = Prefs.ttsEngine(this);

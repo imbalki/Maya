@@ -82,6 +82,7 @@ final class SpeechPause {
      * Called before the microphone starts; on the main thread the pause is sent at once.
      */
     static void listen(Context c) {
+        GraceSpeech.warm(c); // (a spoken request starts: its answer's voice gets ready)
         if (!Prefs.pauseMediaForListening(c) || !NotificationWatcher.enabled(c)) return;
         final Context app = c.getApplicationContext();
         Runnable r = () -> {

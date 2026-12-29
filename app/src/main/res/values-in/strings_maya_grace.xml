@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="maya_voice_grace">Grace (di ponsel ini)</string>
+    <string name="maya_voice_phone">Suara ponsel</string>
+    <string name="setup_voice_output_grace">Grace adalah suara di dalam Maya. Ia membacakan bahasa Inggris di ponsel ini tanpa internet; bahasa lain memakai suara ponsel.</string>
+    <string name="maya_voice_grace_failed">Grace berhenti berfungsi, jadi suara ponsel yang membaca sampai Maya dimulai ulang.</string>
+    <string name="maya_privacy_speech_service_grace">Grace, suara di dalam Maya di ponsel ini</string>
+</resources>
