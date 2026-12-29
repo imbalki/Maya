@@ -1143,7 +1143,9 @@ final class ChatHub {
                 Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
                         "ask", ses.id, ses.backend, dev, finalForAgent,
                         finalRunModel, filesArg, ses.effort, fresh ? "fresh" : "",
-                        lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
+                        lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "", "",
+                        rule ? "" : pageReads(ses, !finalBubbleShown && !finalSendingOwn && !finalText.isEmpty()
+                                ? finalText : lastUserPrompt(ses)));
             } catch (Exception e) {
                 autoRestore(ses, rollback); // (refused: the chat stays on the agent it was on, unless changed since)
                 return e.getMessage();
@@ -1836,7 +1838,8 @@ final class ChatHub {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, dev, forAgent, runModel,
                     filesArg, ses.effort, fresh ? "fresh" : "",
-                    lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "");
+                    lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "", "",
+                    pageReads(ses, lastUserPrompt(ses)));
         } catch (Exception e) {
             return e.getMessage();
         }
@@ -2831,7 +2834,7 @@ final class ChatHub {
                         String step = describeTool(c.optString("name"), c.optJSONObject("input"));
                         // (every agent's shell step comes here as Bash: see maya-run's stream_<agent>)
                         JSONObject tin = c.optJSONObject("input");
-                        noteSearchTool(ses, tn, tin);
+                        noteSearchTool(ses, tn, tin, c.optString("id"));
                         if ("Bash".equals(tn) && tin != null && !tin.optString("command").trim().isEmpty()) {
                             ses.cmd = tin.optString("command");
                             ses.cmdAt = SystemClock.elapsedRealtime();
@@ -3725,7 +3728,7 @@ final class ChatHub {
                     Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
                             "ask", ses.id, ses.backend, state.devArg, state.prompt, d.nextModel,
                             state.filesArg, state.effort, "", state.lite ? "lite" : "",
-                            state.folder, state.incognito ? "incognito" : "");
+                            state.folder, state.incognito ? "incognito" : "", "", pageReads(ses, lastUserPrompt(ses)));
                 } catch (Exception e) {
                     add(ses, Bubble.Kind.ERROR, e.getMessage());
                     return false;
@@ -3843,7 +3846,8 @@ final class ChatHub {
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, noteDev, notePrompt, noteModel, "", ses.effort,
-                    "", noteLite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : ""); // (in its project folder, as its other runs)
+                    "", noteLite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "", // (in its project folder, as its other runs)
+                    "", pageReads(ses, lastUserPrompt(ses)));
         } catch (Exception e) {
             heardNow.clear();
             add(ses, Bubble.Kind.ERROR, e.getMessage());
@@ -4006,7 +4010,7 @@ final class ChatHub {
     private static final long HAND_MS = 20_000;
 
     /** A web search or page fetch/opening step of an agent: this request's search watch sees it. */
-    private static void noteSearchTool(Sessions.Session ses, String tool, JSONObject in) {
+    private static void noteSearchTool(Sessions.Session ses, String tool, JSONObject in, String id) {
         if (ses == null || ses.search == null || tool == null) return;
         String name = tool.startsWith(TOOL_PREFIX) ? tool.substring(TOOL_PREFIX.length()) : tool;
         String lower = name.toLowerCase(java.util.Locale.ROOT);
@@ -4015,7 +4019,11 @@ final class ChatHub {
                 || "open_url".equals(lower);
         if (!search) return;
         ses.search.sawSearch();
-        if (in == null) return;
+        if ("webfetch".equals(lower) || "web_fetch".equals(lower)) {
+            ses.search.pageReading(id); // (counted when it has brought something: see result)
+            return;
+        }
+        if (in == null || !("open_url".equals(lower) || "browser_open".equals(lower))) return;
         String url = in.optString("url", in.optString("uri", ""));
         if (!url.isEmpty()) ses.search.sawUrl(url);
     }
@@ -4630,6 +4638,7 @@ final class ChatHub {
     /** What a step came to, or (live) its output so far. */
     private void result(Sessions.Session ses, String id, String text, boolean failed, long ms, String diff, boolean live) {
         if (id.isEmpty()) return;
+        if (!live && ses.search != null) ses.search.pageResult(id, failed);
         for (Work w : new ArrayList<>(ses.open)) {
             if (!id.equals(w.id)) continue;
             if (live) {
@@ -4829,6 +4838,12 @@ final class ChatHub {
     }
 
     /** The person's last message in this chat, for a retry when the failed run has no saved prompt. */
+    /** maya-run's page reads argument: the limit of a watched look-up, else "". */
+    private static String pageReads(Sessions.Session ses, String request) {
+        int n = ses.parent.isEmpty() && ses.member.isEmpty() ? SearchWatch.pageReads(request) : 0;
+        return n > 0 ? String.valueOf(n) : "";
+    }
+
     private static String lastUserPrompt(Sessions.Session ses) {
         for (int i = ses.messages.size() - 1; i >= 0; i--) {
             Sessions.Msg m = ses.messages.get(i);

@@ -110,6 +110,35 @@ function limitPageRead(event) {
   event.input = { ...event.input, timeout: PAGE_SECONDS };
 }
 
+// A watched look-up (MAYA_PAGE_READS, set by maya-run) gets that many page reads in a run, its sub-agents' too; the
+// next one is refused, so the agent opens a site on the phone. "Keep looking" from the user lifts it (asked of Maya).
+const NO_MORE_READS = "No more page reads for this look-up. If you have what was asked, answer now. If not, open "
+  + "the best site for it on the phone with open_url (with the date and places in the address when you know how), "
+  + "and use its filter.";
+let pageReads = 0;
+
+function overPageReads(event) {
+  if (!event || event.tool !== "webfetch") return false;
+  const limit = parseInt((typeof process !== "undefined" && process.env && process.env.MAYA_PAGE_READS) || "", 10);
+  return limit > 0 && ++pageReads > limit;
+}
+
+async function refuseUnlessLifted() {
+  const ep = endpoint();
+  if (ep) {
+    try {
+      const res = await fetch(ep.url + "?reads", {
+        headers: { Authorization: "Bearer " + ep.token },
+        signal: timeout(3000),
+      });
+      if (res.ok && (await res.text()) === "lifted") return;
+    } catch (e) {
+      // no answer: the limit stands
+    }
+  }
+  throw new Error(NO_MORE_READS);
+}
+
 export default {
   id: "maya.notes",
   async setup(ctx) {
@@ -121,6 +150,7 @@ export default {
         } catch (e) {
           // the read goes on with its own limit
         }
+        if (overPageReads(event)) return refuseUnlessLifted();
       });
     } catch (e) {
       // an OpenCode without this hook: the notes below still work

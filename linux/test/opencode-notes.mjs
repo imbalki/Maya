@@ -50,6 +50,47 @@ read = { tool: "shell", input: { command: "ls" } };
 await beforeHook(read);
 check("other tools untouched", read.input.timeout === undefined);
 
+// Page reads of a watched look-up: the 4th and later are refused, unless Maya says "keep looking" lifted it.
+const REFUSED = "No more page reads for this look-up. If you have what was asked, answer now. If not, open the best "
+  + "site for it on the phone with open_url (with the date and places in the address when you know how), and use its filter.";
+const freshRun = async (tag) => {
+  const p = (await import("data:text/javascript;base64," + Buffer.from(src + "\n//" + tag).toString("base64"))).default;
+  let fn;
+  await p.setup({ tool: { async hook(name, f) { if (name === "execute.before") fn = f; } }, session: ctx.session });
+  return async (tool, sessionID = "main") => {
+    try { await fn({ tool, sessionID, input: { url: "x" } }); return ""; } catch (e) { return e.message; }
+  };
+};
+{
+  const realFetch = globalThis.fetch;
+  const env = ["MAYA_PAGE_READS", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
+  delete process.env.MAYA_PAGE_READS;
+  process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";
+  process.env.MAYA_NOTES_TOKEN = "run-token";
+  let asked = [], answer = "";
+  globalThis.fetch = async (url) => { asked.push(String(url)); return new Response(answer, { status: 200 }); };
+  let run = await freshRun("free");
+  let refused = 0;
+  for (let i = 0; i < 8; i++) if (await run("webfetch")) refused++;
+  check("no limit without the variable", refused === 0 && asked.length === 0);
+
+  process.env.MAYA_PAGE_READS = "3";
+  run = await freshRun("limited");
+  const first = [await run("webfetch"), await run("webfetch", "child"), await run("websearch"), await run("webfetch")];
+  check("three page reads go through", first.join("") === "" && asked.length === 0);
+  check("the 4th is refused in these words", (await run("webfetch")) === REFUSED);
+  check("a sub-agent's counts too", (await run("webfetch", "child")) === REFUSED);
+  check("web search and phone tools are not limited", (await run("websearch")) === "" && (await run("phone_open_url")) === "");
+  check("Maya was asked about the lift only", asked.length === 2 && asked.every((u) => u.endsWith("/notes?reads")));
+  answer = "lifted";
+  check("keep looking lifts it", (await run("webfetch")) === "");
+  globalThis.fetch = async () => { throw new Error("network"); };
+  check("no answer from Maya keeps the limit", (await run("webfetch")) === REFUSED);
+
+  globalThis.fetch = realFetch;
+  for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+}
+
 const origFetch = globalThis.fetch;
 const origUrl = process.env.MAYA_NOTES_URL, origToken = process.env.MAYA_NOTES_TOKEN;
 process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";

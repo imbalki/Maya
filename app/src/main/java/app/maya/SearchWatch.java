@@ -14,6 +14,8 @@ import java.util.regex.Pattern;
 final class SearchWatch {
     static final long LIMIT_MS = 3 * 60_000;
     static final int LIMIT_SITES = 5;
+    /** The page reads (not on the phone) a watched look-up gets in a run; see linux/maya-opencode-notes.js. */
+    static final int PAGE_READS = 3;
     /** The one reminder Maya gives in a request (exact wording). */
     static final String REMINDER = "You have been searching for a while. Stop here for now: give what you have found "
             + "in a short answer, say what you could not check, and ask whether to keep looking.";
@@ -61,7 +63,8 @@ final class SearchWatch {
     private long dueAt, handedAt;
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
-    private boolean searching, answered, keepLooking, delivered;
+    private boolean searching, answered, keepLooking, delivered, pageRead;
+    private final Set<String> reading = new LinkedHashSet<>();
 
     SearchWatch(String request, long startMs) {
         this.start = startMs;
@@ -71,6 +74,12 @@ final class SearchWatch {
         this.compare = asksToCompare(q);
         this.basket = BASKET.matcher(q).find();
         this.watch = !keepLooking && isLookUp(q) && !appAction(q) && !longSearch(q);
+    }
+
+    /** The page reads a run for this request gets, or 0 for no limit. */
+    static int pageReads(String request) {
+        SearchWatch w = new SearchWatch(request, 0);
+        return w.watch && !w.basket ? PAGE_READS : 0;
     }
 
     boolean comparing() {
@@ -134,8 +143,8 @@ final class SearchWatch {
     boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
         if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
         if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
-        if (dueAt == 0 && (now - start >= LIMIT_MS || sites.size() >= LIMIT_SITES))
-            dueAt = sites.size() >= LIMIT_SITES ? now : start + LIMIT_MS;
+        if (dueAt == 0 && (now - start >= LIMIT_MS || sites() >= LIMIT_SITES))
+            dueAt = sites() >= LIMIT_SITES ? now : start + LIMIT_MS;
         return dueAt > 0 && worked.applyAsLong(dueAt) >= AFTER_DUE_MS;
     }
 
@@ -165,7 +174,18 @@ final class SearchWatch {
         if (watch) searching = true;
     }
 
-    /** A site was opened or fetched. Search engines, mail links and deep links don't count as shops or sites. */
+    /** A page read (not on the phone) started. */
+    void pageReading(String id) {
+        sawSearch();
+        if (watch) reading.add(id);
+    }
+
+    /** A step ended. All page reads that brought something count as one site; refused and failed ones as none. */
+    void pageResult(String id, boolean failed) {
+        if (reading.remove(id) && !failed) pageRead = true;
+    }
+
+    /** A site was opened on the phone. Search engines, mail links and deep links don't count as shops or sites. */
     void sawUrl(String url) {
         if (!watch) return;
         String h = site(url);
@@ -207,7 +227,7 @@ final class SearchWatch {
 
     boolean due(long now) {
         return watch && searching && !answered && !keepLooking && !delivered
-                && (now - start >= LIMIT_MS || sites.size() >= LIMIT_SITES);
+                && (now - start >= LIMIT_MS || sites() >= LIMIT_SITES);
     }
 
     /** The reminder's exact words when it is due, else null; stays due until {@link #reminderDelivered()}. */
@@ -220,7 +240,7 @@ final class SearchWatch {
     }
 
     int sites() {
-        return sites.size();
+        return sites.size() + (pageRead ? 1 : 0);
     }
 
     /** A shopping or look-up search request (used for the plain wording of grouped web checks). */

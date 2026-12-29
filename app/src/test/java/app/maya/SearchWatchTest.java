@@ -133,6 +133,40 @@ public class SearchWatchTest {
     }
 
     @Test
+    public void onlySitesOnThePhoneCountAndPageReadsAsOneAtMost() {
+        SearchWatch w = new SearchWatch("Find a train to Beta", T0);
+        for (int i = 0; i < 9; i++) {
+            w.pageReading("r" + i);
+            w.pageResult("r" + i, true);
+        }
+        assertEquals("refused and failed reads are no site", 0, w.sites());
+        for (int i = 0; i < 3; i++) {
+            w.pageReading("ok" + i);
+            w.pageResult("ok" + i, false);
+        }
+        w.pageResult("another-step", false);
+        assertEquals("all page reads together are one", 1, w.sites());
+        for (int i = 1; i <= 3; i++) w.sawUrl("https://site" + i + ".example/");
+        assertFalse(w.due(T0 + 1_000));
+        w.sawUrl("https://site4.example/");
+        assertTrue(w.due(T0 + 1_000));
+        SearchWatch noResult = new SearchWatch("Find a train to Beta", T0);
+        noResult.pageReading("r");
+        noResult.pageResult("x", false);
+        assertEquals(0, noResult.sites());
+    }
+
+    @Test
+    public void onlyAWatchedLookUpHasItsPageReadsLimited() {
+        assertEquals(3, SearchWatch.pageReads("Find a train to Beta on Friday. Do not book."));
+        for (String q : new String[]{"Open the train app", "Find all the trains to Beta",
+                "Find a train to Beta and keep looking", "Find soap and put it in my basket", "Send Sam the address",
+                "Set an alarm for 7", "", null}) {
+            assertEquals(q, 0, SearchWatch.pageReads(q));
+        }
+    }
+
+    @Test
     public void oneWaitAndOneCollectAreShort() {
         assertEquals(10_000, Settle.waitTimeout(30_000));
         assertEquals(8_000, Settle.waitTimeout(8_000));

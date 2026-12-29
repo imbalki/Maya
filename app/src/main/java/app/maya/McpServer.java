@@ -496,6 +496,10 @@ final class McpServer {
                 // a token kept from before a restart isn't that run's
                 String ack = q >= 0 && rawPath.substring(q + 1).startsWith("ack=") ? rawPath.substring(q + 5) : null;
                 boolean current = chat != null && shown != null && shown.equals(LATEST.get(chat));
+                if (q >= 0 && "reads".equals(rawPath.substring(q + 1))) { // (has "keep looking" lifted the page reads?)
+                    send(out, 200, "text/plain",
+                            current && ChatHub.get(MayaApp.context()).wantsAllResults(chat) ? "lifted" : "");
+                } else
                 // (409 to any take that isn't this run's to make: the hook then says nothing)
                 if ("POST".equals(method))
                     send(out, current && ack != null && ChatHub.get(MayaApp.context()).notesHanded(chat, ack) ? 204 : 409, null, null);

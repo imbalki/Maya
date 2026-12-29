@@ -654,7 +654,8 @@ case "$CMD" in
   ask) SID=${3:-}; BACKEND=${4:-claude}; DEV=${5:-0}; MSG=${6:-}; MODEL=${7:-}; FILES=${8:-}; EFFORT=${9:-}
     [[ "$EFFORT" =~ ^[a-z]{1,16}$ ]] || EFFORT="" # the agent's own level names, whatever they are
     FRESH=${10:-}; LITE=0; [ "${11:-}" = lite ] && LITE=1; FOLDER=${12:-}; INCOGNITO=${13:-}
-    ANSWER=0; [ "${14:-}" = answer ] && ANSWER=1 ;; # the turn that only answers: no tools
+    ANSWER=0; [ "${14:-}" = answer ] && ANSWER=1 # the turn that only answers: no tools
+    PAGE_READS=""; [[ "${15:-}" =~ ^[1-9][0-9]?$ ]] && PAGE_READS=${15} ;; # a watched look-up's page reads (the plugin)
   *) echo "usage: maya-run <token> ask|stop|reap|delete|prune|ping|cmdprocs|cmdkill ..." >&2; exit 2 ;;
 esac
 
@@ -1453,7 +1454,8 @@ tool, it's not missing, call it again in your next step." > "$S/system.md"
   args+=(-m "$MODEL")
   local f
   for f in "${ATT[@]}"; do args+=(-f "$f"); done
-  cd "$CWD" && MAYA_NOTES_URL="$URL/notes" MAYA_NOTES_TOKEN="$TOKEN" OPENCODE_CONFIG_CONTENT=$cfg \
+  cd "$CWD" && MAYA_NOTES_URL="$URL/notes" MAYA_NOTES_TOKEN="$TOKEN" MAYA_PAGE_READS="${PAGE_READS:-}" \
+    OPENCODE_CONFIG_CONTENT=$cfg \
     opencode "${args[@]}" -- "$MSG" </dev/null 2>"$S/last-error.log"
 }
 

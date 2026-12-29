@@ -243,7 +243,8 @@ n=\$(( \$(cat "$H/oc-calls" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$H/oc-c
 [ -n "\$sid" ] || sid=ses_new\$n
 jq -cn --arg s "\$sid" --arg t "\$title" --arg c "\$OPENCODE_CONFIG_CONTENT" \
   --arg nu "\${MAYA_NOTES_URL:-}" --arg nt "\${MAYA_NOTES_TOKEN:-}" \
-  '{resumed:\$s, title:\$t, config:(\$c | fromjson? // "invalid"), notes_url:\$nu, notes_token:\$nt}' >> "$H/oc-log"
+  --arg pr "\${MAYA_PAGE_READS:-}" \
+  '{resumed:\$s, title:\$t, config:(\$c | fromjson? // "invalid"), notes_url:\$nu, notes_token:\$nt, page_reads:\$pr}' >> "$H/oc-log"
 echo '{"type":"step_start","sessionID":"'"\$sid"'"}'
 if [ -n "\${OC_FAIL:-}" ]; then echo "Error: session ended" >&2; exit 1; fi
 echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"done"}}'
@@ -257,12 +258,20 @@ oc_run() { # oc_run <chat> [lite] [dev]: one message; prints the stand-in's log 
   HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode "${3:-0}" hi "opencode/test-model" "" "" "" "${2:-}" >/dev/null 2>&1
   cat "$H/oc-log"
 }
+oc_reads() { # oc_reads <chat> [15th argument]: the page reads OpenCode was given
+  : > "$H/oc-log"
+  HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask "$1" opencode 0 hi "opencode/test-model" "" "" "" "" "" "" "" "${2:-}" >/dev/null 2>&1
+  jq -r .page_reads "$H/oc-log"
+}
 oc_check() { # oc_check <case> <got> <want>
   n=$((n + 1))
   if [ "$2" = "$3" ]; then echo "ok   run $1"
   else echo "FAIL run $1: got '$2', expected '$3'"; failed=$((failed + 1)); fi
 }
 q='[.resumed, .title, (.config | if type == "object" then (.compaction | tojson) + " " + (.mcp.servers | keys | join(",")) else . end)] | join(" ")'
+oc_check opencode-page-reads "$(oc_reads runreads 3)" "3"
+oc_check opencode-page-reads-none "$(oc_reads runreads)" ""
+rm -rf "$H/.maya/sessions/runreads"
 rm -f "$H/oc-calls"
 oc_check opencode-lite-first "$(oc_run runlite lite | jq -r "$q")" 'ses_new1 Maya {"auto":false} phone'
 oc_check opencode-lite-second "$(oc_run runlite lite | jq -r "$q")" 'ses_new2 Maya {"auto":false} phone'
