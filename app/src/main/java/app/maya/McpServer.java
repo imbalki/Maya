@@ -90,6 +90,8 @@ final class McpServer {
     private static final Map<String, String> LATEST = new java.util.concurrent.ConcurrentHashMap<>();
     /** The chat's latest token before each grant: back when that run was refused (refused). */
     private static final Map<String, String> BEFORE = new java.util.concurrent.ConcurrentHashMap<>();
+    /** A grant that has not been claimed yet (the helper is not known to be alive): LATEST stays on the older run. */
+    private static final Map<String, String> PENDING = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * The helper refused this run (its chat's earlier run still works, Helper.BUSY): the chat's run is the earlier
@@ -97,6 +99,7 @@ final class McpServer {
      */
     static void refused(String chat, String token) {
         if (chat == null || token == null) return;
+        PENDING.remove(chat, token);
         String was = BEFORE.remove(token);
         // (only while it is still the chat's latest: a run granted since keeps its own)
         if (was != null) LATEST.replace(chat, token, was);
@@ -114,7 +117,8 @@ final class McpServer {
      * a stop asked for that run leaves one begun since alone. "" when not known (then any run of the chat is stopped).
      */
     static String runTag(String chat) {
-        String t = chat == null ? null : LATEST.get(chat);
+        String t = chat == null ? null : PENDING.get(chat);
+        if (t == null) t = LATEST.get(chat);
         if (t == null) return "";
         try {
             byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(t.getBytes(StandardCharsets.UTF_8));
@@ -158,22 +162,53 @@ final class McpServer {
         StringBuilder t = new StringBuilder("run-");
         for (byte x : b) t.append(String.format("%02x", x));
         RUNS.put(t.toString(), chat);
-        String was = LATEST.put(chat, t.toString());
+        String was = chat == null ? null : LATEST.get(chat);
         if (was != null) BEFORE.put(t.toString(), was);
+        if (chat != null) PENDING.put(chat, t.toString());
         if (kept != null) kept.edit().putString(t.toString(), chat + "|" + System.currentTimeMillis()).apply();
         return t.toString();
+    }
+
+    /**
+     * The helper process for this token is alive: it is now the chat's latest run. Until then LATEST stays on the
+     * older run so its events are not dropped if this grant is refused as busy.
+     */
+    static void claim(String chat, String token) {
+        if (chat == null || token == null) return;
+        PENDING.remove(chat, token);
+        String was = LATEST.put(chat, token);
+        if (was != null && !token.equals(was)) BEFORE.put(token, was);
+    }
+
+    /** The chat's claimed latest token, or null. For tests and the event filter. */
+    static String latest(String chat) {
+        return chat == null ? null : LATEST.get(chat);
+    }
+
+    /**
+     * Whether an /event with this shown token should reach the hub. Maya's own token (shown null) and a grant that
+     * is still pending (helper not yet known alive) are taken; a replaced run is not.
+     */
+    static boolean takesEvent(String chat, String shown) {
+        if (chat == null) return true;
+        if (shown != null && shown.equals(PENDING.get(chat))) return true;
+        return !RunToken.stale(LATEST.get(chat), shown);
     }
 
     static void revoke(String runToken) {
         if (runToken == null) return;
         RUNS.remove(runToken);
         BEFORE.remove(runToken);
+        PENDING.values().remove(runToken);
         if (kept != null) kept.edit().remove(runToken).apply();
     }
 
     /** The chat is deleted: nothing of its runs is asked for by its name again (a run of it still going is stopped whole). */
     static void forget(String chat) {
-        if (chat != null) LATEST.remove(chat);
+        if (chat != null) {
+            LATEST.remove(chat);
+            PENDING.remove(chat);
+        }
     }
 
     /**
@@ -469,7 +504,7 @@ final class McpServer {
                 try {
                     // an event of an old run (maya_done, maya_stopped, maya_error, assistant, result) must not
                     // end the newer one; Maya's own token and the chat's latest run still apply
-                    if (chat == null || !RunToken.stale(LATEST.get(chat), shown)) {
+                    if (takesEvent(chat, shown)) {
                         handler.onEvent(new JSONObject(new String(body, StandardCharsets.UTF_8)));
                     }
                 } catch (JSONException e) {

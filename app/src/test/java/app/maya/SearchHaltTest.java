@@ -31,8 +31,9 @@ public class SearchHaltTest {
         assertFalse("Helper.run stop throwing must not skip the halt",
                 halt.contains("return; // (it goes on as it was)"));
         assertTrue("the run is halted even when stop throws", halt.contains("ses.search.halt()"));
-        int caught = at(halt, "catch (Exception");
-        assertTrue("halt follows the stop, including when it throws", at(halt, "ses.search.halt()") > caught);
+        int haltAt = at(halt, "ses.search.halt()");
+        int stopAt = at(halt, "Helper.run(");
+        assertTrue("halt is set before stop so a quick maya_done cannot slip in", haltAt < stopAt);
         assertTrue("a stopped helper still gets its answer turn", halt.contains("answerTurn(ses)"));
         assertTrue("when the answer turn cannot start, the finds so far are shown",
                 halt.contains("wrapUpFinds(ses)"));
@@ -50,6 +51,11 @@ public class SearchHaltTest {
         assertTrue("the helper-gone line is not used while a wrap-up is due", wrap < err || err < 0);
         String gone = method(hub, "private void helperGone(Sessions.Session ses, int runId, int code) {");
         assertTrue("reap still runs, then failRun which wraps a halted search", gone.contains("failRun(ses, why)"));
+        int busy = at(gone, "code == Helper.BUSY");
+        assertTrue("BUSY of the answer helper still wraps when a wrap-up is due",
+                gone.indexOf("needsWrap()", busy) >= 0);
+        assertTrue("BUSY wrap uses failRun, which shows the finds, and does not reap the older helper",
+                gone.indexOf("failRun(", busy) >= 0 && gone.indexOf("failRun(", busy) < gone.indexOf("reap", busy));
     }
 
     @Test
@@ -103,6 +109,24 @@ public class SearchHaltTest {
         stopped.userStopped();
         assertFalse("the person's Stop does not wrap", stopped.needsWrap());
         assertEqualsWrapUp();
+    }
+
+    @Test
+    public void answerTurnKeepsTheWrapDueUntilTextOrTheFinds() throws Exception {
+        String hub = src("ChatHub.java");
+        String turn = method(hub, "private boolean answerTurn(Sessions.Session ses) {");
+        assertTrue(turn.contains("SearchWatch watch = ses.search"));
+        int start = at(turn, "startRun(ses)");
+        assertFalse("clearing search after startRun drops wrap when the answer helper is BUSY or dies",
+                turn.contains("ses.search = null"));
+        int keep = turn.indexOf("ses.search = watch", start);
+        assertTrue("the halted watch is kept after startRun so BUSY or a dead helper can still wrap", keep > start);
+        String wrapUp = method(hub, "private void wrapUpFinds(Sessions.Session ses) {");
+        assertTrue("wrap-up closes the due flag so it fires once", wrapUp.contains("ses.search.answered()"));
+        String startRun = method(hub, "private void startRun(Sessions.Session ses) {");
+        assertTrue("a new request replaces the watch, so a pending wrap is cancelled",
+                startRun.contains("new SearchWatch("));
+        assertTrue(src("ChatHub.java").contains("ses.search.userStopped()"));
     }
 
     private static void assertEqualsWrapUp() {

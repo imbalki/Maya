@@ -1299,8 +1299,11 @@ final class ChatHub {
     private void helperGone(Sessions.Session ses, int runId, int code) {
         if (!ses.running || ses.runId != runId) return;
         // the chat's earlier run is still going (this helper only said so): that run's own end ends the chat's work,
-        // and until then Stop must still reach it
-        if (code == Helper.BUSY) return;
+        // and until then Stop must still reach it. An answer helper that hits BUSY still owes the wrap-up.
+        if (code == Helper.BUSY) {
+            if (ses.search != null && ses.search.needsWrap()) failRun(ses, app.getString(R.string.hub_helper_gone));
+            return;
+        }
         // with how it ended, for a report: 137 is a kill from outside (Android ending an app's child processes)
         // 137: killed from outside, which on a phone is Android ending an app's child processes when there are too
         // many (confirmed on a Pixel 10 Pro with sub-agents, issue #50): say what lets them run
@@ -4308,12 +4311,12 @@ final class ChatHub {
 
     /** Ends the run without a word of it in the chat; its end starts the answer turn (see answerTurn). */
     private void haltForAnswer(Sessions.Session ses) {
+        ses.search.halt();
         try {
             Helper.run(app, "stop", ses.id, McpServer.runTag(ses.id));
         } catch (Exception ignored) {
             // the helper may already be gone; the answer or the finds so far still follow
         }
-        ses.search.halt();
         ses.outcome = "stopped";
         ses.status = app.getString(R.string.hub_answering_now);
         final int id = ses.runId;
@@ -4380,7 +4383,7 @@ final class ChatHub {
         for (Sessions.Msg m : heard) m.heard = true;
         startRun(ses);
         run[0] = ses.runId;
-        ses.search = null; // (this turn is not watched: never again for this request)
+        ses.search = watch; // wrap stays due until this turn gives text or wrapUpFinds closes it
         ses.answerTurn = true;
         Tools.answering(ses.id);
         // one request to the user: its time runs on from the start, and only the end says how long it took
