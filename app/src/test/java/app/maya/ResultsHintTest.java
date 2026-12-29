@@ -27,6 +27,21 @@ public class ResultsHintTest {
     }
 
     @Test
+    public void aShopsAvailableIsNoFreeSeat() {
+        for (String s : new String[]{"Available 3 colours", "available 24 hours", "Available 5 offers"}) {
+            String screen = "[1] TextView \"" + s + "\" @540,300";
+            assertTrue(s, ResultsHint.freeSeats(screen).isEmpty());
+            ResultsHint h = new ResultsHint();
+            assertNull(s, h.hint("a", "shop.example", screen, false, 1_000));
+            assertNull(s, h.hint("a", "shop.example", screen, false, 2_000));
+            assertNull(s, h.hint("a", "shop.example", screen, false, 3_000));
+        }
+        for (String s : new String[]{"\"Available 12\" @540,300", "Available 12", "Available 12 seats", "Available 2 Berths.",
+                "Available 7, Tatkal"})
+            assertFalse(s, ResultsHint.freeSeats(s).isEmpty());
+    }
+
+    @Test
     public void aWaitingListScreenAsksForTheFilterAndKeepsTheSeatsHint() {
         ResultsHint h = new ResultsHint();
         assertEquals(ResultsHint.WAITING, h.hint("a", "rail.example", WAITLIST, false, 1_000));

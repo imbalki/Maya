@@ -25,9 +25,15 @@ final class ResultsHint {
 
     private static final Pattern PRICE = Pattern.compile("(?iu)(?:₹|\\bRs\\.?|\\bINR\\b|[$€£])\\s?(\\d[\\d,]*(?:\\.\\d+)?)"
             + "|(\\d[\\d.,]*)\\s?€");
-    /** A free seat: the mark with a number above 0 ("AVL 82", "AVAILABLE-0042", "CURR_AVBL 5"). */
-    private static final Pattern FREE = Pattern.compile("(?iu)(?<![\\p{L}])(?<!not )(?:curr[_ -]?avbl|avbl|avl|available)"
-            + "[ \\t#:_-]{0,3}0*[1-9]\\d*");
+    /**
+     * A free seat: the mark with a number above 0 ("AVL 82", "AVAILABLE-0042", "CURR_AVBL 5"). The plain word
+     * "Available" with a number counts only when nothing, punctuation or "seats"/"berths" follows: a shop's
+     * "Available 3 colours" or "available 24 hours" is no seat.
+     */
+    private static final Pattern FREE = Pattern.compile("(?ium)(?<![\\p{L}])(?<!not )(?:"
+            + "(?:curr[_ -]?avbl|avbl|avl)[ \\t#:_-]{0,3}0*+[1-9]\\d*+"
+            + "|available-0*+[1-9]\\d*+"
+            + "|available[ \\t#:_]{0,3}0*+[1-9]\\d*+(?=[ \\t]*(?:$|\\p{P}(?!\\d)|(?:seats?|berths?)(?![\\p{L}]))))");
     private static final Pattern WAIT = Pattern.compile("(?iu)(?<![\\p{L}])(?:gn|rl|pq|tq)?wl(?![\\p{L}])[ \\t#:_-]{0,3}\\d");
 
     /** Per chat and site and kind: when the waiting list or price hint was given. */
