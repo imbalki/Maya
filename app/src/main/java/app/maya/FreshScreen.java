@@ -17,7 +17,8 @@ final class FreshScreen {
     }
 
     /** What the tools' descriptions say about it. A lite chat gets none, and its descriptions say so (see lite). */
-    static final String NOTE = " The answer ends with the fresh screen and new element ids: no read_screen needed after it.";
+    static final String NOTE = " The answer ends with the fresh screen and new element ids: it has already waited for the "
+            + "screen, so no wait_for and no read_screen is needed after it.";
     private static final String LITE_NOTE = " Call read_screen to see the result.";
 
     private static final Set<String> TOOLS = new HashSet<>(Arrays.asList("tap", "long_press", "type_text", "scroll",
@@ -56,7 +57,7 @@ final class FreshScreen {
      * by); extra: a toast and notes; ready: it had come to rest.
      */
     static String part(String body, String last, String extra, boolean ready) {
-        String wait = ready ? "" : "(It was still loading or moving when this was read. To wait for something on it, use wait_for.)\n";
+        String wait = ready ? "" : "(It was still loading when this was read. To wait for something on it, use wait_for with its text.)\n";
         if (same(body, last)) return "\nNOTHING CHANGED on the screen since you last got it: its element ids still work.\n" + wait + extra;
         return "\nThe screen now (use these element ids, the earlier ones are gone):\n" + wait + body + extra;
     }
@@ -79,6 +80,34 @@ final class FreshScreen {
             out.put(d.contains(NOTE) ? new JSONObject(t.toString()).put("description", d.replace(NOTE, LITE_NOTE)) : t);
         }
         return out;
+    }
+
+    /**
+     * A tap that changed nothing still did its job on a field (it has the focus or can be typed into) or on a choice
+     * already made: what the answer says instead of NOTHING CHANGED, or null.
+     */
+    static String tapDone(boolean field, boolean enabled, boolean chosen) {
+        if (!enabled) return null;
+        return field ? " The field is ready to type into." : chosen ? " It was already selected." : null;
+    }
+
+    /**
+     * A type step after a tap on a field goes to that field: when the tap changed nothing (the focus may be in another
+     * one), or no field has the focus. A tap that changed the screen may have opened the real box, which has it.
+     */
+    static boolean typeIntoTapped(boolean stillThere, boolean changedNothing, boolean someFocused) {
+        return stillThere && (changedNothing || !someFocused);
+    }
+
+    /**
+     * Whether to tell that the field reads otherwise than what was typed. Not for a field that has gone, nor one a
+     * submit emptied: it worked. Capitals, and how a phone number is spaced, are the field's own doing.
+     */
+    static boolean fieldDiffers(boolean submit, boolean stillThere, String got, String value) {
+        if (!stillThere || submit && got.trim().isEmpty()) return false;
+        boolean number = value.matches("[+\\d\\s()\\-]{7,}");
+        String drop = number ? "[\\s()\\-]+" : "\\s+", by = number ? "" : " ";
+        return !got.replaceAll(drop, by).trim().equalsIgnoreCase(value.replaceAll(drop, by).trim());
     }
 
     /** A step of do_steps that went through but not as meant: the steps after it were planned for something else. */

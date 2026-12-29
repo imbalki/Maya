@@ -110,6 +110,16 @@ final class Settle {
         return scrolls >= max ? "max" : null;
     }
 
+    /** Gave up while something said it was loading: only then is the screen told as still loading. */
+    static boolean stillLoading(Verdict v, boolean busy) {
+        return v == Verdict.GIVE_UP && busy;
+    }
+
+    /** The system's status bar: a thin strip of System UI at the top. The shade and quick settings are far taller. */
+    static boolean statusBar(String pkg, int top, int height, int screenHeight) {
+        return "com.android.systemui".equals(pkg) && top <= 0 && height < screenHeight / 8;
+    }
+
     /** How long the words on screen have to read nearly the same for wait_for's "settled". */
     static final long SETTLED_MS = 700;
 
