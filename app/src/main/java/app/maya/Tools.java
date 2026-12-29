@@ -3708,7 +3708,7 @@ final class Tools {
         AccessibilityNodeInfo pressed = hit != null ? hit : target; // (not what was aimed at, when something else gets the tap)
         if ((must == null || must == Guard.Must.DELETE) && !settingsAsk && !ruleRun()
                 && Guard.listed(svc, "allow", Guard.buttonLabel(pressed), str(pressed.getPackageName()))) return null; // the user said: never ask for this one
-        String match = settingsAsk ? Guard.securityCard(Guard.grantName(target), kind) : null;
+        String match = settingsAsk ? Guard.securityCard(Guard.grantName(target, Guard.appLabels(svc)), kind) : null;
         String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
         java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
@@ -4163,7 +4163,7 @@ final class Tools {
             boolean settings = Guard.mustAskNode(start, request, activity)
                     || Guard.mustAskNode(end, request, activity);
             String blocked = tap || Guard.slider(start) || settings
-                    ? guard(null, start != null ? start : end) : guardStroke(null, x1, y1, x2, y2);
+                    ? guard(start, end) : guardStroke(null, x1, y1, x2, y2);
             if (blocked != null) return blocked;
             if (WAITED.get()) { // as for a tap
                 before = readyAgain();

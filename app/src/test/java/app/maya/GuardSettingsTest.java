@@ -183,9 +183,15 @@ public class GuardSettingsTest {
         assertTrue("asked on covers turning it on", Guard.askedOrdinary("turn on Wi-Fi", "Wi-Fi", false));
         assertFalse("no action word", Guard.askedOrdinary("Wi-Fi", "Wi-Fi"));
         assertFalse("wording we cannot judge", Guard.askedOrdinary("वाईफाई", "Wi-Fi"));
+        assertFalse("two settings", Guard.askedOrdinary("turn on Wi-Fi and turn off Bluetooth", "Wi-Fi"));
+        assertFalse("change with something else", Guard.askedOrdinary("change the Wi-Fi password", "Wi-Fi"));
+        assertFalse("set up hotspot", Guard.askedOrdinary("set up the Wi-Fi hotspot", "Wi-Fi"));
         assertTrue("still asks when the request named Wi-Fi as a look-up",
                 Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
                         "Wi-Fi", "", true, "price of a Wi-Fi router"));
+        assertTrue("two settings still ask",
+                Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
+                        "Wi-Fi", "", true, "turn on Wi-Fi and turn off Bluetooth"));
     }
 
     @Test
@@ -204,6 +210,15 @@ public class GuardSettingsTest {
                         "com.android.vending.AssetBrowserActivity", true, "take a screenshot"));
         assertTrue(Guard.mustAskSettings(VENDING, "com.android.vending:id/play_protect_toggle",
                 "Scan apps with Play Protect", "", true, "take a screenshot"));
+        assertFalse("Clock is an ordinary app",
+                Guard.mustAskSettings("com.android.deskclock", "android:id/switch_widget",
+                        "Alarm", "", true, "take a screenshot"));
+        assertFalse("Contacts is an ordinary app",
+                Guard.mustAskSettings("com.android.contacts", "android:id/switch_widget",
+                        "Starred", "", true, "take a screenshot"));
+        assertFalse("Chrome consent is not a settings surface",
+                Guard.mustAskSettings("com.android.chrome", "android:id/button1", "Accept",
+                        "android.widget.Button", false, "take a screenshot"));
     }
 
     @Test
@@ -249,15 +264,16 @@ public class GuardSettingsTest {
         String guardSrc = TestFiles.read("src/main/java/app/maya/Guard.java");
         String floor = guardSrc.substring(guardSrc.indexOf("static boolean floor("),
                 guardSrc.indexOf("static String securityKind("));
-        assertFalse("a row that only opens a page does not ask",
-                floor.contains("hasCheckable(row"));
+        assertTrue("a row whose click flips its switch counts as the switch",
+                floor.contains("switchNode"));
         String askNode = guardSrc.substring(guardSrc.indexOf("static boolean mustAskNode("),
                 guardSrc.indexOf("static String grantName("));
-        assertFalse(askNode.contains("hasCheckable(n, 4)"));
+        assertTrue(askNode.contains("switchNode"));
         String grant = guardSrc.substring(guardSrc.indexOf("static String grantName("),
                 guardSrc.indexOf("static String securityCard("));
         assertTrue(grant.contains("getPaneTitle"));
-        assertTrue(grant.contains("getText") || grant.contains("getContentDescription"));
+        assertTrue("only an installed app's label", grant.contains("installed") || grant.contains("appLabels"));
+        assertTrue(swipe.contains("guard(start, end)"));
     }
 
     @Test
@@ -265,12 +281,25 @@ public class GuardSettingsTest {
         assertTrue(Guard.shellChangesSettings("settings put secure location_mode 0"));
         assertTrue(Guard.shellChangesSettings("pm grant com.foo android.permission.CAMERA"));
         assertTrue(Guard.shellChangesSettings("cmd appops set com.foo CAMERA deny"));
+        assertTrue("quotes hide the verb", Guard.shellChangesSettings("sh -c\"settings put secure x 1\""));
+        assertTrue(Guard.shellChangesSettings("settings --user 0 put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("pm disable-user com.foo"));
+        assertTrue(Guard.shellChangesSettings("content update --uri content://settings/secure"));
+        assertTrue(Guard.shellChangesSettings("eval 'settings put secure x 1'"));
         assertFalse(Guard.shellChangesSettings("settings get secure location_mode"));
         assertFalse(Guard.shellChangesSettings("pm list packages"));
+        assertFalse(Guard.shellChangesSettings("getprop ro.build.version.release"));
+        assertFalse(Guard.shellChangesSettings("am start -n com.android.deskclock/.DeskClock"));
+        assertTrue(Guard.shellChangesSettings("am start -a android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"));
         assertTrue(Guard.urlWritesSettings(
                 "intent:#Intent;action=android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS;end"));
+        assertTrue(Guard.urlWritesSettings("content://settings/secure/location"));
+        assertTrue(Guard.urlWritesSettings("intent:#Intent;action=android.app.role.action.REQUEST_ROLE;end"));
         assertFalse(Guard.urlWritesSettings("https://play.google.com/store/apps/details?id=foo"));
         assertFalse(Guard.urlWritesSettings("mailto:a@b.com"));
+        assertFalse(Guard.urlWritesSettings("tel:123"));
+        assertFalse(Guard.urlWritesSettings("geo:0,0"));
+        assertFalse(Guard.urlWritesSettings("market://details?id=foo"));
     }
 
     @Test
@@ -279,8 +308,24 @@ public class GuardSettingsTest {
                 "android.widget.TextView", false, "take a screenshot"));
         assertFalse(Guard.mustAskSettings(SETTINGS, "android:id/title", "Network & internet",
                 "android.widget.TextView", false, "open settings"));
+        assertFalse(Guard.mustAskSettings(SETTINGS, "android:id/title", "Apps",
+                "android.widget.TextView", false, "take a screenshot"));
+        assertFalse(Guard.mustAskSettings(SETTINGS, "android:id/title", "Display",
+                "android.widget.TextView", false, "take a screenshot"));
+        assertFalse(Guard.mustAskSettings(SETTINGS, "android:id/title", "Sound",
+                "android.widget.TextView", false, "take a screenshot"));
+        assertFalse("search does not ask",
+                Guard.mustAskSettings(SETTINGS, "android:id/search_src_text", "Search",
+                        "android.widget.EditText", false, "take a screenshot"));
+        assertFalse("Back does not ask",
+                Guard.mustAskSettings(SETTINGS, "android:id/up", "Back", "", false, "take a screenshot"));
         assertTrue("the switch itself still asks",
                 Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
                         "Wi-Fi", "", true, "take a screenshot"));
+        assertFalse("the owner asked for this one ordinary switch",
+                Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
+                        "Wi-Fi", "", true, "turn on Wi-Fi"));
+        assertFalse(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/seekbar",
+                "Brightness", "android.widget.SeekBar", true, "lower the brightness"));
     }
 }

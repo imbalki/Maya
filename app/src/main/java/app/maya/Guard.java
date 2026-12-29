@@ -4,8 +4,12 @@ import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -835,26 +839,24 @@ final class Guard {
         return pkg != null && DECISION_APP.matcher(pkg).find();
     }
 
-    private static final Pattern SETTINGS_APP = Pattern.compile(
-            "(?i)(settings|security|rampart|lool|permissioncontroller)");
+    /** Exact packages where a press asks unless it is known to be harmless. No "starts with com.android.". */
+    private static final Set<String> SETTINGS_PKGS = new HashSet<>(Arrays.asList(
+            "com.android.settings", "com.samsung.android.settings",
+            "com.android.systemui",
+            "com.android.permissioncontroller", "com.google.android.permissioncontroller",
+            "com.android.packageinstaller", "com.google.android.packageinstaller",
+            "com.samsung.android.packageinstaller",
+            "com.samsung.android.lool", "com.samsung.android.rampart"));
 
     /**
-     * A tap that asks whatever its label says, in an app that isn't on Trust: anything in a permission dialog or an
-     * installer (their buttons are the decision: Allow, Install), and a switch or checkbox in Settings (accessibility
-     * services, unknown sources, a lock). The built-in words don't know "Allow" or "Install" in every language, and a
-     * switch has no word at all. Moving around in Settings stays free: headings, plain rows.
+     * On a settings surface, ask is the default. A press passes only when it is Back, search, opening or closing
+     * the panel, or opening a page (no switch this tap would flip). Permission and installer buttons always ask.
      */
     static boolean floor(String pkg, AccessibilityNodeInfo n) {
         if (pkg == null || n == null) return false;
         if (DECISION_APP.matcher(pkg).find()) return true;
         if (!settingsSurface(pkg, n.getViewIdResourceName(), buttonLabel(n), str(n.getClassName()))) return false;
-        // only the switch asks: a clickable row that opens another page does not, even when a switch sits beside it
-        AccessibilityNodeInfo row = n;
-        for (int i = 0; row != null && i < 8; i++, row = row.getParent()) {
-            if (row.isCheckable()) return true;
-            if (row.isClickable() || row.isScrollable()) return false;
-        }
-        return false;
+        return switchNode(n) != null;
     }
 
     /**
@@ -911,8 +913,8 @@ final class Guard {
     }
 
     /**
-     * Always-ask security, Quick Settings tile edit, an unasked switch in Settings or the shade, or a permission
-     * dialog. An ordinary switch the owner asked for in their own words (Wi-Fi, brightness) does not.
+     * On a settings surface, ask is the default. A press passes without a card only when it is Back, search,
+     * opening or closing the panel, or opening a page; or an ordinary switch the owner asked for exactly.
      */
     static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,
             String request) {
@@ -921,10 +923,12 @@ final class Guard {
 
     static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,
             String request, Boolean checked) {
-        if (securityKind(pkg, viewId, label, cls, checkable) != null) return true;
+        if (!settingsSurface(pkg, viewId, label, cls)) return false;
         if (qsEdit(pkg, viewId, label, cls)) return true;
-        if (decisionApp(pkg)) return true;
-        if (!settingsSurface(pkg, viewId, label, cls) || !checkable) return false;
+        if (securityKind(pkg, viewId, label, cls, checkable) != null) return true;
+        if (confirmButton(label, viewId)) return true;
+        boolean control = checkable || sliderClass(cls);
+        if (!control) return false; // opening a page, Back, search, the panel
         return !askedOrdinary(request, label, checked);
     }
 
@@ -953,26 +957,82 @@ final class Guard {
         return floor(pkg, n) && !askedOrdinary(request, buttonLabel(n), checked);
     }
 
-    /** The switch this tap is on, or its label; null when the tap is a row that only opens a page. */
+    /**
+     * The switch this tap would flip: the checkable itself, or a row whose click flips a switch that is not
+     * separately clickable. Null when the tap only opens a page (the switch, if any, is a control of its own
+     * and this press is outside it).
+     */
     private static AccessibilityNodeInfo switchNode(AccessibilityNodeInfo n) {
-        for (int i = 0; n != null && i < 8; i++, n = n.getParent()) {
-            if (n.isCheckable()) return n;
-            if (n.isClickable() || n.isScrollable()) return null;
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; cur != null && i < 8; i++, cur = cur.getParent()) {
+            if (cur.isCheckable()) return cur;
+            AccessibilityNodeInfo inner = checkableInside(cur, 3);
+            if (inner != null) {
+                if (inner.isClickable() && inner != cur) return null;
+                return inner;
+            }
+            if (cur.isClickable() || cur.isScrollable()) return null;
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo checkableInside(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth < 0) return null;
+        if (n.isCheckable()) return n;
+        int count = n.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo found = checkableInside(n.getChild(i), depth - 1);
+            if (found != null) return found;
         }
         return null;
     }
 
     static String grantName(AccessibilityNodeInfo n) {
+        return grantName(n, null);
+    }
+
+    /** Installed app labels on this phone; empty when that list cannot be read. */
+    static Set<String> appLabels(android.content.Context c) {
+        Set<String> out = new HashSet<>();
+        if (c == null) return out;
+        try {
+            android.content.pm.PackageManager pm = c.getPackageManager();
+            for (android.content.pm.ApplicationInfo a : pm.getInstalledApplications(0)) {
+                CharSequence lab = pm.getApplicationLabel(a);
+                if (lab == null) continue;
+                String s = lab.toString().trim();
+                if (!s.isEmpty()) out.add(s);
+            }
+        } catch (Exception e) {
+            return out;
+        }
+        return out;
+    }
+
+    /**
+     * The app this grant is for: only a label of an app installed on this phone that is in the page title,
+     * header, or the switch's own row. Anything else is unnamed.
+     */
+    static String grantName(AccessibilityNodeInfo n, Set<String> installed) {
+        if (n == null || installed == null || installed.isEmpty()) return null;
         String button = buttonLabel(n);
-        for (int i = 0; n != null && i < 12; i++, n = n.getParent()) {
-            CharSequence p = n.getPaneTitle();
-            if (p != null && p.length() > 0) return p.toString().trim();
-            for (CharSequence cs : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+        LinkedHashSet<String> cands = new LinkedHashSet<>();
+        AccessibilityNodeInfo row = n;
+        for (int i = 0; row != null && i < 8; i++, row = row.getParent()) {
+            CharSequence p = row.getPaneTitle();
+            if (p != null && p.length() > 0) cands.add(p.toString().trim());
+            if (i > 1) continue; // the switch and its row only, not the rest of the page
+            for (CharSequence cs : new CharSequence[]{row.getText(), row.getContentDescription()}) {
                 if (cs == null) continue;
                 String s = cs.toString().trim();
                 if (s.isEmpty() || s.equals(button) || s.length() < 2 || s.length() > 40) continue;
-                if (GENERIC.matcher(s).matches() || ORDINARY.matcher(s).find()) continue;
-                return s;
+                if (GENERIC.matcher(s).matches()) continue;
+                cands.add(s);
+            }
+        }
+        for (String s : cands) {
+            for (String lab : installed) {
+                if (s.equalsIgnoreCase(lab)) return lab;
             }
         }
         return null;
@@ -993,11 +1053,10 @@ final class Guard {
     private static boolean settingsSurface(String pkg, String viewId, String label, String cls) {
         if (pkg == null) return false;
         String p = pkg.toLowerCase(Locale.ROOT);
-        if (p.contains("chrome")) return false;
-        if (SETTINGS_APP.matcher(p).find()) return true;
-        if (p.contains("systemui") || p.contains("packageinstaller")) return true;
-        if (p.contains("vending") || p.contains(".gms")) return playSecurity(viewId, label, cls);
-        return p.startsWith("com.android.");
+        if (SETTINGS_PKGS.contains(p)) return true;
+        if (p.equals("com.android.vending") || p.equals("com.google.android.gms"))
+            return playSecurity(viewId, label, cls);
+        return false;
     }
 
     private static boolean playSecurity(String viewId, String label, String cls) {
@@ -1014,7 +1073,7 @@ final class Guard {
 
     /**
      * As {@link #askedOrdinary(String, String)}; checked: the switch is on now, or null when that is unknown.
-     * Asked "on" does not cover turning it off.
+     * Only one ordinary setting with one direction or value that matches this press; security never uses this.
      */
     static boolean askedOrdinary(String request, String label, Boolean checked) {
         if (request == null || label == null) return false;
@@ -1023,13 +1082,31 @@ final class Guard {
         String word = m.group(1).toLowerCase(Locale.ROOT).replace("-", "").replace(" ", "");
         String r = request.toLowerCase(Locale.ROOT);
         String compact = r.replace("-", "").replace(" ", "");
+        if (ordinaryCount(r) != 1) return false;
         if (!settingNamed(word, compact)) return false;
         if (!ACTION.matcher(r).find()) return false;
         if (r.indexOf('?') >= 0 || QUESTION.matcher(r).find() || LOOK_UP.matcher(r).find()) return false;
         if (NEGATED.matcher(r).find()) return false;
+        if (CHANGE_EXTRA.matcher(r).find()) return false;
         Boolean wantOn = directionOn(r);
+        if (wantOn == null && !VALUE.matcher(r).find()) return false;
         if (wantOn != null && checked != null && wantOn == checked) return false;
         return true;
+    }
+
+    private static int ordinaryCount(String request) {
+        java.util.regex.Matcher m = ORDINARY.matcher(request);
+        Set<String> keys = new HashSet<>();
+        while (m.find()) keys.add(ordinaryKey(m.group(1)));
+        return keys.size();
+    }
+
+    private static String ordinaryKey(String g) {
+        String w = g.toLowerCase(Locale.ROOT).replace("-", "").replace(" ", "");
+        if (w.contains("wifi") || w.equals("wlan") || w.equals("internet")) return "wifi";
+        if (w.contains("aeroplane") || w.equals("airplane")) return "airplane";
+        if (w.equals("dnd") || w.contains("disturb")) return "dnd";
+        return w;
     }
 
     private static boolean settingNamed(String word, String compact) {
@@ -1049,19 +1126,59 @@ final class Guard {
         return on;
     }
 
-    /** A phone_shell command that writes a setting, grant or appop: always asks, even when shell-ask is off. */
+    /**
+     * A phone_shell command that can change a setting or grant: parse the line, do not match text. Reading
+     * commands pass; anything else calling settings, pm, am, cmd, svc, appops, dpm, content, setprop,
+     * device_config or role, or that cannot be parsed for sure, asks.
+     */
     static boolean shellChangesSettings(String cmd) {
-        return cmd != null && SETTINGS_SHELL.matcher(cmd.toLowerCase(Locale.ROOT)).find();
+        if (cmd == null) return false;
+        String s = cmd.trim();
+        if (s.isEmpty()) return false;
+        if (SHELL_UNSAFE.matcher(s).find()) return true;
+        String[] tok = s.split("\\s+");
+        String bin = tok[0].toLowerCase(Locale.ROOT);
+        int slash = bin.lastIndexOf('/');
+        if (slash >= 0) bin = bin.substring(slash + 1);
+        if (shellRead(bin, tok)) return false;
+        return SHELL_WRITE.contains(bin);
     }
 
-    /** An intent: or android-app: address that itself writes a setting or grant. */
+    private static boolean shellRead(String bin, String[] tok) {
+        if ("getprop".equals(bin) || "dumpsys".equals(bin)) return true;
+        String sub = firstNonFlag(tok, 1);
+        if ("settings".equals(bin)) return "get".equals(sub) || "list".equals(sub);
+        if ("pm".equals(bin)) return "list".equals(sub) || "path".equals(sub);
+        if ("am".equals(bin)) return plainAmStart(tok);
+        return false;
+    }
+
+    private static String firstNonFlag(String[] tok, int from) {
+        for (int i = from; i < tok.length; i++) {
+            if (!tok[i].startsWith("-")) return tok[i].toLowerCase(Locale.ROOT);
+            if (tok[i].equals("--user") || tok[i].equals("-u") || tok[i].equals("--userId")) i++;
+        }
+        return "";
+    }
+
+    /** am start of an app, with no action that changes or asks for access. */
+    private static boolean plainAmStart(String[] tok) {
+        if (tok.length < 2 || !"start".equalsIgnoreCase(tok[1])) return false;
+        for (int i = 2; i < tok.length; i++) {
+            String t = tok[i];
+            if ("-a".equals(t) || t.startsWith("--action")) return false;
+            if (t.toLowerCase(Locale.ROOT).contains("content://settings")) return false;
+        }
+        return true;
+    }
+
+    /** http(s), mailto, tel, geo and market pass; every other address or intent that can change access asks. */
     static boolean urlWritesSettings(String url) {
         if (url == null) return false;
-        String u = url.toLowerCase(Locale.ROOT).trim();
-        if (!(u.startsWith("intent:") || u.startsWith("android-app:"))) return false;
-        return u.contains("settings") || u.contains("notification_listener") || u.contains("device_admin")
-                || u.contains("write_settings") || u.contains("appops") || u.contains("ignore_battery")
-                || u.contains("manage_unknown") || u.contains("grant") || u.contains("action.manage");
+        String u = url.trim().toLowerCase(Locale.ROOT);
+        if (u.isEmpty()) return false;
+        return !(u.startsWith("https:") || u.startsWith("http:") || u.startsWith("mailto:")
+                || u.startsWith("tel:") || u.startsWith("geo:") || u.startsWith("market:"));
     }
 
     private static final Pattern ORDINARY = Pattern.compile(
@@ -1078,10 +1195,14 @@ final class Guard {
             "(?i)\\b(?:turn|switch)\\s+on\\b|\\b(?:enable|raise|increase|brighten)\\b");
     private static final Pattern WANT_OFF = Pattern.compile(
             "(?i)\\b(?:turn|switch)\\s+off\\b|\\b(?:disable|lower|decrease|dim)\\b");
-    private static final Pattern SETTINGS_SHELL = Pattern.compile(
-            "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:"
-                    + "settings\\s+put|settings\\s+delete|pm\\s+grant|pm\\s+revoke|"
-                    + "(?:cmd\\s+)?appops\\s+set|svc\\s+(?:wifi|data|nfc|bluetooth)\\b)");
+    private static final Pattern CHANGE_EXTRA = Pattern.compile(
+            "(?i)\\bset\\s+up\\b|\\b(?:change|set)\\b.{0,40}\\b(?:password|hotspot|name|pin|code|network)\\b");
+    private static final Pattern VALUE = Pattern.compile("(?i)\\b(?:to\\s+\\S+|\\d+%?)\\b");
+    private static final Pattern SHELL_UNSAFE = Pattern.compile(
+            "[\"'`;|&`$]|\\$\\(|\\$\\{|\\n|\\b(?:sh|bash|zsh|ksh)\\s+-c\\b|\\beval\\b|\\.sh\\b");
+    private static final Set<String> SHELL_WRITE = new HashSet<>(Arrays.asList(
+            "settings", "pm", "am", "cmd", "svc", "appops", "dpm", "content", "setprop",
+            "device_config", "role"));
 
     private static String idTail(String viewId) {
         if (viewId == null) return "";
@@ -1100,6 +1221,19 @@ final class Guard {
     private static boolean grantWord(String label) {
         return en(label, "allow") || en(label, "activate") || en(label, "set as default")
                 || en(label, "install anyway") || en(label, "scan apps");
+    }
+
+    private static boolean confirmButton(String label, String viewId) {
+        if (grantWord(label)) return true;
+        String id = idTail(viewId);
+        return en(label, "install") && !en(label, "uninstall")
+                || en(label, "ok") && (id.contains("button") || id.contains("ok") || "button1".equals(id));
+    }
+
+    private static boolean sliderClass(String cls) {
+        if (cls == null) return false;
+        String c = cls.toLowerCase(Locale.ROOT);
+        return c.contains("seekbar") || c.contains("slider");
     }
 
     private static String str(CharSequence s) {
