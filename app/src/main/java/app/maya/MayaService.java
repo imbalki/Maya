@@ -292,6 +292,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             marks.onClicked(event.getSource(), event.getEventTime());
             return;
         }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getClassName() != null
+                && event.getPackageName() != null) {
+            frontClass = event.getClassName().toString();
+        }
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         if (!Background.hiddenChats().isEmpty()) HiddenMute.check(this); // another app in front on a hidden screen?
         recheckLock();
@@ -386,6 +390,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     /** The app in front (the home screen and Recents count as apps). */
     private String frontApp;
+    /** Activity or window class last reported in front, for settings-page ids. */
+    private String frontClass;
+
+    String foregroundClass() {
+        return frontClass;
+    }
 
     private java.util.Set<String> launchers;
 

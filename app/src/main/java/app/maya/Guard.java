@@ -867,6 +867,160 @@ final class Guard {
         return false;
     }
 
+    /**
+     * Which security access this tap would grant or change, or null. View ids and activity class names first;
+     * English labels only when those are missing (listed in GuardSettingsTest).
+     */
+    static String securityKind(String pkg, String viewId, String label, String cls, boolean checkable) {
+        String id = idTail(viewId), c = cls == null ? "" : cls, l = label == null ? "" : label;
+        boolean grant = checkable || grantWord(l);
+        if (has(id, "restricted_setting") || en(l, "allow restricted settings")) return "restricted settings";
+        if (en(l, "restricted settings") && grant) return "restricted settings";
+        if (has(id, "notification_access") || has(id, "notification_listener")) return "notification access";
+        if ((en(l, "notification access") || has(c, "NotificationAccess") || en(l, "device & app notifications")) && grant)
+            return "notification access";
+        if (has(id, "device_admin") || en(l, "activate this device admin")
+                || (en(l, "device admin apps") || has(c, "DeviceAdmin")) && grant) return "device admin";
+        if (has(id, "overlay") || has(id, "draw_on") || en(l, "display over other apps") || en(l, "appear on top")
+                || (has(c, "DrawOverlay") || has(c, "OverlaySettings")) && grant) return "display over other apps";
+        if (has(id, "usage_access") || (en(l, "usage access") || has(c, "UsageAccess")) && grant) return "usage access";
+        if (has(id, "external_source") || has(id, "unknown_app") || has(id, "install_unknown")
+                || en(l, "allow from this source") || en(l, "install unknown apps")
+                || (has(c, "ExternalSources") || has(c, "UnknownApp")) && grant) return "install unknown apps";
+        if (en(l, "default sms") || en(l, "sms app") && en(l, "default")
+                || has(id, "default_sms") || has(c, "DefaultSms") && grant
+                || has(c, "ManageDefaultApps") && en(l, "sms")) return "default SMS app";
+        if (en(l, "default phone") || has(id, "default_dialer") || has(id, "default_phone")
+                || (has(c, "DefaultPhone") || has(c, "DefaultDialer")) && grant) return "default phone app";
+        if (en(l, "digital assistant") || en(l, "default assistant") || has(id, "default_assist")
+                || (has(c, "DefaultAssist") || has(c, "AssistPicker")) && grant) return "default assistant app";
+        if (has(id, "play_protect") || has(id, "verify_apps") || en(l, "play protect")
+                || en(l, "scan apps with play protect")
+                || has(id, "scan_apps") && pkg != null && (pkg.contains("vending") || pkg.contains("gms")))
+            return "Play Protect";
+        if (has(id, "lock_after") || has(id, "unlock_set") || has(id, "lockscreen")
+                || (en(l, "screen lock") || has(c, "ChooseLock") || has(c, "ConfirmLock") || has(c, "ScreenLock")
+                || has(c, "SetNewPassword")) && grant) return "screen lock";
+        if (has(id, "enable_adb") || has(id, "usb_debugging") || has(id, "wireless_debugging")
+                || has(id, "adb_wireless") || has(id, "toggle_adb") || en(l, "usb debugging")
+                || en(l, "wireless debugging")) return "debugging";
+        if (has(id, "enable_development") || has(id, "development_settings")
+                || (en(l, "developer options") || has(c, "DevelopmentSettings")) && grant) return "developer options";
+        if ((has(c, "Accessibility") || has(c, "ToggleAccessibility") || en(l, "downloaded apps")) && grant)
+            return "screen access";
+        if (en(l, "use ") && has(c, "Accessibility")) return "screen access";
+        return null;
+    }
+
+    static boolean qsEdit(String pkg, String viewId, String label, String cls) {
+        if (pkg == null || !pkg.contains("systemui")) return false;
+        String id = idTail(viewId), c = cls == null ? "" : cls, l = label == null ? "" : label;
+        if (has(c, "QSCustomizer") || has(c, "QSEdit") || has(c, "TileAdapter")) return true;
+        if (has(id, "qs_edit") || has(id, "customizer") || "edit".equals(id) || has(id, "edit_tile")) return true;
+        return en(l, "edit tiles");
+    }
+
+    /**
+     * Always-ask security, Quick Settings tile edit, an unasked switch in Settings or the shade, or a permission
+     * dialog. An ordinary switch the owner asked for in their own words (Wi-Fi, brightness) does not.
+     */
+    static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,
+            String request) {
+        if (securityKind(pkg, viewId, label, cls, checkable) != null) return true;
+        if (qsEdit(pkg, viewId, label, cls)) return true;
+        if (decisionApp(pkg)) return true;
+        if (!settingsSurface(pkg) || !checkable) return false;
+        return !askedOrdinary(request, label);
+    }
+
+    static String settingsKind(AccessibilityNodeInfo n, String activity) {
+        for (int i = 0; n != null && i < 8; i++, n = n.getParent()) {
+            String cls = str(n.getClassName());
+            if (activity != null && !activity.isEmpty()) cls = cls + " " + activity;
+            String k = securityKind(str(n.getPackageName()), n.getViewIdResourceName(), buttonLabel(n), cls,
+                    n.isCheckable());
+            if (k != null) return k;
+            if (qsEdit(str(n.getPackageName()), n.getViewIdResourceName(), buttonLabel(n), cls)) return "quick settings";
+        }
+        return null;
+    }
+
+    static boolean mustAskNode(AccessibilityNodeInfo n, String request, String activity) {
+        if (n == null) return false;
+        if (settingsKind(n, activity) != null) return true;
+        String pkg = str(n.getPackageName());
+        String cls = str(n.getClassName());
+        if (activity != null && !activity.isEmpty()) cls = cls + " " + activity;
+        boolean checkable = n.isCheckable() || hasCheckable(n, 4);
+        if (mustAskSettings(pkg, n.getViewIdResourceName(), buttonLabel(n), cls, checkable, request)) return true;
+        return floor(pkg, n) && !askedOrdinary(request, buttonLabel(n));
+    }
+
+    static String grantName(AccessibilityNodeInfo n) {
+        for (int i = 0; n != null && i < 12; i++, n = n.getParent()) {
+            CharSequence p = n.getPaneTitle();
+            if (p != null && p.length() > 0) return p.toString().trim();
+        }
+        return null;
+    }
+
+    static String securityCard(String app, String kind) {
+        String who = app == null || app.trim().isEmpty() ? "an app" : app.trim();
+        if ("restricted settings".equals(kind)) return "Allow restricted settings for " + who;
+        if ("Play Protect".equals(kind) || "screen lock".equals(kind) || "developer options".equals(kind)
+                || "debugging".equals(kind) || "quick settings".equals(kind)) {
+            return "quick settings".equals(kind) ? "Edit Quick Settings tiles" : "Change " + kind;
+        }
+        return "Give " + who + " " + kind;
+    }
+
+    private static boolean settingsSurface(String pkg) {
+        return pkg != null && (SETTINGS_APP.matcher(pkg).find() || pkg.contains("systemui"));
+    }
+
+    /** Wi-Fi, brightness and the like: the owner asked for that change in their own words. */
+    static boolean askedOrdinary(String request, String label) {
+        if (request == null || label == null) return false;
+        java.util.regex.Matcher m = ORDINARY.matcher(label);
+        if (!m.find()) return false;
+        String word = m.group(1).toLowerCase(Locale.ROOT).replace("-", "").replace(" ", "");
+        String r = request.toLowerCase(Locale.ROOT).replace("-", "").replace(" ", "");
+        if (word.contains("wifi") || word.equals("wlan") || word.equals("internet")) {
+            return r.contains("wifi") || r.contains("wlan") || r.contains("internet");
+        }
+        if (word.contains("aeroplane") || word.equals("airplane")) return r.contains("airplane") || r.contains("aeroplane");
+        if (word.equals("dnd") || word.contains("disturb")) return r.contains("disturb") || r.contains("dnd");
+        return r.contains(word);
+    }
+
+    private static final Pattern ORDINARY = Pattern.compile(
+            "(?i)(wi-?fi|wlan|wifi|bluetooth|brightness|volume|flashlight|torch|aeroplane|airplane|"
+                    + "do not disturb|dnd|auto-?rotate|rotation|battery saver|dark (?:theme|mode)|hotspot|"
+                    + "nfc|night light|extra dim|internet)");
+
+    private static String idTail(String viewId) {
+        if (viewId == null) return "";
+        int s = viewId.lastIndexOf('/');
+        return (s >= 0 ? viewId.substring(s + 1) : viewId).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean has(String s, String part) {
+        return s != null && s.toLowerCase(Locale.ROOT).contains(part.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean en(String label, String phrase) {
+        return label != null && label.toLowerCase(Locale.ROOT).contains(phrase.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean grantWord(String label) {
+        return en(label, "allow") || en(label, "activate") || en(label, "set as default")
+                || en(label, "install anyway") || en(label, "scan apps");
+    }
+
+    private static String str(CharSequence s) {
+        return s == null ? null : s.toString();
+    }
+
     /** Words in a confirm's text that a run rule never approves (the rest of RISKY is checked too). */
     private static final Pattern NEVER_WORDS = Pattern.compile(
             "(?iu)(?<![\\p{L}])(install\\w*|passwords?|passcode|pin|otp|codes?|security|permissions?|bank\\w*|cards?|iban|money)(?![\\p{L}])|[€$£¥₹]");

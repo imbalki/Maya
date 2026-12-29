@@ -3693,28 +3693,35 @@ final class Tools {
         Guard.Must a = Guard.must(svc, target), b = Guard.must(svc, hit);
         final Guard.Must must = a == Guard.Must.PAY || b == null || a == Guard.Must.DELETE && b == Guard.Must.SEND ? a : b;
         String mode = mode(pkg);
-        if ("trust".equals(mode) && must == null) return null;
         String label = Guard.buttonLabel(target);
+        String request = ChatHub.get(svc).currentRequest();
+        String activity = svc.foregroundClass();
+        String kind = Guard.settingsKind(target, activity);
+        if (kind == null && hit != null) kind = Guard.settingsKind(hit, activity);
+        boolean settingsAsk = kind != null || Guard.mustAskNode(target, request, activity)
+                || (hit != null && Guard.mustAskNode(hit, request, activity));
+        if ("trust".equals(mode) && must == null && !settingsAsk) return null;
         String app = frontName();
         Guard.remember(svc, label, pkg, app);
         AccessibilityNodeInfo pressed = hit != null ? hit : target; // (not what was aimed at, when something else gets the tap)
-        if ((must == null || must == Guard.Must.DELETE) && !ruleRun()
+        if ((must == null || must == Guard.Must.DELETE) && !settingsAsk && !ruleRun()
                 && Guard.listed(svc, "allow", Guard.buttonLabel(pressed), str(pressed.getPackageName()))) return null; // the user said: never ask for this one
-        String what = "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
-        java.util.function.Function<String, String> card = in -> tapCard(label, in); // the same, on the user's card
+        String match = kind == null ? null : Guard.securityCard(Guard.grantName(target), kind);
+        String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
+        java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
-        boolean ask = must != null || userAsks || Guard.floor(pkg, target) || (hit != null && Guard.floor(str(hit.getPackageName()), hit))
+        boolean ask = must != null || userAsks || settingsAsk
                 || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)));
         if (ask) {
             boolean send = must == Guard.Must.SEND || must == null && (Guard.sends(svc, target) || (hit != null && Guard.sends(svc, hit)));
             // the run rule covers a button that only opens an editor ("Reply all"), never one that sends or pays
-            boolean byRule = must == null && !userAsks && Guard.sends(svc, target)
+            boolean byRule = must == null && !userAsks && match == null && Guard.sends(svc, target)
                     && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
             // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
             // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
             // switch or a button on the user's list, which have no such word
-            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit));
-            return guardAction(what, card, draft(), send, byRule, other, must);
+            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit) || match != null);
+            return guardAction(what, card, draft(), send, byRule, other, must, match);
         }
         if (!"smart".equals(mode)) return null;
         return review(what, card, target, draft(),
@@ -3805,12 +3812,17 @@ final class Tools {
      */
     private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
                                boolean byRule, boolean otherRisk, Guard.Must must) throws InterruptedException {
+        return guardAction(what, card, detail, send, byRule, otherRisk, must, null);
+    }
+
+    private String guardAction(String what, java.util.function.Function<String, String> card, String detail, boolean send,
+                               boolean byRule, boolean otherRisk, Guard.Must must, String match) throws InterruptedException {
         if (must == Guard.Must.PAY) {
             String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
         // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
-        if (Guard.takeApproval(must, send, send ? detail : null, otherRisk)) return null;
+        if (Guard.takeApproval(must, send, send ? detail : match, otherRisk || match != null)) return null;
         String app = frontName();
         if (byRule) {
             noteInChat(McpServer.CALLER_CHAT.get(), svc.getString(R.string.run_rule_approved, card.apply(app)));
