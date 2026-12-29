@@ -1472,7 +1472,10 @@ public class TapToTalkFlowTest {
 
     @Test
     public void aLongRequestWithPausesIsJoinedAndSentOnceAfterSilence() {
-        TestRig rig = listening();
+        TestRig rig = new TestRig();
+        rig.way = SpeechDoubt.FED; // (Maya's own recording: nothing is lost between runs, so it is sent)
+        assertTrue(rig.controller.start(rig.owner));
+        rig.lastCb().onReady();
         rig.lastCb().onPartial("send a message");
         rig.scheduler.advanceBy(2000);
         serviceEnds(rig, "send a message");
