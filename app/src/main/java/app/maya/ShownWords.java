@@ -115,15 +115,17 @@ final class ShownWords {
     }
 
     /**
-     * Whether words of before are gone from after, not just corrected: gone with nothing in their place, or clearly
-     * fewer than came. A replacement of about as many words, a dropped filler or repeat, digits, and joined or split
-     * words are not a loss.
+     * Whether words of before are gone from after, not just corrected: gone with nothing in their place, clearly
+     * fewer than came, or most of the shown words gone. A replacement of about as many words, including three or four
+     * in a longer sentence that still matches, is not a loss.
      */
     static boolean isLoss(String before, String after) {
         List<String> a = alignTokens(before), b = alignTokens(after);
         if (a.isEmpty()) return false;
         boolean[] ma = new boolean[a.size()], mb = new boolean[b.size()];
         markLcs(a, b, ma, mb);
+        List<String> shown = words(before);
+        if (shown.size() >= 3 && inOrder(shown, words(after)) * 2 < shown.size()) return true;
         int i = 0, j = 0;
         while (i < a.size() || j < b.size()) {
             int i0 = i, j0 = j;
@@ -134,7 +136,6 @@ final class ShownWords {
             int came = j - j0;
             if (came == 0 && gone >= 1) return true;
             if (gone - came >= 2) return true;
-            if (gone >= 3) return true; // another part, not a one- or two-word rewrite
             if (i < a.size() && j < b.size()) {
                 i++;
                 j++;

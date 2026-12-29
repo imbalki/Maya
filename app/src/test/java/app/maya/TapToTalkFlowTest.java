@@ -1506,6 +1506,7 @@ public class TapToTalkFlowTest {
     public void aPartDroppedByTheNextPartialStaysAndNothingIsSent() {
         TestRig r = session();
         last(r).onPartial(ShownWordsTest.BEFORE);
+        last(r).onPartial(ShownWordsTest.START + " please tell me");
         last(r).onPartial(ShownWordsTest.AFTER);
         assertEquals(ShownWordsTest.KEPT, r.controller.machine.words());
         r.controller.stop();
@@ -1554,6 +1555,47 @@ public class TapToTalkFlowTest {
             assertEquals(pair[1], r.controller.machine.words());
             assertEquals(pair[1], r.controller.takeSpoken());
         }
+    }
+
+    @Test
+    public void threeAndFourWordRewritesInALongerSentenceAreSent() {
+        String[][] steps = {
+                {"meet them outside after the science museum opening hours tonight",
+                        "see you near after the science museum opening hours tonight"},
+                {"meet them outside soon after the science museum opening hours tonight",
+                        "see you near now after the science museum opening hours tonight"},
+                {"I want to book a table for eight people tonight",
+                        "I want to reserve seats at eight people tonight"},
+                {"I want to book a table for eight people tonight soon",
+                        "I want to reserve seats at seven people tonight soon"},
+                {"I want to book a table for eight people tonight",
+                        "I want to book a table for this Saturday morning"},
+                {"I want to book a table for eight people tonight soon",
+                        "I want to book a table for this Saturday morning instead"},
+        };
+        assertEquals(6, steps.length);
+        for (String[] pair : steps) {
+            TestRig r = listening();
+            r.lastCb().onPartial(pair[0]);
+            r.controller.stop();
+            r.lastCb().onFinal(pair[1]);
+            assertEquals(pair[1], r.controller.machine.words());
+            assertEquals(pair[1], r.controller.takeSpoken());
+        }
+    }
+
+    @Test
+    public void aCompletelyNewPartStaysAndNothingIsSent() {
+        String first = "meet them outside after the science museum opening hours tonight";
+        String next = "how much does a ticket cost for Friday morning there";
+        TestRig r = listening();
+        r.lastCb().onPartial(first);
+        r.lastCb().onPartial(next);
+        r.controller.stop();
+        r.lastCb().onFinal(next);
+        assertEquals(first + " " + next, r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
     }
 
     @Test
@@ -1632,6 +1674,14 @@ public class TapToTalkFlowTest {
         assertEquals(hebrew, he.controller.machine.words());
         assertNull(he.controller.takeSpoken());
         assertTrue(he.controller.machine.snapshot("").doubted);
+
+        TestRig to = listening();
+        to.lastCb().onPartial("I want to know the opening hours tonight");
+        to.controller.stop();
+        to.lastCb().onFinal("I want know the opening hours tonight");
+        assertEquals("I want to know the opening hours tonight", to.controller.machine.words());
+        assertNull(to.controller.takeSpoken());
+        assertTrue(to.controller.machine.snapshot("").doubted);
     }
 
     // ------------------------------------------------------------------ Maya's recording into the on-device session

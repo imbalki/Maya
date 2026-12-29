@@ -8,7 +8,7 @@ import org.junit.Test;
 
 public class ShownWordsTest {
 
-    private static final String START = "I want to know the opening hours of the science museum in Chennai and";
+    static final String START = "I want to know the opening hours of the science museum in Chennai and";
     static final String BEFORE = START + " also how much you take it cost for";
     static final String AFTER = START + " please tell me which date of the week is released crowded";
     static final String KEPT = BEFORE + " please tell me which date of the week is released crowded";
@@ -160,6 +160,24 @@ public class ShownWordsTest {
         assertFalse(ShownWords.isLoss(
                 "I want to know the opening hours of the science museum in Chennai and also how much a ticket costs",
                 "I want to know the opening hours of the science museum in Chennai and also how much a ticket costs"));
+        assertFalse(ShownWords.isLoss(
+                "meet them outside after the science museum opening hours tonight",
+                "see you near after the science museum opening hours tonight"));
+        assertFalse(ShownWords.isLoss(
+                "meet them outside soon after the science museum opening hours tonight",
+                "see you near now after the science museum opening hours tonight"));
+        assertFalse(ShownWords.isLoss(
+                "I want to book a table for eight people tonight",
+                "I want to reserve seats at eight people tonight"));
+        assertFalse(ShownWords.isLoss(
+                "I want to book a table for eight people tonight soon",
+                "I want to reserve seats at seven people tonight soon"));
+        assertFalse(ShownWords.isLoss(
+                "I want to book a table for eight people tonight",
+                "I want to book a table for this Saturday morning"));
+        assertFalse(ShownWords.isLoss(
+                "I want to book a table for eight people tonight soon",
+                "I want to book a table for this Saturday morning instead"));
     }
 
     @Test
@@ -221,6 +239,65 @@ public class ShownWordsTest {
         assertEquals(all, w.finalResult(all));
         assertFalse(w.lost());
         assertEquals("", w.open());
+    }
+
+    @Test
+    public void threeAndFourWordRewritesInALongerSentenceAreShownOnce() {
+        String[][] steps = {
+                {"meet them outside after the science museum opening hours tonight",
+                        "see you near after the science museum opening hours tonight"},
+                {"meet them outside soon after the science museum opening hours tonight",
+                        "see you near now after the science museum opening hours tonight"},
+                {"I want to book a table for eight people tonight",
+                        "I want to reserve seats at eight people tonight"},
+                {"I want to book a table for eight people tonight soon",
+                        "I want to reserve seats at seven people tonight soon"},
+                {"I want to book a table for eight people tonight",
+                        "I want to book a table for this Saturday morning"},
+                {"I want to book a table for eight people tonight soon",
+                        "I want to book a table for this Saturday morning instead"},
+        };
+        assertEquals(6, steps.length);
+        for (String[] pair : steps) {
+            assertTrue(pair[0], pair[0].trim().split("\\s+").length >= 9);
+            ShownWords w = new ShownWords();
+            assertEquals(pair[0], w.partial(pair[0]));
+            assertEquals(pair[1], w.finalResult(pair[1]));
+            assertFalse("shown twice or held as a loss: " + pair[0] + " → " + pair[1], w.lost());
+            assertEquals("", w.open());
+        }
+    }
+
+    @Test
+    public void aCompletelyNewPartIsKept() {
+        String first = "meet them outside after the science museum opening hours tonight";
+        String next = "how much does a ticket cost for Friday morning there";
+        assertTrue(ShownWords.isLoss(first, next));
+        ShownWords w = new ShownWords();
+        assertEquals(first, w.partial(first));
+        assertEquals(first + " " + next, w.partial(next));
+        assertTrue(w.lost());
+        assertEquals(first + " " + next, w.finalResult(next));
+        assertTrue(w.lost());
+    }
+
+    @Test
+    public void toGoAndUpGoneWithNothingAreALoss() {
+        assertTrue(ShownWords.isLoss("I want to know the opening hours tonight", "I want know the opening hours tonight"));
+        assertTrue(ShownWords.isLoss("please go home after dinner tonight soon", "please home after dinner tonight soon"));
+        assertTrue(ShownWords.isLoss("please turn up the heat after dinner tonight", "please turn the heat after dinner tonight"));
+        ShownWords to = new ShownWords();
+        to.partial("I want to know the opening hours tonight");
+        assertEquals("I want to know the opening hours tonight", to.finalResult("I want know the opening hours tonight"));
+        assertTrue(to.lost());
+        ShownWords go = new ShownWords();
+        go.partial("please go home after dinner tonight soon");
+        assertEquals("please go home after dinner tonight soon", go.finalResult("please home after dinner tonight soon"));
+        assertTrue(go.lost());
+        ShownWords up = new ShownWords();
+        up.partial("please turn up the heat after dinner tonight");
+        assertEquals("please turn up the heat after dinner tonight", up.finalResult("please turn the heat after dinner tonight"));
+        assertTrue(up.lost());
     }
 
     @Test
