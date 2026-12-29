@@ -1230,7 +1230,8 @@ final class Tools {
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        if ((shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
+        boolean settingsCmd = Guard.shellChangesSettings(cmd);
+        if ((shellAsk(chat) || remote || settingsCmd) && !Guard.takeApproval(false, cmd, settingsCmd)) {
             MayaCards.next(MayaCards.Action.COMMAND);
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false);
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
@@ -2478,7 +2479,8 @@ final class Tools {
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
         // a rule's run works for someone else's message: a link could carry the user's data away
-        if (ruleRun() && !Guard.takeApproval(false, url)) {
+        boolean writes = Guard.urlWritesSettings(url);
+        if ((ruleRun() || writes) && !Guard.takeApproval(false, url, writes)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_open_url, MailFlow.isMailto(url) ? "a new mail" : url), false);
             if (!answer.startsWith("APPROVED")) return "Not opened. " + answer;
         }
@@ -3706,7 +3708,7 @@ final class Tools {
         AccessibilityNodeInfo pressed = hit != null ? hit : target; // (not what was aimed at, when something else gets the tap)
         if ((must == null || must == Guard.Must.DELETE) && !settingsAsk && !ruleRun()
                 && Guard.listed(svc, "allow", Guard.buttonLabel(pressed), str(pressed.getPackageName()))) return null; // the user said: never ask for this one
-        String match = kind == null ? null : Guard.securityCard(Guard.grantName(target), kind);
+        String match = settingsAsk ? Guard.securityCard(Guard.grantName(target), kind) : null;
         String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
         java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
@@ -3719,8 +3721,8 @@ final class Tools {
                     && (hit == null || Guard.riskyLabel(hit) == null || Guard.sends(svc, hit)) && Guard.runRule(svc, pkg);
             // what an OK given only for sending isn't spent on: a button whose own word pays, buys, deletes… Not a
             // "Send" in a money app (no send for a rule, but what the user's "Send 50 to Anna" was for), nor a
-            // switch or a button on the user's list, which have no such word
-            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit) || match != null);
+            // switch or a button on the user's list, which have no such word. kind == null still stays otherRisk.
+            boolean other = !send && (Guard.otherRisk(target) || Guard.otherRisk(hit) || settingsAsk);
             return guardAction(what, card, draft(), send, byRule, other, must, match);
         }
         if (!"smart".equals(mode)) return null;
@@ -4152,9 +4154,16 @@ final class Tools {
         long d = Math.max(50, Math.min(3000, a.optLong("duration_ms", 300)));
         try {
             String before = ready();
-            AccessibilityNodeInfo start = Guard.nodeAt(windows(), x1, y1);
+            List<AccessibilityWindowInfo> windows = windows();
+            AccessibilityNodeInfo start = Guard.nodeAt(windows, x1, y1);
+            AccessibilityNodeInfo end = Guard.nodeAt(windows, x2, y2);
             final String press = button(start);
-            String blocked = tap || Guard.slider(start) ? guard(null, start) : guardStroke(null, x1, y1, x2, y2);
+            String request = ChatHub.get(svc).currentRequest();
+            String activity = svc.foregroundClass();
+            boolean settings = Guard.mustAskNode(start, request, activity)
+                    || Guard.mustAskNode(end, request, activity);
+            String blocked = tap || Guard.slider(start) || settings
+                    ? guard(null, start != null ? start : end) : guardStroke(null, x1, y1, x2, y2);
             if (blocked != null) return blocked;
             if (WAITED.get()) { // as for a tap
                 before = readyAgain();

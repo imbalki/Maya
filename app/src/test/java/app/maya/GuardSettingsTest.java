@@ -171,4 +171,116 @@ public class GuardSettingsTest {
         assertTrue(TestFiles.read("linux/system-prompt.md").contains(line));
         assertTrue(TestFiles.read("linux/lite-prompt.md").contains(line));
     }
+
+    @Test
+    public void ownerAskedForItNeedsAnActionOnThatSetting() {
+        assertTrue(Guard.askedOrdinary("turn on Wi-Fi", "Wi-Fi"));
+        assertTrue(Guard.askedOrdinary("lower the brightness", "Brightness"));
+        assertFalse("negated", Guard.askedOrdinary("Do not turn on Wi-Fi", "Wi-Fi"));
+        assertFalse("a look-up", Guard.askedOrdinary("price of a Wi-Fi router", "Wi-Fi"));
+        assertFalse("a question", Guard.askedOrdinary("is Wi-Fi on?", "Wi-Fi"));
+        assertFalse("asked on does not cover off", Guard.askedOrdinary("turn on Wi-Fi", "Wi-Fi", true));
+        assertTrue("asked on covers turning it on", Guard.askedOrdinary("turn on Wi-Fi", "Wi-Fi", false));
+        assertFalse("no action word", Guard.askedOrdinary("Wi-Fi", "Wi-Fi"));
+        assertFalse("wording we cannot judge", Guard.askedOrdinary("वाईफाई", "Wi-Fi"));
+        assertTrue("still asks when the request named Wi-Fi as a look-up",
+                Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
+                        "Wi-Fi", "", true, "price of a Wi-Fi router"));
+    }
+
+    @Test
+    public void samsungPlayAndPermissionPackagesAskByPackageAndPage() {
+        assertTrue(Guard.mustAskSettings("com.samsung.android.rampart",
+                "com.samsung.android.rampart:id/switch_widget", "Auto Blocker", "", true, "take a screenshot"));
+        assertTrue(Guard.mustAskSettings("com.samsung.android.lool",
+                "com.samsung.android.lool:id/switch_widget", "Device care", "", true, "take a screenshot"));
+        assertTrue(Guard.mustAskSettings("com.android.permissioncontroller",
+                "android:id/button1", "Allow", "", false, "take a screenshot"));
+        assertTrue(Guard.mustAskSettings("com.google.android.gms",
+                "com.google.android.gms:id/play_protect_toggle", "Scan apps with Play Protect", "", true,
+                "take a screenshot"));
+        assertFalse("Play Store shopping is not a security page",
+                Guard.mustAskSettings(VENDING, "com.android.vending:id/auto_update", "Auto-update",
+                        "com.android.vending.AssetBrowserActivity", true, "take a screenshot"));
+        assertTrue(Guard.mustAskSettings(VENDING, "com.android.vending:id/play_protect_toggle",
+                "Scan apps with Play Protect", "", true, "take a screenshot"));
+    }
+
+    @Test
+    public void unknownAppAndKindAskOnceAndNeverKeepAYes() {
+        String unknown = Guard.securityCard(null, null);
+        assertTrue(unknown.contains("an app, I could not read its name"));
+        String named = Guard.securityCard("Messages", "screen access");
+        assertFalse(named.contains("I could not read its name"));
+        McpServer.CALLER_CHAT.set("t");
+        Guard.approved("OK");
+        assertFalse("a general yes does not cover an unknown setting", Guard.takeApproval(false, unknown, true));
+        Guard.approved(unknown);
+        assertTrue(Guard.takeApproval(false, unknown, true));
+        assertFalse("the yes was for that one press", Guard.takeApproval(false, unknown, true));
+    }
+
+    @Test
+    public void swipeLongPressAndShellGoThroughTheSettingsCheck() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String swipe = tools.substring(tools.indexOf("private String swipe("),
+                tools.indexOf("private String guardStroke("));
+        assertTrue("phone_swipe uses the same settings check as a tap",
+                swipe.contains("mustAskNode") || swipe.contains("settingsKind") || swipe.contains("strokeAsks"));
+        assertTrue(swipe.contains("guard("));
+        String scroll = tools.substring(tools.indexOf("private String scroll("),
+                tools.indexOf("private String swipe("));
+        assertFalse("scrolling the page does not ask", scroll.contains("mustAskNode"));
+        assertTrue("long_press goes through tap's guard",
+                tools.contains("case \"long_press\": return text(tap(a, true))"));
+        assertTrue(tools.contains("case \"long_press\": r = tap(a, true);"));
+        String g = tools.substring(tools.indexOf("private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit)"),
+                tools.indexOf("\n    private String tapCard"));
+        assertTrue("kind == null still treats the press as otherRisk",
+                g.contains("settingsAsk") && (g.contains("other = ") || g.contains("boolean other")));
+        assertFalse("a missing kind must not drop the card match",
+                g.contains("String match = kind == null ? null"));
+        String shell = tools.substring(tools.indexOf("private String phoneShell("),
+                tools.indexOf("private String installs("));
+        assertTrue(shell.contains("shellChangesSettings") || shell.contains("Guard.shellChangesSettings"));
+        String open = tools.substring(tools.indexOf("private String openUrlChecked("),
+                tools.indexOf("private String runOnComputer("));
+        assertTrue(open.contains("urlWritesSettings") || open.contains("Guard.urlWritesSettings"));
+        String guardSrc = TestFiles.read("src/main/java/app/maya/Guard.java");
+        String floor = guardSrc.substring(guardSrc.indexOf("static boolean floor("),
+                guardSrc.indexOf("static String securityKind("));
+        assertFalse("a row that only opens a page does not ask",
+                floor.contains("hasCheckable(row"));
+        String askNode = guardSrc.substring(guardSrc.indexOf("static boolean mustAskNode("),
+                guardSrc.indexOf("static String grantName("));
+        assertFalse(askNode.contains("hasCheckable(n, 4)"));
+        String grant = guardSrc.substring(guardSrc.indexOf("static String grantName("),
+                guardSrc.indexOf("static String securityCard("));
+        assertTrue(grant.contains("getPaneTitle"));
+        assertTrue(grant.contains("getText") || grant.contains("getContentDescription"));
+    }
+
+    @Test
+    public void shellAndIntentThatWriteASettingAreCaught() {
+        assertTrue(Guard.shellChangesSettings("settings put secure location_mode 0"));
+        assertTrue(Guard.shellChangesSettings("pm grant com.foo android.permission.CAMERA"));
+        assertTrue(Guard.shellChangesSettings("cmd appops set com.foo CAMERA deny"));
+        assertFalse(Guard.shellChangesSettings("settings get secure location_mode"));
+        assertFalse(Guard.shellChangesSettings("pm list packages"));
+        assertTrue(Guard.urlWritesSettings(
+                "intent:#Intent;action=android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS;end"));
+        assertFalse(Guard.urlWritesSettings("https://play.google.com/store/apps/details?id=foo"));
+        assertFalse(Guard.urlWritesSettings("mailto:a@b.com"));
+    }
+
+    @Test
+    public void aPageRowWithoutItsOwnSwitchDoesNotAsk() {
+        assertFalse(Guard.mustAskSettings(SETTINGS, "android:id/title", "Connections",
+                "android.widget.TextView", false, "take a screenshot"));
+        assertFalse(Guard.mustAskSettings(SETTINGS, "android:id/title", "Network & internet",
+                "android.widget.TextView", false, "open settings"));
+        assertTrue("the switch itself still asks",
+                Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
+                        "Wi-Fi", "", true, "take a screenshot"));
+    }
 }

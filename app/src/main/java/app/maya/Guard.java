@@ -835,7 +835,8 @@ final class Guard {
         return pkg != null && DECISION_APP.matcher(pkg).find();
     }
 
-    private static final Pattern SETTINGS_APP = Pattern.compile("(?i)(settings|security)");
+    private static final Pattern SETTINGS_APP = Pattern.compile(
+            "(?i)(settings|security|rampart|lool|permissioncontroller)");
 
     /**
      * A tap that asks whatever its label says, in an app that isn't on Trust: anything in a permission dialog or an
@@ -846,24 +847,13 @@ final class Guard {
     static boolean floor(String pkg, AccessibilityNodeInfo n) {
         if (pkg == null || n == null) return false;
         if (DECISION_APP.matcher(pkg).find()) return true;
-        if (!SETTINGS_APP.matcher(pkg).find()) return false;
-        // the row this tap is in: the tapped node or the nearest clickable thing around it (not the list itself)
+        if (!settingsSurface(pkg, n.getViewIdResourceName(), buttonLabel(n), str(n.getClassName()))) return false;
+        // only the switch asks: a clickable row that opens another page does not, even when a switch sits beside it
         AccessibilityNodeInfo row = n;
         for (int i = 0; row != null && i < 8; i++, row = row.getParent()) {
-            if (row.isCheckable()) return true; // the switch itself, or a row that is one
-            if (row.isClickable()) break;
-            if (row.isScrollable()) return false; // reached the list: a heading, plain text
+            if (row.isCheckable()) return true;
+            if (row.isClickable() || row.isScrollable()) return false;
         }
-        // a row with a switch inside. That also asks for a row that opens a page and has its switch beside it
-        // (Wi-Fi): Maya can't tell from outside which of the two a tap on the row does, and asking is the safe side
-        return row != null && row.isClickable() && hasCheckable(row, 4);
-    }
-
-    private static boolean hasCheckable(AccessibilityNodeInfo n, int depth) {
-        if (n == null) return false;
-        if (n.isCheckable()) return true;
-        if (depth == 0) return false;
-        for (int i = 0; i < n.getChildCount() && i < 12; i++) if (hasCheckable(n.getChild(i), depth - 1)) return true;
         return false;
     }
 
@@ -926,11 +916,16 @@ final class Guard {
      */
     static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,
             String request) {
+        return mustAskSettings(pkg, viewId, label, cls, checkable, request, null);
+    }
+
+    static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,
+            String request, Boolean checked) {
         if (securityKind(pkg, viewId, label, cls, checkable) != null) return true;
         if (qsEdit(pkg, viewId, label, cls)) return true;
         if (decisionApp(pkg)) return true;
-        if (!settingsSurface(pkg) || !checkable) return false;
-        return !askedOrdinary(request, label);
+        if (!settingsSurface(pkg, viewId, label, cls) || !checkable) return false;
+        return !askedOrdinary(request, label, checked);
     }
 
     static String settingsKind(AccessibilityNodeInfo n, String activity) {
@@ -951,21 +946,42 @@ final class Guard {
         String pkg = str(n.getPackageName());
         String cls = str(n.getClassName());
         if (activity != null && !activity.isEmpty()) cls = cls + " " + activity;
-        boolean checkable = n.isCheckable() || hasCheckable(n, 4);
-        if (mustAskSettings(pkg, n.getViewIdResourceName(), buttonLabel(n), cls, checkable, request)) return true;
-        return floor(pkg, n) && !askedOrdinary(request, buttonLabel(n));
+        AccessibilityNodeInfo sw = switchNode(n);
+        boolean checkable = sw != null;
+        Boolean checked = sw == null ? null : sw.isChecked();
+        if (mustAskSettings(pkg, n.getViewIdResourceName(), buttonLabel(n), cls, checkable, request, checked)) return true;
+        return floor(pkg, n) && !askedOrdinary(request, buttonLabel(n), checked);
+    }
+
+    /** The switch this tap is on, or its label; null when the tap is a row that only opens a page. */
+    private static AccessibilityNodeInfo switchNode(AccessibilityNodeInfo n) {
+        for (int i = 0; n != null && i < 8; i++, n = n.getParent()) {
+            if (n.isCheckable()) return n;
+            if (n.isClickable() || n.isScrollable()) return null;
+        }
+        return null;
     }
 
     static String grantName(AccessibilityNodeInfo n) {
+        String button = buttonLabel(n);
         for (int i = 0; n != null && i < 12; i++, n = n.getParent()) {
             CharSequence p = n.getPaneTitle();
             if (p != null && p.length() > 0) return p.toString().trim();
+            for (CharSequence cs : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+                if (cs == null) continue;
+                String s = cs.toString().trim();
+                if (s.isEmpty() || s.equals(button) || s.length() < 2 || s.length() > 40) continue;
+                if (GENERIC.matcher(s).matches() || ORDINARY.matcher(s).find()) continue;
+                return s;
+            }
         }
         return null;
     }
 
     static String securityCard(String app, String kind) {
-        String who = app == null || app.trim().isEmpty() ? "an app" : app.trim();
+        boolean unknownApp = app == null || app.trim().isEmpty();
+        String who = unknownApp ? "an app, I could not read its name" : app.trim();
+        if (kind == null || kind.trim().isEmpty()) return "Change a setting for " + who;
         if ("restricted settings".equals(kind)) return "Allow restricted settings for " + who;
         if ("Play Protect".equals(kind) || "screen lock".equals(kind) || "developer options".equals(kind)
                 || "debugging".equals(kind) || "quick settings".equals(kind)) {
@@ -974,29 +990,98 @@ final class Guard {
         return "Give " + who + " " + kind;
     }
 
-    private static boolean settingsSurface(String pkg) {
-        return pkg != null && (SETTINGS_APP.matcher(pkg).find() || pkg.contains("systemui"));
+    private static boolean settingsSurface(String pkg, String viewId, String label, String cls) {
+        if (pkg == null) return false;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        if (p.contains("chrome")) return false;
+        if (SETTINGS_APP.matcher(p).find()) return true;
+        if (p.contains("systemui") || p.contains("packageinstaller")) return true;
+        if (p.contains("vending") || p.contains(".gms")) return playSecurity(viewId, label, cls);
+        return p.startsWith("com.android.");
+    }
+
+    private static boolean playSecurity(String viewId, String label, String cls) {
+        String s = ((viewId == null ? "" : viewId) + " " + (label == null ? "" : label) + " "
+                + (cls == null ? "" : cls)).toLowerCase(Locale.ROOT);
+        return s.contains("protect") || s.contains("security") || s.contains("safety")
+                || s.contains("verify") || s.contains("settings");
     }
 
     /** Wi-Fi, brightness and the like: the owner asked for that change in their own words. */
     static boolean askedOrdinary(String request, String label) {
+        return askedOrdinary(request, label, null);
+    }
+
+    /**
+     * As {@link #askedOrdinary(String, String)}; checked: the switch is on now, or null when that is unknown.
+     * Asked "on" does not cover turning it off.
+     */
+    static boolean askedOrdinary(String request, String label, Boolean checked) {
         if (request == null || label == null) return false;
         java.util.regex.Matcher m = ORDINARY.matcher(label);
         if (!m.find()) return false;
         String word = m.group(1).toLowerCase(Locale.ROOT).replace("-", "").replace(" ", "");
-        String r = request.toLowerCase(Locale.ROOT).replace("-", "").replace(" ", "");
+        String r = request.toLowerCase(Locale.ROOT);
+        String compact = r.replace("-", "").replace(" ", "");
+        if (!settingNamed(word, compact)) return false;
+        if (!ACTION.matcher(r).find()) return false;
+        if (r.indexOf('?') >= 0 || QUESTION.matcher(r).find() || LOOK_UP.matcher(r).find()) return false;
+        if (NEGATED.matcher(r).find()) return false;
+        Boolean wantOn = directionOn(r);
+        if (wantOn != null && checked != null && wantOn == checked) return false;
+        return true;
+    }
+
+    private static boolean settingNamed(String word, String compact) {
         if (word.contains("wifi") || word.equals("wlan") || word.equals("internet")) {
-            return r.contains("wifi") || r.contains("wlan") || r.contains("internet");
+            return compact.contains("wifi") || compact.contains("wlan") || compact.contains("internet");
         }
-        if (word.contains("aeroplane") || word.equals("airplane")) return r.contains("airplane") || r.contains("aeroplane");
-        if (word.equals("dnd") || word.contains("disturb")) return r.contains("disturb") || r.contains("dnd");
-        return r.contains(word);
+        if (word.contains("aeroplane") || word.equals("airplane")) {
+            return compact.contains("airplane") || compact.contains("aeroplane");
+        }
+        if (word.equals("dnd") || word.contains("disturb")) return compact.contains("disturb") || compact.contains("dnd");
+        return compact.contains(word);
+    }
+
+    private static Boolean directionOn(String request) {
+        boolean on = WANT_ON.matcher(request).find(), off = WANT_OFF.matcher(request).find();
+        if (on == off) return null;
+        return on;
+    }
+
+    /** A phone_shell command that writes a setting, grant or appop: always asks, even when shell-ask is off. */
+    static boolean shellChangesSettings(String cmd) {
+        return cmd != null && SETTINGS_SHELL.matcher(cmd.toLowerCase(Locale.ROOT)).find();
+    }
+
+    /** An intent: or android-app: address that itself writes a setting or grant. */
+    static boolean urlWritesSettings(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase(Locale.ROOT).trim();
+        if (!(u.startsWith("intent:") || u.startsWith("android-app:"))) return false;
+        return u.contains("settings") || u.contains("notification_listener") || u.contains("device_admin")
+                || u.contains("write_settings") || u.contains("appops") || u.contains("ignore_battery")
+                || u.contains("manage_unknown") || u.contains("grant") || u.contains("action.manage");
     }
 
     private static final Pattern ORDINARY = Pattern.compile(
             "(?i)(wi-?fi|wlan|wifi|bluetooth|brightness|volume|flashlight|torch|aeroplane|airplane|"
                     + "do not disturb|dnd|auto-?rotate|rotation|battery saver|dark (?:theme|mode)|hotspot|"
                     + "nfc|night light|extra dim|internet)");
+    private static final Pattern ACTION = Pattern.compile(
+            "(?i)\\b(?:turn|switch|set|change|enable|disable|toggle|lower|raise|increase|decrease|dim|brighten)\\b");
+    private static final Pattern NEGATED = Pattern.compile("(?i)\\b(?:do not|don't|dont|never|stop|without)\\b");
+    private static final Pattern QUESTION = Pattern.compile(
+            "(?i)^\\s*(?:is|are|was|were|do|does|did|can|could|would|will|what|which|where|when|why|how)\\b");
+    private static final Pattern LOOK_UP = Pattern.compile("(?i)\\b(?:price|cost|how much|what is|what's|look up|compare)\\b");
+    private static final Pattern WANT_ON = Pattern.compile(
+            "(?i)\\b(?:turn|switch)\\s+on\\b|\\b(?:enable|raise|increase|brighten)\\b");
+    private static final Pattern WANT_OFF = Pattern.compile(
+            "(?i)\\b(?:turn|switch)\\s+off\\b|\\b(?:disable|lower|decrease|dim)\\b");
+    private static final Pattern SETTINGS_SHELL = Pattern.compile(
+            "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:"
+                    + "settings\\s+put|settings\\s+delete|pm\\s+grant|pm\\s+revoke|"
+                    + "(?:cmd\\s+)?appops\\s+set|svc\\s+(?:wifi|data|nfc|bluetooth)\\b)");
 
     private static String idTail(String viewId) {
         if (viewId == null) return "";
