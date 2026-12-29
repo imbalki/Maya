@@ -36,6 +36,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * Tap-to-talk API for Maya's new screens (Home, chat, bubble), using the phone's own speech service
  * with no key and no account. No Android views are referenced here.
  *
+ * <p>A session goes on through normal pauses: when the speech service ends a run by itself, another is started and
+ * the words are joined. It ends when the person taps again, or has been silent ({@link MicRules#quietTooLong}), or
+ * on a real error. Words from a session ended by a tap or by silence are handed out once ({@link #takeSpoken}).
+ *
  * <p>Privacy: spoken text is never logged or persisted. It lives only in memory until cleared or replaced
  * by the next session, and {@link Snapshot#autoSend} is always {@code false} so the person always reviews
  * and sends the text themselves.
@@ -77,7 +81,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <p>Watchdogs:
  * <ul>
  *   <li>{@link #SILENT_SERVICE_WATCHDOG_MS} (10 s) from session start if the speech service sends no callback.</li>
- *   <li>{@link #MAX_SESSION_MS} (60 s) total duration cap: finishes gracefully like Stop and waits for the final result.</li>
+ *   <li>{@link #MAX_SESSION_MS} (3 min) total duration cap: finishes gracefully like Stop and waits for the final result.</li>
  *   <li>{@link #FINISHING_TIMEOUT_MS} (6 s) after Stop, end of speech, or the 60 s cap: Maya stays in
  *       {@link State#WORKING} ("finishing") while Voice still counts the recognizer active, so nothing else
  *       can speak or listen. A tap on Stop ends that wait at once. When the wait ends, the recognizer is
@@ -126,9 +130,9 @@ final class TapToTalk {
 
     /**
      * Longest allowed duration for a single tap-to-talk session from start.
-     * At 60 s Maya finishes gracefully (like Stop) and waits for the final result.
+     * At this cap Maya finishes like Stop, but the words are not sent by themselves.
      */
-    static final long MAX_SESSION_MS = 60_000L;
+    static final long MAX_SESSION_MS = 180_000L;
 
     /** Timeout for the API 33+ checkRecognitionSupport probe so a silent engine cannot leak a recognizer. */
     static final long SUPPORT_PROBE_TIMEOUT_MS = 2_500L;
@@ -230,6 +234,7 @@ final class TapToTalk {
         CALL,
         OTHER_APP_RECORDING,
         LANGUAGE_CHANGED,
+        TYPED,
         SILENT_SERVICE,
         MAX_DURATION,
         PREEMPTED,
@@ -814,6 +819,8 @@ final class TapToTalk {
         private State state = State.READY;
         private Action action = Action.START;
         private String words = "";
+        /** The words of the recognizer runs before the current one. */
+        private String kept = "";
         private String language = LANG_EN_IN;
         private int errorCode;
         private long sessionId;
@@ -847,6 +854,7 @@ final class TapToTalk {
             sessionId++;
             language = normalizeLanguageTag(lang);
             words = "";
+            kept = "";
             errorCode = 0;
             stopRequested = false;
             stopReason = null;
@@ -872,7 +880,7 @@ final class TapToTalk {
             if (!isCurrent(id)) return false;
             String clean = text == null ? "" : text.trim();
             if (clean.isEmpty()) return false;
-            words = clean;
+            words = MicRules.join(kept, clean);
             if (state == State.LISTENING) {
                 state = State.HEARD;
                 action = Action.STOP;
@@ -955,7 +963,7 @@ final class TapToTalk {
             possiblyCutShort = false;
             String clean = text == null ? "" : text.trim();
             if (!clean.isEmpty()) {
-                words = clean;
+                words = MicRules.join(kept, clean);
             }
             if (!words.isEmpty()) {
                 state = State.READY;
@@ -995,6 +1003,22 @@ final class TapToTalk {
             action = mapped.action;
             errorCode = mapped.errorCode;
             return true;
+        }
+
+        /** A recognizer run ended by itself and another follows: its words (final, or else partial) are kept. */
+        void keepRun(String text) {
+            String clean = text == null ? "" : text.trim();
+            if (!clean.isEmpty()) words = MicRules.join(kept, clean);
+            kept = words;
+        }
+
+        /** The service kept failing: over, with the words heard so far kept and not to be sent. */
+        void fail(int code) {
+            sessionId++;
+            stopRequested = false;
+            errorCode = code;
+            state = code == ERR_RECOGNIZER_BUSY ? State.BUSY : State.ERROR;
+            action = Action.RETRY;
         }
 
         /** Immediately invalidates the session so any late callbacks are dropped. Keeps words heard so far. */
@@ -1113,6 +1137,9 @@ final class TapToTalk {
         void onError(int errorCode);
         void onEndOfSpeech();
         void onCancelled();
+        /** Loudness, 0..1. */
+        default void onLevel(float level) {
+        }
     }
 
     static final class RecognizerStartResult {
@@ -1135,6 +1162,10 @@ final class TapToTalk {
          * and destroys it once on end, or the port destroys it once if starting fails.
          */
         RecognizerStartResult start(String lang, List<String> langs, RecognizerCallbacks callbacks, Object probe);
+
+        /** The session is over: let go of what was held across its runs. */
+        default void release() {
+        }
     }
 
     interface EnvPort {
@@ -1158,6 +1189,10 @@ final class TapToTalk {
         void onChanged(Snapshot snapshot);
         boolean shouldPreflightSupport();
         boolean mixedEnabled();
+
+        /** Why listening ended; never words. */
+        default void log(String line) {
+        }
     }
 
     /**
@@ -1197,6 +1232,20 @@ final class TapToTalk {
         private Object maxTimer;
         private Object pollTimer;
         private Object probeTimer;
+        private Object restartTimer;
+        private Object runTimer;
+        /** The recognizer run now; callbacks of earlier ones are dropped. */
+        private int run;
+        /** Between two runs: no recognizer is listening at this moment. */
+        private boolean between;
+        private int restarts;
+        private long openedAt, runAt, heardAt;
+        private boolean heardReady;
+        private EndOfSpeech ears;
+        private final MicRules.Retries retries = new MicRules.Retries();
+        /** "tap", "silence" or "max time" once one of them ended the listening. */
+        private String endedBy;
+        private boolean toSend;
         private WeakReference<SessionOwner> pendingPermOwnerRef;
         private long pendingPermGen;
         private final Map<String, SupportCacheEntry> supportCache = new HashMap<>();
@@ -1512,68 +1561,16 @@ final class TapToTalk {
             conflictSinceMs = -1L;
             cancelConflictTimer();
 
+            retries.reset();
+            restarts = 0;
+            endedBy = null;
+            toSend = false;
+            between = false;
+            heardReady = false;
+            openedAt = runAt = heardAt = clock.nowMs();
+            ears = new EndOfSpeech(0, openedAt);
             // No audio focus request or listener: the speech service manages focus itself while it listens.
-            RecognizerStartResult res = recognizer.start(lang, langs, new RecognizerCallbacks() {
-                @Override
-                public void onReady() {
-                    if (!machine.isCurrent(id)) return;
-                    cancelSilentTimer();
-                    sawAnyCallback = true;
-                    if (machine.onReady(id)) emit();
-                }
-
-                @Override
-                public void onPartial(String text) {
-                    if (!machine.isCurrent(id)) return;
-                    cancelSilentTimer();
-                    sawAnyCallback = true;
-                    if (machine.onPartial(id, text)) emit();
-                }
-
-                @Override
-                public void onFinal(String text) {
-                    if (!machine.isCurrent(id)) return;
-                    sawAnyCallback = true;
-                    if (machine.onFinal(id, text)) {
-                        teardownSession(true);
-                        emit();
-                    }
-                }
-
-                @Override
-                public void onError(int errorCode) {
-                    if (!machine.isCurrent(id)) return;
-                    sawAnyCallback = true;
-                    if (machine.onError(id, errorCode)) {
-                        // A bubble has no Activity to ask again: permission denial routes to settings.
-                        if (owner instanceof BubbleOwner && machine.state() == State.MIC_DENIED) {
-                            machine.setPrecheckState(State.MIC_DENIED_FOREVER, Action.OPEN_APP_SETTINGS,
-                                    StopReason.ERROR, false);
-                        }
-                        teardownSession(true);
-                        emit();
-                    }
-                }
-
-                @Override
-                public void onEndOfSpeech() {
-                    if (!machine.isCurrent(id)) return;
-                    cancelSilentTimer();
-                    sawAnyCallback = true;
-                    if (machine.onEndOfSpeech(id)) {
-                        armFinishTimer(id);
-                        emit();
-                    }
-                }
-
-                @Override
-                public void onCancelled() {
-                    if (!machine.isCurrent(id)) return;
-                    machine.cancelNow(StopReason.PREEMPTED);
-                    teardownSession(true);
-                    emit();
-                }
-            }, probe);
+            RecognizerStartResult res = recognizer.start(lang, langs, callbacks(id, ++run, owner, lang, langs), probe);
 
             if (!res.started()) {
                 switch (res.status) {
@@ -1629,18 +1626,192 @@ final class TapToTalk {
                     emit();
                 }
             }, SILENT_SERVICE_WATCHDOG_MS);
-            // Finding 3: at 60 s, finish gracefully like Stop and wait for the final result.
+            // Finding 3: at the cap, finish gracefully like Stop and wait for the final result.
             maxTimer = scheduler.postDelayed(() -> {
-                if (activeSessionId == id && machine.onMaxDuration(id)) {
-                    armFinishTimer(id);
-                    if (activeHandle != null) activeHandle.finish();
-                    emit();
+                if (activeSessionId == id && machine.isCurrent(id) && machine.state() != State.WORKING) {
+                    machine.onMaxDuration(id);
+                    finishSession(id, "max time");
                 }
             }, MAX_SESSION_MS);
             schedulePoll(id);
             checkCaptureDuringSession(id);
             emit();
             return true;
+        }
+
+        private RecognizerCallbacks callbacks(final long id, final int mine, final SessionOwner owner,
+                                              final String lang, final List<String> langs) {
+            return new RecognizerCallbacks() {
+                private boolean current() {
+                    return mine == run && machine.isCurrent(id);
+                }
+
+                private void called() {
+                    cancelSilentTimer();
+                    sawAnyCallback = true;
+                }
+
+                @Override
+                public void onReady() {
+                    if (!current()) return;
+                    called();
+                    if (!heardReady) heardAt = clock.nowMs();
+                    heardReady = true;
+                    if (machine.onReady(id)) emit();
+                }
+
+                @Override
+                public void onPartial(String text) {
+                    if (!current()) return;
+                    called();
+                    String before = machine.words();
+                    if (!machine.onPartial(id, text)) return;
+                    if (!machine.words().equals(before)) heardAt = clock.nowMs();
+                    emit();
+                }
+
+                @Override
+                public void onLevel(float level) {
+                    if (current() && ears.hears(level, clock.nowMs())) heardAt = clock.nowMs();
+                }
+
+                @Override
+                public void onFinal(String text) {
+                    if (!current()) return;
+                    called();
+                    if (machine.state() != State.WORKING) {
+                        runEnded(id, owner, lang, langs, text, 0);
+                    } else if (machine.onFinal(id, text)) {
+                        teardownSession(true);
+                        emit();
+                    }
+                }
+
+                @Override
+                public void onError(int errorCode) {
+                    if (!current()) return;
+                    called();
+                    if (machine.state() != State.WORKING && passing(errorCode)) {
+                        runEnded(id, owner, lang, langs, "", errorCode);
+                        return;
+                    }
+                    if (machine.onError(id, errorCode)) {
+                        // A bubble has no Activity to ask again: permission denial routes to settings.
+                        if (owner instanceof BubbleOwner && machine.state() == State.MIC_DENIED) {
+                            machine.setPrecheckState(State.MIC_DENIED_FOREVER, Action.OPEN_APP_SETTINGS,
+                                    StopReason.ERROR, false);
+                        }
+                        teardownSession(true);
+                        emit();
+                    }
+                }
+
+                @Override
+                public void onEndOfSpeech() {
+                    if (!current()) return;
+                    called();
+                    if (machine.state() == State.WORKING || runTimer != null) return;
+                    // the result normally follows at once; a service that never sends it gets a new run
+                    runTimer = scheduler.postDelayed(() -> {
+                        runTimer = null;
+                        if (current() && machine.state() != State.WORKING) {
+                            runEnded(id, owner, lang, langs, "", ERR_NO_MATCH);
+                        }
+                    }, FINISHING_TIMEOUT_MS);
+                }
+
+                @Override
+                public void onCancelled() {
+                    if (!current()) return;
+                    endedBy = null;
+                    machine.cancelNow(StopReason.PREEMPTED);
+                    teardownSession(true);
+                    emit();
+                }
+            };
+        }
+
+        /** Errors after which another run simply goes on. */
+        static boolean passing(int code) {
+            return code == ERR_NO_MATCH || code == ERR_SPEECH_TIMEOUT || code == ERR_RECOGNIZER_BUSY
+                    || code == ERR_CLIENT || code == ERR_TOO_MANY_REQUESTS || code == ERR_SERVER_DISCONNECTED;
+        }
+
+        private void runEnded(long id, SessionOwner owner, String lang, List<String> langs, String text, int code) {
+            cancelRunTimer();
+            machine.keepRun(text);
+            boolean words = text != null && !text.trim().isEmpty();
+            boolean silent = code == 0 || code == ERR_NO_MATCH || code == ERR_SPEECH_TIMEOUT;
+            if (words) {
+                retries.reset();
+            } else if (!retries.again(silent, clock.nowMs() - runAt)) {
+                giveUp(id, code);
+                return;
+            }
+            between = true;
+            run++;
+            restartTimer = scheduler.postDelayed(() -> again(id, owner, lang, langs), silent ? 0 : 300);
+            emit();
+        }
+
+        private void again(long id, SessionOwner owner, String lang, List<String> langs) {
+            restartTimer = null;
+            if (activeSessionId != id || !machine.isCurrent(id)) return;
+            between = false;
+            restarts++;
+            runAt = clock.nowMs();
+            RecognizerStartResult res = recognizer.start(lang, langs, callbacks(id, ++run, owner, lang, langs), null);
+            if (res.started()) {
+                activeHandle = res.handle;
+            } else if ((res.status == Voice.StartStatus.BUSY || res.status == Voice.StartStatus.ERROR)
+                    && retries.again(false, 0)) {
+                between = true;
+                restartTimer = scheduler.postDelayed(() -> again(id, owner, lang, langs), 300);
+            } else {
+                giveUp(id, res.status == Voice.StartStatus.BUSY ? ERR_RECOGNIZER_BUSY : ERR_CLIENT);
+            }
+        }
+
+        private void giveUp(long id, int code) {
+            if (machine.words().isEmpty() && (code == 0 || code == ERR_NO_MATCH || code == ERR_SPEECH_TIMEOUT)) {
+                machine.onFinal(id, "");
+            } else {
+                machine.fail(code);
+            }
+            endedBy = null;
+            teardownSession(true);
+            emit();
+        }
+
+        /** The listening is over (tap, silence, cap): the run now is asked for its last words. */
+        private void finishSession(long id, String by) {
+            endedBy = by;
+            if (between) { // no run to wait for
+                machine.onFinal(id, "");
+                teardownSession(true);
+                emit();
+                return;
+            }
+            if (machine.requestFinish(id) && activeHandle != null) {
+                cancelRunTimer();
+                armFinishTimer(id);
+                activeHandle.finish();
+                emit();
+            }
+        }
+
+        /** The words of a session ended by a tap or by silence, handed out once; else null. */
+        String takeSpoken() {
+            if (!toSend) return null;
+            toSend = false;
+            return machine.words();
+        }
+
+        private void cancelRunTimer() {
+            if (runTimer != null) {
+                scheduler.cancel(runTimer);
+                runTimer = null;
+            }
         }
 
         /**
@@ -1722,6 +1893,11 @@ final class TapToTalk {
                 }
                 checkCaptureDuringSession(id);
                 if (!machine.isCurrent(id)) return;
+                if (sawAnyCallback && machine.state() != State.WORKING
+                        && MicRules.quietTooLong(!machine.words().isEmpty(), heardAt, clock.nowMs())) {
+                    finishSession(id, "silence");
+                    if (!machine.isCurrent(id)) return;
+                }
                 schedulePoll(id);
             }, CALL_POLL_MS);
         }
@@ -1749,12 +1925,7 @@ final class TapToTalk {
                 cancel(StopReason.USER_TAP);
                 return;
             }
-            long id = machine.sessionId();
-            if (machine.requestFinish(id)) {
-                armFinishTimer(id);
-                activeHandle.finish();
-                emit();
-            }
+            finishSession(machine.sessionId(), "tap");
         }
 
         void cancel(StopReason reason) {
@@ -1762,6 +1933,12 @@ final class TapToTalk {
             precheckLiveBusy = false;
             precheckAlreadyRecording = false;
             boolean hadActive = activeHandle != null;
+            if (reason != StopReason.USER_TAP) {
+                endedBy = null;
+                toSend = false;
+            } else if (hadActive) {
+                endedBy = "tap";
+            }
             machine.cancelNow(reason == null ? StopReason.SCREEN_LEFT : reason);
             if (hadActive) teardownSession(true);
             emit();
@@ -1800,6 +1977,23 @@ final class TapToTalk {
 
         private void teardownSession(boolean destroyRecognizer) {
             long id = activeSessionId;
+            State state = machine.state();
+            toSend = ("tap".equals(endedBy) || "silence".equals(endedBy)) && state == State.READY
+                    && !machine.words().isEmpty();
+            Snapshot end = machine.snapshot("");
+            String why = endedBy != null && state == State.NOTHING_HEARD ? "no speech (" + endedBy + ")"
+                    : endedBy != null && state == State.READY ? endedBy
+                    : end.stopReason == StopReason.SCREEN_LEFT || end.stopReason == StopReason.PHONE_LOCKED
+                    ? "left the screen" : end.errorCode != 0 ? "service error " + end.errorCode
+                    : state == State.NOTHING_HEARD ? "no speech" : "cancelled";
+            env.log("ended: " + why + ", restarts " + restarts + ", open " + (clock.nowMs() - openedAt) + " ms");
+            run++;
+            between = false;
+            if (restartTimer != null) {
+                scheduler.cancel(restartTimer);
+                restartTimer = null;
+            }
+            cancelRunTimer();
             cancelSilentTimer();
             cancelConflictTimer();
             pendingConflict = false;
@@ -1832,6 +2026,7 @@ final class TapToTalk {
             if (destroyRecognizer && h != null) {
                 h.destroy();
             }
+            recognizer.release();
         }
 
         private void emit() {
@@ -1870,36 +2065,45 @@ final class TapToTalk {
         }
     };
 
-    private static final RecognizerPort androidRecognizer = (lang, langs, callbacks, probe) -> {
-        Context app = appCtx;
-        Voice.TapListener listener = new Voice.TapListener() {
-            @Override public void onReady() { callbacks.onReady(); }
-            @Override public void onPartial(String text) { callbacks.onPartial(text); }
-            @Override public void onFinal(String text) { callbacks.onFinal(text); }
-            @Override public void onError(int errorCode) { callbacks.onError(errorCode); }
-            @Override public void onEndOfSpeech() { callbacks.onEndOfSpeech(); }
-            @Override public void onLevel(float level) {}
-            @Override public void onCancelled() { callbacks.onCancelled(); }
-        };
-        SpeechRecognizer existing = probe instanceof SpeechRecognizer ? (SpeechRecognizer) probe : null;
-        Voice.StartResult res = existing != null
-                ? Voice.startTapToTalkDetailedOn(app, existing, lang, new ArrayList<>(langs), listener)
-                : Voice.startTapToTalkDetailed(app, lang, new ArrayList<>(langs), listener);
-        if (!res.started()) {
-            return new RecognizerStartResult(null, res.status);
-        }
-        final Object token = res.token;
-        return new RecognizerStartResult(new RecognizerHandle() {
-            @Override
-            public void finish() {
-                Voice.finishTapToTalk(token);
+    private static final RecognizerPort androidRecognizer = new RecognizerPort() {
+        @Override
+        public RecognizerStartResult start(String lang, List<String> langs, RecognizerCallbacks callbacks,
+                                           Object probe) {
+            Context app = appCtx;
+            Voice.TapListener listener = new Voice.TapListener() {
+                @Override public void onReady() { callbacks.onReady(); }
+                @Override public void onPartial(String text) { callbacks.onPartial(text); }
+                @Override public void onFinal(String text) { callbacks.onFinal(text); }
+                @Override public void onError(int errorCode) { callbacks.onError(errorCode); }
+                @Override public void onEndOfSpeech() { callbacks.onEndOfSpeech(); }
+                @Override public void onLevel(float level) { callbacks.onLevel(level); }
+                @Override public void onCancelled() { callbacks.onCancelled(); }
+            };
+            SpeechRecognizer existing = probe instanceof SpeechRecognizer ? (SpeechRecognizer) probe : null;
+            Voice.StartResult res = existing != null
+                    ? Voice.startTapToTalkDetailedOn(app, existing, lang, new ArrayList<>(langs), listener)
+                    : Voice.startTapToTalkDetailed(app, lang, new ArrayList<>(langs), listener);
+            if (!res.started()) {
+                return new RecognizerStartResult(null, res.status);
             }
+            final Object token = res.token;
+            return new RecognizerStartResult(new RecognizerHandle() {
+                @Override
+                public void finish() {
+                    Voice.finishTapToTalk(token);
+                }
 
-            @Override
-            public void destroy() {
-                Voice.cancelTapToTalk(token);
-            }
-        }, Voice.StartStatus.STARTED);
+                @Override
+                public void destroy() {
+                    Voice.cancelTapToTalk(token);
+                }
+            }, Voice.StartStatus.STARTED);
+        }
+
+        @Override
+        public void release() {
+            Voice.releaseTapAudio();
+        }
     };
 
     private static final EnvPort androidEnv = new EnvPort() {
@@ -2118,6 +2322,11 @@ final class TapToTalk {
         public boolean mixedEnabled() {
             return appCtx != null && Prefs.tapVoiceMixed(appCtx);
         }
+
+        @Override
+        public void log(String line) {
+            android.util.Log.i("MayaMic", line);
+        }
     };
 
     private static final Controller controller =
@@ -2288,6 +2497,11 @@ final class TapToTalk {
 
     static String words() {
         return controller.machine.words();
+    }
+
+    /** What was said, once, after a tap or silence ended the listening; null otherwise. Main thread. */
+    static String takeSpoken() {
+        return controller.takeSpoken();
     }
 
     static boolean listening() {

@@ -81,16 +81,6 @@ public class MayaHomeLogicTest {
     }
 
     @Test
-    public void dictatedDraftPreservesExistingTextAndSpacing() {
-        assertEquals("Existing", MayaHomeLogic.dictatedDraft("Existing", null));
-        assertEquals("Existing", MayaHomeLogic.dictatedDraft("Existing", "   "));
-        assertEquals("Hello", MayaHomeLogic.dictatedDraft("", "Hello"));
-        assertEquals("Hello", MayaHomeLogic.dictatedDraft("   ", "Hello"));
-        assertEquals("Dear friend call me", MayaHomeLogic.dictatedDraft("Dear friend", "call me"));
-        assertEquals("Dear friend call me", MayaHomeLogic.dictatedDraft("Dear friend ", "call me"));
-    }
-
-    @Test
     public void greetingMatchesTimeOfDay() {
         assertEquals(MayaHomeLogic.Greeting.MORNING, MayaHomeLogic.greeting(0));
         assertEquals(MayaHomeLogic.Greeting.MORNING, MayaHomeLogic.greeting(11));
@@ -128,18 +118,13 @@ public class MayaHomeLogicTest {
         assertFalse(MayaHomeLogic.isValidTarget(true, true, false));
         assertFalse(MayaHomeLogic.isValidTarget(true, false, true));
 
-        assertEquals("draft", MayaHomeLogic.pickDraftTarget("draft", "visible", true));
-        assertEquals("visible", MayaHomeLogic.pickDraftTarget("draft", "visible", false));
-        assertEquals("visible", MayaHomeLogic.pickDraftTarget(null, "visible", true));
+        assertEquals("c1", MayaHomeLogic.attachmentTarget("c1", false));
+        assertNull(MayaHomeLogic.attachmentTarget(null, false));
+        assertNull(MayaHomeLogic.attachmentTarget("c1", true));
 
-        assertEquals("draft", MayaHomeLogic.attachmentTarget("draft", "visible", false));
-        assertEquals("visible", MayaHomeLogic.attachmentTarget(null, "visible", false));
-        assertNull(MayaHomeLogic.attachmentTarget("draft", "visible", true));
-
-        assertTrue(MayaHomeLogic.shouldChooseCurrentChat(MayaHomeLogic.Style.CHAT, "", null));
-        assertFalse(MayaHomeLogic.shouldChooseCurrentChat(MayaHomeLogic.Style.CHAT, "Hi", null));
-        assertFalse(MayaHomeLogic.shouldChooseCurrentChat(MayaHomeLogic.Style.CHAT, "", "c1"));
-        assertFalse(MayaHomeLogic.shouldChooseCurrentChat(MayaHomeLogic.Style.TALK, "", null));
+        assertTrue(MayaHomeLogic.shouldChooseCurrentChat(MayaHomeLogic.Style.CHAT, ""));
+        assertFalse(MayaHomeLogic.shouldChooseCurrentChat(MayaHomeLogic.Style.CHAT, "Hi"));
+        assertFalse(MayaHomeLogic.shouldChooseCurrentChat(MayaHomeLogic.Style.TALK, ""));
 
         assertTrue(MayaHomeLogic.shouldClearDraftAfterHandoff(true, "Hello"));
         assertFalse(MayaHomeLogic.shouldClearDraftAfterHandoff(false, "Hello"));
@@ -162,37 +147,6 @@ public class MayaHomeLogicTest {
     }
 
     @Test
-    public void voicePermissionWaitPreservesBeforeSpeechUntilSessionEnds() {
-        // Permission wait emits READY before listening starts: keep the words typed before the tap.
-        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(null, TapToTalk.State.READY));
-        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.READY));
-        assertFalse(MayaHomeLogic.voiceCanDictate(null, TapToTalk.State.READY));
-        // A real session starts: keep until it finishes.
-        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.LISTENING));
-        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.LISTENING, TapToTalk.State.HEARD));
-        assertFalse(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.HEARD, TapToTalk.State.WORKING));
-        assertTrue(MayaHomeLogic.voiceCanDictate(TapToTalk.State.READY, TapToTalk.State.LISTENING));
-        assertTrue(MayaHomeLogic.voiceCanDictate(TapToTalk.State.WORKING, TapToTalk.State.READY));
-        // Finishing a started session, cancelling or failing clears it.
-        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.WORKING, TapToTalk.State.READY));
-        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.LISTENING, TapToTalk.State.READY));
-        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.MIC_DENIED));
-        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.READY, TapToTalk.State.ERROR));
-        assertTrue(MayaHomeLogic.shouldClearBeforeSpeech(TapToTalk.State.LISTENING, null));
-        assertFalse(MayaHomeLogic.voiceCanDictate(TapToTalk.State.READY, TapToTalk.State.MIC_DENIED));
-    }
-
-    @Test
-    public void newChatWithDraftHandsOffOnlyTiedWords() {
-        assertNull(MayaHomeLogic.newChatDraftTarget(null, "c1", "c2", true));
-        assertNull(MayaHomeLogic.newChatDraftTarget("", "c1", "c2", true));
-        assertEquals("c1", MayaHomeLogic.newChatDraftTarget("Hi", "c1", "c2", true));
-        assertEquals("c2", MayaHomeLogic.newChatDraftTarget("Hi", null, "c2", true));
-        assertNull(MayaHomeLogic.newChatDraftTarget("Hi", "c1", "c2", false));
-        assertNull(MayaHomeLogic.newChatDraftTarget("Hi", null, null, true));
-    }
-
-    @Test
     public void homeMarksViewingOnlyForChatStyleWhileResumed() {
         assertEquals("c1", MayaHomeLogic.viewedChat(MayaHomeLogic.Style.CHAT, "c1", true));
         assertNull(MayaHomeLogic.viewedChat(MayaHomeLogic.Style.CHAT, "c1", false));
@@ -212,14 +166,13 @@ public class MayaHomeLogicTest {
         String handle = home.substring(start, end);
         assertFalse("New chat must not redirect to the chat management list",
                 handle.contains("MayaChatListActivity"));
-        assertTrue(handle.contains("MayaHomeLogic.newChatDraftTarget("));
-        assertTrue(handle.contains("MayaChats.keepDraftForChat("));
 
         assertTrue(home.contains("MayaChats.setViewing(this, viewingId, true)"));
         assertTrue(home.contains("MayaChats.setViewing(this, viewingId, false)"));
         assertTrue(home.contains("MayaHomeLogic.viewedChat("));
-        assertTrue(home.contains("MayaHomeLogic.shouldClearBeforeSpeech("));
-        assertTrue(home.contains("MayaHomeLogic.voiceCanDictate("));
+        assertTrue(home.contains("TapToTalk.takeSpoken()"));
+        assertTrue(home.contains("text.left(draft())"));
+        assertTrue(home.contains("isChangingConfigurations()"));
         assertTrue(home.contains("MayaFirstRunDownload.maybeResume(this"));
         assertTrue(home.contains("MayaLook.input(this, look"));
         assertFalse(home.contains("new EditText("));

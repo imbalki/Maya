@@ -168,7 +168,7 @@ final class Voice {
         current = l;
         // Maya's own recording for the mic by hand; hands-free listening (cards, talk, notes) as before, on the
         // recognizer's own microphone
-        startPhone(c, l, lang, held && ownAudio(c));
+        startPhone(c, l, lang, (held || KeepHearing.current != null) && ownAudio(c));
         return null;
     }
 
@@ -450,6 +450,7 @@ final class Voice {
             @Override
             public void onReadyForSpeech(Bundle b) {
                 if (!tapGate.acceptsListeningCallback(run)) return;
+                if (!live) tapReadyAt = android.os.SystemClock.uptimeMillis();
                 tap.onReady();
             }
 
@@ -457,6 +458,7 @@ final class Voice {
             public void onPartialResults(Bundle b) {
                 if (!tapGate.acceptsListeningCallback(run)) return;
                 String t = best(b);
+                if (t != null && !live && !t.trim().isEmpty()) tapWords = true;
                 if (t != null) tap.onPartial(t);
             }
 
@@ -464,6 +466,7 @@ final class Voice {
             public void onResults(Bundle b) {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
                 String t = best(b);
+                if (!live) markTapAudio(false);
                 finish(live);
                 screenHold();
                 tap.onFinal(t == null ? "" : t.trim());
@@ -472,6 +475,7 @@ final class Voice {
             @Override
             public void onError(int error) {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
+                if (!live) markTapAudio(false);
                 finish(live);
                 screenHold();
                 tap.onError(error);
@@ -480,6 +484,7 @@ final class Voice {
             @Override
             public void onRmsChanged(float rms) {
                 if (!tapGate.acceptsListeningCallback(run)) return;
+                if (!live && tapCap != null) return; // (Maya's own recording gives the loudness)
                 tap.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
             }
 
@@ -489,6 +494,7 @@ final class Voice {
             public void onEndOfSpeech() {
                 if (segmented) return; // the session stays open over pauses
                 if (!tapGate.onEndOfSpeech(run)) return;
+                if (!live) markTapAudio(true);
                 tap.onEndOfSpeech();
             }
             @Override
@@ -513,6 +519,8 @@ final class Voice {
                         RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS);
                 intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_000);
             }
+            // Maya's own recording, as for the mic by hand: the next run starts with no beep and no gap
+            if (!live && ownAudio(c)) feedTap(app, intent, run, tap);
             recognizer.startListening(intent);
             return new StartResult(run, StartStatus.STARTED, "");
         } catch (Exception e) {
@@ -528,9 +536,114 @@ final class Voice {
         return res.started() ? res.token : null;
     }
 
+    /** Tap-to-talk's one recording across a session's recognizer runs (Android 13+), and where the next run starts. */
+    private static MicServer.Capture tapCap;
+    private static android.os.ParcelFileDescriptor tapIn;
+    private static TapListener tapEars;
+    private static int tapFrom;
+    private static long tapReadyAt;
+    private static boolean tapWords, tapMarked;
+
+    private static void feedTap(final Context app, Intent intent, final Object run, final TapListener tap) {
+        closeTapIn();
+        tapEars = tap;
+        tapWords = tapMarked = false;
+        tapReadyAt = 0;
+        if (tapCap == null || !tapCap.recording) {
+            if (tapCap != null) tapCap.end();
+            tapFrom = 0;
+            tapCap = MicServer.capture(app, v -> ends.post(() -> {
+                if (tapEars != null && tapGate.acceptsListeningCallback(phoneRun)) tapEars.onLevel(v);
+            }));
+        }
+        final MicServer.Capture k = tapCap;
+        if (k == null) return; // (the recognizer opens the microphone itself)
+        try {
+            android.os.ParcelFileDescriptor[] p = android.os.ParcelFileDescriptor.createPipe();
+            tapIn = p[0];
+            try {
+                android.system.Os.fcntlInt(p[1].getFileDescriptor(), 1031 /* F_SETPIPE_SZ */, 4096);
+            } catch (Exception ignored) {
+            }
+            final java.io.OutputStream out = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(p[1]);
+            final int from = tapFrom;
+            new Thread(() -> MicServer.pump(k, out, from), "tap-pump").start();
+        } catch (java.io.IOException e) {
+            releaseTapAudio();
+            return;
+        }
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, tapIn)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+        watchTapPipe(app, run, tap, k);
+    }
+
+    /**
+     * A recognizer that opens its own microphone leaves the pipe unread: the run ends as a passing error and the
+     * next ones use its microphone. Sooner than watchPipe's, before the two-recorders rule ends the session.
+     */
+    private static void watchTapPipe(final Context app, final Object run, final TapListener tap,
+                                     final MicServer.Capture k) {
+        ends.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (phoneRun != run || tapCap != k || !k.recording) return;
+                long w = k.writing, now = android.os.SystemClock.uptimeMillis();
+                if (w != 0 && tapReadyAt != 0 && now - Math.max(w, tapReadyAt) > 1000) {
+                    ownPrefs(app).edit().putInt(recognizerId(app), 2).apply();
+                    releaseTapAudio();
+                    finish();
+                    screenHold();
+                    tap.onError(SpeechRecognizer.ERROR_CLIENT);
+                    return;
+                }
+                ends.postDelayed(this, 100);
+            }
+        }, 100);
+    }
+
+    /** Where the next run starts in the recording: after what this one has heard, so nothing is lost or heard twice. */
+    private static void markTapAudio(boolean endOfSpeech) {
+        MicServer.Capture k = tapCap;
+        if (k == null || tapMarked) return;
+        tapMarked = endOfSpeech;
+        int size;
+        synchronized (k.chunks) {
+            size = k.chunks.size();
+        }
+        // (no word yet: the last second again, in case one had just begun)
+        tapFrom = endOfSpeech || tapWords ? size : Math.max(tapFrom, size - 25);
+    }
+
+    private static void closeTapIn() {
+        if (tapIn == null) return;
+        try {
+            tapIn.close();
+        } catch (java.io.IOException ignored) {
+        }
+        tapIn = null;
+    }
+
+    /** The tap-to-talk session is over: the microphone is let go. */
+    static void releaseTapAudio() {
+        if (tapCap != null) tapCap.end();
+        tapCap = null;
+        tapEars = null;
+        tapFrom = 0;
+        closeTapIn();
+    }
+
     /** Stops the specified tap-to-talk recognizer run gracefully so it can deliver its final result. Main thread. */
     static void finishTapToTalk(Object run) {
         if (run != null && phoneRun == run && recognizer != null && tapGate.onFinishRequested(run)) {
+            if (tapCap != null && tapCap.recording) { // its stream ends once all of it is in; then the result comes
+                tapCap.stop();
+                ends.postDelayed(() -> {
+                    if (phoneRun == run && recognizer != null) recognizer.stopListening();
+                }, 2000);
+                return;
+            }
             try {
                 recognizer.stopListening();
             } catch (Exception ignored) {
@@ -564,7 +677,7 @@ final class Voice {
         final Object run = new Object();
         // the mic by hand: the words heard stand when the recognizer ends with no result (fed Maya's audio, its final
         // result comes empty). Hands-free (a card's answer, talk, a note), a rejected guess answers nothing, as before
-        final boolean keepHeard = held;
+        final boolean keepHeard = held || KeepHearing.current != null;
         phoneRun = run;
         // Recording starts now, in Maya; the recognizer gets it all once it's up (no first words lost)
         if (own) {
@@ -870,6 +983,7 @@ final class Voice {
     /** Stop listening now; whatever was heard so far is delivered as the final result. */
     static void finishListening() {
         if (liveRun) return; // (live voice ends its own turns)
+        if (KeepHearing.current != null) KeepHearing.current.finishAsked();
         if (ClaudeDictation.active()) {
             ClaudeDictation.finish();
             return;
@@ -898,6 +1012,10 @@ final class Voice {
      * the user: what was heard so far is kept as a draft in the box instead of being thrown away or sent.
      */
     private static boolean interrupted;
+
+    static boolean interrupted() {
+        return interrupted;
+    }
 
     static void interruptListening() {
         if (liveRun) return; // (CodexLive stops it when its chat is left)

@@ -36,6 +36,12 @@ final class EndOfSpeech {
         return spoke;
     }
 
+    /** A level (0..1); true while it is part of speech (loud against the room's noise a moment). */
+    boolean hears(float v, long now) {
+        feed(v, now);
+        return loud >= SPEECH_FRAMES;
+    }
+
     /** A level (0..1); true once the user has spoken and then paused. */
     boolean feed(float v) {
         return feed(v, System.currentTimeMillis());

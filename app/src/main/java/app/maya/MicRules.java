@@ -92,6 +92,25 @@ final class MicRules {
         }
     }
 
+    // ------------------------------------------------------------------ joining runs, and when a talk is over
+
+    /** The words of one run of the recognizer after those of the runs before it. */
+    static String join(String a, String b) {
+        a = a == null ? "" : a.trim();
+        b = b == null ? "" : b.trim();
+        return a.isEmpty() ? b : b.isEmpty() ? a : a + " " + b;
+    }
+
+    /** A tapped microphone that ends by itself: this long silent after words. */
+    static final long QUIET_AFTER_WORDS_MS = 3_000L;
+    /** And this long when no word has come at all. */
+    static final long QUIET_NO_WORDS_MS = 8_000L;
+
+    /** Silence is counted from the last heard speech (words or loudness), never from a restart. */
+    static boolean quietTooLong(boolean words, long heardAt, long now) {
+        return now - heardAt >= (words ? QUIET_AFTER_WORDS_MS : QUIET_NO_WORDS_MS);
+    }
+
     // ------------------------------------------------------------------ slide to cancel
 
     /**

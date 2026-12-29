@@ -59,6 +59,11 @@ final class ManualMic {
             send();
         }
 
+        /** Keeps typed text out of a spoken message, on a line beside the box; false: this host can't. */
+        default boolean setAside(String typed) {
+            return false;
+        }
+
         /** The text box itself (for the "being written" dots after the words); null: none shown. */
         default android.widget.EditText box() {
             return null;
@@ -263,6 +268,14 @@ final class ManualMic {
         if (!host.micReady()) return false;
         sessionBefore = plain().trim();
         typed = !sessionBefore.isEmpty() && !SpokenAsk.matches(sessionBefore);
+        // Speaking never joins what stood in the box: typed text is set aside, earlier spoken words are replaced
+        replaced = "";
+        if (!sessionBefore.isEmpty() && (!typed || host.setAside(sessionBefore))) {
+            if (!typed) replaced = sessionBefore;
+            put("");
+            sessionBefore = "";
+            typed = false;
+        }
         micFiles = host.micFiles();
         if (micView != null && micView.getParent() instanceof View && micView.getWidth() > 0) { // (Send goes there)
             int[] p = new int[2];
@@ -291,9 +304,21 @@ final class ManualMic {
         clearRedos();
         if (queue ? !listenQ(takes.get(0)) : !listen()) {
             done();
+            restoreReplaced();
             return false;
         }
         return true;
+    }
+
+    /** Earlier spoken words this dictation replaced: back when it brought nothing. */
+    private String replaced = "";
+
+    private void restoreReplaced() {
+        if (!replaced.isEmpty() && plain().trim().isEmpty()) {
+            put(replaced);
+            SpokenAsk.heard(replaced);
+        }
+        replaced = "";
     }
 
     /** Resume after Pause: a new recording, its words after the box's. */
@@ -395,7 +420,10 @@ final class ManualMic {
             return;
         }
         if (SEND.equals(how)) finish(SEND);
-        else done();
+        else {
+            done();
+            restoreReplaced();
+        }
     }
 
     /** The bar goes: deleted (the box as before it came up) or sent (if the box has anything; else a hint). */
@@ -415,6 +443,7 @@ final class ManualMic {
                 m.postDelayed(() -> tip(m, R.string.voice_bar_no_words), 80); // (once the composer is back)
             }
         }
+        restoreReplaced();
     }
 
     // ------------------------------------------------------------------ the queue (Claude's dictation)
@@ -1250,9 +1279,7 @@ final class ManualMic {
     }
 
     private static String join(String a, String b) {
-        a = a == null ? "" : a.trim();
-        b = b == null ? "" : b.trim();
-        return a.isEmpty() ? b : b.isEmpty() ? a : a + " " + b;
+        return MicRules.join(a, b);
     }
 
     private final Voice.Listener listener = new Voice.Listener() {

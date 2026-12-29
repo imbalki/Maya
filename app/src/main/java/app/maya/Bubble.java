@@ -891,9 +891,16 @@ final class Bubble implements ChatHub.Listener {
             public void afterTextChanged(android.text.Editable e) {
                 // the person's own typing (not Maya's restored draft, dictated words or dots)
                 if (!settingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech();
+                showUnsent(); // (another chat's box shown, or words set aside)
                 paintSend.run();
             }
         });
+        unsentLine = new UnsentLine(svc, st.muted, st.accent, this::resumeUnsent, () -> {
+            if (sessions.current != null) UnsentLine.drop(svc, sessions.current.id);
+            showUnsent();
+        });
+        box.addView(unsentLine, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         box.addView(inputRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         panel.addView(box, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1955,6 +1962,37 @@ final class Bubble implements ChatHub.Listener {
                 () -> ((View) face.getParent()).animate().scaleX(1f).scaleY(1f).setDuration(160).start());
     }
 
+    /** Starts a tapped microphone that goes on through pauses (engines that end by themselves). */
+    private String listenOn(Voice.Listener l) {
+        if (!Voice.endsByItself(svc)) return Voice.listen(svc, l);
+        return new KeepHearing(new KeepHearing.Port() {
+            @Override
+            public String listen(Voice.Listener run) {
+                return Voice.listen(svc, run);
+            }
+
+            @Override
+            public void finish() {
+                Voice.finishListening();
+            }
+
+            @Override
+            public boolean interrupted() {
+                return Voice.interrupted();
+            }
+
+            @Override
+            public long now() {
+                return SystemClock.uptimeMillis();
+            }
+
+            @Override
+            public void later(Runnable r, long ms) {
+                root.postDelayed(r, ms);
+            }
+        }, l, svc.getString(R.string.voice_didnt_catch)).start();
+    }
+
     /** The bubble's 🎙 while a task runs: say something, it goes to the working agent (ChatHub.addNote). */
     private void dictateNote() {
         CodexLive.stopSpeech(); // the microphone is starting: stop speech at once
@@ -1973,7 +2011,7 @@ final class Bubble implements ChatHub.Listener {
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
             return;
         }
-        String err = Voice.listen(svc, new Voice.Listener() {
+        String err = listenOn(new Voice.Listener() {
             @Override
             public void onPartial(String text) {
                 if (!text.isEmpty()) noteStatus(svc.getString(R.string.bubble_heard, text));
@@ -2125,7 +2163,7 @@ final class Bubble implements ChatHub.Listener {
             openUnlocked = true;
         }
         final Sessions.Session origin = sessions.current; // (null: a new chat is made for it when it ends)
-        String err = Voice.listen(svc, new Voice.Listener() {
+        final Voice.Listener talking = new Voice.Listener() {
             @Override
             public void onPartial(String text) {
                 if (!text.isEmpty()) noteStatus(svc.getString(R.string.bubble_heard, text));
@@ -2171,7 +2209,9 @@ final class Bubble implements ChatHub.Listener {
                 if (waves != null) waves.setLive(status == null);
                 noteStatus(status == null ? svc.getString(R.string.bubble_listening) : status);
             }
-        });
+        };
+        // (the assistant stays as before: sent when you pause)
+        String err = assist ? Voice.listen(svc, talking) : listenOn(talking);
         if (err != null) {
             toast(err);
             return;
@@ -2188,6 +2228,8 @@ final class Bubble implements ChatHub.Listener {
     private void keepInBox(String text) {
         if (input == null || text == null || text.trim().isEmpty()) return;
         String was = input.getText().toString().trim();
+        if (!was.isEmpty() && !SpokenAsk.matches(was) && setAside(was)) was = "";
+        else if (SpokenAsk.matches(was)) was = "";
         putInput(was.isEmpty() ? text.trim() : was + " " + text.trim());
         SpokenAsk.heard(was, input.getText().toString());
         input.setSelection(input.length());
@@ -2294,6 +2336,34 @@ final class Bubble implements ChatHub.Listener {
     private Runnable paintSendNow;
     private View attachButton;
 
+    private UnsentLine unsentLine;
+
+    private void showUnsent() {
+        if (unsentLine == null) return;
+        unsentLine.show(sessions.current == null ? "" : UnsentLine.read(svc, sessions.current.id));
+    }
+
+    private void resumeUnsent() {
+        Sessions.Session s = sessions.current;
+        if (s == null || input == null) return;
+        String back = UnsentLine.read(svc, s.id), now = input.getText().toString().trim();
+        if (back.isEmpty()) return;
+        if (now.isEmpty()) UnsentLine.drop(svc, s.id);
+        else UnsentLine.keep(svc, s.id, s.incognito, now);
+        putInput(back);
+        input.setSelection(input.length());
+        showUnsent();
+    }
+
+    /** Before spoken words go into the box: typed text is set aside, earlier spoken words are replaced. */
+    private boolean setAside(String text) {
+        Sessions.Session s = sessions.current;
+        if (s == null) return false;
+        UnsentLine.keep(svc, s.id, s.incognito, text);
+        showUnsent();
+        return true;
+    }
+
     private final ManualMic manualMic = new ManualMic(new ManualMic.Host() {
         @Override
         public android.content.Context context() {
@@ -2314,6 +2384,11 @@ final class Bubble implements ChatHub.Listener {
         @Override
         public android.widget.EditText box() {
             return input;
+        }
+
+        @Override
+        public boolean setAside(String typed) {
+            return Bubble.this.setAside(typed);
         }
 
         @Override
@@ -2410,8 +2485,11 @@ final class Bubble implements ChatHub.Listener {
                     micIdle();
                     return;
                 }
-                putInput(before.isEmpty() ? text : before + " " + text);
-                SpokenAsk.heard(before, input.getText().toString());
+                // the box's own words are not sent along: typed ones are set aside
+                String left = before;
+                if (!left.isEmpty() && (SpokenAsk.matches(left) || setAside(left))) left = "";
+                putInput(left.isEmpty() ? text : left + " " + text);
+                SpokenAsk.heard(left, input.getText().toString());
                 micIdle();
                 if (!Voice.takeInterrupted()) send(); // Interrupted, it stays a draft
             }
