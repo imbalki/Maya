@@ -3765,7 +3765,8 @@ final class Tools {
         boolean said = false;
         if (a.optBoolean("submit") && inWeb(target)) {
             sawBox(target);
-            said = (Guard.pageSearch(target) || blank(target) && !target.isMultiLine()
+            // (one line only: a box of several may be where a message is written, whatever its placeholder says)
+            said = !target.isMultiLine() && (Guard.pageSearch(target) || blank(target)
                     && Guard.wasSearchBox(box(target), page(target), android.os.SystemClock.elapsedRealtime())
                     && !Guard.repliesBeside(target)) && !Guard.sendsBeside(target);
         } else if (a.optBoolean("submit")) said = Guard.searchField(target);
