@@ -68,7 +68,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
     /** The chat a request was just sent to (first run), so Home shows what comes of it. */
     static final String EXTRA_SENT = "maya_sent";
     /** The box's words, should Android close Maya in front; and what was left unsent (see {@link UnsentText}). */
-    private static final String DRAFT = "maya_home", UNSENT = "unsent";
+    private static final String DRAFT = "maya_home", UNSENT = "unsent", UNSENT_SPOKEN = "unsent_spoken";
     private final UnsentText text = new UnsentText();
     private UnsentLine unsentLine;
     private View voiceStop;
@@ -107,10 +107,12 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         homeStyle = readStyle();
         SharedPreferences kept = getSharedPreferences(DRAFT, MODE_PRIVATE);
         text.unsent = kept.getString(UNSENT, "");
+        text.unsentSpoken = kept.getBoolean(UNSENT_SPOKEN, false);
         // Home opens empty: words kept from before (an older version's too) wait on the Unsent line
         if (state == null) {
             text.left(kept.getString(DRAFT, ""));
-            kept.edit().remove(DRAFT).remove("maya_home_target").putString(UNSENT, text.unsent).apply();
+            kept.edit().remove(DRAFT).remove("maya_home_target").putString(UNSENT, text.unsent)
+                    .putBoolean(UNSENT_SPOKEN, text.unsentSpoken).apply();
         }
         if (state == null && homeStyle == MayaHomeLogic.Style.CHAT) chooseCurrentChat();
         build(state == null ? "" : state.getString("draft", ""));
@@ -266,7 +268,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         SharedPreferences.Editor kept = getSharedPreferences(DRAFT, MODE_PRIVATE).edit();
         if (box.isEmpty()) kept.remove(DRAFT);
         else kept.putString(DRAFT, box);
-        kept.putString(UNSENT, text.unsent).apply();
+        kept.putString(UNSENT, text.unsent).putBoolean(UNSENT_SPOKEN, text.unsentSpoken).apply();
     }
 
     private void showUnsent() {

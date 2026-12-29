@@ -59,6 +59,15 @@ final class ManualMic {
             send();
         }
 
+        /** The box was left holding these words by a microphone. */
+        default void spoke(String box) {
+        }
+
+        /** Whether the box's words are ones a microphone left there. */
+        default boolean spokeBefore(String box) {
+            return false;
+        }
+
         /** Keeps typed text out of a spoken message, on a line beside the box; false: this host can't. */
         default boolean setAside(String typed) {
             return false;
@@ -270,6 +279,7 @@ final class ManualMic {
         typed = !sessionBefore.isEmpty() && !SpokenAsk.matches(sessionBefore);
         // Speaking never joins what stood in the box: typed text is set aside, earlier spoken words are replaced
         replaced = "";
+        if (typed && host.spokeBefore(sessionBefore)) typed = false; // (spoken words never go to the Unsent line)
         if (!sessionBefore.isEmpty() && (!typed || host.setAside(sessionBefore))) {
             if (!typed) replaced = sessionBefore;
             put("");
@@ -303,6 +313,7 @@ final class ManualMic {
         host.bar().onRedo(this::redo);
         clearRedos();
         if (queue ? !listenQ(takes.get(0)) : !listen()) {
+            why = "could not start";
             done();
             restoreReplaced();
             return false;
@@ -330,6 +341,7 @@ final class ManualMic {
         paused = false;
         host.bar().paused(false);
         if (!listen()) {
+            logEnd("could not start");
             takes.remove(takes.size() - 1);
             refreshUndo();
             paused = true;
@@ -355,24 +367,48 @@ final class ManualMic {
         return true;
     }
 
+    /** The recording now open, for the log: since when (0: none), its restarts, and why it is ending. */
+    private long openedAt;
+    private int restarts;
+    private String why;
+
+    /** Why listening ended, tag MayaMic; never the words. */
+    private void logEnd(String otherwise, boolean nothing) {
+        if (openedAt == 0) return;
+        android.util.Log.i("MayaMic", "composer ended: " + (why != null ? why : otherwise)
+                + (nothing && !speech.spoke() ? ", no speech" : "") + ", restarts " + restarts + ", open "
+                + (android.os.SystemClock.uptimeMillis() - openedAt) + " ms");
+        openedAt = 0;
+    }
+
+    private void logEnd(String otherwise) {
+        logEnd(otherwise, heard.trim().isEmpty() && partial.trim().isEmpty());
+    }
+
     /** A recording begins (or goes on after Resume): its own count of the recognizer's failures, its time, its call. */
     private void recording() {
         retries.reset();
-        runAt = recordingSince = android.os.SystemClock.uptimeMillis();
+        runAt = recordingSince = openedAt = android.os.SystemClock.uptimeMillis();
+        restarts = 0;
+        why = null;
+        Voice.lastError = 0;
         android.media.AudioManager am = (android.media.AudioManager) host.context().getSystemService(Context.AUDIO_SERVICE);
         startedInCommunication = am != null && am.getMode() == android.media.AudioManager.MODE_IN_COMMUNICATION;
     }
 
     private void again() {
+        restarts++;
         runAt = android.os.SystemClock.uptimeMillis();
         String err = Voice.listen(host.context(), listener);
         if (err != null) {
             host.toast(err);
+            why = "could not start again";
             deliver(heard);
         }
     }
 
     private void done() {
+        logEnd("tap");
         if (dotsSpan != null && !plain().equals(host.draft())) put(plain());
         dots(false);
         if (!following) {
@@ -400,6 +436,7 @@ final class ManualMic {
     private void deliver(String words) {
         String how = end;
         end = null;
+        logEnd("tap", words.trim().isEmpty() && partial.trim().isEmpty());
         if (TRASH.equals(how)) {
             finish(TRASH);
             return;
@@ -508,6 +545,7 @@ final class ManualMic {
         Take t = live;
         live = null;
         paused = true;
+        logEnd("tap");
         Voice.setHeld(false);
         host.bar().paused(true);
         if (t.words.trim().isEmpty() && partial.trim().isEmpty() && !speech.spoke() && loudest < SILENT) {
@@ -554,6 +592,7 @@ final class ManualMic {
                 sendWanted = true;
                 return;
             }
+            logEnd("tap");
             live = null;
             sendWanted = true;
             Voice.finishListening();
@@ -608,6 +647,7 @@ final class ManualMic {
     /** The box shows text, and after it, while Claude is still writing, the dots. */
     private void show(String text) {
         SpokenAsk.heard(typed ? "" : text);
+        if (!typed && !text.trim().isEmpty()) host.spoke(text);
         self = true;
         try {
             showIn(text);
@@ -778,6 +818,7 @@ final class ManualMic {
             if (t == live) { // it ended by itself (screen off, panel closed, the length limit, an error)
                 live = null;
                 Voice.setHeld(false);
+                logEnd(ended && message != null ? "service error " + Voice.lastError : "service ended");
                 if (ended && message != null) host.toast(message);
                 closeWanted = true; // as before: the words stay in the box and the bar goes
             }
@@ -841,6 +882,7 @@ final class ManualMic {
     /** Maya's own writing in the box (not one of the user's changes). */
     private void put(String text) {
         SpokenAsk.heard(typed ? "" : text);
+        if (!typed && !text.trim().isEmpty()) host.spoke(text);
         self = true;
         try {
             keepPlace(() -> host.setDraft(text));
@@ -1049,8 +1091,12 @@ final class ManualMic {
             lockBox(!tracking() && !held);
             refreshDots();
             if (!following) placeJump();
-            if (recordingNow() && ringing()) interrupt(); // a call coming in (even if refused): paused, Resume by hand
+            if (recordingNow() && ringing()) {
+                why = "call";
+                interrupt(); // a call coming in (even if refused): paused, Resume by hand
+            }
             else if (recordingNow() && MicRules.tooLong(recordingSince, android.os.SystemClock.uptimeMillis())) {
+                why = "max time";
                 interrupt(); // no pause ends it: after this long it pauses (the screen kept on and its audio kept)
                 host.toast(host.context().getString(R.string.voice_bar_too_long, MicRules.HELD_MAX_MS / 60_000));
             }
@@ -1082,6 +1128,7 @@ final class ManualMic {
      */
     boolean interrupt() {
         if (!active) return false;
+        if (why == null && recordingNow()) why = "left the screen";
         if (!parked) { // (in case the screen goes and the bar has to be shown again elsewhere)
             keptElapsed = host.bar().elapsed();
             keptWaves = host.bar().waveSnapshot();
@@ -1165,6 +1212,7 @@ final class ManualMic {
             return;
         }
         boolean listeningMine = !queue && !paused; // (paused, the listening on now is someone else's)
+        if (why == null && recordingNow()) why = "left the screen";
         done(); // (Claude's queue: its own recordings cancelled there)
         if (listeningMine && Voice.engineListening()) Voice.stopListening(); // (its listener ignores it now: not active)
     }
@@ -1303,6 +1351,9 @@ final class ManualMic {
                 again();
                 return;
             }
+            if (end == null) {
+                why = interrupted ? "cancelled" : "service ended";
+            }
             if (end == null) end = DRAFT; // not the user's Send: never sent by itself (screen off, panel closed...)
             deliver(all);
         }
@@ -1328,6 +1379,9 @@ final class ManualMic {
             // (not the recognizer's "nothing heard" after a pause: what was heard before it is sent, as before)
             boolean silentEnd = message != null && message.equals(host.context().getString(R.string.voice_didnt_catch));
             boolean sendFailed = SEND.equals(end) && message != null && !silentEnd;
+            if (gaveUp || sendFailed || end == null) {
+                why = message == null ? "cancelled" : "service error " + Voice.lastError;
+            }
             if (end == null || sendFailed) end = DRAFT;
             if (message != null && (gaveUp || sendFailed || (heard.isEmpty() && !byUser))) host.toast(message);
             // cut off (other listening took the microphone, say the assistant button's): the words shown so far stay

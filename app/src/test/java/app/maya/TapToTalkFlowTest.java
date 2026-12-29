@@ -176,6 +176,7 @@ public class TapToTalkFlowTest {
         boolean mixedEnabled = true;
         Voice.StartStatus nextStartStatus = Voice.StartStatus.STARTED;
         int startCalls;
+        int releases;
         int supportProbes;
         int cancelledProbes;
         boolean syncSupport = true;
@@ -188,16 +189,25 @@ public class TapToTalkFlowTest {
         final TapToTalk.Controller controller = new TapToTalk.Controller(
                 () -> scheduler.now,
                 scheduler,
-                (lang, langs, cb, probe) -> {
-                    startCalls++;
-                    if (nextStartStatus != Voice.StartStatus.STARTED) {
-                        if (probe != null) probeDestroys.merge(probe, 1, Integer::sum);
-                        return new TapToTalk.RecognizerStartResult(null, nextStartStatus);
+                new TapToTalk.RecognizerPort() {
+                    @Override
+                    public TapToTalk.RecognizerStartResult start(String lang, List<String> langs,
+                                                                 TapToTalk.RecognizerCallbacks cb, Object probe) {
+                        startCalls++;
+                        if (nextStartStatus != Voice.StartStatus.STARTED) {
+                            if (probe != null) probeDestroys.merge(probe, 1, Integer::sum);
+                            return new TapToTalk.RecognizerStartResult(null, nextStartStatus);
+                        }
+                        FakeRecognizerHandle h = new FakeRecognizerHandle(probe, probeDestroys);
+                        handles.add(h);
+                        callbacks.add(cb);
+                        return new TapToTalk.RecognizerStartResult(h, Voice.StartStatus.STARTED);
                     }
-                    FakeRecognizerHandle h = new FakeRecognizerHandle(probe, probeDestroys);
-                    handles.add(h);
-                    callbacks.add(cb);
-                    return new TapToTalk.RecognizerStartResult(h, Voice.StartStatus.STARTED);
+
+                    @Override
+                    public void release() {
+                        releases++;
+                    }
                 },
                 new TapToTalk.EnvPort() {
                     @Override public boolean isLiveVoiceBusy() { return liveVoiceBusy; }
@@ -1274,6 +1284,30 @@ public class TapToTalkFlowTest {
     }
 
     // ------------------------------------------------------------------ listening through pauses
+
+    @Test
+    public void aStartThatFailsLetsTheRecordingGoFirstTimeAndOnARestart() {
+        TestRig first = new TestRig();
+        first.nextStartStatus = Voice.StartStatus.ERROR;
+        assertFalse(first.controller.start(first.owner));
+        assertEquals(1, first.releases);
+
+        TestRig again = listening();
+        again.nextStartStatus = Voice.StartStatus.ERROR;
+        assertTrue(again.deliverFromRecognizerFinal("words"));
+        again.scheduler.advanceBy(5000);
+        assertFalse(again.controller.isListening());
+        assertEquals(1, again.releases);
+    }
+
+    @Test
+    public void everyFailedStartInVoiceReleasesMayasRecording() throws Exception {
+        String voice = TestFiles.read("src/main/java/app/maya/Voice.java");
+        assertTrue(voice.contains("return released(startRun(c, lang, langs, tap, false, false, null, false));"));
+        assertTrue(voice.contains("return released(startRun(c, lang, langs, tap, false, false, existing, false));"));
+        assertTrue(voice.contains("if (!r.started()) releaseTapAudio();"));
+        assertTrue(voice.contains("nothing listens: Maya's own recording is let go too"));
+    }
 
     /** The user is heard (by loudness), then ms pass. */
     private static void speakThen(TestRig rig, long ms) {

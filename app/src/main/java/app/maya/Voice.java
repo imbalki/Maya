@@ -346,14 +346,23 @@ final class Voice {
      * Returns a typed {@link StartResult} distinguishing missing service from busy/error/denied. Main thread.
      */
     static StartResult startTapToTalkDetailed(Context c, String lang, ArrayList<String> langs, final TapListener tap) {
-        return startRun(c, lang, langs, tap, false, false, null, false);
+        return released(startRun(c, lang, langs, tap, false, false, null, false));
     }
 
     /** Starts listening on the same SpeechRecognizer already used for the support probe, so nothing destroys it between. */
     static StartResult startTapToTalkDetailedOn(Context c, SpeechRecognizer existing, String lang, ArrayList<String> langs,
                                                  final TapListener tap) {
-        return startRun(c, lang, langs, tap, false, false, existing, false);
+        return released(startRun(c, lang, langs, tap, false, false, existing, false));
     }
+
+    /** A run that didn't start leaves no recording of Maya's open. */
+    private static StartResult released(StartResult r) {
+        if (!r.started()) releaseTapAudio();
+        return r;
+    }
+
+    /** The phone recognizer's last error in a mic-by-hand run, for the log. */
+    static int lastError;
 
     private static void destroyExisting(SpeechRecognizer r) {
         if (r == null) return;
@@ -717,78 +726,85 @@ final class Voice {
                 }
             }
         }
-        phonePartial = "";
-        l.onStatus(phoneCap != null ? null : c.getString(R.string.voice_starting));
-        recognizer = SpeechRecognizer.createSpeechRecognizer(c.getApplicationContext());
-        recognizer.setRecognitionListener(new RecognitionListener() {
-            @Override
-            public void onPartialResults(Bundle b) {
-                if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                String t = best(b);
-                if (t != null && !t.trim().isEmpty() && current == l) {
-                    if (!t.equals(phonePartial)) phonePartialAt = android.os.SystemClock.uptimeMillis();
-                    phonePartial = t;
+        try {
+            phonePartial = "";
+            l.onStatus(phoneCap != null ? null : c.getString(R.string.voice_starting));
+            recognizer = SpeechRecognizer.createSpeechRecognizer(c.getApplicationContext());
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override
+                public void onPartialResults(Bundle b) {
+                    if (phoneRun != run) return; // (abandoned: started again on its own microphone)
+                    String t = best(b);
+                    if (t != null && !t.trim().isEmpty() && current == l) {
+                        if (!t.equals(phonePartial)) phonePartialAt = android.os.SystemClock.uptimeMillis();
+                        phonePartial = t;
+                    }
+                    if (t != null && current == l) l.onPartial(t);
                 }
-                if (t != null && current == l) l.onPartial(t);
-            }
 
-            @Override
-            public void onResults(Bundle b) {
-                if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                String t = best(b);
-                if ((t == null || t.trim().isEmpty()) && keepHeard && !phonePartial.trim().isEmpty()) t = phonePartial;
-                finish();
-                if (t != null && !t.trim().isEmpty()) l.onFinal(t.trim());
-                else l.onEnd(c.getString(R.string.voice_didnt_catch));
-            }
-
-            @Override
-            public void onError(int error) {
-                if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                String said = phonePartial;
-                finish();
-                if (keepHeard && !said.trim().isEmpty()
-                        && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-                    l.onFinal(said.trim()); // (heard, then "no match" at the end of Maya's audio: the words stand)
-                    return;
+                @Override
+                public void onResults(Bundle b) {
+                    if (phoneRun != run) return; // (abandoned: started again on its own microphone)
+                    String t = best(b);
+                    if ((t == null || t.trim().isEmpty()) && keepHeard && !phonePartial.trim().isEmpty()) t = phonePartial;
+                    finish();
+                    if (t != null && !t.trim().isEmpty()) l.onFinal(t.trim());
+                    else l.onEnd(c.getString(R.string.voice_didnt_catch));
                 }
-                l.onEnd(error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                        ? c.getString(R.string.voice_didnt_catch) : error == SpeechRecognizer.ERROR_CLIENT ? null
-                        : c.getString(R.string.voice_error, error));
-            }
 
-            @Override
-            public void onReadyForSpeech(Bundle b) {
-                if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                phoneReadyAt = android.os.SystemClock.uptimeMillis();
-                if (current == l) l.onStatus(null);
-            }
+                @Override
+                public void onError(int error) {
+                    if (phoneRun != run) return; // (abandoned: started again on its own microphone)
+                    lastError = error;
+                    String said = phonePartial;
+                    finish();
+                    if (keepHeard && !said.trim().isEmpty()
+                            && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                        l.onFinal(said.trim()); // (heard, then "no match" at the end of Maya's audio: the words stand)
+                        return;
+                    }
+                    l.onEnd(error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                            ? c.getString(R.string.voice_didnt_catch) : error == SpeechRecognizer.ERROR_CLIENT ? null
+                            : c.getString(R.string.voice_error, error));
+                }
 
-            @Override
-            public void onRmsChanged(float rms) { // about -2 (quiet) to 10 dB (loud)
-                if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                if (current == l && phoneCap == null) l.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
-            }
+                @Override
+                public void onReadyForSpeech(Bundle b) {
+                    if (phoneRun != run) return; // (abandoned: started again on its own microphone)
+                    phoneReadyAt = android.os.SystemClock.uptimeMillis();
+                    if (current == l) l.onStatus(null);
+                }
 
-            @Override public void onBeginningOfSpeech() {}
-            @Override public void onBufferReceived(byte[] buf) {}
-            @Override
-            public void onEndOfSpeech() {
-                if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                if (current == l) l.onStatus(c.getString(R.string.voice_finishing));
+                @Override
+                public void onRmsChanged(float rms) { // about -2 (quiet) to 10 dB (loud)
+                    if (phoneRun != run) return; // (abandoned: started again on its own microphone)
+                    if (current == l && phoneCap == null) l.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
+                }
+
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onBufferReceived(byte[] buf) {}
+                @Override
+                public void onEndOfSpeech() {
+                    if (phoneRun != run) return; // (abandoned: started again on its own microphone)
+                    if (current == l) l.onStatus(c.getString(R.string.voice_finishing));
+                }
+                @Override public void onEvent(int type, Bundle b) {}
+            });
+            ArrayList<String> langs = new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(",")));
+            Intent i = SpeechHints.withHints(buildSpeechIntent(lang, langs, false), c);
+            if (phoneIn != null) {
+                i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, phoneIn)
+                        .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                        .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+                        .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
             }
-            @Override public void onEvent(int type, Bundle b) {}
-        });
-        ArrayList<String> langs = new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(",")));
-        Intent i = SpeechHints.withHints(buildSpeechIntent(lang, langs, false), c);
-        if (phoneIn != null) {
-            i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, phoneIn)
-                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
-                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
-                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+            phoneReadyAt = 0;
+            recognizer.startListening(i);
+        } catch (Exception e) { // nothing listens: Maya's own recording is let go too
+            finish();
+            screenHold();
+            ends.post(() -> l.onEnd(c.getString(R.string.voice_error, SpeechRecognizer.ERROR_CLIENT)));
         }
-        phoneReadyAt = 0;
-        recognizer.startListening(i);
     }
 
     private static long phoneReadyAt;

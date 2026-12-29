@@ -17,6 +17,10 @@ final class KeepHearing implements Voice.Listener {
         long now();
 
         void later(Runnable r, long ms);
+
+        /** Why listening ended; never words. */
+        default void log(String line) {
+        }
     }
 
     /** The one listening now: a finish asked anywhere (a tap, Settings' pause) ends it, not just its run. */
@@ -28,8 +32,9 @@ final class KeepHearing implements Voice.Listener {
     private final MicRules.Retries retries = new MicRules.Retries();
     private final EndOfSpeech ears;
     private String heard = "", partial = "";
-    private long runAt, heardAt;
-    private boolean finishing;
+    private long openedAt, runAt, heardAt;
+    private boolean finishing, silence;
+    private int restarts;
 
     KeepHearing(Port port, Voice.Listener to, String nothingHeard) {
         this.port = port;
@@ -40,10 +45,10 @@ final class KeepHearing implements Voice.Listener {
 
     /** Null when listening, else why not. */
     String start() {
-        runAt = heardAt = port.now();
+        openedAt = runAt = heardAt = port.now();
         current = this;
         String err = port.listen(this);
-        if (err != null) end();
+        if (err != null) end("could not start");
         else port.later(this::tick, 500);
         return err;
     }
@@ -55,7 +60,7 @@ final class KeepHearing implements Voice.Listener {
     private void tick() {
         if (current != this || finishing) return;
         if (MicRules.quietTooLong(!heard.isEmpty() || !partial.isEmpty(), heardAt, port.now())) {
-            finishing = true;
+            finishing = silence = true;
             port.finish();
             return;
         }
@@ -64,16 +69,18 @@ final class KeepHearing implements Voice.Listener {
 
     private void again() {
         partial = "";
+        restarts++;
         runAt = port.now();
         String err = port.listen(this);
         if (err != null) {
-            end();
+            end("could not start again");
             to.onEnd(err);
         }
     }
 
-    private void end() {
+    private void end(String why) {
         if (current == this) current = null;
+        port.log("bubble menu ended: " + why + ", restarts " + restarts + ", open " + (port.now() - openedAt) + " ms");
     }
 
     @Override
@@ -93,7 +100,7 @@ final class KeepHearing implements Voice.Listener {
             again();
             return;
         }
-        end();
+        end(!finishing ? "cancelled" : silence ? "silence" : "tap");
         to.onFinal(all);
     }
 
@@ -104,7 +111,8 @@ final class KeepHearing implements Voice.Listener {
             again();
             return;
         }
-        end();
+        end(message == null ? "cancelled" : finishing ? (silence ? "silence" : "tap")
+                : silent ? "no speech" : "service error");
         if (!heard.isEmpty() && silent) to.onFinal(heard); // (the last run heard nothing: what came before stands)
         else to.onEnd(message);
     }

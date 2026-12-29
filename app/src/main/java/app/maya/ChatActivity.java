@@ -1211,7 +1211,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         ManualMic m = MICS.remove(id);
         if (m != null) m.close();
         KEPT.remove(id);
-        if (MayaService.get() != null) UnsentLine.drop(MayaService.get(), id);
+        if (MayaService.get() != null) UnsentLine.forget(MayaService.get(), id);
         PENDING_FILES.remove(id);
         LINUX_CHIPS.remove(id);
     }
@@ -1235,6 +1235,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             @Override
             public android.content.Context context() {
                 return app;
+            }
+
+            @Override
+            public void spoke(String box) { // (in memory only: whether the chat is incognito isn't known here)
+                UnsentLine.spoke(app, id, true, box);
             }
 
             @Override
@@ -4099,6 +4104,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         @Override
         public android.widget.EditText box() {
             return input;
+        }
+
+        @Override
+        public boolean spokeBefore(String box) {
+            return UnsentLine.wasSpoken(ChatActivity.this, ses.id, box);
+        }
+
+        @Override
+        public void spoke(String box) {
+            UnsentLine.spoke(ChatActivity.this, ses.id, ses.incognito, box);
         }
 
         @Override

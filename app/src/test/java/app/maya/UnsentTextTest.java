@@ -19,6 +19,42 @@ public class UnsentTextTest {
     }
 
     @Test
+    public void spokenWordsCancelledByLeavingNeverReplaceTypedOnes() {
+        UnsentText t = new UnsentText();
+        t.speaking("typed A");
+        t.spoken("said B");
+        assertEquals("not kept on disk over the typed words", "", t.keep("said B"));
+        t.left("said B");
+        assertEquals("typed A", t.unsent);
+    }
+
+    @Test
+    public void spokenWordsAloneStillBecomeTheUnsentLine() {
+        UnsentText t = new UnsentText();
+        t.speaking("");
+        t.spoken("first");
+        t.left("first");
+        assertEquals("first", t.unsent);
+        t.speaking("");
+        t.spoken("second");
+        t.left("second");
+        assertEquals("newer spoken words replace spoken ones", "second", t.unsent);
+    }
+
+    @Test
+    public void continueNeverLetsSpokenWordsReplaceTypedOnes() {
+        UnsentText t = new UnsentText();
+        t.speaking("typed A");
+        t.spoken("said B");
+        assertEquals("typed A", t.resume("said B"));
+        assertEquals("said B", t.unsent);
+        assertEquals("said B", t.resume("typed A"));
+        assertEquals("typed A", t.unsent);
+        t.left("said B");
+        assertEquals("typed A", t.unsent);
+    }
+
+    @Test
     public void onlyReallyLeavingCounts() {
         org.junit.Assert.assertTrue(UnsentText.leaves(false, true));
         org.junit.Assert.assertFalse("turning the screen, dark mode", UnsentText.leaves(true, true));

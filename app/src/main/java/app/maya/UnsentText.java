@@ -10,6 +10,8 @@ final class UnsentText {
 
     Kind kind = Kind.TYPED;
     String unsent = "";
+    /** The unsent words were spoken (they failed to send): newer spoken ones may take their place, typed ones not. */
+    boolean unsentSpoken;
     /** Spoken words still unsent when the next try began: back in the box if it hears nothing. */
     private String earlier = "";
 
@@ -21,8 +23,10 @@ final class UnsentText {
     void speaking(String box) {
         earlier = "";
         if (!blank(box)) {
-            if (kind == Kind.TYPED) unsent = box;
-            else if (kind == Kind.SPOKEN) earlier = box;
+            if (kind == Kind.TYPED) {
+                unsent = box;
+                unsentSpoken = false;
+            } else if (kind == Kind.SPOKEN) earlier = box;
         }
         kind = Kind.SPOKEN;
     }
@@ -41,9 +45,19 @@ final class UnsentText {
         return !madeAgain && screenOn;
     }
 
-    /** The person left (another app, another screen, closed): the box empties. */
+    private boolean typedKept() {
+        return !blank(unsent) && !unsentSpoken;
+    }
+
+    /**
+     * The person left (another app, another screen, closed): the box empties. Spoken words never take the place of
+     * typed ones kept as unsent: the typed stay, the spoken go.
+     */
     String left(String box) {
-        if (!blank(box) && kind != Kind.SAMPLE) unsent = box;
+        if (!keep(box).isEmpty()) {
+            unsent = box;
+            unsentSpoken = kind == Kind.SPOKEN;
+        }
         kind = Kind.TYPED;
         return "";
     }
@@ -52,13 +66,17 @@ final class UnsentText {
     String resume(String box) {
         if (blank(unsent)) return box;
         String back = unsent;
-        unsent = !blank(box) && kind != Kind.SAMPLE ? box : "";
-        kind = Kind.TYPED;
+        boolean backSpoken = unsentSpoken;
+        boolean swap = !blank(box) && kind != Kind.SAMPLE;
+        unsent = swap ? box : "";
+        unsentSpoken = swap && kind == Kind.SPOKEN;
+        kind = backSpoken ? Kind.SPOKEN : Kind.TYPED;
         return back;
     }
 
     void clear() {
         unsent = "";
+        unsentSpoken = false;
     }
 
     /** A suggestion was put after what the box had. */
@@ -68,7 +86,7 @@ final class UnsentText {
 
     /** What is worth keeping on disk if Maya is closed now. */
     String keep(String box) {
-        return blank(box) || kind == Kind.SAMPLE ? "" : box;
+        return blank(box) || kind == Kind.SAMPLE || (kind == Kind.SPOKEN && typedKept()) ? "" : box;
     }
 
     /** The first words, for the line. */

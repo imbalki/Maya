@@ -1596,6 +1596,8 @@ final class TapToTalk {
                         machine.setPrecheckState(State.ERROR, Action.RETRY, StopReason.ERROR, true);
                         break;
                 }
+                env.log("ended: could not start (" + res.status + "), restarts 0, open 0 ms");
+                recognizer.release();
                 emit();
                 return false;
             }

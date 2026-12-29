@@ -609,7 +609,7 @@ final class Sessions {
 
     void remove(Session s) {
         all.remove(s);
-        if (MayaService.get() != null) UnsentLine.drop(MayaService.get(), s.id);
+        if (MayaService.get() != null) UnsentLine.forget(MayaService.get(), s.id);
         ChatActivity.Kept.drop(s.id); // (its unsent text too: an incognito one's leaves nothing)
         synchronized (this) {
             written.remove(s.id);

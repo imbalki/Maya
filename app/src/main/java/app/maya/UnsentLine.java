@@ -86,4 +86,28 @@ final class UnsentLine extends LinearLayout {
         PRIVATE.remove(chat);
         store(c).edit().remove(chat).apply();
     }
+
+    /**
+     * What a microphone last left in a chat's box, by its hash: those words are spoken ones even after Maya was
+     * closed or another microphone ran, so they never take the place of typed ones on the line.
+     */
+    static void spoke(Context c, String chat, boolean incognito, String box) {
+        keep(c, chat + SPOKEN, incognito, mark(box));
+    }
+
+    static boolean wasSpoken(Context c, String chat, String box) {
+        return read(c, chat + SPOKEN).equals(mark(box));
+    }
+
+    static String mark(String box) {
+        return Integer.toString(box.trim().hashCode());
+    }
+
+    private static final String SPOKEN = "#spoken";
+
+    /** The chat is gone. */
+    static void forget(Context c, String chat) {
+        drop(c, chat);
+        drop(c, chat + SPOKEN);
+    }
 }

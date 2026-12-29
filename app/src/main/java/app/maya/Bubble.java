@@ -1982,6 +1982,11 @@ final class Bubble implements ChatHub.Listener {
             }
 
             @Override
+            public void log(String line) {
+                android.util.Log.i("MayaMic", line);
+            }
+
+            @Override
             public boolean interrupted() {
                 return Voice.interrupted();
             }
@@ -2233,10 +2238,11 @@ final class Bubble implements ChatHub.Listener {
     private void keepInBox(String text) {
         if (input == null || text == null || text.trim().isEmpty()) return;
         String was = input.getText().toString().trim();
-        if (!was.isEmpty() && !SpokenAsk.matches(was) && setAside(was)) was = "";
-        else if (SpokenAsk.matches(was)) was = "";
+        if (SpokenAsk.matches(was) || spokenHere(was)) was = "";
+        else if (!was.isEmpty() && setAside(was)) was = "";
         putInput(was.isEmpty() ? text.trim() : was + " " + text.trim());
         SpokenAsk.heard(was, input.getText().toString());
+        if (was.isEmpty()) noteSpoken(input.getText().toString());
         input.setSelection(input.length());
     }
 
@@ -2360,6 +2366,15 @@ final class Bubble implements ChatHub.Listener {
         showUnsent();
     }
 
+    private boolean spokenHere(String box) {
+        return sessions.current != null && UnsentLine.wasSpoken(svc, sessions.current.id, box);
+    }
+
+    private void noteSpoken(String box) {
+        Sessions.Session s = sessions.current;
+        if (s != null && !box.trim().isEmpty()) UnsentLine.spoke(svc, s.id, s.incognito, box);
+    }
+
     /** Before spoken words go into the box: typed text is set aside, earlier spoken words are replaced. */
     private boolean setAside(String text) {
         Sessions.Session s = sessions.current;
@@ -2389,6 +2404,16 @@ final class Bubble implements ChatHub.Listener {
         @Override
         public android.widget.EditText box() {
             return input;
+        }
+
+        @Override
+        public boolean spokeBefore(String box) {
+            return spokenHere(box);
+        }
+
+        @Override
+        public void spoke(String box) {
+            noteSpoken(box);
         }
 
         @Override
@@ -2492,9 +2517,10 @@ final class Bubble implements ChatHub.Listener {
                 }
                 // the box's own words are not sent along: typed ones are set aside
                 String left = before;
-                if (!left.isEmpty() && (SpokenAsk.matches(left) || setAside(left))) left = "";
+                if (!left.isEmpty() && (SpokenAsk.matches(left) || spokenHere(left) || setAside(left))) left = "";
                 putInput(left.isEmpty() ? text : left + " " + text);
                 SpokenAsk.heard(left, input.getText().toString());
+                if (left.isEmpty()) noteSpoken(input.getText().toString());
                 micIdle();
                 if (!Voice.takeInterrupted()) send(); // Interrupted, it stays a draft
             }
