@@ -17,7 +17,7 @@ public class ResultsHintTest {
     @Test
     public void onlyAFreeSeatWithANumberCounts() {
         for (String s : new String[]{"AVL 82", "AVAILABLE-0042", "Available 12", "CURR_AVBL 5", "AVL148"})
-            assertEquals(s, 1, ResultsHint.freeSeats("SL " + s + " @10,20").size());
+            assertEquals(s, 1, ResultsHint.freeSeats("TextView \"SL " + s + "\" @10,20").size());
         for (String s : new String[]{"WL 47", "RAC 12", "Alternate Seat", "Few Seats", "Available\" @540,300",
                 "Best Available", "AVL 0", "AVAILABLE-0000", "Not available 2", "Unavailable 3"})
             assertTrue(s, ResultsHint.freeSeats(s).isEmpty());
