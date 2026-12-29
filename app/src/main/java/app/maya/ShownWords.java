@@ -113,6 +113,7 @@ final class ShownWords {
     static boolean isLoss(String before, String after) {
         List<String> a = numberFold(alignTokens(before)), b = numberFold(alignTokens(after));
         if (a.isEmpty()) return false;
+        if (b.isEmpty()) return true;
         boolean[] ma = new boolean[a.size()], mb = new boolean[b.size()];
         markLcs(a, b, ma, mb);
         List<String> shown = numberFold(words(before));

@@ -274,8 +274,8 @@ public class SmoothStepsTest {
         assertTrue("after them only a wait looks again", press.indexOf("if (WAITED.get())") < press.indexOf("aim(n, longPress"));
         assertEquals(2, press.split("aim\\(n, longPress", -1).length);
         String point = tools.substring(tools.indexOf("private String tapPoint("), tools.indexOf("private static final class Aim"));
-        assertTrue(point.indexOf("ready()") < point.indexOf("Guard.nodeAt(") && point.indexOf("Guard.nodeAt(") < point.indexOf("guard(null, hit)")
-                && point.indexOf("press = button(hit)") < point.indexOf("guard(null, hit)"));
+        assertTrue(point.indexOf("ready()") < point.indexOf("Guard.nodeAt(") && point.indexOf("Guard.nodeAt(") < point.indexOf("guard(null, hit")
+                && point.indexOf("press = button(hit)") < point.indexOf("guard(null, hit"));
         String swipe = tools.substring(tools.indexOf("private String swipe("), tools.indexOf("private String guardStroke("));
         assertTrue(swipe.indexOf("ready()") < swipe.indexOf("Guard.nodeAt(") && swipe.contains("return TAP_CHANGED"));
         assertTrue("the user having the phone holds a direct click too", tap.indexOf("svc.paused()") < tap.indexOf("performAction("));

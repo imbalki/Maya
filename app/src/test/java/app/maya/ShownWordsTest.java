@@ -340,6 +340,7 @@ public class ShownWordsTest {
         assertTrue(ShownWords.isLoss("take vitamin C tablets tonight", "take vitamin tablets tonight"));
         assertTrue(ShownWords.isLoss("use plan B tonight please", "use plan tonight please"));
         assertFalse(ShownWords.isLoss("still", "still speaking"));
+        assertTrue("still against nothing is a loss", ShownWords.isLoss("still", ""));
         ShownWords or = new ShownWords();
         or.partial("tea or coffee");
         assertEquals("tea or coffee", or.finalResult("tea coffee"));

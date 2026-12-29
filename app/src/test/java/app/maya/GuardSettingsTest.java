@@ -148,7 +148,7 @@ public class GuardSettingsTest {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         int guard = tools.indexOf("private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit)");
         int tapEl = tools.indexOf("String blocked = guard(n,");
-        int tapPt = tools.indexOf("String blocked = guard(null, hit)");
+        int tapPt = tools.indexOf("String blocked = guard(null, hit");
         assertTrue(guard > 0 && tapEl > 0 && tapPt > 0);
         String g = tools.substring(guard, tools.indexOf("\n    private String tapCard", guard));
         assertTrue("security is judged before Trust skips the card",
@@ -273,7 +273,7 @@ public class GuardSettingsTest {
                 guardSrc.indexOf("static String securityCard("));
         assertTrue(grant.contains("getPaneTitle"));
         assertTrue("only an installed app's label", grant.contains("installed") || grant.contains("appLabels"));
-        assertTrue(swipe.contains("guard(start, end)"));
+        assertTrue(swipe.contains("guard(named, other") || swipe.contains("guard(start, end)"));
     }
 
     @Test
@@ -327,5 +327,107 @@ public class GuardSettingsTest {
                         "Wi-Fi", "", true, "turn on Wi-Fi"));
         assertFalse(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/seekbar",
                 "Brightness", "android.widget.SeekBar", true, "lower the brightness"));
+    }
+
+    @Test
+    public void unreadableSettingsDoesNotPressAndDoesNotShowACard() {
+        Guard.clearSettingsFront();
+        assertEquals(Guard.UNREAD, Guard.unreadRefuse(SETTINGS, 1_000));
+        assertEquals(Guard.UNREAD, Guard.unreadRefuse(SYSUI, 1_000));
+        assertNull("a game stays as today", Guard.unreadRefuse("com.example.game", 1_000));
+        assertNull("maps stay as today", Guard.unreadRefuse("com.google.android.apps.maps", 1_000));
+        Guard.noteSettingsFront(SYSUI, 5_000);
+        Guard.noteSettingsFront(null, 6_000);
+        assertEquals("unknown owner does not forget settings was in front", Guard.UNREAD, Guard.unreadRefuse(null, 8_000));
+        assertEquals("QS class when the window has no package", Guard.UNREAD,
+                Guard.unreadRefuse(null, "com.android.systemui.qs.QSPanel", 1_000));
+        Guard.clearSettingsFront();
+        assertNull("owner unknown and no recent settings", Guard.unreadRefuse(null, 1_000));
+        Guard.noteSettingsFront(SYSUI, 5_000);
+        assertNull("settings in front too long ago", Guard.unreadRefuse(null, 5_000 + Guard.SETTINGS_SEEN_MS + 1));
+        assertNull("Chrome unreadable is not settings", Guard.unreadRefuse("com.android.chrome", 8_000));
+        assertNull("a payment window with a known owner stays as today",
+                Guard.unreadRefuse("com.google.android.apps.walletnfcrel", 8_000));
+    }
+
+    @Test
+    public void unreadableTapGoesThroughGuardNotASilentPass() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String g = tools.substring(tools.indexOf("private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit)"),
+                tools.indexOf("\n    private String tapCard"));
+        assertFalse("unreadable must not fail open", g.contains("if (target == null) return null;"));
+        assertTrue(g.contains("unreadRefuse"));
+        assertTrue(g.contains("noteSettingsFront"));
+        assertTrue("the window at the point, not only the app under QS",
+                g.contains("windowPkg") && tools.contains("windowOwner") && tools.contains("windowAt"));
+        String tapPoint = tools.substring(tools.indexOf("private String tapPoint("),
+                tools.indexOf("private static final class Aim"));
+        assertTrue(tapPoint.contains("windowOwner") && tapPoint.contains("guard(null, hit, owner)"));
+        String swipe = tools.substring(tools.indexOf("private String swipe("),
+                tools.indexOf("private String guardStroke("));
+        assertTrue("the card names the end when that is the settings thing",
+                swipe.contains("endAsk") || swipe.contains("mustAskNode(end"));
+        assertTrue("unreadable swipe start and end refuse",
+                swipe.contains("if (start == null)") && swipe.contains("if (end == null)")
+                        && swipe.contains("unreadRefuse"));
+        String guardSrc = TestFiles.read("src/main/java/app/maya/Guard.java");
+        assertTrue("unreadable system chrome is settings",
+                guardSrc.contains("TYPE_SYSTEM") && guardSrc.contains("com.android.systemui"));
+        assertTrue(guardSrc.contains("windowAt") && guardSrc.contains("windowOwner"));
+    }
+
+    @Test
+    public void settingsButtonsAskExceptBackSearchCloseAndThePanel() {
+        assertTrue(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/force_stop_button",
+                "Force stop", "android.widget.Button", false, "take a screenshot"));
+        assertTrue(Guard.mustAskSettings(SETTINGS, "", "Reset", "android.widget.Button", false, "take a screenshot"));
+        assertTrue(Guard.mustAskSettings(SETTINGS, "", "Turn off", "android.widget.Button", false, "take a screenshot"));
+        assertTrue(Guard.mustAskSettings(SETTINGS, "", "Revoke", "android.widget.Button", false, "take a screenshot"));
+        assertTrue("any language: class is a button",
+                Guard.mustAskSettings(SETTINGS, "", "Arrêter", "android.widget.Button", false, "take a screenshot"));
+        assertFalse("Back", Guard.mustAskSettings(SETTINGS, "android:id/up", "Back",
+                "android.widget.ImageButton", false, "take a screenshot"));
+        assertFalse("search", Guard.mustAskSettings(SETTINGS, "android:id/search_src_text", "Search",
+                "android.widget.EditText", false, "take a screenshot"));
+        assertFalse("close", Guard.mustAskSettings(SYSUI, "com.android.systemui:id/dismiss", "Close",
+                "android.widget.ImageButton", false, "take a screenshot"));
+        assertFalse("opening the panel", Guard.mustAskSettings(SYSUI,
+                "com.android.systemui:id/quick_settings_panel", "Quick settings", "", false, "take a screenshot"));
+        assertFalse("a page-opening row is not a button",
+                Guard.mustAskSettings(SETTINGS, "android:id/title", "Apps",
+                        "android.widget.TextView", false, "take a screenshot"));
+        assertFalse("a Switch the owner asked for still passes",
+                Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
+                        "Wi-Fi", "android.widget.Switch", true, "turn on Wi-Fi"));
+        assertFalse(Guard.settingsButton("android.widget.Switch", "Wi-Fi", ""));
+        assertFalse(Guard.settingsButton("android.widget.CompoundButton", "Wi-Fi", ""));
+    }
+
+    @Test
+    public void shellFirstWordMustBeAReadingCommandAndInputIsBlocked() throws Exception {
+        assertTrue("env wraps a write", Guard.shellChangesSettings("env settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("timeout 1 settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("exec settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("nice settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("nohup settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("toybox settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("busybox settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("xargs settings put secure x 1"));
+        assertTrue(Guard.shellChangesSettings("sh -c settings put secure x 1"));
+        assertTrue("input would go round tap rules", Guard.shellChangesSettings("input tap 10 20"));
+        assertTrue(Guard.shellChangesSettings("input keyevent 66"));
+        assertFalse(Guard.shellChangesSettings("settings get secure location_mode"));
+        assertFalse(Guard.shellChangesSettings("dumpsys activity"));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("phone_shell already refuses input before it runs",
+                tools.contains("input|sendevent|monkey|uiautomator") || tools.contains("(?:input|sendevent"));
+    }
+
+    @Test
+    public void grantNameLooksAtTheHeaderAboveTheSwitch() throws Exception {
+        String grant = TestFiles.read("src/main/java/app/maya/Guard.java");
+        String body = grant.substring(grant.indexOf("static String grantName(AccessibilityNodeInfo n, Set<String> installed)"),
+                grant.indexOf("static String securityCard("));
+        assertTrue("page header row above the switch", body.contains("getChildCount") || body.contains("getChild("));
     }
 }

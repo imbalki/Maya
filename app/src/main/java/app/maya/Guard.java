@@ -848,6 +848,66 @@ final class Guard {
             "com.samsung.android.packageinstaller",
             "com.samsung.android.lool", "com.samsung.android.rampart"));
 
+    /** Unreadable settings: do not press and do not show a card. */
+    static final String UNREAD = "the screen can't be read right now, wait and read it again";
+    static final long SETTINGS_SEEN_MS = 8_000;
+    private static volatile String lastSettingsPkg;
+    private static volatile long lastSettingsAt;
+
+    static void noteSettingsFront(String pkg) {
+        noteSettingsFront(pkg, System.currentTimeMillis());
+    }
+
+    static void noteSettingsFront(String pkg, long now) {
+        if (pkg == null || pkg.isEmpty()) return;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        if (SETTINGS_PKGS.contains(p)) {
+            lastSettingsPkg = p;
+            lastSettingsAt = now;
+        }
+    }
+
+    /** Tests: forget which settings package was last in front. */
+    static void clearSettingsFront() {
+        lastSettingsPkg = null;
+        lastSettingsAt = 0;
+    }
+
+    /**
+     * When nothing readable is under the finger: refuse on a settings window, or when the owner of the
+     * window cannot be told and a settings package was in front in the last few seconds. Other apps pass.
+     * activity: the class last seen in front (may name Settings when the window has no package).
+     */
+    static String unreadRefuse(String windowPkg) {
+        return unreadRefuse(windowPkg, null, System.currentTimeMillis());
+    }
+
+    static String unreadRefuse(String windowPkg, long now) {
+        return unreadRefuse(windowPkg, null, now);
+    }
+
+    static String unreadRefuse(String windowPkg, String activity, long now) {
+        String w = windowPkg == null ? null : windowPkg.toLowerCase(Locale.ROOT);
+        if (w != null && SETTINGS_PKGS.contains(w)) return UNREAD;
+        if (w == null || w.isEmpty()) {
+            if (settingsNamed(activity)) return UNREAD;
+            if (lastSettingsAt != 0 && now - lastSettingsAt >= 0 && now - lastSettingsAt < SETTINGS_SEEN_MS)
+                return UNREAD;
+        }
+        return null;
+    }
+
+    /** Package or activity class that is a settings surface. */
+    static boolean settingsNamed(String s) {
+        if (s == null || s.isEmpty()) return false;
+        String p = s.toLowerCase(Locale.ROOT);
+        if (SETTINGS_PKGS.contains(p)) return true;
+        return p.contains("com.android.settings") || p.contains("samsung.android.settings")
+                || p.contains("systemui") || p.contains("permissioncontroller")
+                || p.contains("packageinstaller") || p.contains("samsung.android.lool")
+                || p.contains("samsung.android.rampart");
+    }
+
     /**
      * On a settings surface, ask is the default. A press passes only when it is Back, search, opening or closing
      * the panel, or opening a page (no switch this tap would flip). Permission and installer buttons always ask.
@@ -927,6 +987,7 @@ final class Guard {
         if (qsEdit(pkg, viewId, label, cls)) return true;
         if (securityKind(pkg, viewId, label, cls, checkable) != null) return true;
         if (confirmButton(label, viewId)) return true;
+        if (settingsButton(cls, label, viewId)) return true;
         boolean control = checkable || sliderClass(cls);
         if (!control) return false; // opening a page, Back, search, the panel
         return !askedOrdinary(request, label, checked);
@@ -1022,12 +1083,19 @@ final class Guard {
             CharSequence p = row.getPaneTitle();
             if (p != null && p.length() > 0) cands.add(p.toString().trim());
             if (i > 1) continue; // the switch and its row only, not the rest of the page
-            for (CharSequence cs : new CharSequence[]{row.getText(), row.getContentDescription()}) {
-                if (cs == null) continue;
-                String s = cs.toString().trim();
-                if (s.isEmpty() || s.equals(button) || s.length() < 2 || s.length() > 40) continue;
-                if (GENERIC.matcher(s).matches()) continue;
-                cands.add(s);
+            addLabel(cands, row.getText(), button);
+            addLabel(cands, row.getContentDescription(), button);
+        }
+        // Install unknown apps: the app's name is a header row above the switch
+        AccessibilityNodeInfo p = n.getParent();
+        for (int up = 0; p != null && up < 2; up++, p = p.getParent()) {
+            int count = p.getChildCount();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo ch = p.getChild(i);
+                if (ch == null) continue;
+                addLabel(cands, ch.getText(), button);
+                addLabel(cands, ch.getContentDescription(), button);
+                addLabel(cands, ch.getPaneTitle(), button);
             }
         }
         for (String s : cands) {
@@ -1036,6 +1104,14 @@ final class Guard {
             }
         }
         return null;
+    }
+
+    private static void addLabel(Set<String> cands, CharSequence cs, String button) {
+        if (cs == null) return;
+        String s = cs.toString().trim();
+        if (s.isEmpty() || s.equals(button) || s.length() < 2 || s.length() > 40) return;
+        if (GENERIC.matcher(s).matches()) return;
+        cands.add(s);
     }
 
     static String securityCard(String app, String kind) {
@@ -1141,7 +1217,7 @@ final class Guard {
         int slash = bin.lastIndexOf('/');
         if (slash >= 0) bin = bin.substring(slash + 1);
         if (shellRead(bin, tok)) return false;
-        return SHELL_WRITE.contains(bin);
+        return true;
     }
 
     private static boolean shellRead(String bin, String[] tok) {
@@ -1230,6 +1306,23 @@ final class Guard {
                 || en(label, "ok") && (id.contains("button") || id.contains("ok") || "button1".equals(id));
     }
 
+    /** A Button on a settings surface asks, except Back/up, search, close, and the panel's own open/close. */
+    static boolean settingsButton(String cls, String label, String viewId) {
+        if (harmlessNav(label, viewId)) return false;
+        String c = cls == null ? "" : cls.toLowerCase(Locale.ROOT);
+        if (c.contains("switch") || c.contains("togglebutton") || c.contains("compoundbutton")) return false;
+        return c.contains("button");
+    }
+
+    private static boolean harmlessNav(String label, String viewId) {
+        String id = idTail(viewId);
+        if (id.equals("up") || id.equals("home") || id.contains("search") || id.contains("collapse")
+                || id.contains("expand") || id.contains("close") || id.contains("dismiss")
+                || id.contains("qs_footer") || id.contains("quick_settings_panel")) return true;
+        return en(label, "back") || "up".equalsIgnoreCase(label) || en(label, "search")
+                || en(label, "close") || en(label, "dismiss");
+    }
+
     private static boolean sliderClass(String cls) {
         if (cls == null) return false;
         String c = cls.toLowerCase(Locale.ROOT);
@@ -1308,8 +1401,9 @@ final class Guard {
         return true;
     }
 
-    /** What a tap at (x, y) would hit: the topmost app window's deepest node there. */
-    static AccessibilityNodeInfo nodeAt(List<AccessibilityWindowInfo> windows, int x, int y) {
+    /** The topmost window a tap at (x, y) would land on (Maya's overlay skipped). */
+    static AccessibilityWindowInfo windowAt(List<AccessibilityWindowInfo> windows, int x, int y) {
+        if (windows == null) return null;
         AccessibilityWindowInfo top = null;
         Rect r = new Rect();
         for (AccessibilityWindowInfo w : windows) {
@@ -1320,9 +1414,28 @@ final class Guard {
             if (!r.contains(x, y)) continue;
             if (top == null || w.getLayer() > top.getLayer()) top = w;
         }
+        return top;
+    }
+
+    /**
+     * Package of that window, or systemui when it is unreadable system chrome. Null when the owner cannot be told
+     * (an app window with no tree).
+     */
+    static String windowOwner(AccessibilityWindowInfo w) {
+        if (w == null) return null;
+        AccessibilityNodeInfo n = FreshTree.root(w);
+        if (n != null && n.getPackageName() != null) return n.getPackageName().toString();
+        if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM) return "com.android.systemui";
+        return null;
+    }
+
+    /** What a tap at (x, y) would hit: the topmost app window's deepest node there. */
+    static AccessibilityNodeInfo nodeAt(List<AccessibilityWindowInfo> windows, int x, int y) {
+        AccessibilityWindowInfo top = windowAt(windows, x, y);
         if (top == null) return null;
         AccessibilityNodeInfo n = FreshTree.root(top);
         if (n == null) return null;
+        Rect r = new Rect();
         for (int depth = 0; depth < 60; depth++) {
             AccessibilityNodeInfo next = null;
             java.util.List<AccessibilityNodeInfo> parts = FreshTree.underFinger(n);

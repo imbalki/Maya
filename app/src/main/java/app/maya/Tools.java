@@ -3236,7 +3236,9 @@ final class Tools {
     /** A tap at a bare point: on whatever is there. */
     private String tapPoint(int x, int y, boolean longPress) throws InterruptedException {
         String was = ready();
-        AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
+        List<AccessibilityWindowInfo> ws = windows();
+        AccessibilityNodeInfo hit = Guard.nodeAt(ws, x, y);
+        String owner = Guard.windowOwner(Guard.windowAt(ws, x, y));
         String screen = TapMemory.lines(was);
         // (a map, a picture, a game: one element for every point of it, not followed)
         String key = longPress || hit == null || !aimedAt(hit, x, y) ? null : tapKey(hit);
@@ -3247,7 +3249,7 @@ final class Tools {
         if (before == TapMemory.Verdict.REFUSE) return TAP_AGAIN;
         if (before == TapMemory.Verdict.OTHER_WAY && own(hit, false) != null) return tapElement(hit, false, false);
         final String press = button(hit); // (read before anyone is asked)
-        String blocked = guard(null, hit);
+        String blocked = guard(null, hit, owner);
         if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what's under the finger
             was = readyAgain();
@@ -3681,6 +3683,14 @@ final class Tools {
      * element: what the agent aimed at (may be null); hit: what's actually under the finger.
      */
     private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit) throws InterruptedException {
+        return guard(element, hit, null);
+    }
+
+    /**
+     * windowPkg: the window under the finger when the node tree there is empty (QS, an unread settings pane).
+     */
+    private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit, String windowPkg)
+            throws InterruptedException {
         if (svc.bubble() != null && svc.bubble().confirming()) {
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't tap anything.";
         }
@@ -3688,8 +3698,15 @@ final class Tools {
             return ownScreen("taps");
         }
         AccessibilityNodeInfo target = element != null ? element : hit;
-        if (target == null) return null;
+        String front = frontPkg();
+        Guard.noteSettingsFront(front);
+        Guard.noteSettingsFront(windowPkg);
+        if (target == null) {
+            String owner = windowPkg != null && !windowPkg.isEmpty() ? windowPkg : front;
+            return Guard.unreadRefuse(owner, svc.foregroundClass(), System.currentTimeMillis());
+        }
         String pkg = str(target.getPackageName());
+        if (pkg != null) Guard.noteSettingsFront(pkg);
         if (mailSend(pkg, target) || mailSend(pkg, hit)) return MAIL_SEND_REFUSAL;
         // deleting, paying and sending ask in every app, on every setting
         Guard.Must a = Guard.must(svc, target), b = Guard.must(svc, hit);
@@ -4157,13 +4174,28 @@ final class Tools {
             List<AccessibilityWindowInfo> windows = windows();
             AccessibilityNodeInfo start = Guard.nodeAt(windows, x1, y1);
             AccessibilityNodeInfo end = Guard.nodeAt(windows, x2, y2);
+            String startOwner = Guard.windowOwner(Guard.windowAt(windows, x1, y1));
+            String endOwner = Guard.windowOwner(Guard.windowAt(windows, x2, y2));
             final String press = button(start);
             String request = ChatHub.get(svc).currentRequest();
             String activity = svc.foregroundClass();
-            boolean settings = Guard.mustAskNode(start, request, activity)
-                    || Guard.mustAskNode(end, request, activity);
+            if (start == null) {
+                String unread = Guard.unreadRefuse(startOwner != null ? startOwner : frontPkg(), activity,
+                        System.currentTimeMillis());
+                if (unread != null) return unread;
+            }
+            if (end == null) {
+                String unread = Guard.unreadRefuse(endOwner != null ? endOwner : frontPkg(), activity,
+                        System.currentTimeMillis());
+                if (unread != null) return unread;
+            }
+            boolean startAsk = Guard.mustAskNode(start, request, activity);
+            boolean endAsk = Guard.mustAskNode(end, request, activity);
+            boolean settings = startAsk || endAsk;
+            AccessibilityNodeInfo named = endAsk ? end : start;
+            AccessibilityNodeInfo other = named == end ? start : end;
             String blocked = tap || Guard.slider(start) || settings
-                    ? guard(start, end) : guardStroke(null, x1, y1, x2, y2);
+                    ? guard(named, other, endAsk ? endOwner : startOwner) : guardStroke(null, x1, y1, x2, y2);
             if (blocked != null) return blocked;
             if (WAITED.get()) { // as for a tap
                 before = readyAgain();
