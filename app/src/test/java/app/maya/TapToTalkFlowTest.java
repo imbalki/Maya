@@ -177,6 +177,9 @@ public class TapToTalkFlowTest {
         Voice.StartStatus nextStartStatus = Voice.StartStatus.STARTED;
         int startCalls;
         int releases;
+        int sessionFailures;
+        /** How the next starts listen. */
+        String way = SpeechDoubt.RUNS;
         int supportProbes;
         int cancelledProbes;
         boolean syncSupport = true;
@@ -201,7 +204,16 @@ public class TapToTalkFlowTest {
                         FakeRecognizerHandle h = new FakeRecognizerHandle(probe, probeDestroys);
                         handles.add(h);
                         callbacks.add(cb);
-                        return new TapToTalk.RecognizerStartResult(h, Voice.StartStatus.STARTED);
+                        TapToTalk.RecognizerStartResult res =
+                                new TapToTalk.RecognizerStartResult(h, Voice.StartStatus.STARTED);
+                        res.way = way;
+                        return res;
+                    }
+
+                    @Override
+                    public void sessionFailed() {
+                        sessionFailures++;
+                        way = SpeechDoubt.RUNS;
                     }
 
                     @Override
@@ -1281,6 +1293,134 @@ public class TapToTalkFlowTest {
         assertTrue(rig.deliverFromRecognizerFinal("hello there friend"));
         assertEquals("hello there friend", rig.lastSnap().words);
         rig.assertMicFullyReleased();
+    }
+
+    // ------------------------------------------------------------------ one session over the pauses
+
+    private static TestRig session() {
+        TestRig r = new TestRig();
+        r.way = SpeechDoubt.SESSION;
+        assertTrue(r.controller.start(r.owner));
+        last(r).onReady();
+        return r;
+    }
+
+    private static TapToTalk.RecognizerCallbacks last(TestRig r) {
+        return r.callbacks.get(r.callbacks.size() - 1);
+    }
+
+    private static void phrase(TestRig r, String words) {
+        last(r).onSpeech(true);
+        r.scheduler.advanceBy(500);
+        last(r).onPartial(words);
+        last(r).onSpeech(false);
+        last(r).onSegment(words);
+    }
+
+    @Test
+    public void segmentsJoinAndAreSentOnceAfterATap() {
+        TestRig r = session();
+        last(r).onSpeech(true); // a quiet session's empty first part: begin and end at once
+        last(r).onSpeech(false);
+        last(r).onSegment("");
+        phrase(r, "one");
+        r.scheduler.advanceBy(1000);
+        phrase(r, "two");
+        last(r).onSpeech(true);
+        last(r).onPartial("thr");
+        assertEquals("one two thr", r.controller.machine.words());
+        r.controller.stop(); // in mid-word
+        last(r).onSegment("three");
+        last(r).onEndSegmented();
+        assertEquals("one two three", r.controller.takeSpoken());
+        assertNull("once only", r.controller.takeSpoken());
+        assertEquals(1, r.startCalls);
+    }
+
+    @Test
+    public void quietThenSpeechIsHeardAndSilenceEndsIt() {
+        TestRig r = session();
+        r.scheduler.advanceBy(7000);
+        phrase(r, "short question");
+        r.scheduler.advanceBy(4000);
+        assertTrue(r.handles.get(0).finished);
+        last(r).onEndSegmented();
+        assertEquals("short question", r.controller.takeSpoken());
+    }
+
+    @Test
+    public void aSessionEndingByItselfGoesOnAndTwoRunsAreNotSent() {
+        TestRig r = session();
+        phrase(r, "first");
+        last(r).onEndSegmented();
+        r.scheduler.advanceBy(100);
+        assertEquals(2, r.startCalls);
+        assertTrue(r.controller.isListening());
+        last(r).onReady();
+        r.scheduler.advanceBy(1000);
+        phrase(r, "second");
+        r.controller.stop();
+        last(r).onEndSegmented();
+        assertEquals("first second", r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+    }
+
+    @Test
+    public void aSessionFailingAtOnceIsTriedOnceMoreThenPlainRuns() {
+        TestRig r = session();
+        last(r).onError(TapToTalk.ERR_SERVER_DISCONNECTED);
+        r.scheduler.advanceBy(500);
+        assertEquals(2, r.startCalls);
+        assertEquals(0, r.sessionFailures);
+        last(r).onError(TapToTalk.ERR_SERVER_DISCONNECTED);
+        r.scheduler.advanceBy(500);
+        assertEquals(3, r.startCalls);
+        assertEquals(1, r.sessionFailures);
+        assertTrue(r.controller.isListening());
+    }
+
+    @Test
+    public void speechWithoutWordsIsNeverSentByItself() {
+        TestRig r = session();
+        last(r).onSpeech(true);
+        r.scheduler.advanceBy(900);
+        last(r).onSpeech(false);
+        last(r).onSegment("");
+        phrase(r, "the rest");
+        r.controller.stop();
+        last(r).onEndSegmented();
+        assertNull(r.controller.takeSpoken());
+        assertEquals("the rest", r.controller.machine.words());
+        assertTrue(r.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void anErrorOrTimeoutWhileSpeakingIsNeverSentByItself() {
+        TestRig r = session();
+        phrase(r, "one");
+        last(r).onSpeech(true);
+        last(r).onPartial("tw");
+        last(r).onError(TapToTalk.ERR_SERVER);
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
+
+        TestRig t = session();
+        last(t).onSpeech(true);
+        last(t).onPartial("half");
+        t.scheduler.advanceBy(1000);
+        t.controller.stop();
+        t.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 100);
+        assertNull(t.controller.takeSpoken());
+        assertTrue(t.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void notReadyUntilTheServiceSaysSo() {
+        TestRig r = new TestRig();
+        assertTrue(r.controller.start(r.owner));
+        assertFalse(r.controller.machine.snapshot("").ready);
+        last(r).onReady();
+        assertTrue(r.controller.machine.snapshot("").ready);
     }
 
     // ------------------------------------------------------------------ listening through pauses

@@ -529,6 +529,10 @@ final class TapToTalk {
         final boolean supportUnknown;
         final boolean startFailed;
         final boolean possiblyCutShort;
+        /** The recognizer is ready to hear. */
+        boolean ready = true;
+        /** Words may be missing: nothing is sent by itself. */
+        boolean doubted;
 
         Snapshot(State state, String words, String language, int errorCode, Action action,
                  String message, StopReason stopReason, String fallbackFrom) {
@@ -832,6 +836,15 @@ final class TapToTalk {
         private boolean supportUnknown;
         private boolean startFailed;
         private boolean possiblyCutShort;
+        private boolean ready, doubted;
+
+        void ready(boolean is) {
+            ready = is;
+        }
+
+        void doubted() {
+            doubted = true;
+        }
 
         TapCommand tap(long nowMs) {
             if (state == State.LISTENING || state == State.HEARD) {
@@ -861,6 +874,8 @@ final class TapToTalk {
             fallbackFrom = null;
             startFailed = false;
             possiblyCutShort = false;
+            ready = false;
+            doubted = false;
             this.supportUnknown = supportUnknown;
             lastStartTapMs = nowMs;
             state = State.LISTENING;
@@ -1051,6 +1066,7 @@ final class TapToTalk {
             stopRequested = false;
             stopReason = reason;
             errorCode = 0;
+            doubted = false;
             this.startFailed = startFailed;
             state = newState == null ? State.READY : newState;
             action = newAction == null ? defaultAction(state) : newAction;
@@ -1072,6 +1088,7 @@ final class TapToTalk {
 
         void clearWords() {
             words = "";
+            doubted = false;
             errorCode = 0;
             stopReason = null;
             startFailed = false;
@@ -1107,8 +1124,11 @@ final class TapToTalk {
         }
 
         Snapshot snapshot(String message) {
-            return new Snapshot(state, words, language, errorCode, action, message, stopReason,
+            Snapshot s = new Snapshot(state, words, language, errorCode, action, message, stopReason,
                     fallbackFrom, languageSupport, supportUnknown, startFailed, possiblyCutShort);
+            s.ready = ready;
+            s.doubted = doubted;
+            return s;
         }
     }
 
@@ -1140,11 +1160,23 @@ final class TapToTalk {
         /** Loudness, 0..1. */
         default void onLevel(float level) {
         }
+
+        default void onSpeech(boolean began) {
+        }
+
+        /** A final segment of a session that stays open. */
+        default void onSegment(String text) {
+        }
+
+        default void onEndSegmented() {
+        }
     }
 
     static final class RecognizerStartResult {
         final RecognizerHandle handle;
         final Voice.StartStatus status;
+        /** How the run listens (see SpeechDoubt). */
+        String way = SpeechDoubt.RUNS;
 
         RecognizerStartResult(RecognizerHandle handle, Voice.StartStatus status) {
             this.handle = handle;
@@ -1162,6 +1194,14 @@ final class TapToTalk {
          * and destroys it once on end, or the port destroys it once if starting fails.
          */
         RecognizerStartResult start(String lang, List<String> langs, RecognizerCallbacks callbacks, Object probe);
+
+        /** A session failed twice running: the next starts are plain runs, and it counts against the service. */
+        default void sessionFailed() {
+        }
+
+        /** A session gave words. */
+        default void sessionWorked() {
+        }
 
         /** The session is over: let go of what was held across its runs. */
         default void release() {
@@ -1243,6 +1283,10 @@ final class TapToTalk {
         private boolean heardReady;
         private EndOfSpeech ears;
         private final MicRules.Retries retries = new MicRules.Retries();
+        private final SpeechDoubt doubt = new SpeechDoubt();
+        /** Whether the run now heard speech or words; how often a session failed at once in this listening. */
+        private boolean runHeard;
+        private int sessionFailures;
         /** "tap", "silence" or "max time" once one of them ended the listening. */
         private String endedBy;
         private boolean toSend;
@@ -1569,6 +1613,10 @@ final class TapToTalk {
             heardReady = false;
             openedAt = runAt = heardAt = clock.nowMs();
             ears = new EndOfSpeech(0, openedAt);
+            doubt.reset();
+            doubt.run(SpeechDoubt.RUNS);
+            runHeard = false;
+            sessionFailures = 0;
             // No audio focus request or listener: the speech service manages focus itself while it listens.
             RecognizerStartResult res = recognizer.start(lang, langs, callbacks(id, ++run, owner, lang, langs), probe);
 
@@ -1603,6 +1651,7 @@ final class TapToTalk {
             }
 
             activeHandle = res.handle;
+            doubt.way(res.way);
             activeOwnerRef = new WeakReference<>(owner);
             activeOwnerStop = () -> {
                 if (activeSessionId == id && machine.isCurrent(id)) {
@@ -1659,6 +1708,8 @@ final class TapToTalk {
                     called();
                     if (!heardReady) heardAt = clock.nowMs();
                     heardReady = true;
+                    doubt.ready(clock.nowMs());
+                    machine.ready(true);
                     if (machine.onReady(id)) emit();
                 }
 
@@ -1668,19 +1719,68 @@ final class TapToTalk {
                     called();
                     String before = machine.words();
                     if (!machine.onPartial(id, text)) return;
+                    doubt.partial(text);
+                    runHeard = true;
+                    machine.ready(true);
                     if (!machine.words().equals(before)) heardAt = clock.nowMs();
                     emit();
                 }
 
                 @Override
                 public void onLevel(float level) {
-                    if (current() && ears.hears(level, clock.nowMs())) heardAt = clock.nowMs();
+                    if (current() && ears.hears(level, clock.nowMs())) {
+                        heardAt = clock.nowMs();
+                        doubt.loud();
+                    }
+                }
+
+                @Override
+                public void onSpeech(boolean began) {
+                    if (!current()) return;
+                    called();
+                    if (began) {
+                        runHeard = true;
+                        doubt.began(clock.nowMs());
+                    } else {
+                        doubt.ended(clock.nowMs());
+                    }
+                }
+
+                @Override
+                public void onSegment(String text) {
+                    if (!current()) return;
+                    called();
+                    doubt.result(text);
+                    machine.keepRun(text);
+                    machine.ready(true);
+                    if (text != null && !text.trim().isEmpty()) {
+                        runHeard = true;
+                        retries.reset();
+                        recognizer.sessionWorked();
+                        heardAt = clock.nowMs();
+                    }
+                    emit();
+                }
+
+                @Override
+                public void onEndSegmented() {
+                    if (!current()) return;
+                    called();
+                    doubt.closed();
+                    if (machine.state() != State.WORKING) { // it ended by itself: on with another
+                        runEnded(id, owner, lang, langs, "", 0);
+                    } else if (machine.onFinal(id, "")) {
+                        teardownSession(true);
+                        emit();
+                    }
                 }
 
                 @Override
                 public void onFinal(String text) {
                     if (!current()) return;
                     called();
+                    if (SpeechDoubt.SESSION.equals(doubt.way())) doubt.way(SpeechDoubt.RUNS); // (request ignored)
+                    doubt.result(text);
                     if (machine.state() != State.WORKING) {
                         runEnded(id, owner, lang, langs, text, 0);
                     } else if (machine.onFinal(id, text)) {
@@ -1693,6 +1793,13 @@ final class TapToTalk {
                 public void onError(int errorCode) {
                     if (!current()) return;
                     called();
+                    if (SpeechDoubt.SESSION.equals(doubt.way()) && machine.state() != State.WORKING && !runHeard
+                            && !SpeechDoubt.sessionExcuses(errorCode)
+                            && clock.nowMs() - runAt < SpeechDoubt.SESSION_QUICK_MS) {
+                        sessionAgain(id, owner, lang, langs);
+                        return;
+                    }
+                    doubt.failed(errorCode != ERR_NO_MATCH && errorCode != ERR_SPEECH_TIMEOUT);
                     if (machine.state() != State.WORKING && passing(errorCode)) {
                         runEnded(id, owner, lang, langs, "", errorCode);
                         return;
@@ -1717,6 +1824,7 @@ final class TapToTalk {
                     runTimer = scheduler.postDelayed(() -> {
                         runTimer = null;
                         if (current() && machine.state() != State.WORKING) {
+                            doubt.failed(true);
                             runEnded(id, owner, lang, langs, "", ERR_NO_MATCH);
                         }
                     }, FINISHING_TIMEOUT_MS);
@@ -1731,6 +1839,18 @@ final class TapToTalk {
                     emit();
                 }
             };
+        }
+
+        /** A session that failed at once, with nothing heard: once more after a moment, then plain runs. */
+        private void sessionAgain(long id, SessionOwner owner, String lang, List<String> langs) {
+            cancelRunTimer();
+            doubt.failed(false);
+            if (++sessionFailures >= 2) recognizer.sessionFailed();
+            between = true;
+            run++;
+            machine.ready(false);
+            restartTimer = scheduler.postDelayed(() -> again(id, owner, lang, langs), 400);
+            emit();
         }
 
         /** Errors after which another run simply goes on. */
@@ -1752,6 +1872,7 @@ final class TapToTalk {
             }
             between = true;
             run++;
+            if (!SpeechDoubt.FED.equals(doubt.way())) machine.ready(false);
             restartTimer = scheduler.postDelayed(() -> again(id, owner, lang, langs), silent ? 0 : 300);
             emit();
         }
@@ -1762,9 +1883,12 @@ final class TapToTalk {
             between = false;
             restarts++;
             runAt = clock.nowMs();
+            runHeard = false;
+            doubt.run(doubt.way());
             RecognizerStartResult res = recognizer.start(lang, langs, callbacks(id, ++run, owner, lang, langs), null);
             if (res.started()) {
                 activeHandle = res.handle;
+                doubt.way(res.way);
             } else if ((res.status == Voice.StartStatus.BUSY || res.status == Voice.StartStatus.ERROR)
                     && retries.again(false, 0)) {
                 between = true;
@@ -1907,6 +2031,7 @@ final class TapToTalk {
         private void armFinishTimer(final long id) {
             if (finishTimer != null) scheduler.cancel(finishTimer);
             finishTimer = scheduler.postDelayed(() -> {
+                if (machine.isCurrent(id) && machine.state() == State.WORKING) doubt.failed(true);
                 if (machine.onFinishTimeout(id)) {
                     teardownSession(true);
                     emit();
@@ -1981,14 +2106,17 @@ final class TapToTalk {
             long id = activeSessionId;
             State state = machine.state();
             toSend = ("tap".equals(endedBy) || "silence".equals(endedBy)) && state == State.READY
-                    && !machine.words().isEmpty();
+                    && !machine.words().isEmpty() && doubt.reason() == null;
             Snapshot end = machine.snapshot("");
+            // (left, locked or cancelled: nothing to tell)
+            if (doubt.reason() != null && (endedBy != null || end.stopReason == null)) machine.doubted();
             String why = endedBy != null && state == State.NOTHING_HEARD ? "no speech (" + endedBy + ")"
                     : endedBy != null && state == State.READY ? endedBy
                     : end.stopReason == StopReason.SCREEN_LEFT || end.stopReason == StopReason.PHONE_LOCKED
                     ? "left the screen" : end.errorCode != 0 ? "service error " + end.errorCode
                     : state == State.NOTHING_HEARD ? "no speech" : "cancelled";
-            env.log("ended: " + why + ", restarts " + restarts + ", open " + (clock.nowMs() - openedAt) + " ms");
+            env.log("ended: " + why + ", restarts " + restarts + ", open " + (clock.nowMs() - openedAt) + " ms, way "
+                    + doubt.way() + ", doubt " + (doubt.reason() == null ? "no" : "yes: " + doubt.reason()));
             run++;
             between = false;
             if (restartTimer != null) {
@@ -2068,6 +2196,20 @@ final class TapToTalk {
     };
 
     private static final RecognizerPort androidRecognizer = new RecognizerPort() {
+        /** For this listening only: the session failed twice. */
+        private boolean plainRuns;
+
+        @Override
+        public void sessionFailed() {
+            plainRuns = true;
+            Voice.sessionFailed(appCtx);
+        }
+
+        @Override
+        public void sessionWorked() {
+            Voice.sessionWorked(appCtx);
+        }
+
         @Override
         public RecognizerStartResult start(String lang, List<String> langs, RecognizerCallbacks callbacks,
                                            Object probe) {
@@ -2080,16 +2222,21 @@ final class TapToTalk {
                 @Override public void onEndOfSpeech() { callbacks.onEndOfSpeech(); }
                 @Override public void onLevel(float level) { callbacks.onLevel(level); }
                 @Override public void onCancelled() { callbacks.onCancelled(); }
+                @Override public void onSpeech(boolean began) { callbacks.onSpeech(began); }
+                @Override public void onSegment(String text) { callbacks.onSegment(text); }
+                @Override public void onEndSegmented() { callbacks.onEndSegmented(); }
             };
             SpeechRecognizer existing = probe instanceof SpeechRecognizer ? (SpeechRecognizer) probe : null;
-            Voice.StartResult res = existing != null
+            Voice.StartResult res = !plainRuns && Voice.sessionFor(app)
+                    ? Voice.startTapSession(app, existing, lang, new ArrayList<>(langs), listener)
+                    : existing != null
                     ? Voice.startTapToTalkDetailedOn(app, existing, lang, new ArrayList<>(langs), listener)
                     : Voice.startTapToTalkDetailed(app, lang, new ArrayList<>(langs), listener);
             if (!res.started()) {
                 return new RecognizerStartResult(null, res.status);
             }
             final Object token = res.token;
-            return new RecognizerStartResult(new RecognizerHandle() {
+            RecognizerStartResult started = new RecognizerStartResult(new RecognizerHandle() {
                 @Override
                 public void finish() {
                     Voice.finishTapToTalk(token);
@@ -2100,10 +2247,13 @@ final class TapToTalk {
                     Voice.cancelTapToTalk(token);
                 }
             }, Voice.StartStatus.STARTED);
+            started.way = res.way;
+            return started;
         }
 
         @Override
         public void release() {
+            plainRuns = false;
             Voice.releaseTapAudio();
         }
     };
@@ -2846,6 +2996,10 @@ final class TapToTalk {
     private static String resolveMessage(Context c, Snapshot s) {
         if (c == null) return "";
         String langLabel = languageDisplayName(c, s.language);
+        if (s.doubted && !s.active()) return c.getString(Voice.doubtMessage(s.words));
+        if (!s.ready && (s.state == State.LISTENING || s.state == State.HEARD)) {
+            return c.getString(R.string.maya_voice_one_moment);
+        }
         switch (s.state) {
             case READY:
                 if (s.possiblyCutShort) {

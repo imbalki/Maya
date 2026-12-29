@@ -45,4 +45,7 @@
     <string name="maya_voice_action_allow_mic">Allow microphone</string>
     <string name="maya_voice_action_app_settings">Open settings</string>
     <string name="maya_voice_action_lang_settings">Language settings</string>
+    <string name="maya_voice_one_moment">One moment…</string>
+    <string name="maya_voice_missed_some">I may have missed some words. Check, then tap the arrow.</string>
+    <string name="maya_voice_missed_all">I heard you but missed the words. Tap and say it again.</string>
 </resources>

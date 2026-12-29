@@ -312,6 +312,7 @@ final class ManualMic {
         host.bar().onClearAll(this::clearAll);
         host.bar().onRedo(this::redo);
         clearRedos();
+        Voice.newListening();
         if (queue ? !listenQ(takes.get(0)) : !listen()) {
             why = "could not start";
             done();
@@ -340,6 +341,7 @@ final class ManualMic {
         host.bar().setUndo(true);
         paused = false;
         host.bar().paused(false);
+        Voice.resumedListening();
         if (!listen()) {
             logEnd("could not start");
             takes.remove(takes.size() - 1);
@@ -446,6 +448,10 @@ final class ManualMic {
             return;
         }
         put(join(before, words));
+        if (!queue && Voice.doubt() != null) { // words may be missing: never sent by itself
+            host.toast(host.context().getString(Voice.doubtMessage(words)));
+            if (SEND.equals(how)) how = DRAFT;
+        }
         if (PAUSE.equals(how)) { // the bar stays, with Resume
             paused = true;
             Voice.setHeld(false);

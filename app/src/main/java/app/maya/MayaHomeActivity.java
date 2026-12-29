@@ -975,9 +975,10 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                 Log.i("MayaMic", "not sent: refused");
             }
         } else {
-            Log.i("MayaMic", heard.isEmpty() ? "not sent: nothing heard" : "not sent: listening did not finish");
+            Log.i("MayaMic", snapshot.doubted ? "not sent: words may be missing"
+                    : heard.isEmpty() ? "not sent: nothing heard" : "not sent: listening did not finish");
         }
-        if (!heard.isEmpty()) voiceNote = getString(R.string.maya_home_voice_not_sent);
+        if (!heard.isEmpty() && !snapshot.doubted) voiceNote = getString(R.string.maya_home_voice_not_sent);
         renderVoice();
     }
 

@@ -1969,6 +1969,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** Starts a tapped microphone that goes on through pauses (engines that end by themselves). */
     private String listenOn(Voice.Listener l) {
+        Voice.newListening();
         if (!Voice.endsByItself(svc)) return Voice.listen(svc, l);
         return new KeepHearing(new KeepHearing.Port() {
             @Override
@@ -2035,6 +2036,10 @@ final class Bubble implements ChatHub.Listener {
                     if (sessions.current == ses) keepInBox(text);
                     return;
                 }
+                if (Voice.doubt() != null) { // words may be missing: kept, not added
+                    if (sessions.current == ses) keepUnsure(text);
+                    return;
+                }
                 boolean note = ses.running; // (over by now: the words go as a message, which the chat shows)
                 ses.spokenAsk = true; // (said to the working agent: the latest request)
                 String e = hub.addNote(ses, text);
@@ -2045,7 +2050,7 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void onEnd(String message) {
                 noteDone();
-                if (message != null) toast(message);
+                if (message != null) toast(Voice.doubt() != null ? svc.getString(R.string.maya_voice_missed_all) : message);
             }
 
             @Override
@@ -2058,7 +2063,7 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         noteListening = true;
-        noteStatus(svc.getString(R.string.bubble_listening_tap_done));
+        noteStatus(svc.getString(Voice.notReady() ? R.string.maya_voice_one_moment : R.string.bubble_listening_tap_done));
     }
 
     // ------------------------------------------------- tap to talk, with the chat closed
@@ -2190,6 +2195,10 @@ final class Bubble implements ChatHub.Listener {
                     keepInBox(text);
                     return;
                 }
+                if (!assist && Voice.doubt() != null) { // words may be missing: kept, not sent
+                    keepUnsure(text);
+                    return;
+                }
                 if (ses == null) {
                     ses = hub.create(Prefs.backend(svc));
                     hub.select(ses);
@@ -2230,8 +2239,16 @@ final class Bubble implements ChatHub.Listener {
         talkLocked = locked;
         noteListening = true; // the pill shows what's heard
         applyEnabled(); // (kept out of Maya's own screens until now: it's up while it listens)
-        noteStatus(svc.getString(R.string.bubble_listening));
+        noteStatus(svc.getString(Voice.notReady() ? R.string.maya_voice_one_moment : R.string.bubble_listening));
         showWaves(true);
+    }
+
+    /** Words that may be incomplete: into the box, opening the chat for it, and said so. */
+    private void keepUnsure(String text) {
+        if (!locked && !expanded) expand();
+        if (input != null) keepInBox(text);
+        else if (!text.trim().isEmpty()) setAside(text.trim());
+        toast(svc.getString(Voice.doubtMessage(text)));
     }
 
     /** Words heard hands-free when the listening was cut off (the chat left, the length limit): a draft, after the box's. */
