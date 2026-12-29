@@ -1443,7 +1443,7 @@ public class TapToTalkFlowTest {
         last(r).onSegment("");
         assertTrue(r.controller.machine.snapshot("").doubting);
         assertTrue(r.emitted.get(r.emitted.size() - 1).doubting);
-        assertEquals(R.string.maya_voice_action_stop,
+        assertEquals(R.string.maya_task_stop,
                 MayaHomeLogic.stopLabel(r.controller.machine.snapshot("").doubting));
         r.controller.stop();
         last(r).onEndSegmented();
