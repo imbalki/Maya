@@ -1273,7 +1273,7 @@ final class ChatHub {
         final int id = ses.runId;
         ses.gaveUp = why;
         try {
-            final String tag = McpServer.runTag(ses.id); // (this run's: one begun since isn't stopped by it)
+            final String tag = McpServer.stopTag(ses.id); // (working run and a grant that is only pending)
             Helper.run(app, code -> main.postDelayed(() -> {
                 if (!ses.running || ses.runId != id) return;
                 // (the user's Stop came meanwhile: its own give-up ends the run)
@@ -2699,7 +2699,7 @@ final class ChatHub {
         MayaService svc = MayaService.get();
         if (svc != null) svc.stopPaused();
         try {
-            Helper.run(app, "stop", ses.id, McpServer.runTag(ses.id)); // (this run: not one begun after the tap)
+            Helper.run(app, "stop", ses.id, McpServer.stopTag(ses.id)); // (working run and a grant that is only pending)
             // set now: the run's own maya_done can arrive before maya_stopped, and must not send the notes
             ses.outcome = "stopped";
             ses.gaveUp = null; // (the user's Stop, also when Maya was stopping it already: see giveUp)
@@ -4328,7 +4328,7 @@ final class ChatHub {
     private void haltForAnswer(Sessions.Session ses) {
         ses.search.halt();
         try {
-            Helper.run(app, "stop", ses.id, McpServer.runTag(ses.id));
+            Helper.run(app, "stop", ses.id, McpServer.stopTag(ses.id));
         } catch (Exception ignored) {
             // the helper may already be gone; the answer or the finds so far still follow
         }

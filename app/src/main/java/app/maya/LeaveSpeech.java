@@ -65,21 +65,56 @@ final class LeaveSpeech {
         return finishing && taskRoot && !configChange;
     }
 
-    /** Android's permission question or an installer: speech goes on. */
+    /** Android's permission question, installer, SystemUI, chooser or Play services: not the owner switching app. */
     static boolean systemBox(String pkg) {
         if (pkg == null) return false;
         String p = pkg.toLowerCase(java.util.Locale.ROOT);
-        return p.contains("permission") || p.contains("installer");
+        return p.contains("permission") || p.contains("installer")
+                || p.equals("com.android.systemui") || p.endsWith(".systemui")
+                || p.equals("android") || p.contains("intentresolver")
+                || p.equals("com.google.android.gms") || p.startsWith("com.google.android.gms.");
     }
 
-    private static volatile long mayaUntil;
+    static final long ACTING_MS = 6_000;
+    private static volatile long navUntil;
+    private static volatile long openUntil;
 
-    /** Maya itself is about to press Home/Back/Recents or open an app as a step. */
+    private static long now() {
+        return android.os.SystemClock.elapsedRealtime();
+    }
+
+    /** Maya itself is about to press Home/Back/Recents as a step. */
+    static void mayaNav() {
+        navUntil = now() + ACTING_MS;
+    }
+
+    static boolean mayaNavNow() {
+        return now() < navUntil;
+    }
+
+    /** Maya itself is about to open an app as a step. */
     static void mayaActing() {
-        mayaUntil = System.currentTimeMillis() + 1500;
+        openUntil = now() + ACTING_MS;
     }
 
     static boolean mayaActingNow() {
-        return System.currentTimeMillis() < mayaUntil;
+        return now() < openUntil;
+    }
+
+    /** Maya's own leave (nav press or opening an app): the owner's Home still counts unless Maya pressed it. */
+    static boolean mayaOwnLeave() {
+        return mayaActingNow() || mayaNavNow();
+    }
+
+    /** The app she opened is in front: the acting window ends. A system dialog does not. */
+    static void openedAppFront(boolean maya, String pkg) {
+        if (!mayaActingNow()) return;
+        if (maya || systemBox(pkg)) return;
+        openUntil = 0;
+    }
+
+    static void resetForTest() {
+        navUntil = 0;
+        openUntil = 0;
     }
 }

@@ -77,13 +77,69 @@ public class RunTokenTest {
     public void helperClaimsOnlyOnceTheProcessIsAlive() throws Exception {
         String helper = TestFiles.read("src/main/java/app/maya/Helper.java");
         assertTrue(helper.contains("McpServer.grant(chat)"));
-        assertTrue("claim after start, while the process is alive", helper.contains("McpServer.claim(chat, runToken)"));
         int start = helper.indexOf("Linux.builder(app, cmd).start()");
-        int claim = helper.indexOf("McpServer.claim(chat, runToken)");
+        int wait = helper.indexOf("p.waitFor()");
         int refused = helper.indexOf("McpServer.refused(chat, runToken)");
-        assertTrue(start >= 0 && claim > start);
-        assertTrue("BUSY still restores the older token", refused > claim);
-        assertTrue(helper.contains("p.isAlive()") && helper.indexOf("p.isAlive()", start) < claim + 1
-                || helper.substring(start, claim + 40).contains("isAlive()"));
+        assertTrue(start >= 0 && wait > start);
+        String between = helper.substring(start, wait);
+        assertFalse("a BUSY helper is alive until it exits: do not take over LATEST on start",
+                between.contains("McpServer.claim"));
+        assertTrue("BUSY still restores the older token", refused > wait);
+        String mcp = TestFiles.read("src/main/java/app/maya/McpServer.java");
+        int event = mcp.indexOf("if (\"/event\".equals(path) && \"POST\".equals(method)) {");
+        assertTrue(event >= 0);
+        String block = mcp.substring(event, mcp.indexOf("} else if (\"/mcp\".equals(path))", event));
+        assertTrue("a working helper's first event claims it", block.contains("noteWorking("));
+    }
+
+    @Test
+    public void stopWhilePendingStopsTheWorkingRunAndThePendingOne() {
+        String chat = "run-token-stop-" + System.nanoTime();
+        try {
+            String old = McpServer.grant(chat);
+            McpServer.claim(chat, old);
+            String neu = McpServer.grant(chat);
+            String working = McpServer.runTag(chat);
+            String stop = McpServer.stopTag(chat);
+            assertFalse("Stop names the working run, not only the grant", stop.isEmpty());
+            assertTrue("Stop names the run that is really working", stop.contains(working));
+            assertTrue("Stop also names the pending grant", stop.contains(","));
+            assertFalse("the working tag is not the pending token itself", working.equals(neu));
+            McpServer.refused(chat, neu);
+            assertEquals("once the pending grant is gone, Stop is only the working run",
+                    McpServer.runTag(chat), McpServer.stopTag(chat));
+        } finally {
+            McpServer.forget(chat);
+        }
+    }
+
+    @Test
+    public void aBusyHelpersErrorDoesNotTakeOverLatest() {
+        String chat = "run-token-busy-event-" + System.nanoTime();
+        try {
+            String old = McpServer.grant(chat);
+            McpServer.claim(chat, old);
+            String neu = McpServer.grant(chat);
+            McpServer.noteWorking(chat, neu, "maya_error");
+            assertEquals("BUSY's maya_error must not become LATEST", old, McpServer.latest(chat));
+            McpServer.noteWorking(chat, neu, "assistant");
+            assertEquals("a real working event claims the new run", neu, McpServer.latest(chat));
+        } finally {
+            McpServer.forget(chat);
+        }
+    }
+
+    @Test
+    public void stopMatchesEitherTagInMayaRun() throws Exception {
+        String run = TestFiles.read("linux/maya-run");
+        int stop = run.indexOf("\n  stop)");
+        assertTrue(stop >= 0);
+        String block = run.substring(stop, run.indexOf("\n  reap)", stop));
+        assertTrue("Stop accepts the working tag and the pending tag together",
+                block.contains("case \",$4,\""));
+        assertTrue(block.contains("*\",$RT,\"*"));
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("the person's Stop uses both tags", hub.contains("McpServer.stopTag(ses.id)"));
+        assertTrue("reap still names only the working run", hub.contains("McpServer.runTag(ses.id)"));
     }
 }

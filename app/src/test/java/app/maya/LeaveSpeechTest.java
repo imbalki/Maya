@@ -82,14 +82,53 @@ public class LeaveSpeechTest {
     public void permissionAndInstallerBoxesAreSystemBoxes() {
         assertTrue(LeaveSpeech.systemBox("com.google.android.permissioncontroller"));
         assertTrue(LeaveSpeech.systemBox("com.google.android.packageinstaller"));
+        assertTrue(LeaveSpeech.systemBox("com.android.systemui"));
+        assertTrue(LeaveSpeech.systemBox("android"));
+        assertTrue(LeaveSpeech.systemBox("com.android.intentresolver"));
+        assertTrue(LeaveSpeech.systemBox("com.google.android.gms"));
         assertFalse(LeaveSpeech.systemBox("com.android.chrome"));
         assertFalse(LeaveSpeech.systemBox(null));
     }
 
     @Test
     public void mayaActingCoversTheNextSystemDialog() {
+        LeaveSpeech.resetForTest();
+        LeaveSpeech.mayaNav();
+        assertTrue(LeaveSpeech.mayaNavNow());
+        assertFalse(LeaveSpeech.ownerSystemLeave(LeaveSpeech.HOMEKEY, LeaveSpeech.mayaNavNow()));
+    }
+
+    @Test
+    public void mayaActingEndsWhenTheOpenedAppIsInFront() {
+        LeaveSpeech.resetForTest();
         LeaveSpeech.mayaActing();
         assertTrue(LeaveSpeech.mayaActingNow());
-        assertFalse(LeaveSpeech.ownerSystemLeave(LeaveSpeech.HOMEKEY, LeaveSpeech.mayaActingNow()));
+        LeaveSpeech.openedAppFront(true, "app.maya");
+        assertTrue("still Maya: keep the window", LeaveSpeech.mayaActingNow());
+        LeaveSpeech.openedAppFront(false, "com.android.systemui");
+        assertTrue("a system dialog is not the opened app", LeaveSpeech.mayaActingNow());
+        LeaveSpeech.openedAppFront(false, "com.android.chrome");
+        assertFalse("the app she opened is in front", LeaveSpeech.mayaActingNow());
+    }
+
+    @Test
+    public void ownerHomeDuringAppOpenStillStops() {
+        LeaveSpeech.resetForTest();
+        LeaveSpeech.mayaActing();
+        assertTrue(LeaveSpeech.mayaActingNow());
+        assertFalse(LeaveSpeech.mayaNavNow());
+        assertTrue("the owner's Home still counts while Maya only opened an app",
+                LeaveSpeech.ownerSystemLeave(LeaveSpeech.HOMEKEY, LeaveSpeech.mayaNavNow()));
+        assertTrue(LeaveSpeech.stops(LeaveSpeech.Why.OWNER_HOME));
+        assertTrue(LeaveSpeech.stops(LeaveSpeech.Why.OWNER_RECENTS));
+        assertTrue(LeaveSpeech.stops(LeaveSpeech.Why.OWNER_TOUCH));
+    }
+
+    @Test
+    public void actingUsesASteadyClockOfAboutSixSeconds() throws Exception {
+        String src = TestFiles.read("src/main/java/app/maya/LeaveSpeech.java");
+        assertTrue(src.contains("SystemClock.elapsedRealtime()"));
+        assertTrue(src.contains("ACTING_MS = 6_000") || src.contains("ACTING_MS = 6000"));
+        assertFalse(src.contains("currentTimeMillis()"));
     }
 }

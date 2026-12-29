@@ -228,7 +228,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (!CodexLive.on() && !LeaveSpeech.mayaActingNow()) CodexLive.stopSpeech();
+        if (!CodexLive.on() && !LeaveSpeech.mayaOwnLeave()) CodexLive.stopSpeech();
     }
 
     @Override protected void onPause() {

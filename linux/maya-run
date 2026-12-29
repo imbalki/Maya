@@ -525,7 +525,10 @@ case "$CMD" in
     [ -d "$D/sessions/$SID" ] || exit 0
     pid_lock "$D/sessions/$SID" || exit 1
     if run_rec "$P"; then
-      [ -n "${4:-}" ] && [ -n "$RT" ] && [ "$4" != "$RT" ] && exit 0 # (an older helper's run has no tag)
+      # $4 may list the working tag and a pending grant, comma-separated
+      if [ -n "${4:-}" ] && [ -n "$RT" ]; then
+        case ",$4," in *",$RT,"*) ;; *) exit 0 ;; esac
+      fi
       rm -f "$P"
       pid_unlock # (never held across telling the app or waiting for the run to end)
       jq -cn --arg s "$SID" '{type:"maya_stopped",maya_session:$s}' | post

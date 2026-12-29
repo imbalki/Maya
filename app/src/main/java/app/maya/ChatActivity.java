@@ -1299,7 +1299,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (!CodexLive.on() && !LeaveSpeech.mayaActingNow()) CodexLive.stopSpeech();
+        if (!CodexLive.on() && !LeaveSpeech.mayaOwnLeave()) CodexLive.stopSpeech();
         if (ses != null) Prefs.setLeftChat(this, ses.id);
     }
 

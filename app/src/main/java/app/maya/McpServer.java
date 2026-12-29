@@ -113,12 +113,27 @@ final class McpServer {
     }
 
     /**
-     * The tag of the chat's latest run, as maya-run writes it beside the run's pid (the start of its token's SHA-256):
+     * The tag of the chat's working run, as maya-run writes it beside the run's pid (the start of its token's SHA-256):
      * a stop asked for that run leaves one begun since alone. "" when not known (then any run of the chat is stopped).
      */
     static String runTag(String chat) {
-        String t = chat == null ? null : PENDING.get(chat);
-        if (t == null) t = LATEST.get(chat);
+        return tagOf(chat == null ? null : LATEST.get(chat));
+    }
+
+    /**
+     * Stop the run that is really working and a grant that has not been claimed yet, so a Stop while the new helper
+     * is only granted ends both. Comma-separated for maya-run.
+     */
+    static String stopTag(String chat) {
+        if (chat == null) return "";
+        String a = tagOf(LATEST.get(chat));
+        String b = tagOf(PENDING.get(chat));
+        if (a.isEmpty()) return b;
+        if (b.isEmpty() || b.equals(a)) return a;
+        return a + "," + b;
+    }
+
+    private static String tagOf(String t) {
         if (t == null) return "";
         try {
             byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(t.getBytes(StandardCharsets.UTF_8));
@@ -128,6 +143,17 @@ final class McpServer {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /**
+     * A pending helper is the chat's working run once it posts a real event. A BUSY helper's maya_error must not
+     * take over LATEST, even briefly.
+     */
+    static void noteWorking(String chat, String shown, String type) {
+        if (chat == null || shown == null) return;
+        if (!shown.equals(PENDING.get(chat))) return;
+        if ("maya_error".equals(type)) return;
+        claim(chat, shown);
     }
 
     /**
@@ -505,7 +531,9 @@ final class McpServer {
                     // an event of an old run (maya_done, maya_stopped, maya_error, assistant, result) must not
                     // end the newer one; Maya's own token and the chat's latest run still apply
                     if (takesEvent(chat, shown)) {
-                        handler.onEvent(new JSONObject(new String(body, StandardCharsets.UTF_8)));
+                        JSONObject ev = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                        noteWorking(chat, shown, ev.optString("type"));
+                        handler.onEvent(ev);
                     }
                 } catch (JSONException e) {
                     Log.w(TAG, "bad event", e);

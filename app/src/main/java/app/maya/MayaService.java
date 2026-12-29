@@ -193,7 +193,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             public void onReceive(Context c, Intent i) {
                 if (!Intent.ACTION_CLOSE_SYSTEM_DIALOGS.equals(i.getAction())) return;
                 String reason = i.getStringExtra("reason");
-                if (!LeaveSpeech.ownerSystemLeave(reason, LeaveSpeech.mayaActingNow())) return;
+                if (!LeaveSpeech.ownerSystemLeave(reason, LeaveSpeech.mayaNavNow())) return;
                 if (!CodexLive.on()) CodexLive.stopSpeech();
                 if (bubble != null) bubble.onLauncherShown();
             }
@@ -339,11 +339,13 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (!front.equals(frontApp) && isLauncher(front)) bubble.onLauncherShown();
         if (!front.equals(frontApp)) { // what they pointed at was in the app that's gone
             marks.clear("LEFT: the user switched to another app before doing it.");
-            if (!LeaveSpeech.mayaActingNow() && !getPackageName().equals(front)
+            boolean acting = LeaveSpeech.mayaActingNow();
+            if (!acting && !LeaveSpeech.mayaNavNow() && !getPackageName().equals(front)
                     && !LeaveSpeech.systemBox(front)
                     && LeaveSpeech.hush(LeaveSpeech.Why.OWNER_SWITCH_APP, CodexLive.on())) {
                 CodexLive.stopSpeech();
             }
+            LeaveSpeech.openedAppFront(getPackageName().equals(front), front);
         }
         frontApp = front;
     }

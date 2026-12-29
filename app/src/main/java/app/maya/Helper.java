@@ -117,7 +117,6 @@ final class Helper {
                 writePermissions(app);
                 if (args.length > 2 && "ask".equals(args[0]) && "hermes".equals(args[2])) HermesServer.start(app);
                 p = Linux.builder(app, cmd).start();
-                if (runToken != null && p != null && p.isAlive()) McpServer.claim(chat, runToken);
                 if (holder != null && !holder.publishOrKill(p)) return;
                 p.getOutputStream().close();
                 // the helper reports through the local server; its own output is only kept for debugging

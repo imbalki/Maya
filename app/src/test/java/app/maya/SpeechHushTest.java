@@ -174,7 +174,7 @@ public class SpeechHushTest {
 
         String chat = src("ChatActivity.java");
         String leave = method(chat, "protected void onUserLeaveHint() {");
-        has("leaving the full chat is the owner's act", leave, "LeaveSpeech.mayaActingNow()");
+        has("leaving the full chat is the owner's act", leave, "LeaveSpeech.mayaOwnLeave()");
         has("leaving the full chat", leave, "CodexLive.stopSpeech()");
         String pause = method(chat, "protected void onPause() {");
         has("Back out of Maya is the last screen finishing", pause, "LeaveSpeech.ownerBackOut(");
@@ -190,11 +190,11 @@ public class SpeechHushTest {
         String svc = src("MayaService.java");
         has("Home over the launcher uses CLOSE_SYSTEM_DIALOGS", svc, "ACTION_CLOSE_SYSTEM_DIALOGS");
         has("Home and Recents reasons", svc, "LeaveSpeech.ownerSystemLeave(");
-        has("Maya's own Home does not count", svc, "LeaveSpeech.mayaActingNow()");
+        has("Maya's own Home does not count", svc, "LeaveSpeech.mayaNavNow()");
         has("the receiver is exported so the system can send it", svc, "RECEIVER_EXPORTED");
 
         String tools = src("Tools.java");
-        has("Maya's Home/Back/Recents are marked", tools, "LeaveSpeech.mayaActing()");
+        has("Maya's Home/Back/Recents are marked", tools, "LeaveSpeech.mayaNav()");
         String live = src("CodexLive.java");
         String opens = method(live, "static void taskOpens(String chat) {");
         has("Maya opening an app is marked so speech goes on", opens, "LeaveSpeech.mayaActing()");
