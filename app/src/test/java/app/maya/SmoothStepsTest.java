@@ -143,6 +143,32 @@ public class SmoothStepsTest {
     }
 
     @Test
+    public void settledIsNotHeldUpByOneRotatingLine() {
+        Settle.Quiet quiet = new Settle.Quiet();
+        assertFalse(quiet.steady(0, page("a", 0)));
+        assertFalse(quiet.steady(300, page("a", 1)));
+        assertTrue(quiet.steady(Settle.SETTLED_MS, page("a", 2)));
+        assertFalse("another page starts again", quiet.steady(800, page("b", 3)));
+        assertTrue(quiet.steady(800 + Settle.SETTLED_MS, page("b", 4)));
+    }
+
+    @Test
+    public void aScreenStillAsTheLastActionLeftItIsAtRest() {
+        assertTrue(Settle.atRest(page("a", 0), page("a", 9), false));
+        assertFalse("loading", Settle.atRest(page("a", 0), page("a", 0), true));
+        assertFalse("another page", Settle.atRest(page("a", 0), page("b", 0), false));
+        assertFalse("nothing was left at rest", Settle.atRest(null, page("a", 0), false));
+        assertFalse("can't be read", Settle.atRest(page("a", 0), null, false));
+    }
+
+    @Test
+    public void aWaitThatRunsOutDoesNotSleepPastItsTimeout() {
+        assertEquals(250, Settle.pause(0, 8000));
+        assertEquals(100, Settle.pause(7900, 8000));
+        assertEquals(0, Settle.pause(8300, 8000));
+    }
+
+    @Test
     public void everyLookReadsPastWhatAndroidKept() throws Exception {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         String windows = tools.substring(tools.indexOf("private List<AccessibilityWindowInfo> windows()"));

@@ -110,6 +110,34 @@ final class Settle {
         return scrolls >= max ? "max" : null;
     }
 
+    /** How long the words on screen have to read nearly the same for wait_for's "settled". */
+    static final long SETTLED_MS = 700;
+
+    /** wait_for's "settled", by the same rule: nearly the same as the look the quiet time began with. */
+    static final class Quiet {
+        private String ref;
+        private long since;
+
+        /** One look at t ms; true once it has been steady long enough. */
+        boolean steady(long t, String words) {
+            if (ref == null || !nearly(ref, words)) {
+                ref = words;
+                since = t;
+            }
+            return t - since >= SETTLED_MS;
+        }
+    }
+
+    /** The last action ended with the screen at rest (rested: how it read), and it still reads nearly so. */
+    static boolean atRest(String rested, String now, boolean busy) {
+        return rested != null && now != null && !busy && nearly(rested, now);
+    }
+
+    /** How long to sleep before wait_for's next look, t ms in: never past its timeout. */
+    static long pause(long t, long timeout) {
+        return Math.max(0, Math.min(250, timeout - t));
+    }
+
     static final String WEB = "android.webkit.WebView";
 
     /**

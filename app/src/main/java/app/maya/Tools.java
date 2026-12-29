@@ -1737,13 +1737,15 @@ final class Tools {
             blank |= page && !seen[1] && Guard.browser(svc, frontPkg()); // (only the browser's own bar so far)
             if (!open && svc.peekToast() != null) s.reacted();
             Settle.Verdict v = s.look(t, print, seen[0] || blank, seen[1]);
-            if (next != null && !seen[0] && Settle.says(print, next)) v = Settle.Verdict.READY;
+            boolean early = next != null && !seen[0] && Settle.says(print, next);
+            if (early) v = Settle.Verdict.READY;
             if (v != Settle.Verdict.WAIT || stoppedNow() != null || !background() && svc.paused()) {
                 Rest rest = new Rest();
                 rest.ready = v != Settle.Verdict.GIVE_UP;
                 rest.moved = s.moved() || v == Settle.Verdict.WAIT; // (broken off: not known)
                 rest.print = print;
                 REST.set(rest);
+                keepRested(v == Settle.Verdict.READY && !early ? print : null);
                 pace(SETTLE, start);
                 return;
             }
@@ -2079,9 +2081,16 @@ final class Tools {
         if (text.isEmpty() && gone.isEmpty() && app.isEmpty() && !settled) return "Say what to wait for: text, gone, app or settled.";
         long timeout = Math.max(500, Math.min(30000, c.optLong("timeout_ms", 8000)));
         long start = android.os.SystemClock.elapsedRealtime();
-        String last = null;
-        long stableSince = start;
-        while (true) {
+        Settle.Quiet quiet = new Settle.Quiet();
+        // the action before this already waited for the screen: still as it left it, there is nothing to wait out
+        boolean rested = false;
+        String print = null;
+        if (settled) {
+            boolean[] seen = new boolean[5];
+            print = screenPrint(seen);
+            rested = Settle.atRest(RESTED.get(restKey()), print, seen[0]);
+        }
+        for (boolean first = true; ; first = false) {
             String stopped = stoppedNow();
             if (stopped != null) return stopped;
             List<String> now = visibleTexts();
@@ -2095,19 +2104,68 @@ final class Tools {
             }
             long t = android.os.SystemClock.elapsedRealtime();
             if (settled) {
-                if (!joined.equals(last)) stableSince = t;
-                last = joined;
-                ok &= t - stableSince >= 700;
+                boolean steady = quiet.steady(t - start, joined);
+                if (!first || !rested) {
+                    ok &= steady;
+                    if (ok) { // (not while something loads, or a web page is still blank)
+                        boolean[] seen = new boolean[5];
+                        print = screenPrint(seen);
+                        ok = !seen[0];
+                    }
+                }
             }
-            if (ok) return String.format(Locale.ROOT, "OK after %.1f s.", (t - start) / 1000.0);
+            if (ok) {
+                String said = String.format(Locale.ROOT, "OK after %.1f s.", first && rested ? 0.0 : (t - start) / 1000.0);
+                if (settled) atEnd(print, true);
+                else steadyCheck(timeout - (t - start));
+                return said;
+            }
             if (t - start >= timeout) {
+                atEnd(null, true); // (no settle on top of a wait that ran out: the screen is added as it is)
                 return String.format(Locale.ROOT, "TIMED OUT after %.1f s: %s", (t - start) / 1000.0,
                         !text.isEmpty() && !joined.contains(text.toLowerCase(Locale.ROOT)) ? "\"" + text + "\" didn't appear."
                                 : !gone.isEmpty() && joined.contains(gone.toLowerCase(Locale.ROOT)) ? "\"" + gone + "\" is still there."
                                 : !app.isEmpty() ? app + " isn't in front (" + frontName() + " is)." : "the screen kept changing.");
             }
-            Thread.sleep(250);
+            Thread.sleep(Settle.pause(t - start, timeout));
         }
+    }
+
+    /** The text, app or gone that was waited for is there: a short look that the page is nearly steady, no full settle. */
+    private void steadyCheck(long left) throws InterruptedException {
+        long end = android.os.SystemClock.elapsedRealtime() + Math.max(0, Math.min(Settle.STEP_MS, left));
+        String print = screenPrint();
+        boolean ready;
+        do {
+            Thread.sleep(Settle.POLL_MS);
+            boolean[] seen = new boolean[5];
+            String now = screenPrint(seen);
+            ready = !seen[0] && Settle.nearly(print, now);
+            print = now;
+        } while (!ready && android.os.SystemClock.elapsedRealtime() < end && stoppedNow() == null);
+        atEnd(print, ready);
+    }
+
+    /** wait_for has looked at the screen itself: the answer adds it without settling again (see freshScreen). */
+    private void atEnd(String print, boolean ready) {
+        Rest rest = new Rest();
+        rest.ready = ready;
+        rest.moved = true;
+        rest.print = print;
+        REST.set(rest);
+        keepRested(ready ? print : null);
+    }
+
+    /** How each chat's screen read when its last action left it at rest; gone once something touches it. */
+    private static final java.util.Map<String, String> RESTED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String restKey() {
+        return screenKey() + "@" + display();
+    }
+
+    private static void keepRested(String print) {
+        if (print == null) RESTED.remove(restKey());
+        else RESTED.put(restKey(), print);
     }
 
     /** What a step's text or find found, for the tap that follows (its "found"): aimed at like an element id. */
@@ -2343,9 +2401,9 @@ final class Tools {
         out.append(i + 1).append(". ").append(action).append(": ").append(r.replace("Call read_screen to see the new content.", "")
                 .replace("Call read_screen to see the result.", "").replace("Call read_screen to see it.", "").trim());
         if (!stop && st.optJSONObject("until") != null) {
-            long from = android.os.SystemClock.elapsedRealtime();
             String w = waitFor(st.getJSONObject("until"));
-            if (android.os.SystemClock.elapsedRealtime() - from >= 250) REST.remove(); // (it had to wait: another screen now)
+            Rest rest = REST.get();
+            if (rest != null && rest.print != null) memory().ledTo(TapMemory.lines(rest.print)); // (a tap's page came just now)
             out.append(" · ").append(w);
             if (w.startsWith("TIMED OUT")) stop = true;
             else Routines.untilLast(noteKey(), st.getJSONObject("until"));
@@ -3435,6 +3493,7 @@ final class Tools {
     private String beforeAction() {
         svc.takeToast(0);
         REST.remove();
+        keepRested(null);
         return screenPrint();
     }
 
@@ -3760,6 +3819,7 @@ final class Tools {
         REC_NODE.set(target);
         if (!memory().empty()) memory().used(TapMemory.lines(screenPrint()));
         REST.remove(); // (the tap into the field was before this)
+        keepRested(null);
         // how the field reads before typing: a search box's hint is gone once it has text, and what then drops down
         // under it can look like a button that sends
         boolean said = false;
@@ -4037,6 +4097,7 @@ final class Tools {
 
     private boolean gesture(Stroke path, long durationMs) throws InterruptedException {
         long from = android.os.SystemClock.elapsedRealtime();
+        keepRested(null);
         try {
             return gesture0(path, durationMs);
         } finally {
