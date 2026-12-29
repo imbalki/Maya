@@ -226,8 +226,15 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         }
     }
 
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!CodexLive.on() && !LeaveSpeech.mayaActingNow()) CodexLive.stopSpeech();
+    }
+
     @Override protected void onPause() {
-        if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech();
+        if (!CodexLive.on() && LeaveSpeech.ownerBackOut(isFinishing(), isTaskRoot(), isChangingConfigurations())) {
+            CodexLive.stopSpeech();
+        }
         keepDraft();
         resumed = false;
         syncViewing();

@@ -1299,7 +1299,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (!CodexLive.on()) CodexLive.stopSpeech();
+        if (!CodexLive.on() && !LeaveSpeech.mayaActingNow()) CodexLive.stopSpeech();
         if (ses != null) Prefs.setLeftChat(this, ses.id);
     }
 
@@ -1312,7 +1312,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     @Override
     protected void onPause() {
-        if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech();
+        if (!CodexLive.on() && LeaveSpeech.ownerBackOut(isFinishing(), isTaskRoot(), isChangingConfigurations())) {
+            CodexLive.stopSpeech();
+        }
         Account.removeListener(agentsChanged);
         KEPT.flush(); // (the box's text on disk now: the app may be closed from here)
         if (helpersBox != null) helpersBox.removeCallbacks(helperTick);

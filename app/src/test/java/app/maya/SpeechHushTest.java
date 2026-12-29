@@ -166,20 +166,38 @@ public class SpeechHushTest {
     public void leavingOrHomeStopsPhoneAndGraceSpeechAndNotLiveVoice() throws Exception {
         String bubble = src("Bubble.java");
         String collapse = method(bubble, "void collapse() {");
-        has("folding the floating chat", collapse, "if (!CodexLive.on()) CodexLive.stopSpeech()");
+        assertFalse("a fold by itself does not stop speech", collapse.contains("stopSpeech()"));
         String home = method(bubble, "void onLauncherShown() {");
         has("Home on the floating chat still folds it", home, "collapse()");
+        has("owner close of the bubble stops speech", bubble, "OWNER_CLOSE_BUBBLE");
+        has("owner fold of the bubble stops speech", bubble, "OWNER_FOLD_BUBBLE");
 
         String chat = src("ChatActivity.java");
         String leave = method(chat, "protected void onUserLeaveHint() {");
-        has("leaving the full chat", leave, "if (!CodexLive.on()) CodexLive.stopSpeech()");
+        has("leaving the full chat is the owner's act", leave, "LeaveSpeech.mayaActingNow()");
+        has("leaving the full chat", leave, "CodexLive.stopSpeech()");
         String pause = method(chat, "protected void onPause() {");
-        has("a config change does not stop the reading", pause, "isChangingConfigurations()");
-        has("leaving the full chat on pause", pause, "if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech()");
+        has("Back out of Maya is the last screen finishing", pause, "LeaveSpeech.ownerBackOut(");
+        assertFalse("every pause does not stop speech",
+                pause.contains("if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech()"));
 
         String mayaHome = src("MayaHomeActivity.java");
         String homePause = method(mayaHome, "protected void onPause() {");
-        has("leaving Home", homePause, "if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech()");
+        has("Back out of Home is the last screen finishing", homePause, "LeaveSpeech.ownerBackOut(");
+        assertFalse("every Home pause does not stop speech",
+                homePause.contains("if (!isChangingConfigurations() && !CodexLive.on()) CodexLive.stopSpeech()"));
+
+        String svc = src("MayaService.java");
+        has("Home over the launcher uses CLOSE_SYSTEM_DIALOGS", svc, "ACTION_CLOSE_SYSTEM_DIALOGS");
+        has("Home and Recents reasons", svc, "LeaveSpeech.ownerSystemLeave(");
+        has("Maya's own Home does not count", svc, "LeaveSpeech.mayaActingNow()");
+        has("the receiver is exported so the system can send it", svc, "RECEIVER_EXPORTED");
+
+        String tools = src("Tools.java");
+        has("Maya's Home/Back/Recents are marked", tools, "LeaveSpeech.mayaActing()");
+        String live = src("CodexLive.java");
+        String opens = method(live, "static void taskOpens(String chat) {");
+        has("Maya opening an app is marked so speech goes on", opens, "LeaveSpeech.mayaActing()");
 
         String voice = src("Voice.java");
         String grace = method(voice, "private static void graceSpeak(Context c, String clean, int stop, Spoken mine) {");

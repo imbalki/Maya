@@ -4256,6 +4256,7 @@ final class Tools {
         }
         String before = beforeAction();
         HandBack.act();
+        if ("home".equals(button) || "recents".equals(button) || "back".equals(button)) LeaveSpeech.mayaActing();
         if (!svc.performGlobalAction(action)) return "Could not press " + button + ".";
         String after = afterAction(before, 1000);
         // (home at home: it is where it was asked to be)

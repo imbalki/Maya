@@ -526,7 +526,7 @@ final class Bubble implements ChatHub.Listener {
         });
         expandIcon = toolIcon(R.drawable.ms_open_in_full, svc.getString(R.string.bubble_open_in_app), st.muted, v -> openInApp(false));
         top.addView(expandIcon);
-        closeIcon = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), st.muted, v -> collapse());
+        closeIcon = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), st.muted, v -> ownerCollapse());
         top.addView(closeIcon);
         panel.addView(top, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -656,7 +656,7 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout labelRow = new LinearLayout(svc);
         labelRow.setGravity(Gravity.CENTER_VERTICAL);
         labelRow.addView(confirmLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        cardHide = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), st.muted, v -> collapse());
+        cardHide = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), st.muted, v -> ownerCollapse());
         cardHide.setVisibility(View.GONE);
         labelRow.addView(cardHide, new LinearLayout.LayoutParams(dp(36), dp(36)));
         confirmCard.addView(labelRow);
@@ -1203,14 +1203,14 @@ final class Bubble implements ChatHub.Listener {
         ImageView head = new ImageView(svc);
         Face.set(head, R.drawable.maya_birdie_rest);
         head.setContentDescription(svc.getString(R.string.bubble_close));
-        head.setOnClickListener(v -> collapse());
+        head.setOnClickListener(v -> ownerCollapse());
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(dp(52), dp(52));
         hp.gravity = Gravity.CENTER_HORIZONTAL;
         hp.bottomMargin = dp(10);
         col.addView(head, hp);
         col.addView(panel, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout buttons = new LinearLayout(svc);
-        buttons.addView(headButton(svc.getString(R.string.bubble_close), v -> collapse()));
+        buttons.addView(headButton(svc.getString(R.string.bubble_close), v -> ownerCollapse()));
         buttons.addView(new View(svc), new LinearLayout.LayoutParams(0, 1, 1));
         buttons.addView(headButton(svc.getString(R.string.bubble_open_in_app), v -> openInApp(false)));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1342,9 +1342,14 @@ final class Bubble implements ChatHub.Listener {
         }
     }
 
+    /** The owner folded or closed the floating chat by hand: speech stops, then the panel folds. */
+    private void ownerCollapse() {
+        if (LeaveSpeech.hush(LeaveSpeech.Why.OWNER_FOLD_BUBBLE, CodexLive.on())) CodexLive.stopSpeech();
+        collapse();
+    }
+
     void collapse() {
         if (!expanded) return;
-        if (!CodexLive.on()) CodexLive.stopSpeech(); // Home or any fold: Grace and the phone voice stop; a live call keeps talking
         // The mic's bar pauses (Resume when back); other listening keeps the words as a draft
         // (paused with every word in, the listening on now is someone else's, a card's say: that too)
         boolean bar = manualMic.interrupt();
@@ -1638,6 +1643,7 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void dismissToNotification() {
+        if (LeaveSpeech.hush(LeaveSpeech.Why.OWNER_CLOSE_BUBBLE, CodexLive.on())) CodexLive.stopSpeech();
         vibrate(40);
         stopTalk(); // dragged away while listening: that ends it (issue #71)
         final View head = (View) face.getParent();
@@ -1720,7 +1726,7 @@ final class Bubble implements ChatHub.Listener {
      * waiting (the bubble's label says so). Only Deny denies.
      */
     private final Runnable outsideCollapse = () -> {
-        if (expanded && pendingConfirm == null) collapse();
+        if (expanded && pendingConfirm == null) ownerCollapse();
     };
     private OnBackInvokedCallback backCallback;
     private OnBackInvokedDispatcher backDispatcher;
@@ -1766,7 +1772,7 @@ final class Bubble implements ChatHub.Listener {
         if (keyboardVisible()) hideKeyboard();
         else if (messageMenu != null) closeMessageMenu(); // (as Back closes the chat screen's sheet)
         else if (changing) endChange();
-        else collapse();
+        else ownerCollapse();
     }
 
     private void hideKeyboard() {

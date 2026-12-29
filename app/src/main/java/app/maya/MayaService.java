@@ -158,6 +158,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         Schedules.serviceStarted(this); // scheduled tasks' alarms, again after an update or a restart
         WarmUp.start(this); // the on-phone engine reads an agent's saved instructions again after an update
         Events.start(this); // and the events that start them (charger, Wi-Fi, Bluetooth, the day's first unlock)
+        startLeaveWatch();
         HiddenMute.check(this); // apps an earlier Maya silenced on a hidden screen are heard again
         DebugLock.start(this); // Wireless debugging back on when the phone switches it off
         // background mode's helper, when the phone was restarted and the user asked for that (not right away: the
@@ -175,6 +176,31 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 }
             }
         }, 8000);
+    }
+
+    /**
+     * Home and Recents as the owner pressed them, including while the floating chat is already over the launcher
+     * (the front app does not change then, so onLauncherShown never runs). targetSdk 36 still delivers this
+     * protected system broadcast to a dynamically registered receiver on the accessibility service. Gesture
+     * navigation uses homekey, recentapps, or fs_gesture. Maya's own presses are marked so they do not count.
+     */
+    private BroadcastReceiver leaveReceiver;
+
+    private void startLeaveWatch() {
+        if (leaveReceiver != null) return;
+        leaveReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                if (!Intent.ACTION_CLOSE_SYSTEM_DIALOGS.equals(i.getAction())) return;
+                String reason = i.getStringExtra("reason");
+                if (!LeaveSpeech.ownerSystemLeave(reason, LeaveSpeech.mayaActingNow())) return;
+                if (!CodexLive.on()) CodexLive.stopSpeech();
+                if (bubble != null) bubble.onLauncherShown();
+            }
+        };
+        IntentFilter leave = new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(leaveReceiver, leave, Context.RECEIVER_EXPORTED);
+        else registerReceiver(leaveReceiver, leave);
     }
 
     private final BroadcastReceiver lockReceiver = new BroadcastReceiver() {
@@ -309,6 +335,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (!front.equals(frontApp) && isLauncher(front)) bubble.onLauncherShown();
         if (!front.equals(frontApp)) { // what they pointed at was in the app that's gone
             marks.clear("LEFT: the user switched to another app before doing it.");
+            if (!LeaveSpeech.mayaActingNow() && !getPackageName().equals(front)
+                    && !LeaveSpeech.systemBox(front)
+                    && LeaveSpeech.hush(LeaveSpeech.Why.OWNER_SWITCH_APP, CodexLive.on())) {
+                CodexLive.stopSpeech();
+            }
         }
         frontApp = front;
     }
@@ -529,6 +560,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             DebugLock.stop(this);
             unregisterReceiver(lockReceiver);
             unregisterReceiver(cardReceiver);
+            if (leaveReceiver != null) unregisterReceiver(leaveReceiver);
             getSystemService(android.hardware.display.DisplayManager.class).unregisterDisplayListener(screenListener);
         } catch (Exception ignored) {
         }

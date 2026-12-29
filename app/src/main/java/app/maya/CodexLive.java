@@ -320,6 +320,7 @@ final class CodexLive {
 
     /** A chat's tool is about to open another app on the phone's screen (any thread). */
     static void taskOpens(String chat) {
+        LeaveSpeech.mayaActing();
         opensAt = SystemClock.elapsedRealtime();
         opensChat = chat;
     }
