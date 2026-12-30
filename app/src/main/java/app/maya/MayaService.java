@@ -776,10 +776,16 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (pkg == null) return null;
         try {
             android.content.pm.PackageManager pm = getPackageManager();
-            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            return appNameOrPkg(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)), pkg);
         } catch (Exception e) {
             return pkg;
         }
+    }
+
+    static String appNameOrPkg(CharSequence label, String pkg) {
+        if (pkg == null) return null;
+        String s = label == null ? null : Guard.cleanText(label.toString());
+        return s != null ? s : pkg;
     }
 
     /** The package of the app on screen, or null. */

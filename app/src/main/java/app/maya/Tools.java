@@ -4040,8 +4040,7 @@ final class Tools {
 
     /** One-time card: an unreadable press in a buying app or on a page that just showed a Buy control. No Always. */
     private String unreadBuy(String pkg) throws InterruptedException {
-        String app = frontName();
-        if (app == null || app.isEmpty()) app = pkg == null || pkg.isEmpty() ? "this app" : pkg;
+        String app = unreadBuyApp(frontName(), pkg);
         String summary = svc.getString(R.string.card_unread_buy, app);
         CARD_SHOWN.set(true);
         waits();
@@ -4053,10 +4052,48 @@ final class Tools {
                 + "ask the user what they want.";
     }
 
+    static String unreadBuyApp(String app, String pkg) {
+        String a = Guard.cleanText(app);
+        if (a != null) return a;
+        String p = Guard.cleanText(pkg);
+        return p != null ? p : "this app";
+    }
+
     /** The card's line for a tap on label (null: a button without one) in the app named app (null: not known). */
     private String tapCard(String label, String app) {
-        if (label == null) return app == null ? svc.getString(R.string.tools_card_tap_this) : svc.getString(R.string.tools_card_tap_this_in, app);
-        return app == null ? svc.getString(R.string.tools_card_tap, label) : svc.getString(R.string.tools_card_tap_in, label, app);
+        return tapCardText(label, app,
+                l -> svc.getString(R.string.tools_card_tap, l),
+                (l, a) -> svc.getString(R.string.tools_card_tap_in, l, a),
+                () -> svc.getString(R.string.tools_card_tap_this),
+                a -> svc.getString(R.string.tools_card_tap_this_in, a));
+    }
+
+    static String tapCardText(String label, String app,
+                              java.util.function.Function<String, String> tap,
+                              java.util.function.BiFunction<String, String, String> tapIn,
+                              java.util.function.Supplier<String> tapThis,
+                              java.util.function.Function<String, String> tapThisIn) {
+        String l = Guard.cleanText(label);
+        String a = Guard.cleanText(app);
+        if (l == null) return a == null ? tapThis.get() : tapThisIn.apply(a);
+        return a == null ? tap.apply(l) : tapIn.apply(l, a);
+    }
+
+    static String enterCardText(String app,
+                                java.util.function.Supplier<String> enter,
+                                java.util.function.Function<String, String> enterIn) {
+        String a = Guard.cleanText(app);
+        return a == null ? enter.get() : enterIn.apply(a);
+    }
+
+    static String detailCardText(String base, String detail,
+                                 java.util.function.Function<String, String> quote,
+                                 java.util.function.BiFunction<String, String, String> combine) {
+        String d = Guard.cleanText(detail);
+        if (d == null) return base;
+        String body = d.contains("\n") || d.startsWith("“") ? d : quote.apply(d);
+        String head = Guard.cleanText(base);
+        return head == null ? body : combine.apply(head, body);
     }
 
     /**
@@ -4130,9 +4167,9 @@ final class Tools {
         if (must == Guard.Must.SEND || send) {
             summary = sendCard(before);
         } else {
-            summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
-                    : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
-                    ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
+            summary = detailCardText(card.apply(app), detail,
+                    d -> svc.getString(R.string.tools_card_quote, d),
+                    (base, d) -> svc.getString(R.string.tools_card_detail, base, d));
         }
         CARD_SHOWN.set(true);
         waits();
@@ -4188,17 +4225,13 @@ final class Tools {
     }
 
     private String sendCard(Guard.ScreenSnap s) {
-        String who = s == null || s.title == null ? "Maya can't see who this goes to" : s.title;
-        String app = frontName();
-        StringBuilder b = new StringBuilder();
-        b.append(app).append('\n').append(who);
-        if (s != null && s.text != null) b.append('\n').append(svc.getString(R.string.tools_card_quote, s.text));
-        if (s != null && Boolean.TRUE.equals(s.attach)) {
-            b.append('\n').append(s.attachName != null ? "with " + s.attachName : "with an attachment");
-        } else if (s == null || s.attach == null) {
-            b.append('\n').append("Maya can't tell if something is attached");
-        }
-        return b.toString();
+        String quote = s != null && s.text != null ? svc.getString(R.string.tools_card_quote, s.text) : null;
+        return sendCardText(frontName(), s, quote);
+    }
+
+    static String sendCardText(String app, Guard.ScreenSnap s, String quote) {
+        return Guard.sendCardText(app, s, quote, "Maya can't see who this goes to", "with an attachment",
+                "Maya can't tell if something is attached");
     }
 
     /**
@@ -4237,7 +4270,7 @@ final class Tools {
         if (pkg == null) return null;
         try {
             android.content.pm.PackageManager pm = svc.getPackageManager();
-            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            return MayaService.appNameOrPkg(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)), pkg);
         } catch (Exception e) {
             return pkg;
         }
@@ -4331,8 +4364,9 @@ final class Tools {
         if (a.optBoolean("submit")) {
             String pkg = str(target.getPackageName());
             if (mailEnterRefused(pkg, inWeb(target), Guard.searchField(target))) return MAIL_ENTER_REFUSAL;
-            java.util.function.Function<String, String> card = in -> in == null ? svc.getString(R.string.tools_card_enter)
-                    : svc.getString(R.string.tools_card_enter_in, in);
+            java.util.function.Function<String, String> card = in -> enterCardText(in,
+                    () -> svc.getString(R.string.tools_card_enter),
+                    appName -> svc.getString(R.string.tools_card_enter_in, appName));
             // Hard always asks; Smart lets the reviewer decide, as for a tap the rules don't catch. Not for a search
             // field: Enter there looks something up, it sends nothing (in a money app it asks all the same)
             boolean send = !Guard.moneyApp(svc, target.getPackageName());
