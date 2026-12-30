@@ -112,6 +112,10 @@ final class SearchWatch {
      * argument (empty in production today).
      */
     private final Set<Long> approvedRealExchange = new LinkedHashSet<>();
+    /** Verified clean https product links returned by {@code read_shop_page} in this job. */
+    private final Set<String> allowedLinks = new LinkedHashSet<>();
+    /** Pending non-blocking tap choice for a shop that needed the browser or failed in the browser. */
+    private ShopPage.Choice pendingChoice;
 
     SearchWatch(String request, long startMs) {
         this.start = startMs;
@@ -409,16 +413,47 @@ final class SearchWatch {
         return s != null && CURRENCY.matcher(s).find();
     }
 
-    /** Records a successful {@code read_shop_page} result: its site and the numbers read on the page. */
+    /** Records a {@code read_shop_page} result: its site, numbers, verified product links, or pending tap choice. */
     synchronized void recordShopPage(ShopPage.Result r) {
-        if (r == null || !r.ok) return;
+        if (r == null) return;
         sawSearch();
+        if (!r.ok) {
+            if (shop && pendingChoice == null) {
+                ShopPage.Choice c = ShopPage.Choice.of(r);
+                if (c != null) pendingChoice = c;
+            }
+            return;
+        }
         pageRead = true;
         String h = !r.site.isEmpty() ? r.site : site(r.url);
-        if (!h.isEmpty()) found.add(h);
+        if (!h.isEmpty()) {
+            found.add(h);
+            if (pendingChoice != null && h.equals(pendingChoice.site)) pendingChoice = null;
+        }
         readPrices.addAll(r.prices);
         readBankOffers.addAll(r.bankOffers);
         readExchangeUpTo.addAll(r.exchangeUpTo);
+        allowedLinks.addAll(r.productLinks);
+    }
+
+    /** Carries read prices, offers, exchange caps, and verified product links into a follow-up turn of the same job. */
+    synchronized void carryShopState(SearchWatch prev) {
+        if (prev == null) return;
+        synchronized (prev) {
+            readPrices.addAll(prev.readPrices);
+            readBankOffers.addAll(prev.readBankOffers);
+            readExchangeUpTo.addAll(prev.readExchangeUpTo);
+            approvedRealExchange.addAll(prev.approvedRealExchange);
+            allowedLinks.addAll(prev.allowedLinks);
+            found.addAll(prev.found);
+        }
+    }
+
+    /** Takes the pending non-blocking shop choice once (when results have been shown); null when none. */
+    synchronized ShopPage.Choice takePendingChoice() {
+        ShopPage.Choice c = pendingChoice;
+        pendingChoice = null;
+        return c;
     }
 
     /** Records prices, bank offers, and exchange "up to" amounts from any other shop page/screen read in this job. */
@@ -432,6 +467,19 @@ final class SearchWatch {
      */
     synchronized void recordApprovedRealExchange(long amount) {
         if (amount > 0) approvedRealExchange.add(amount);
+    }
+
+    /** Cleans a shopping answer: strips forbidden exchange subtractions and unverified links; leaves other questions alone. */
+    synchronized String cleanShopAnswer(String answer) {
+        if (!shop || answer == null || answer.isEmpty()) return answer;
+        String scrubbed = ShopPage.scrubExchange(answer, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
+        return ShopPage.verifyLinks(scrubbed, allowedLinks);
+    }
+
+    /** Spoken form of a shopping answer: L1 only plus "The list is on the screen." when an L1 list is present. */
+    synchronized String spokenShopAnswer(String cleanedAnswer) {
+        if (!shop || cleanedAnswer == null || cleanedAnswer.isEmpty()) return cleanedAnswer;
+        return ShopPage.spokenShopAnswer(cleanedAnswer);
     }
 
     /** Scrubs forbidden exchange-subtracted amounts from a shopping look-up answer; leaves other questions untouched. */
