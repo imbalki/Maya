@@ -2834,12 +2834,14 @@ final class ChatHub {
                         }
                         if (!t.isEmpty()) {
                             if (!commandRuns(ses)) ses.cmd = null; // it speaks again: the command it ran before is behind it
-                            if (ses.autoRun) ses.runLog.add("Said: " + t);
-                            add(ses, Bubble.Kind.MAYA, t, replyFiles(ses, t));
-                            ses.lastReply = t;
-                            ses.gotText = true;
-                            if (ses.running) ses.status = ""; // (an answer replaced the short starting line)
-                            CodexLive.agentSaid(ses, t); // a live voice call in this chat tells the user
+                            String saved = add(ses, Bubble.Kind.MAYA, t, replyFiles(ses, t));
+                            if (!saved.isEmpty()) {
+                                if (ses.autoRun) ses.runLog.add("Said: " + saved);
+                                ses.lastReply = saved;
+                                ses.gotText = true;
+                                if (ses.running) ses.status = ""; // (an answer replaced the short starting line)
+                                CodexLive.agentSaid(ses, saved); // a live voice call in this chat tells the user
+                            }
                         }
                     } else if ("tool_use".equals(c.optString("type"))) {
                         if (own) foldThought(ses);
@@ -2947,14 +2949,18 @@ final class ChatHub {
                     ses.quietSaid = true;
                     r = QuietCheck.shown(r, ses.oneTimeCheck);
                     if (!ses.gotText && !r.isEmpty()) {
-                        add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
-                        ses.lastReply = r;
-                        ses.gotText = true;
+                        String saved = add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
+                        if (!saved.isEmpty()) {
+                            ses.lastReply = saved;
+                            ses.gotText = true;
+                        }
                     }
                 } else if (!ses.gotText && !r.isEmpty()) {
-                    add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
-                    ses.lastReply = r;
-                    CodexLive.agentSaid(ses, r);
+                    String saved = add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
+                    if (!saved.isEmpty()) {
+                        ses.lastReply = saved;
+                        CodexLive.agentSaid(ses, saved);
+                    }
                 }
                 break;
             }
@@ -5183,17 +5189,23 @@ final class ChatHub {
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
     }
 
-    private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {
-        add(ses, kind, text, files, true);
+    /** Live-text scrubbing helper for streaming UIs: holds back only an open sentence with a forbidden exchange sum. */
+    static String scrubLive(Sessions.Session ses, String textSoFar) {
+        if (ses == null || ses.search == null || textSoFar == null) return textSoFar;
+        return ses.search.scrubExchangeLive(textSoFar);
     }
 
-    private void add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files, boolean recordError) {
-        if (text == null) return;
+    private String add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {
+        return add(ses, kind, text, files, true);
+    }
+
+    private String add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files, boolean recordError) {
+        if (text == null) return "";
         if (kind == Bubble.Kind.ERROR && recordError && (ses.autoRun || "opencode".equals(ses.backend))) {
             ses.runErrors.add(text); // (what Auto or FreeModels reads for a limit/busy/gone error)
             if (ses.autoRun && ses.autoHold) { // a try while Auto waits: shown only once it is known not to be the limit again
                 ses.heldErrors.add(text);
-                return;
+                return "";
             }
         }
         // the agent a chat was switched to has answered: the conversation is its own from here on
@@ -5201,6 +5213,8 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
             if (ses.search != null) {
+                text = ses.search.scrubExchange(text);
+                if (text.isEmpty() && (files == null || files.isEmpty())) return "";
                 text = ses.search.markUnconfirmed(text);
                 ses.search.answered(text);
             }
@@ -5231,6 +5245,7 @@ final class ChatHub {
             Voice.speakFor(app, ses.id, text); // (a newer reply of this chat drops what is still queued from the old one)
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
+        return text;
     }
 
     /** Files a chat's agent saved to Downloads (save_to_downloads), as attachments: its next reply shows them. */
