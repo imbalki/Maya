@@ -49,8 +49,11 @@
     <string name="tool_send_text_info">Sends an SMS to a contact after you say yes on Maya\'s card</string>
     <string name="tool_call_contact">Call a contact</string>
     <string name="tool_call_contact_info">Places a phone call after you say yes on Maya\'s card</string>
+    <string name="tool_contacts_search">Search contacts</string>
+    <string name="tool_contacts_search_info">Checks whether a name the owner said matches saved contacts, without returning numbers</string>
     <string name="maya_tool_send_text">Sending a text</string>
     <string name="maya_tool_call_contact">Placing a call</string>
+    <string name="maya_tool_contacts_search">Searching contacts</string>
     <string name="maya_tool_new_note">Writing a new note</string>
     <string name="maya_contact_this_time">This time</string>
     <string name="maya_contact_always">Always</string>

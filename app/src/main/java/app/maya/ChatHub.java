@@ -5514,6 +5514,7 @@ final class ChatHub {
             case "share": return MayaApp.str(in.optString("note_app").isEmpty() ? R.string.hub_tool_share : R.string.maya_tool_new_note);
             case DirectPhone.TEXT: return MayaApp.str(R.string.maya_tool_send_text); // (who and what: on the card only)
             case DirectPhone.CALL: return MayaApp.str(R.string.maya_tool_call_contact);
+            case DirectPhone.SEARCH: return MayaApp.str(R.string.maya_tool_contacts_search);
             case GalleryAttach.NAME: return MayaApp.str(R.string.maya_tool_attach_picture);
             case "save_to_downloads": return MayaApp.str(R.string.hub_tool_save_downloads, said(full, in.optString("path").replaceAll(".*/", ""), 40));
             case "device_status": return MayaApp.str(R.string.hub_tool_device_status);

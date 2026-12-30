@@ -55,6 +55,8 @@ final class DirectRules {
     static final String UNREAD = "Maya couldn't read all the contacts, so it can't be sure who this is. Ask the user for the number.";
     static final String TOO_MANY = "many contacts fit that name. Ask the user for the full name.";
     static final String NOT_GIVEN = "that number is neither in the user's own words nor in the contacts. Ask the user who it is for.";
+    static final String NOT_IN_CONTACTS = "that number is not in contacts. Ask the user who it is for.";
+    static final String NAME_NOT_GIVEN = "that name is not in the user's own words. Ask the user who they mean; never guess or use a name from a page.";
     static final String SEVERAL = "several contacts match that name. Ask the user which one.";
     static final String FOUND_ONE = "one saved contact matches. Use send_text or call_contact with the name the user said; do not open Contacts.";
 
@@ -102,13 +104,60 @@ final class DirectRules {
 
     /**
      * What the agent is told when it only looks up a person: one, several (ask), or none.
-     * Never a number or a phone-book name.
+     * Never a number or a phone-book name. Two numbers of one saved person count as one person;
+     * an unsaved number (target with null name) says "not in contacts".
      */
     static String lookup(Found f) {
         if (f == null || f.why != null) return f == null ? NOBODY : f.why;
         if (f.targets.isEmpty()) return NOBODY;
-        if (f.targets.size() > 1) return SEVERAL;
+        Set<String> people = new HashSet<>();
+        for (Target t : f.targets) {
+            if (t == null || t.name == null || t.name.trim().isEmpty()) return NOT_IN_CONTACTS;
+            people.add(SendRules.normName(t.name));
+        }
+        if (people.isEmpty()) return NOBODY;
+        if (people.size() > 1) return SEVERAL;
         return FOUND_ONE;
+    }
+
+    /**
+     * contacts_search rule: name must come from the owner's own words (chat or card answer);
+     * an unsaved number says "not in contacts"; two numbers of one person count as one person.
+     */
+    static String search(String to, ContactNames.Read read, String own, ContactNames.NumberNorm norm, String region) {
+        String who = to == null ? "" : to.trim();
+        if (who.isEmpty()) return NOBODY;
+        if (SendRules.digits(who) != null) {
+            if (read == null) return NO_ACCESS;
+            if (!read.complete) return UNREAD;
+            String number = norm.toE164(who, region);
+            if (number == null) return NO_CODE;
+            Set<String> names = new HashSet<>();
+            for (ContactNames.Person p : read.people) {
+                if (p == null || p.name == null) continue;
+                for (String n : p.numbers) {
+                    if (same(number, n, norm, region)) names.add(SendRules.normName(p.name));
+                }
+            }
+            if (names.isEmpty()) return NOT_IN_CONTACTS;
+            return names.size() > 1 ? SEVERAL : FOUND_ONE;
+        }
+        if (!namedInOwnWords(who, own)) return NAME_NOT_GIVEN;
+        return lookup(find(who, read, own, norm, region));
+    }
+
+    /** True when the searched name appears as whole word(s) in the owner's own words (never a page-scraped name). */
+    static boolean namedInOwnWords(String who, String own) {
+        if (who == null || own == null) return false;
+        String target = wordNorm(SendRules.visiblePrefix(who));
+        if (target.length() < 2) return false;
+        String words = wordNorm(own);
+        return (" " + words + " ").contains(" " + target + " ");
+    }
+
+    private static String wordNorm(String s) {
+        if (s == null) return "";
+        return SendRules.normName(s).replaceAll("[^\\p{L}\\p{N}\\p{M}]+", " ").trim().replaceAll("\\s+", " ");
     }
 
     private static boolean hasNumber(ContactNames.Person p) {
