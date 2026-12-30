@@ -434,8 +434,144 @@ final class Voice {
 
     private static final SpeechDoubt phoneDoubt = new SpeechDoubt();
     /** Ends a mic-by-hand session that didn't answer a stop; null without one. */
-    private static Runnable phoneSessionEnd;
+    private static SessionWait phoneSessionWait;
     private static boolean phoneWaiting;
+
+    /**
+     * Plain-Java finish timer for {@code Voice}'s own segmented sessions: waits up to
+     * {@link TapToTalk#FINISHING_TIMEOUT_MS}, then allows one {@link TapToTalk#FINISHING_EXTRA_MS}
+     * extension when a plain session still has open speech. Never extends twice, never outlives the
+     * listening, and Stop, a call, or locking the phone end it at once.
+     */
+    static final class SessionWait {
+        interface Hooks {
+            Object postDelayed(Runnable r, long delayMs);
+            void cancel(Object handle);
+            boolean canExtend();
+            boolean blocked();
+            void watchLock(Runnable onLocked);
+            void unwatchLock();
+            void finishNow(boolean interruptedByEnv);
+        }
+
+        private final Hooks hooks;
+        private boolean armed, extended, closed;
+        private Object timer, pollTimer;
+
+        SessionWait(Hooks hooks) {
+            this.hooks = hooks;
+        }
+
+        boolean isArmed() {
+            return armed && !closed;
+        }
+
+        boolean isExtended() {
+            return extended && !closed;
+        }
+
+        /** First finish request starts the 6 s wait; a second one during the wait ends it at once. */
+        void finish(boolean immediate) {
+            if (closed) return;
+            if (immediate || armed) {
+                endNow(false);
+                return;
+            }
+            armed = true;
+            schedule(TapToTalk.FINISHING_TIMEOUT_MS);
+        }
+
+        /** Stop / cancel / session already ended: drop all timers and watchers without running finishNow. */
+        void close() {
+            if (closed) return;
+            closed = true;
+            cancelTimers();
+        }
+
+        private void schedule(long waitMs) {
+            cancelTimers();
+            timer = hooks.postDelayed(this::onTimeout, waitMs);
+            if (extended) startEnvWatch();
+        }
+
+        private void onTimeout() {
+            timer = null;
+            if (closed) return;
+            if (!extended) {
+                if (hooks.blocked()) {
+                    endNow(true);
+                    return;
+                }
+                if (hooks.canExtend()) {
+                    extended = true;
+                    schedule(TapToTalk.FINISHING_EXTRA_MS);
+                    return;
+                }
+            }
+            endNow(false);
+        }
+
+        private void startEnvWatch() {
+            hooks.watchLock(() -> {
+                if (!closed) endNow(true);
+            });
+            schedulePoll();
+        }
+
+        private void schedulePoll() {
+            if (closed) return;
+            pollTimer = hooks.postDelayed(() -> {
+                pollTimer = null;
+                if (closed) return;
+                if (hooks.blocked()) {
+                    endNow(true);
+                    return;
+                }
+                schedulePoll();
+            }, 150L);
+        }
+
+        private void endNow(boolean interruptedByEnv) {
+            if (closed) return;
+            closed = true;
+            cancelTimers();
+            hooks.finishNow(interruptedByEnv);
+        }
+
+        private void cancelTimers() {
+            if (timer != null) {
+                hooks.cancel(timer);
+                timer = null;
+            }
+            if (pollTimer != null) {
+                hooks.cancel(pollTimer);
+                pollTimer = null;
+            }
+            hooks.unwatchLock();
+        }
+    }
+
+    private static void closePhoneSessionWait() {
+        if (phoneSessionWait != null) {
+            phoneSessionWait.close();
+            phoneSessionWait = null;
+        }
+    }
+
+    private static boolean phoneCallOrLocked(Context app) {
+        if (app == null) return false;
+        try {
+            android.app.KeyguardManager km = app.getSystemService(android.app.KeyguardManager.class);
+            if (km != null && km.isKeyguardLocked()) return true;
+        } catch (Exception ignored) {
+        }
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && TapToTalk.isCallAudioMode(am.getMode())) return true;
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
 
     /** A new tapped listening: nothing doubted yet. */
     static void newListening() {
@@ -448,7 +584,7 @@ final class Voice {
 
     /** Why the words of this listening may be incomplete; null: no reason. */
     static String doubt() {
-        return phoneDoubt.reason();
+        return phoneDoubt.decide();
     }
 
     /** How the mic by hand listened and whether it doubts, for the log. */
@@ -640,7 +776,7 @@ final class Voice {
                     tapWords = true;
                     fedWorked();
                 }
-                if (t != null) tap.onSegment(t.trim());
+                tap.onSegment(t == null ? "" : t.trim());
             }
             @Override
             public void onEndOfSegmentedSession() {
@@ -894,7 +1030,7 @@ final class Voice {
         else if (oneSession) own = false;
         else if (failures > 0) own = ownAudio(c);
         phoneRun = run;
-        phoneSessionEnd = null;
+        closePhoneSessionWait();
         final String[] segments = {""};
         final ShownWords shown = new ShownWords();
         final boolean[] speech = {false};
@@ -1000,7 +1136,8 @@ final class Voice {
                 @Override
                 public void onResults(Bundle b) {
                     if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                    String t = best(b);
+                    String raw = best(b);
+                    String t = raw;
                     if ((t == null || t.trim().isEmpty()) && keepHeard && !phonePartial.trim().isEmpty()) t = phonePartial;
                     else if (t != null && !t.trim().isEmpty()) {
                         t = shown.finalResult(t);
@@ -1008,7 +1145,7 @@ final class Voice {
                         else phoneDoubt.reappeared();
                     }
                     if (session) phoneDoubt.way(SpeechDoubt.RUNS); // (the service ignored the request)
-                    phoneDoubt.result(t);
+                    phoneDoubt.result(raw);
                     t = MicRules.join(segments[0], t == null ? "" : t);
                     finish();
                     if (t != null && !t.trim().isEmpty()) l.onFinal(t.trim());
@@ -1060,7 +1197,13 @@ final class Voice {
                 @Override
                 public void onRmsChanged(float rms) { // about -2 (quiet) to 10 dB (loud)
                     if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                    if (current == l && phoneCap == null) l.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
+                    if (current == l && phoneCap == null) {
+                        float level = Math.max(0f, Math.min(1f, (rms + 2f) / 12f));
+                        if (phoneSessionWait == null || !phoneSessionWait.isArmed()) {
+                            phoneDoubt.level(level, android.os.SystemClock.uptimeMillis());
+                        }
+                        l.onLevel(level);
+                    }
                 }
 
                 @Override
@@ -1089,14 +1232,71 @@ final class Voice {
             if (session && android.os.Build.VERSION.SDK_INT >= 33) {
                 if (fed) askFedSession(i);
                 else askOneSession(i);
-                phoneSessionEnd = () -> { // (a stop it didn't answer: what was heard goes out, doubted)
-                    if (phoneRun != run || current != l) return;
-                    phoneDoubt.failed(true);
-                    String all = MicRules.join(segments[0], phonePartial);
-                    finish();
-                    if (!all.trim().isEmpty()) l.onFinal(all.trim());
-                    else l.onEnd(c.getString(R.string.voice_didnt_catch));
-                };
+                final Context app = c.getApplicationContext();
+                phoneSessionWait = new SessionWait(new SessionWait.Hooks() {
+                    private android.content.BroadcastReceiver lockReceiver;
+
+                    @Override
+                    public Object postDelayed(Runnable r, long delayMs) {
+                        ends.postDelayed(r, delayMs);
+                        return r;
+                    }
+
+                    @Override
+                    public void cancel(Object handle) {
+                        if (handle instanceof Runnable) ends.removeCallbacks((Runnable) handle);
+                    }
+
+                    @Override
+                    public boolean canExtend() {
+                        return !fed && !interrupted && phoneDoubt.openSpeech();
+                    }
+
+                    @Override
+                    public boolean blocked() {
+                        return interrupted || phoneCallOrLocked(app);
+                    }
+
+                    @Override
+                    public void watchLock(final Runnable onLocked) {
+                        unwatchLock();
+                        try {
+                            lockReceiver = new android.content.BroadcastReceiver() {
+                                @Override
+                                public void onReceive(Context ctx, Intent intent) {
+                                    if (intent != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                                        onLocked.run();
+                                    }
+                                }
+                            };
+                            app.registerReceiver(lockReceiver, new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF));
+                        } catch (Exception ignored) {
+                            lockReceiver = null;
+                        }
+                    }
+
+                    @Override
+                    public void unwatchLock() {
+                        if (lockReceiver != null) {
+                            try {
+                                app.unregisterReceiver(lockReceiver);
+                            } catch (Exception ignored) {
+                            }
+                            lockReceiver = null;
+                        }
+                    }
+
+                    @Override
+                    public void finishNow(boolean interruptedByEnv) { // (a stop it didn't answer: what was heard goes out, doubted)
+                        if (phoneRun != run || current != l) return;
+                        if (interruptedByEnv) interrupted = true;
+                        phoneDoubt.failed(true);
+                        String all = MicRules.join(segments[0], phonePartial);
+                        finish();
+                        if (!all.trim().isEmpty()) l.onFinal(all.trim());
+                        else l.onEnd(c.getString(R.string.voice_didnt_catch));
+                    }
+                });
             }
             recognizer.startListening(i);
             if (fed) watchFedPhone(c, l, lang, run, phoneCap, failures);
@@ -1134,7 +1334,7 @@ final class Voice {
         phoneDoubt.failed(false);
         boolean stillListening = phoneCap != null && phoneCap.recording;
         phoneRun = null; // (its callbacks dropped)
-        phoneSessionEnd = null;
+        closePhoneSessionWait();
         if (recognizer != null) {
             recognizer.destroy();
             recognizer = null;
@@ -1160,11 +1360,21 @@ final class Voice {
             recognizer.destroy();
             recognizer = null;
         }
-        phoneSessionEnd = () -> {
-            if (phoneRun != run || current != l) return;
-            finish();
-            l.onEnd(c.getString(R.string.voice_didnt_catch));
-        };
+        closePhoneSessionWait();
+        phoneSessionWait = new SessionWait(new SessionWait.Hooks() {
+            @Override public Object postDelayed(Runnable r, long delayMs) { ends.postDelayed(r, delayMs); return r; }
+            @Override public void cancel(Object handle) { if (handle instanceof Runnable) ends.removeCallbacks((Runnable) handle); }
+            @Override public boolean canExtend() { return false; }
+            @Override public boolean blocked() { return false; }
+            @Override public void watchLock(Runnable onLocked) {}
+            @Override public void unwatchLock() {}
+            @Override
+            public void finishNow(boolean interruptedByEnv) {
+                if (phoneRun != run || current != l) return;
+                finish();
+                l.onEnd(c.getString(R.string.voice_didnt_catch));
+            }
+        });
         ends.postDelayed(() -> {
             if (phoneRun == run && current == l) startPhone(c, l, lang, false, failures);
         }, 400);
@@ -1375,7 +1585,7 @@ final class Voice {
         }
         if (phoneCap != null && phoneFed) { // (the pipe closes after its last bytes, and the session ends)
             phoneCap.stop();
-            if (phoneSessionEnd != null) ends.postDelayed(phoneSessionEnd, TapToTalk.FINISHING_TIMEOUT_MS);
+            if (phoneSessionWait != null) phoneSessionWait.finish(false);
             return;
         }
         if (phoneCap != null) { // (its own audio: the stream ends once all of it is in; the recognizer then finishes)
@@ -1386,11 +1596,13 @@ final class Voice {
             }, 4500); // (after the trailing silence and the words settling)
             return;
         }
-        if (recognizer != null) recognizer.stopListening();
-        if (phoneSessionEnd != null) {
-            if (recognizer == null) ends.post(phoneSessionEnd); // (between two tries)
-            else ends.postDelayed(phoneSessionEnd, TapToTalk.FINISHING_TIMEOUT_MS);
+        if (phoneSessionWait != null && phoneSessionWait.isArmed()) {
+            phoneSessionWait.finish(true);
+            return;
         }
+        if (phoneSessionWait != null) phoneDoubt.stopAsked(android.os.SystemClock.uptimeMillis());
+        if (recognizer != null) recognizer.stopListening();
+        if (phoneSessionWait != null) phoneSessionWait.finish(recognizer == null);
     }
 
     /**
@@ -1470,7 +1682,7 @@ final class Voice {
         boolean keep = keepForLive && liveRun && recognizer != null;
         tapGate.closeAll();
         phoneRun = null;
-        phoneSessionEnd = null;
+        closePhoneSessionWait();
         phoneWaiting = false;
         current = null;
         liveRun = false;

@@ -1757,8 +1757,11 @@ final class TapToTalk {
 
                 @Override
                 public void onLevel(float level) {
-                    if (current() && ears.hears(level, clock.nowMs())) {
-                        heardAt = clock.nowMs();
+                    if (!current() || machine.state() == State.WORKING) return;
+                    long now = clock.nowMs();
+                    doubt.level(level, now);
+                    if (ears.hears(level, now)) {
+                        heardAt = now;
                         doubt.loud();
                     }
                 }
@@ -1973,6 +1976,7 @@ final class TapToTalk {
         /** The listening is over (tap, silence, cap): the run now is asked for its last words. */
         private void finishSession(long id, String by) {
             endedBy = by;
+            if ("tap".equals(by)) doubt.stopAsked(clock.nowMs());
             if (between) { // no run to wait for
                 machine.onFinal(id, "");
                 teardownSession(true);
@@ -2097,7 +2101,15 @@ final class TapToTalk {
             if (finishTimer != null) scheduler.cancel(finishTimer);
             finishTimer = scheduler.postDelayed(() -> {
                 if (!machine.isCurrent(id) || machine.state() != State.WORKING) return;
-                if (canExtend && doubt.openSessionLoud()) {
+                if (canExtend && doubt.openSpeech()) {
+                    if (env.isPhoneLocked()) {
+                        cancel(StopReason.PHONE_LOCKED);
+                        return;
+                    }
+                    if (isCallAudioMode(env.audioMode())) {
+                        cancel(StopReason.CALL);
+                        return;
+                    }
                     armFinishTimer(id, FINISHING_EXTRA_MS, false);
                     return;
                 }
@@ -2135,6 +2147,7 @@ final class TapToTalk {
                 toSend = false;
             } else if (hadActive) {
                 endedBy = "tap";
+                doubt.stopAsked(clock.nowMs());
             }
             machine.cancelNow(reason == null ? StopReason.SCREEN_LEFT : reason);
             if (hadActive) teardownSession(true);
@@ -2175,11 +2188,12 @@ final class TapToTalk {
         private void teardownSession(boolean destroyRecognizer) {
             long id = activeSessionId;
             State state = machine.state();
+            String doubtReason = doubt.decide();
             toSend = ("tap".equals(endedBy) || "silence".equals(endedBy)) && state == State.READY
-                    && !machine.words().isEmpty() && doubt.reason() == null;
+                    && !machine.words().isEmpty() && doubtReason == null;
             Snapshot end = machine.snapshot("");
             // (left, locked or cancelled: nothing to tell)
-            if (doubt.reason() != null && (endedBy != null || end.stopReason == null)) machine.doubted();
+            if (doubtReason != null && (endedBy != null || end.stopReason == null)) machine.doubted();
             String why = endedBy != null && state == State.NOTHING_HEARD ? "no speech (" + endedBy + ")"
                     : endedBy != null && state == State.READY ? endedBy
                     : end.stopReason == StopReason.SCREEN_LEFT || end.stopReason == StopReason.PHONE_LOCKED
