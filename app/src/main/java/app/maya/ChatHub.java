@@ -5099,9 +5099,9 @@ final class ChatHub {
             }, BACKGROUND_RELEASE_MS);
         }
         if (ses.schedule == null && !handed) ses.allowed.clear(); // a scheduled chat keeps them for its next scheduled run
+        if (!handed) ses.shopBrowserOnceSite = null;
+        if (!handed) ses.shopLookUpRun = false;
         if (!handed) {
-            ses.shopBrowserOnceSite = null;
-            ses.shopLookUpRun = false;
             ses.runStartApp = null;
             ses.mayaOpenedApps.clear();
         }
