@@ -128,7 +128,7 @@ public class JobWaitTest {
         // Never starts a second while one is RUNNING
         assertNull(JobWait.startNextWaiting(q, false, false, false));
 
-        assertTrue(JobWait.finishRunning(q, true));
+        assertFalse("a normal end leaves the list unpaused", JobWait.jobEnded(q, false, true));
         assertEquals(JobWait.State.DONE, first.state);
 
         JobWait.Item run2 = JobWait.startNextWaiting(q, false, false, false);
@@ -151,13 +151,16 @@ public class JobWaitTest {
         assertTrue("restarted list stays paused until Continue", afterCrash.paused);
         assertEquals(3, afterCrash.items.size());
         assertEquals(JobWait.State.NOT_FINISHED, afterCrash.items.get(0).state);
-        assertEquals(JobWait.State.WAITING, afterCrash.items.get(1).state);
+        assertEquals("an unclear item stays unclear after a restart", JobWait.State.UNCLEAR, afterCrash.items.get(1).state);
+        assertTrue("its job is over: Do it / Remove", afterCrash.items.get(1).jobOver);
         assertEquals(JobWait.State.WAITING, afterCrash.items.get(2).state);
-        // Cannot auto-start while paused, and Continue skips NOT_FINISHED and starts next WAITING
+        // Cannot auto-start while paused, and Continue skips NOT_FINISHED and UNCLEAR and starts the next WAITING
         assertNull(JobWait.startNextWaiting(afterCrash.items, afterCrash.paused, false, false));
         assertTrue(JobWait.canContinue(afterCrash.items, afterCrash.paused, false));
-        JobWait.Item next = JobWait.startNextWaiting(afterCrash.items, false, false, false);
-        assertEquals(u.id, next.id);
+        JobWait.Item next = JobWait.ownerStart(afterCrash.items, null, false);
+        assertEquals(w.id, next.id);
+        assertEquals(JobWait.State.UNCLEAR, afterCrash.items.get(1).state);
+        assertEquals(u.id, afterCrash.items.get(1).id);
     }
 
     @Test

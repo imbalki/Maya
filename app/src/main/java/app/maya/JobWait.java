@@ -11,10 +11,48 @@ import java.util.regex.Pattern;
 /**
  * Saved per-chat list of requests written or spoken while a job runs.
  * Single source of truth: each item has an id, full text (newlines preserved), timestamp, and state.
- * Pure Java so all queue rules, classification, and crash recovery are JVM-tested.
+ * Pure Java so all list rules, classification, and crash recovery are JVM-tested; ChatHub only carries them out.
+ *
+ * <pre>
+ * The life of an item. The code below follows this table, and nothing else moves an item.
+ *
+ * from           | what happens                                                  | to
+ * ---------------+---------------------------------------------------------------+-----------------------------------
+ * (new words)    | said or typed while the agent's question card is open         | not listed: they answer that card
+ * (new words)    | clearly a change to the running job                           | not listed: a note to that job
+ * (new words)    | clearly a separate new job                                    | WAITING
+ * (new words)    | anything else                                                 | UNCLEAR
+ * (new words)    | empty once Maya's own added lines are cut away                | not listed: kept in the message box
+ * UNCLEAR        | "Change this job" while its job still runs                    | DONE (the words go to that job)
+ * UNCLEAR        | "Do it after" while its job still runs                        | WAITING
+ * UNCLEAR        | its job ends first (any end), or Maya restarts                | UNCLEAR, job over: choices become
+ *                |                                                               | "Do it" and "Remove"; never runs alone
+ * UNCLEAR (over) | "Do it" (the owner's tap)                                     | RUNNING now, or WAITING if a job runs
+ * WAITING        | a job ends normally, the list is not paused                   | RUNNING (the first waiting one only)
+ * WAITING        | Continue (the owner's tap), whatever the last job's outcome   | RUNNING (the first waiting one only)
+ * RUNNING        | its job ends normally (done, or the finds wrapped up)         | DONE
+ * RUNNING        | its job ends otherwise (Stop, error, limit with no other AI   | NOT_FINISHED, and the list pauses
+ *                | left, Maya restarts, it could not start)                      |
+ * RUNNING        | handed to another AI, or waits for one                        | RUNNING (not an end)
+ * UNCLEAR,       | Remove                                                        | REMOVED
+ * WAITING,       |                                                               |
+ * NOT_FINISHED   |                                                               |
+ * DONE, REMOVED  | the next save                                                 | dropped
+ *
+ * Paused: set by Stop, by an end that was not normal and by a restart, while items are left; cleared by Continue
+ * and once nothing is left. While paused nothing starts by itself. Continue shows while the list is paused, no job
+ * runs and an item waits; it hides once an item has started or none is left.
+ * Every end of a job (done, wrap-up, error, limit, Stop, its give-up, a wait for another AI given up) reaches the
+ * list through one place, ChatHub.jobEnded, which calls jobEnded below. A restart reaches it through fromJson.
+ * Own words of a list item's job (whom the owner named, see DirectRules): that item's words and the answers given
+ * on question cards during it, nothing else.
+ * </pre>
  */
 final class JobWait {
     enum Kind { CHANGE, NEW, UNCLEAR }
+
+    /** Where words said or typed while a job runs go. */
+    enum Route { QUESTION, CHANGE, LIST }
 
     enum State {
         UNCLEAR("unclear"),
@@ -44,6 +82,10 @@ final class JobWait {
         final long at;
         State state;
         final boolean spoken;
+        /** UNCLEAR only: the job it was said during has ended, so its choices are "Do it" and "Remove". */
+        boolean jobOver;
+        /** RUNNING only: the owner's answers on question cards during its job (never saved). */
+        final List<String> answers = new ArrayList<>();
         /** False only while waiting for disk save confirmation before showing in the live block. */
         transient boolean persisted = true;
 
@@ -115,7 +157,20 @@ final class JobWait {
         return Kind.UNCLEAR;
     }
 
-    /** Adds a new item (full text preserved) to the single list as WAITING (NEW) or UNCLEAR. */
+    /**
+     * Words said or typed while a job runs: an open question card of the chat takes them first (never the list),
+     * then a clear change goes to the job, and the rest to the list (when the chat has one).
+     */
+    static Route route(String raw, boolean questionOpen, boolean listOn) {
+        if (questionOpen) return Route.QUESTION;
+        if (!listOn || classify(raw) == Kind.CHANGE) return Route.CHANGE;
+        return Route.LIST;
+    }
+
+    /**
+     * Adds a new item (full text preserved) to the single list as WAITING (NEW) or UNCLEAR. Null when nothing is
+     * left once Maya's own lines are cut away: the caller keeps the original words in the message box.
+     */
     static Item add(List<Item> list, String fullText, long nowMs, boolean spoken, Kind kind) {
         String clean = ownerWordsOnly(fullText);
         if (clean.isEmpty()) return null;
@@ -144,13 +199,13 @@ final class JobWait {
 
     /**
      * Owner tapped "Change this job" on an UNCLEAR item.
-     * If the job is still running, marks the item DONE (handed to running job) and returns it.
-     * If the job already ended, moves it to WAITING and returns it so the caller can tell the owner.
+     * If its job is still running, marks the item DONE (handed to the running job) and returns it.
+     * If that job already ended (a tap that crossed the end), moves it to WAITING, as "Do it" does.
      */
     static Item chooseChange(List<Item> list, String id, boolean jobStillRunning) {
         Item it = find(list, id);
         if (it == null || it.state != State.UNCLEAR) return null;
-        it.state = jobStillRunning ? State.DONE : State.WAITING;
+        it.state = jobStillRunning && !it.jobOver ? State.DONE : State.WAITING;
         return it;
     }
 
@@ -162,46 +217,90 @@ final class JobWait {
         return true;
     }
 
-    /** When the current job ends before the owner chooses, any UNCLEAR items become WAITING. */
-    static boolean promoteUnclearOnJobEnd(List<Item> list) {
-        if (list == null) return false;
-        boolean changed = false;
-        for (Item it : list) {
-            if (it.state == State.UNCLEAR) {
-                it.state = State.WAITING;
-                changed = true;
-            }
-        }
-        return changed;
-    }
-
-    /** Marks any RUNNING item DONE (normal end) or NOT_FINISHED (stop, error, crash). */
-    static boolean finishRunning(List<Item> list, boolean completedNormally) {
-        if (list == null) return false;
-        boolean changed = false;
-        for (Item it : list) {
-            if (it.state == State.RUNNING) {
-                it.state = completedNormally ? State.DONE : State.NOT_FINISHED;
-                changed = true;
-            }
-        }
-        return changed;
+    /** Owner tapped "Do it" on an UNCLEAR item whose job ended: WAITING, for ownerStart (or the next normal end). */
+    static Item chooseDoIt(List<Item> list, String id) {
+        Item it = find(list, id);
+        if (it == null || it.state != State.UNCLEAR) return null;
+        it.state = State.WAITING;
+        return it;
     }
 
     /**
-     * Claims the first WAITING item as RUNNING (never more than one, never joining several).
-     * Refuses to start when paused, stopped, or another job is already running.
+     * A job ended (normal: it finished or its finds were wrapped up; else Stop, error, limit, could not start).
+     * RUNNING becomes DONE or NOT_FINISHED; UNCLEAR stays UNCLEAR and its job is over (it never runs by itself).
+     * Returns whether the list is paused now.
+     */
+    static boolean jobEnded(List<Item> list, boolean paused, boolean normal) {
+        if (list == null) return paused;
+        for (Item it : list) {
+            if (it.state == State.RUNNING) it.state = normal ? State.DONE : State.NOT_FINISHED;
+            else if (it.state == State.UNCLEAR) it.jobOver = true;
+        }
+        if (!hasActive(list)) return false;
+        return paused || !normal;
+    }
+
+    /** After jobEnded: whether the first waiting item starts by itself now. */
+    static boolean startsByItself(List<Item> list, boolean paused, boolean normal) {
+        return normal && !paused && hasWaiting(list);
+    }
+
+    /**
+     * Claims the first WAITING item as RUNNING (never more than one, never joining several), by itself after a
+     * normal end. Refuses to start when paused, stopped, or another job is already running.
      */
     static Item startNextWaiting(List<Item> list, boolean paused, boolean stopped, boolean running) {
-        if (list == null || paused || stopped || running) return null;
+        if (paused || stopped) return null;
+        return ownerStart(list, null, running);
+    }
+
+    /**
+     * The owner's tap (Continue: id null, the first waiting item; "Do it": that item) claims it as RUNNING,
+     * whatever the last job's outcome and the pause. Never while a job runs or another item runs.
+     */
+    static Item ownerStart(List<Item> list, String id, boolean running) {
+        if (list == null || running) return null;
         for (Item it : list) {
             if (it.state == State.RUNNING) return null;
         }
         for (Item it : list) {
-            if (it.persisted && it.state == State.WAITING) {
+            if (it.persisted && it.state == State.WAITING && (id == null || id.equals(it.id))) {
                 it.state = State.RUNNING;
+                it.answers.clear();
                 return it;
             }
+        }
+        return null;
+    }
+
+    /** The owner answered a question card while a list item's job runs: those words are that job's too. */
+    static boolean cardAnswered(List<Item> list, String answer) {
+        if (list == null || answer == null) return false;
+        String a = answer.trim();
+        if (!a.startsWith("ANSWER")) return false; // (NO ANSWER, closed or stopped: nothing the owner said)
+        int open = a.indexOf('\u201c'), close = a.lastIndexOf('\u201d');
+        if (open >= 0 && close > open) a = a.substring(open + 1, close);
+        else a = a.substring(a.indexOf(':') + 1);
+        a = a.trim();
+        if (a.isEmpty()) return false;
+        for (Item it : list) {
+            if (it.state == State.RUNNING) {
+                it.answers.add(a);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The owner's own words of the job of the running list item, or null when no list item runs. */
+    static String ownWords(List<Item> list) {
+        if (list == null) return null;
+        for (Item it : list) {
+            if (it.state != State.RUNNING) continue;
+            List<String> words = new ArrayList<>();
+            words.add(it.text);
+            words.addAll(it.answers);
+            return String.join("\n", words);
         }
         return null;
     }
@@ -260,8 +359,9 @@ final class JobWait {
 
     /**
      * Reads the saved list from chat JSON. Tolerates missing or damaged data without throwing.
-     * Crash/restart rule: any RUNNING item becomes NOT_FINISHED, any UNCLEAR item becomes WAITING,
-     * and if any active item exists the list starts paused so nothing runs by itself after restart.
+     * Restart rule (see the table): any RUNNING item becomes NOT_FINISHED, an UNCLEAR item stays UNCLEAR with its
+     * job over (it waits for the owner's tap), and if any active item exists the list starts paused so nothing runs
+     * by itself after restart.
      */
     static Loaded fromJson(Object raw) {
         List<Item> items = new ArrayList<>();
@@ -282,8 +382,9 @@ final class JobWait {
                     if (id.isEmpty() || text.isEmpty() || st == null) continue;
                     if (st == State.DONE || st == State.REMOVED) continue;
                     if (st == State.RUNNING) st = State.NOT_FINISHED;
-                    else if (st == State.UNCLEAR) st = State.WAITING;
-                    items.add(new Item(id, text, at, st, spoken));
+                    Item item = new Item(id, text, at, st, spoken);
+                    item.jobOver = st == State.UNCLEAR;
+                    items.add(item);
                 }
             }
             if (!items.isEmpty()) paused = true;

@@ -2049,7 +2049,9 @@ final class Bubble implements ChatHub.Listener {
                     else ChatActivity.keepUnsent(ses, text);
                     return;
                 }
-                boolean note = ses.running; // (over by now: the words go as a message, which the chat shows)
+                // (over by now: the words go as a message, which the chat shows; an open question takes them as its
+                // answer, see ChatHub.addNote, and nothing is added to the job then)
+                boolean note = ses.running && !ChatHub.questionOpen(ses);
                 ses.spokenAsk = true; // (said to the working agent: the latest request)
                 String e = hub.addNote(ses, text);
                 if (e != null) toast(e);

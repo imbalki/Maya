@@ -106,4 +106,6 @@
     <string name="maya_queue_change_ended">That job already ended, so this is now waiting.</string>
     <string name="maya_queue_save_failed">Could not save your waiting request. Kept in the message box.</string>
     <string name="maya_queue_spoken_ask">Change this job, or do it after?</string>
+    <string name="maya_queue_do_it">Do it</string>
+    <string name="maya_queue_unclear_ended">Do it or remove?</string>
 </resources>
