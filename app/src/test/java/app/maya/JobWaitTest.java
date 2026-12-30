@@ -2,86 +2,194 @@ package app.maya;
 
 import static org.junit.Assert.*;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
-/** Spoken or typed words during a job: none vanish; a short list; change vs new job. */
+/** Saved per-chat waiting list: classification, full text, id-based state machine, persistence and crash recovery. */
 public class JobWaitTest {
 
+    private static final String SPOKEN_ROOM = "\n\n(These words came through a microphone and may be someone else in the room or misheard. "
+            + "If they make no sense or don't fit the job, use no tool: ask only \"Did you mean me?\" and wait for the answer.)";
+
     @Test
-    public void aChangeToThisJobIsToldFromANewJobAndUnclearAsks() {
-        assertEquals(JobWait.Kind.CHANGE, JobWait.kind("stop looking"));
-        assertEquals(JobWait.Kind.CHANGE, JobWait.kind("cancel that"));
-        assertEquals(JobWait.Kind.CHANGE, JobWait.kind("get the blue one instead"));
-        assertEquals(JobWait.Kind.CHANGE, JobWait.kind("actually the cheaper one"));
-        assertEquals(JobWait.Kind.CHANGE, JobWait.kind("never mind this shop"));
-        assertEquals(JobWait.Kind.NEW, JobWait.kind("after that buy milk"));
-        assertEquals(JobWait.Kind.NEW, JobWait.kind("when you're done call mom"));
-        assertEquals(JobWait.Kind.NEW, JobWait.kind("a new job: book a taxi"));
-        assertEquals(JobWait.Kind.ASK, JobWait.kind("buy milk"));
-        assertEquals(JobWait.Kind.ASK, JobWait.kind("also buy milk"));
-        assertEquals(JobWait.Kind.ASK, JobWait.kind("stop after that"));
-        assertTrue(JobWait.now("stop looking"));
-        assertTrue(JobWait.now("buy milk"));
-        assertFalse(JobWait.now("after that buy milk"));
+    public void classifiesOnlyOwnersOwnWordsNeverAppAddedSpokenRoom() {
+        // Blocker 1: SPOKEN_ROOM contains "don't"; must never flip a spoken NEW or UNCLEAR request into CHANGE/ASK.
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("after that buy milk" + SPOKEN_ROOM));
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("[Live voice call] next, call mom" + SPOKEN_ROOM));
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("then also do the laundry list" + SPOKEN_ROOM));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.classify("buy milk" + SPOKEN_ROOM));
+        assertEquals(JobWait.Kind.CHANGE, JobWait.classify("stop looking" + SPOKEN_ROOM));
     }
 
     @Test
-    public void waitingLineIsAShortListInOrder() {
-        assertEquals("Waiting: 1. buy milk 2. call mom",
-                JobWait.waitingLine(Arrays.asList("buy milk", "call mom")));
-        assertEquals("", JobWait.waitingLine(Arrays.asList()));
-        assertEquals("Do these next, in order:\n1. buy milk\n2. call mom",
-                JobWait.nextJob(Arrays.asList("buy milk", "call mom")));
+    public void clearCasesAreFewAndExactAndDoubtIsUnclear() {
+        // Blocker 2: ordinary new requests without clear phrases must be UNCLEAR, not sent mid-job.
+        assertEquals(JobWait.Kind.CHANGE, JobWait.classify("stop looking"));
+        assertEquals(JobWait.Kind.CHANGE, JobWait.classify("cancel that"));
+        assertEquals(JobWait.Kind.CHANGE, JobWait.classify("get the blue one instead"));
+        assertEquals(JobWait.Kind.CHANGE, JobWait.classify("actually the cheaper one"));
+        assertEquals(JobWait.Kind.CHANGE, JobWait.classify("never mind this shop"));
+
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("after that buy milk"));
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("when you're done call mom"));
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("next buy milk"));
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("next: book a taxi"));
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("then also do my emails"));
+        assertEquals(JobWait.Kind.NEW, JobWait.classify("a new job: book a taxi"));
+
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.classify("buy milk"));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.classify("also buy milk"));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.classify("stop after that"));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.classify("book a non-stop flight"));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.classify("don't forget to buy milk"));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.classify("tap next"));
     }
 
     @Test
-    public void wrapMarksAChangeAndAsksWhenUnclear() {
-        assertTrue(JobWait.wrap("stop looking").startsWith("a change to this job:"));
-        assertTrue(JobWait.wrap("buy milk").startsWith("ask:"));
-        assertTrue(JobWait.wrap("buy milk").contains("a change to this job")
-                && JobWait.wrap("buy milk").contains("a new job"));
-        assertEquals("after that buy milk", JobWait.wrap("after that buy milk"));
+    public void fullMultiLineTextIsPreservedThroughSaveAndStart() {
+        // Blocker 6: multi-line requests must never be truncated at the first newline.
+        List<JobWait.Item> q = new ArrayList<>();
+        String multi = "after that text Asha:\nLine two with details\nLine three";
+        JobWait.Item it = JobWait.add(q, multi, 1000L, false, JobWait.Kind.NEW);
+        assertNotNull(it);
+        assertEquals(multi, it.text);
+        assertEquals(JobWait.State.WAITING, it.state);
+
+        JSONObject saved = JobWait.toJson(q, false);
+        assertNotNull(saved);
+        JobWait.Loaded loaded = JobWait.fromJson(saved);
+        assertEquals(1, loaded.items.size());
+        assertEquals(multi, loaded.items.get(0).text);
+        assertTrue(loaded.paused);
+
+        JobWait.Item started = JobWait.startNextWaiting(loaded.items, false, false, false);
+        assertNotNull(started);
+        assertEquals(multi, started.text);
+        assertEquals(JobWait.State.RUNNING, started.state);
     }
 
     @Test
-    public void takeNowLeavesANewJobOnTheList() {
-        List<String> notes = new ArrayList<>(Arrays.asList(
-                "stop looking", "after that buy milk", "call mom"));
-        List<String> now = JobWait.takeNow(notes);
-        assertEquals(Arrays.asList("a change to this job: stop looking",
-                "ask: is this a change to this job, or a new job to do after? call mom"), now);
-        assertEquals(Arrays.asList("after that buy milk"), notes);
+    public void idBasedRemoveAndChooseNeverHitWrongItem() {
+        // Blocker 8: single list keyed by id, no second array with shifting indices.
+        List<JobWait.Item> q = new ArrayList<>();
+        JobWait.Item a = JobWait.add(q, "buy milk", 1L, false, JobWait.Kind.UNCLEAR);
+        JobWait.Item b = JobWait.add(q, "after that call mom", 2L, false, JobWait.Kind.NEW);
+        JobWait.Item c = JobWait.add(q, "next book taxi", 3L, false, JobWait.Kind.NEW);
+
+        assertTrue(JobWait.remove(q, b.id));
+        assertEquals(JobWait.State.REMOVED, b.state);
+        assertEquals(JobWait.State.UNCLEAR, a.state);
+        assertEquals(JobWait.State.WAITING, c.state);
+        assertFalse(JobWait.remove(q, b.id));
+        assertFalse(JobWait.remove(q, "nonexistent"));
+
+        assertTrue(JobWait.chooseAfter(q, a.id));
+        assertEquals(JobWait.State.WAITING, a.state);
+        List<JobWait.Item> vis = JobWait.visible(q);
+        assertEquals(2, vis.size());
+        assertEquals(a.id, vis.get(0).id);
+        assertEquals(c.id, vis.get(1).id);
     }
 
     @Test
-    public void chatHandsOnlyAChangeNowAndKeepsANewJobForAfter() throws Exception {
-        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
-        assertTrue("takeNotes leaves a new job", hub.contains("JobWait.takeNow(") || hub.contains("JobWait.now("));
-        assertTrue("handNotes leaves a new job", count(hub, "JobWait.") >= 2);
-        assertTrue("noteLine says what is waiting", hub.contains("JobWait.waitingLine("));
-        assertTrue("after the job, a new job is sent in order", hub.contains("JobWait.nextJob("));
-        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
-        assertTrue(tools.contains("a change to this job"));
-        assertTrue(tools.contains("a new job"));
-        String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
-        int q = live.indexOf("voice words began before the question: not an answer");
-        assertTrue(q >= 0);
-        assertTrue("voice words that are not an answer still keep",
-                live.substring(q, q + 200).contains("keep(s, words)"));
-        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
-        int cut = bubble.indexOf("if (Voice.takeInterrupted()) { // (cut off: kept in the box, not added)");
-        assertTrue(cut >= 0);
-        String dict = bubble.substring(cut, cut + 500);
-        assertTrue("interrupted words still go to the running chat", dict.contains("addNote("));
+    public void chooseChangeAfterJobEndedBecomesWaiting() {
+        List<JobWait.Item> q = new ArrayList<>();
+        JobWait.Item u = JobWait.add(q, "check Amazon too", 1L, false, JobWait.Kind.UNCLEAR);
+        JobWait.Item res = JobWait.chooseChange(q, u.id, false);
+        assertSame(u, res);
+        assertEquals(JobWait.State.WAITING, u.state);
+
+        JobWait.Item u2 = JobWait.add(q, "cheaper model", 2L, false, JobWait.Kind.UNCLEAR);
+        JobWait.Item res2 = JobWait.chooseChange(q, u2.id, true);
+        assertSame(u2, res2);
+        assertEquals(JobWait.State.DONE, u2.state);
     }
 
-    private static int count(String s, String needle) {
-        int n = 0;
-        for (int i = s.indexOf(needle); i >= 0; i = s.indexOf(needle, i + needle.length())) n++;
-        return n;
+    @Test
+    public void startsOneAtATimeAndRespectsPausedStoppedRunning() {
+        // Blocker 9 + one-by-one order + idle paused list stays paused.
+        List<JobWait.Item> q = new ArrayList<>();
+        JobWait.Item first = JobWait.add(q, "after that buy milk", 1L, false, JobWait.Kind.NEW);
+        JobWait.Item second = JobWait.add(q, "next call mom", 2L, false, JobWait.Kind.NEW);
+
+        assertNull(JobWait.startNextWaiting(q, true, false, false));
+        assertNull(JobWait.startNextWaiting(q, false, true, false));
+        assertNull(JobWait.startNextWaiting(q, false, false, true));
+
+        JobWait.Item run1 = JobWait.startNextWaiting(q, false, false, false);
+        assertNotNull(run1);
+        assertEquals(first.id, run1.id);
+        assertEquals(JobWait.State.RUNNING, first.state);
+        assertEquals(JobWait.State.WAITING, second.state);
+        // Never starts a second while one is RUNNING
+        assertNull(JobWait.startNextWaiting(q, false, false, false));
+
+        assertTrue(JobWait.finishRunning(q, true));
+        assertEquals(JobWait.State.DONE, first.state);
+
+        JobWait.Item run2 = JobWait.startNextWaiting(q, false, false, false);
+        assertNotNull(run2);
+        assertEquals(second.id, run2.id);
+        assertEquals(JobWait.State.RUNNING, second.state);
+    }
+
+    @Test
+    public void crashRecoveryMarksRunningNotFinishedAndPausesQueue() throws Exception {
+        // Blocker 3 + requirement (f): restart never loses waiting items and never repeats a running one.
+        List<JobWait.Item> q = new ArrayList<>();
+        JobWait.Item r = JobWait.add(q, "after that buy milk", 1L, false, JobWait.Kind.NEW);
+        JobWait.Item u = JobWait.add(q, "call mom", 2L, true, JobWait.Kind.UNCLEAR);
+        JobWait.Item w = JobWait.add(q, "next book taxi", 3L, false, JobWait.Kind.NEW);
+        assertEquals(r.id, JobWait.startNextWaiting(q, false, false, false).id);
+
+        JSONObject saved = JobWait.toJson(q, false);
+        JobWait.Loaded afterCrash = JobWait.fromJson(saved);
+        assertTrue("restarted list stays paused until Continue", afterCrash.paused);
+        assertEquals(3, afterCrash.items.size());
+        assertEquals(JobWait.State.NOT_FINISHED, afterCrash.items.get(0).state);
+        assertEquals(JobWait.State.WAITING, afterCrash.items.get(1).state);
+        assertEquals(JobWait.State.WAITING, afterCrash.items.get(2).state);
+        // Cannot auto-start while paused, and Continue skips NOT_FINISHED and starts next WAITING
+        assertNull(JobWait.startNextWaiting(afterCrash.items, afterCrash.paused, false, false));
+        assertTrue(JobWait.canContinue(afterCrash.items, afterCrash.paused, false));
+        JobWait.Item next = JobWait.startNextWaiting(afterCrash.items, false, false, false);
+        assertEquals(u.id, next.id);
+    }
+
+    @Test
+    public void oldChatsWithoutListAndDamagedListOpenCleanly() throws Exception {
+        // Requirement (h) + damaged list resilience.
+        JobWait.Loaded missing = JobWait.fromJson(null);
+        assertTrue(missing.items.isEmpty());
+        assertFalse(missing.paused);
+
+        JobWait.Loaded wrongType = JobWait.fromJson("corrupted string");
+        assertTrue(wrongType.items.isEmpty());
+        assertFalse(wrongType.paused);
+
+        JSONObject damaged = new JSONObject()
+                .put("paused", "not-a-bool")
+                .put("items", new JSONArray()
+                        .put("garbage")
+                        .put(new JSONObject().put("id", "").put("text", "bad"))
+                        .put(new JSONObject().put("id", "ok1").put("text", "valid").put("state", "unknown_state"))
+                        .put(new JSONObject().put("id", "ok2").put("text", "real job").put("at", 5L).put("state", "waiting")));
+        JobWait.Loaded partial = JobWait.fromJson(damaged);
+        assertEquals(1, partial.items.size());
+        assertEquals("ok2", partial.items.get(0).id);
+        assertEquals("real job", partial.items.get(0).text);
+        assertTrue(partial.paused);
+    }
+
+    @Test
+    public void sessionsPersistsJobQueueAndSkipsIncognito() throws Exception {
+        String sessions = TestFiles.read("src/main/java/app/maya/Sessions.java");
+        assertTrue(sessions.contains("JobWait.toJson("));
+        assertTrue(sessions.contains("JobWait.fromJson("));
+        assertTrue(sessions.contains("\"job_queue\""));
     }
 }

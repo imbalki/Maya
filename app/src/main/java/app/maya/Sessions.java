@@ -338,6 +338,10 @@ final class Sessions {
         transient String handedId;
         /** Notes the agent never got because the user stopped it: put back into the message box (main thread). */
         String unsent;
+        /** Saved per-chat list of requests added while a job runs (single source of truth, guarded by itself). */
+        final List<JobWait.Item> jobQueue = new ArrayList<>();
+        /** After Stop, an error, or a restart: nothing in jobQueue starts by itself until Continue. */
+        boolean jobQueuePaused;
         /**
          * "Allowed without asking": apps where this chat's routine approvals go ahead on their own until its run ends
          * (see Guard.runRule). Never saved, so a restart forgets them; except in a chat with a schedule, which keeps
@@ -571,7 +575,7 @@ final class Sessions {
                     "retry_after_model", "retry_after_done", "retry_after_prompt",
                     "pending_sends", "pending_check_text", "pending_check_files", "pending_check_linux",
                     "pending_check_failed", "pending_check_resuming",
-                    "pending_check_error", "last_model_swap_key"}) o.remove(k);
+                    "pending_check_error", "last_model_swap_key", "job_queue"}) o.remove(k);
             o.remove("lite_ask");
             o.remove("lite_earlier");
             // nor a team: its members' memory stays with this chat (the copy's messages keep who said what)
@@ -930,6 +934,13 @@ final class Sessions {
         if (!s.incognito && !s.pendingSends.isEmpty()) {
             o.put("pending_sends", FreeModels.encodeSavedSends(s.pendingSends));
         }
+        if (!s.incognito) {
+            JSONObject jq;
+            synchronized (s.jobQueue) {
+                jq = JobWait.toJson(s.jobQueue, s.jobQueuePaused);
+            }
+            if (jq != null) o.put("job_queue", jq);
+        }
         if (!s.autoPrompt.isEmpty()) {
             o.put("auto_prompt", s.autoPrompt).put("auto_steps", s.autoSteps).put("auto_msg_at", s.autoMsgAt)
                     .put("auto_files", new JSONArray(s.autoFiles)).put("auto_tried", new JSONArray(s.autoTried));
@@ -1058,6 +1069,11 @@ final class Sessions {
         for (int j = 0; at != null && j < at.length(); j++) s.autoTried.add(at.optString(j));
         s.autoWaitAt = o.optLong("auto_wait_at");
         s.autoTriedAt = o.optLong("auto_tried_at");
+        JobWait.Loaded jq = JobWait.fromJson(o.opt("job_queue"));
+        synchronized (s.jobQueue) {
+            s.jobQueue.addAll(jq.items);
+            s.jobQueuePaused = jq.paused;
+        }
         s.updated = o.optLong("updated");
         JSONArray msgs = o.optJSONArray("messages");
         // saved before 2.3 and as long as chats got then: older messages were dropped
