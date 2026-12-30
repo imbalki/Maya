@@ -28,13 +28,14 @@ import java.util.zip.InflaterInputStream;
 /**
  * Pure-Java core for {@code read_shop_page}, {@code show_prices} verification, and the exchange-subtraction guard.
  *
- * <p>Fetches a public {@code http(s)} shop page (10 s mobile HTTP, redirects re-checked, 20 s phone-browser fallback
+ * <p>Fetches a public {@code https} shop page (10 s mobile HTTP, redirects re-checked, 20 s phone-browser fallback
  * pressing nothing) and returns its visible plain text (at most ~6,000 chars, struck-out amounts marked
  * {@code (was ...)}, JSON-LD product info first when present, links/scripts/styles left out) fenced as untrusted data.
  * Keeps the full plain text per address in memory for this job so {@code show_prices} checks what the AI reports.
  */
 final class ShopPage {
     static final String TOOL = "read_shop_page", SHOW_PRICES_TOOL = "show_prices";
+    private static final Object PHONE_BROWSER_LOCK = new Object();
     static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 20_000, MAX_REDIRECTS = 5;
     static final int MAX_HTML_BYTES = 2 * 1024 * 1024, MAX_CHARS = 6_000, MAX_PRICE_ITEMS = 3;
     static final long ROUND_TOLERANCE = 100L;
@@ -83,9 +84,11 @@ final class ShopPage {
         }
         static ChoiceRow of(Result r) {
             if (r == null || r.ok || r.failureKind == FailureKind.NONE || r.failureKind == FailureKind.SAFETY_BLOCKED) return null;
+            boolean browserFailed = r.failureKind == FailureKind.BROWSER_FAILED;
             return new ChoiceRow(shopDisplayName(r.url, r.site), r.site, r.url,
-                    r.failureKind == FailureKind.NEEDS_BROWSER ? "" : shortFailureReason(r.reason), false, false);
+                    browserFailed ? shortFailureReason(r.reason) : "", browserFailed, false);
         }
+        boolean offersBrowserCheck() { return reason.isEmpty(); }
         String label() { return reason.isEmpty() ? shop + " could not be read automatically." : shop + " could not be read (" + reason + ")."; }
         String checkLabel() { return "Check " + shop + " in the browser"; }
         synchronized boolean claimCheck() { if (usedCheck) return false; usedCheck = true; return true; }
@@ -155,13 +158,27 @@ final class ShopPage {
 
     private static String nn(String s) { return s == null ? "" : s; }
 
+    static boolean sameShopSite(String expectedSite, String actualUrlOrSite) {
+        String exp = rawHost(expectedSite);
+        String act = rawHost(actualUrlOrSite);
+        if (exp.isEmpty() || act.isEmpty()) return false;
+        return exp.equals(act) || act.endsWith("." + exp) || exp.endsWith("." + act);
+    }
+
     static boolean isOwnOpenedPage(String nowFrontPkg, String browserPkg, String nowUrlBar, String openedSite, String finalSite) {
         if (nowFrontPkg == null || browserPkg == null || !browserPkg.equals(nowFrontPkg)) return false;
         if (nowUrlBar != null && !nowUrlBar.trim().isEmpty()) {
-            String bar = rawHost(nowUrlBar);
-            if (!bar.isEmpty() && !bar.equals(rawHost(openedSite)) && !bar.equals(rawHost(finalSite))) return false;
+            if (!sameShopSite(openedSite, nowUrlBar) && !sameShopSite(finalSite, nowUrlBar)) return false;
         }
         return true;
+    }
+
+    /** Also true when Maya opened the browser over another app and the owner never touched the screen. */
+    static boolean isOwnOpenedPage(String nowFrontPkg, String browserPkg, String prevPkg,
+                                   String nowUrlBar, String openedSite, String finalSite) {
+        if (nowFrontPkg == null || browserPkg == null || !browserPkg.equals(nowFrontPkg)) return false;
+        if (!browserPkg.equals(prevPkg)) return true;
+        return isOwnOpenedPage(nowFrontPkg, browserPkg, nowUrlBar, openedSite, finalSite);
     }
 
     private static String rawHost(String url) {
@@ -319,10 +336,19 @@ final class ShopPage {
                     + "complete the security check|security verification)");
 
     static Result read(String url, PhoneFallback phoneFallback) {
-        return read(url, InetAddress::getAllByName, ShopPage::defaultHttpGet, phoneFallback);
+        return read(url, phoneFallback, null);
+    }
+
+    static Result read(String url, PhoneFallback phoneFallback, java.util.function.BooleanSupplier stopped) {
+        return read(url, InetAddress::getAllByName, ShopPage::defaultHttpGet, phoneFallback, stopped);
     }
 
     static Result read(String url, Resolver resolver, HttpClient http, PhoneFallback phoneFallback) {
+        return read(url, resolver, http, phoneFallback, null);
+    }
+
+    static Result read(String url, Resolver resolver, HttpClient http, PhoneFallback phoneFallback,
+                       java.util.function.BooleanSupplier stopped) {
         String site = SearchWatch.site(url), unsafe = checkUrl(url, resolver);
         if (unsafe != null) return Result.fail(url, site, unsafe, FailureKind.SAFETY_BLOCKED);
         if (isSignInUrl(url)) return Result.fail(url, site, "sign-in page", FailureKind.BROWSER_FAILED);
@@ -331,6 +357,7 @@ final class ShopPage {
         boolean safetyBlocked = false;
         long deadline = System.currentTimeMillis() + HTTP_TIMEOUT_MS;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, site), "stopped", FailureKind.BROWSER_FAILED);
             long left = deadline - System.currentTimeMillis();
             if (left <= 0) { httpFailure = "timed out after 10 s"; break; }
             HttpReply rep;
@@ -360,18 +387,27 @@ final class ShopPage {
             break;
         }
         if (safetyBlocked) return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure, FailureKind.SAFETY_BLOCKED);
+        if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, site), "stopped", FailureKind.BROWSER_FAILED);
         if (phoneFallback == null) return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure, FailureKind.NEEDS_BROWSER);
 
-        PhoneReply pr = phoneFallback.read(currentUrl, PHONE_TIMEOUT_MS);
+        PhoneReply pr;
+        synchronized (PHONE_BROWSER_LOCK) {
+            if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, site), "stopped", FailureKind.BROWSER_FAILED);
+            pr = phoneFallback.read(currentUrl, PHONE_TIMEOUT_MS);
+        }
         if (pr == null || !pr.ok) {
             String why = pr != null && !pr.reason.isEmpty() ? pr.reason : "phone browser could not read it";
             return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure.isEmpty() ? why : httpFailure + "; " + why,
                     pr != null && pr.skipped ? FailureKind.NEEDS_BROWSER : FailureKind.BROWSER_FAILED);
         }
+        String expectedSite = siteOf(currentUrl, site);
         if (!pr.finalUrl.isEmpty()) {
             String redirUnsafe = checkUrl(pr.finalUrl, resolver);
             if (redirUnsafe != null) return Result.fail(askedUrl, siteOf(pr.finalUrl, site), "redirect blocked: " + redirUnsafe, FailureKind.SAFETY_BLOCKED);
             if (isSignInUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, site), "sign-in required", FailureKind.BROWSER_FAILED);
+            if (!sameShopSite(expectedSite, pr.finalUrl)) {
+                return Result.fail(askedUrl, expectedSite, "browser showed a different site (" + siteOf(pr.finalUrl, rawHost(pr.finalUrl)) + ")", FailureKind.BROWSER_FAILED);
+            }
         }
         String finalUrl = !pr.finalUrl.isEmpty() && !canonicalShopUrl(pr.finalUrl).isEmpty() ? pr.finalUrl : currentUrl;
         String screenBlock = detectScreenBlock(pr.screenText);
@@ -818,7 +854,7 @@ final class ShopPage {
         for (int i = 0; i < lines.length; i++) {
             if (!EXCHANGE_WORD.matcher(lines[i]).find()) continue;
             exLine[i] = true;
-            if (!PAGE_AMOUNT.matcher(lines[i]).find()) {
+            if (!UP_TO_AMOUNT.matcher(lines[i]).find()) {
                 for (int j = i + 1; j <= Math.min(lines.length - 1, i + 2) && lines[j].length() <= 80; j++) {
                     if (!BANK_OR_CARD_LINE.matcher(lines[j]).find() && UP_TO_AMOUNT.matcher(lines[j]).find()) { exLine[j] = true; break; }
                 }
@@ -1050,11 +1086,14 @@ final class ShopPage {
                 if (subX > 0) { refusals.add(canonical + " (" + priceLabel + " subtracts exchange up to " + amountLabel(subX, "", idx) + "; never subtract exchange)"); continue; }
                 if (!idx.allAmounts.contains(price)) { refusals.add(canonical + " (price " + priceLabel + " was not found on the page)"); continue; }
                 if (!idx.nonStruckAmounts.contains(price)) { refusals.add(canonical + " (price " + priceLabel + " is only a struck-out (was) price on the page)"); continue; }
+                boolean noApprovedEx = approved == null || approved.isEmpty();
+                if (noApprovedEx && !idx.nonExchangeAmounts.contains(price)) { refusals.add(canonical + " (price " + priceLabel + " is from an exchange line; never use an exchange figure as the price)"); continue; }
                 if (!seen.add(canonical + "|" + price + "|" + name.toLowerCase(Locale.ROOT))) continue;
 
                 String rawBank = obj.optString("bank_price", "").trim(), bankText = "", bankNote = "";
                 long bankPrice = parseMoney(rawBank);
-                if (bankPrice > 0 && bankPrice < price && ((idx.nonStruckAmounts.contains(bankPrice) && matchingExchangeX(bankPrice, idx, itemUpTo, approved, 0) == 0)
+                boolean bankOnPage = noApprovedEx ? idx.nonExchangeAmounts.contains(bankPrice) : idx.nonStruckAmounts.contains(bankPrice);
+                if (bankPrice > 0 && bankPrice < price && ((bankOnPage && matchingExchangeX(bankPrice, idx, itemUpTo, approved, 0) == 0)
                         || idx.bankLineAmounts.contains(price - bankPrice))) {
                     bankText = amountLabel(bankPrice, rawBank, idx);
                     String note = cleanLabel(obj.optString("bank_note", ""), 60);

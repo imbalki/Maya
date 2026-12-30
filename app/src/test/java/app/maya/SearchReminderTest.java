@@ -12,10 +12,10 @@ public class SearchReminderTest {
     public void reminderGoesThroughTheStepHookOnceAndNeverCutsTheJobOff() throws Exception {
         String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
         assertTrue(hub.contains("new SearchWatch(lastUserPrompt(ses), ses.runFrom)"));
-        assertTrue(hub.contains("s.search.reminder(SystemClock.elapsedRealtime())"));
-        assertTrue(hub.contains("s.search.reminderDelivered()"));
+        assertTrue(hub.contains("w.reminder(SystemClock.elapsedRealtime())"));
+        assertTrue(hub.contains("w.reminderDelivered()"));
         assertTrue("one hand-over with the user's notes and the reminder", hub.contains("s.handHadReminder = reminder != null;"));
-        assertTrue("a returned reminder is handed again", hub.contains("if (s.handHadReminder && s.search != null) s.search.reminderDelivered();"));
+        assertTrue("a returned reminder is handed again", hub.contains("if (s.handHadReminder && w != null) {") && hub.contains("w.reminderDelivered();"));
         assertTrue("search tools feed the watch", hub.contains("private static void noteSearchTool"));
         assertTrue(hub.contains("sawSearch()") && hub.contains("sawUrl(url)"));
         assertTrue("webfetch and read_shop_page shops are counted from the page's address",
@@ -30,9 +30,9 @@ public class SearchReminderTest {
         assertTrue("first shop follows the reminder on the same tool result", reminderAt >= 0 && firstAt > reminderAt);
         assertFalse("an answer is never hidden for a price nudge", hub.contains("takeNudge"));
         assertTrue("unconfirmed shop price is a line under the saved answer",
-                hub.contains("formatShopAnswer(text)") && hub.contains("ses.search.answered(text)"));
-        assertTrue(hub.indexOf("formatShopAnswer(text)") < hub.indexOf("ses.search.answered(text)"));
-        assertTrue(hub.indexOf("ses.search.answered(text)") < hub.indexOf("sessions.add(ses, kind, text, files)"));
+                hub.contains("formatShopAnswer(text)") && hub.contains("sw.answered(text)"));
+        assertTrue(hub.indexOf("formatShopAnswer(text)") < hub.indexOf("sw.answered(text)"));
+        assertTrue(hub.indexOf("sw.answered(text)") < hub.indexOf("sessions.add(ses, kind, text, files)"));
         assertTrue("shopping look-ups mark the page-reads argument",
                 hub.contains("shoppingLookUp(request)") && hub.contains("n + \"s\""));
         String watch = TestFiles.read("src/main/java/app/maya/SearchWatch.java");

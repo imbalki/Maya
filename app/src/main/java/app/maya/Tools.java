@@ -132,16 +132,7 @@ final class Tools {
                 "Open an installed app by its name (e.g. 'Messenger') or package name." + FreshScreen.NOTE,
                 props().put("app", strProp("App name or package")), "app"));
         t.put(tool("list_apps", "List launchable apps with their package names.", props()));
-        t.put(tool(ShopPage.TOOL,
-                "Read a public shop's search or product page (http/https only; sorted search pages first). "
-                        + "Uses ordinary mobile headers (10 s) and, if that fails, is empty or is a check page, opens "
-                        + "the address once in the phone's browser and reads the screen (20 s), pressing nothing, then "
-                        + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
-                        + "accounts. Returns the page's visible plain text (at most ~6000 chars, struck-out amounts "
-                        + "marked '(was ...)', JSON-LD product info first when present, links left out). Read the page "
-                        + "text and take the current price of the exact asked version, not a struck-out price, add-on, "
-                        + "or similar product.",
-                props().put("url", strProp("Public http(s) address of a shop's search or product page")), "url"));
+        t.put(readShopPageToolSchema());
         JSONObject priceItem = new JSONObject().put("type", "object")
                 .put("properties", props()
                         .put("url", strProp("Exact product or shop page address from read_shop_page or this job's search results"))
@@ -5963,6 +5954,19 @@ final class Tools {
         return ChatHub.get(svc).showPrices(caller, items);
     }
 
+    static JSONObject readShopPageToolSchema() throws JSONException {
+        return tool(ShopPage.TOOL,
+                "Read a public shop's search or product page (https only; sorted search pages first). "
+                        + "Uses ordinary mobile headers (10 s) and, if that fails, is empty or is a check page, opens "
+                        + "the address once in the phone's browser and reads the screen (20 s), pressing nothing, then "
+                        + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
+                        + "accounts. Returns the page's visible plain text (at most ~6000 chars, struck-out amounts "
+                        + "marked '(was ...)', JSON-LD product info first when present, links left out). Read the page "
+                        + "text and take the current price of the exact asked version, not a struck-out price, add-on, "
+                        + "or similar product.",
+                props().put("url", strProp("Public https address of a shop's search or product page")), "url");
+    }
+
     /**
      * Reads a public shop page: step (a) ordinary mobile HTTP (10 s), step (b) phone browser once (20 s) pressing
      * nothing and returning where the owner was, step (c) "Could not be read" with reason.
@@ -5974,7 +5978,16 @@ final class Tools {
         String caller = McpServer.CALLER_CHAT.get();
         ChatHub hub = ChatHub.get(svc);
         boolean browserAllowedOnce = hub.consumeShopBrowserAllow(caller, SearchWatch.site(url));
-        ShopPage.Result res = ShopPage.read(url, (u, timeoutMs) -> readShopPageInBrowser(u, timeoutMs, browserAllowedOnce));
+        AutoPause ap = svc.autoPauser();
+        if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
+        ShopPage.Result res;
+        try {
+            res = ShopPage.read(url,
+                    (u, timeoutMs) -> readShopPageInBrowser(u, timeoutMs, browserAllowedOnce),
+                    () -> shopBrowserStopped(caller));
+        } finally {
+            if (ap != null) svc.runOnMain(() -> ap.questionWaits(false));
+        }
         hub.noteShopPage(caller, res);
         if (res.ok) {
             String first = hub.takeFirstShopPage(caller, res);
@@ -5983,14 +5996,45 @@ final class Tools {
         return res.text;
     }
 
+    /** One helper for every shop-browser open, read and press: true after Stop, owner takeover, or run over/replaced. */
+    private boolean shopBrowserStopped(String caller) {
+        return shopBrowserStopped(stoppedNow() != null,
+                svc.controlRevoked() != null,
+                McpServer.CALLER_RUN.get(),
+                caller,
+                McpServer.CALLER_GONE.get(),
+                ChatHub.get(svc).isRunStopped(caller));
+    }
+
+    static boolean shopBrowserStopped(boolean outsideStopped, boolean controlRevoked, String run,
+                                      String caller, java.util.function.BooleanSupplier gone,
+                                      boolean hubStopped) {
+        if (outsideStopped || controlRevoked || hubStopped) return true;
+        if (McpServer.over(run) || (run != null && !McpServer.takesEvent(caller, run))) return true;
+        return gone != null && gone.getAsBoolean();
+    }
+
+    /** True when the owner is on a call or actively touching the screen in another app (do not steal the screen). */
+    static boolean ownerBusyInOtherApp(boolean browserAllowedOnce, boolean onCall,
+                                       String prevPkg, String mayaPkg,
+                                       long nowUptimeMs, long lastTouchMs) {
+        if (onCall) return true;
+        if (browserAllowedOnce) return false;
+        if (mayaPkg != null && mayaPkg.equals(prevPkg)) return false;
+        return lastTouchMs > 0 && nowUptimeMs - lastTouchMs < AskRules.TOUCHING_MS;
+    }
+
     /** Phone-browser fallback for {@link ShopPage}: skipped if background/without-apps, user active, card open, or locked. */
     private ShopPage.PhoneReply readShopPageInBrowser(String url, int timeoutMs, boolean browserAllowedOnce) {
         String caller = McpServer.CALLER_CHAT.get();
+        if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+        if (Helpers.is(svc, caller) || Helpers.works(svc, caller)) {
+            return ShopPage.PhoneReply.skipped("skipped because a helper has no phone screen");
+        }
         String req = ChatHub.get(svc).currentRequest();
         if (!browserAllowedOnce && (ShopPage.backgroundOnly(req) || Background.onFor(svc, caller))) {
             return ShopPage.PhoneReply.skipped("skipped because you asked to work in the background or without apps");
         }
-        if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
         if (HandBack.taken() || svc.paused() || TakeOver.active(caller)) {
             return ShopPage.PhoneReply.skipped("skipped because you are using the phone");
         }
@@ -6008,6 +6052,10 @@ final class Tools {
         String prevClass = svc.foregroundClass();
         AutoPause ap = svc.autoPauser();
         long touchBefore = ap != null ? ap.lastTouch() : 0L;
+        if (ownerBusyInOtherApp(browserAllowedOnce, ap != null && ap.personOnCall(),
+                prevPkg, svc.getPackageName(), android.os.SystemClock.uptimeMillis(), touchBefore)) {
+            return ShopPage.PhoneReply.skipped("skipped because you are using the phone");
+        }
         long takeoversBefore = HandBack.takeovers();
         String openedSite = SearchWatch.site(url);
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -6020,12 +6068,14 @@ final class Tools {
         boolean opened = false;
         try {
             HandBack.begin();
+            if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
             CodexLive.taskOpens(caller);
             LeaveSpeech.mayaNav();
             svc.collapseBubble();
             svc.onToolActivity("open_url", false);
             try {
                 HandBack.act();
+                if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
                 svc.startActivity(i);
                 opened = true;
             } catch (Exception e) {
@@ -6035,7 +6085,7 @@ final class Tools {
             long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(5_000, timeoutMs);
             Thread.sleep(1_500);
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
+                if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
                 if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
                     return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                 }
@@ -6047,11 +6097,17 @@ final class Tools {
                 boolean blank = !inBrowser || print == null || seen[4] || (!seen[1] && front.contains("chrome"));
                 if (!blank) {
                     Thread.sleep(800);
-                    if (stoppedNow() != null || ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
+                    if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+                    if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
                         return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                     }
                     HandBack.look();
-                    bestUrl = browserUrlBar(front);
+                    String barUrl = browserUrlBar(front);
+                    if (!barUrl.isEmpty() && !ShopPage.sameShopSite(openedSite, barUrl)) {
+                        Thread.sleep(500);
+                        continue;
+                    }
+                    bestUrl = barUrl;
                     bestScreen = readScreen();
                     HandBack.look();
                     if (bestScreen != null && !bestScreen.trim().isEmpty()) {
@@ -6065,6 +6121,7 @@ final class Tools {
                 }
                 Thread.sleep(500);
             }
+            if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
             HandBack.look();
             if (!bestScreen.trim().isEmpty()) return ShopPage.PhoneReply.success(bestUrl, bestScreen);
             return ShopPage.PhoneReply.fail("page did not finish loading in 20 s");
@@ -6105,16 +6162,17 @@ final class Tools {
     private void returnAfterShopBrowser(String caller, String browserPkg, String prevPkg, String prevClass,
                                         String openedSite, String finalSite,
                                         long touchBefore, long takeoversBefore) {
-        if (stoppedNow() != null) return;
+        if (shopBrowserStopped(caller)) return;
         if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) return;
         HandBack.look();
         String nowFront = frontPkg();
         String nowUrl = browserPkg.equals(nowFront) ? browserUrlBar(nowFront) : "";
-        boolean ownPage = ShopPage.isOwnOpenedPage(nowFront, browserPkg, nowUrl, openedSite, finalSite);
+        boolean ownPage = ShopPage.isOwnOpenedPage(nowFront, browserPkg, prevPkg, nowUrl, openedSite, finalSite);
         ShopPage.ReturnAction first = ShopPage.decideBrowserReturn(
                 false, ownPage, false, prevPkg, browserPkg, svc.getPackageName());
         if (first == ShopPage.ReturnAction.NONE) return;
         if (first == ShopPage.ReturnAction.BACK_ONCE) {
+            if (shopBrowserStopped(caller)) return;
             HandBack.act();
             LeaveSpeech.mayaNav();
             svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
@@ -6124,12 +6182,12 @@ final class Tools {
                 Thread.currentThread().interrupt();
                 return;
             }
-            if (stoppedNow() != null) return;
+            if (shopBrowserStopped(caller)) return;
             if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) return;
             HandBack.look();
             String frontAfter = frontPkg();
             String urlAfter = browserPkg.equals(frontAfter) ? browserUrlBar(frontAfter) : "";
-            boolean stillOwn = ShopPage.isOwnOpenedPage(frontAfter, browserPkg, urlAfter, openedSite, finalSite);
+            boolean stillOwn = ShopPage.isOwnOpenedPage(frontAfter, browserPkg, prevPkg, urlAfter, openedSite, finalSite);
             ShopPage.ReturnAction next = ShopPage.decideBrowserReturn(
                     false, stillOwn, true, prevPkg, browserPkg, svc.getPackageName());
             bringAppBackAfterShopBrowser(caller, prevPkg, prevClass, next);
@@ -6140,9 +6198,11 @@ final class Tools {
 
     private void bringAppBackAfterShopBrowser(String caller, String prevPkg, String prevClass, ShopPage.ReturnAction action) {
         if (action == ShopPage.ReturnAction.NONE) return;
+        if (shopBrowserStopped(caller)) return;
         Intent back = null;
         if (action == ShopPage.ReturnAction.BRING_PREV_APP && prevPkg != null && !prevPkg.isEmpty()) {
             if (isHomeLauncher(prevPkg)) {
+                if (shopBrowserStopped(caller)) return;
                 HandBack.act();
                 LeaveSpeech.mayaNav();
                 svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
@@ -6165,6 +6225,7 @@ final class Tools {
             }
         }
         if (back == null) return;
+        if (shopBrowserStopped(caller)) return;
         back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         HandBack.act();
         LeaveSpeech.mayaNav();

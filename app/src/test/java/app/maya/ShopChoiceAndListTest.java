@@ -467,9 +467,8 @@ public class ShopChoiceAndListTest {
                         && hub.contains("replayingShopBrowserSite = item.shopBrowserSite;")
                         && hub.contains("ses.shopLookUpRun = finalShopLookUp;")
                         && hub.contains("boolean currentShopLookUp()"));
-        String card = TestFiles.read("src/main/java/app/maya/ShopChoiceCard.java");
-        assertTrue("ShopChoiceCard folds bubble on button success",
-                card.contains("if (err == null && onOpenLink != null) onOpenLink.run();"));
+        assertTrue("Check in browser folds bubble, Try another shop keeps it open",
+                ShopChoiceCard.foldsOnTap(true) && !ShopChoiceCard.foldsOnTap(false));
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         assertTrue("Tools folds bubble before opening browser and passes shopLookUp kind to payRefusal",
                 tools.contains("svc.collapseBubble();")

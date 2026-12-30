@@ -278,7 +278,8 @@ final class Sessions {
         // runtime only
         /** The latest request here was spoken (SpokenAsk): its reply is read aloud. Not saved. */
         boolean spokenAsk;
-        boolean running, gotText, unread;
+        volatile boolean running;
+        boolean gotText, unread;
         /** When its agent last started a Linux or file step (elapsedRealtime; not saved). */
         volatile long otherToolAt;
         /** When its agent last started a phone tool in this run (elapsedRealtime; not saved). */
@@ -375,7 +376,7 @@ final class Sessions {
         /** The current run is a scheduled task's: its end is a notification, as in long-task mode. */
         boolean scheduledRun;
         /** How the current run ended so far: null (fine), "stopped" or "failed". */
-        String outcome;
+        volatile String outcome;
 
         /**
          * Auto (issue #32, see Auto): the chat runs on free agents and moves on by itself when one hits its limit. Then

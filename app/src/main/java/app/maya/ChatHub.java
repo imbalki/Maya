@@ -1315,7 +1315,8 @@ final class ChatHub {
         // the chat's earlier run is still going (this helper only said so): that run's own end ends the chat's work,
         // and until then Stop must still reach it. An answer helper that hits BUSY still owes the wrap-up.
         if (code == Helper.BUSY) {
-            if (ses.search != null && ses.search.needsWrap()) failRun(ses, app.getString(R.string.hub_helper_gone));
+            SearchWatch w = ses.search;
+            if (w != null && w.needsWrap()) failRun(ses, app.getString(R.string.hub_helper_gone));
             return;
         }
         // with how it ended, for a report: 137 is a kill from outside (Android ending an app's child processes)
@@ -1337,7 +1338,8 @@ final class ChatHub {
 
     /** The run is over without the helper's maya_done: ended here as failed, with why and the agent's last error. */
     private void failRun(Sessions.Session ses, String why) {
-        if (ses.search != null && ses.search.needsWrap()) {
+        SearchWatch w = ses.search;
+        if (w != null && w.needsWrap()) {
             foldThought(ses);
             ses.running = false;
             ses.status = "";
@@ -2875,7 +2877,8 @@ final class ChatHub {
                                 ses.lastReply = saved;
                                 ses.gotText = true;
                                 if (ses.running) ses.status = ""; // (an answer replaced the short starting line)
-                                String spoken = ses.search != null ? ses.search.spokenShopAnswer(saved) : saved;
+                                SearchWatch sw = ses.search;
+                                String spoken = sw != null ? sw.spokenShopAnswer(saved) : saved;
                                 CodexLive.agentSaid(ses, spoken); // a live voice call in this chat tells the user
                             }
                         }
@@ -2970,7 +2973,8 @@ final class ChatHub {
                 }
                 boolean error = ev.optBoolean("is_error") || !"success".equals(ev.optString("subtype", "success"));
                 String r = ev.optString("result", "").trim();
-                if (error && ses.search != null && ses.search.halting()) break;
+                SearchWatch sw = ses.search;
+                if (error && sw != null && sw.halting()) break;
                 if (error && ses.outcome == null) ses.outcome = "failed";
                 if (error) {
                     String said;
@@ -2996,7 +3000,7 @@ final class ChatHub {
                     String saved = add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
                     if (!saved.isEmpty()) {
                         ses.lastReply = saved;
-                        String spoken = ses.search != null ? ses.search.spokenShopAnswer(saved) : saved;
+                        String spoken = sw != null ? sw.spokenShopAnswer(saved) : saved;
                         CodexLive.agentSaid(ses, spoken);
                     }
                 }
@@ -3024,7 +3028,8 @@ final class ChatHub {
             case "maya_error": {
                 // the helper's own word on a run whose agent said nothing: not after the run said why itself
                 if (ev.optBoolean("quiet") && ses.outcome != null) break;
-                if (ses.search != null && ses.search.halting()) break;
+                SearchWatch sw = ses.search;
+                if (sw != null && sw.halting()) break;
                 if (ses.outcome == null) ses.outcome = "failed";
                 String text = ev.optString("text", app.getString(R.string.hub_something_wrong));
                 String said;
@@ -3076,7 +3081,8 @@ final class ChatHub {
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under
                     if (left0 != null && !left0.isEmpty()) add(ses, Bubble.Kind.MAYA, "", left0);
                     if (answerTurn(ses)) break;
-                    if (ses.search != null && ses.search.needsWrap()) {
+                    SearchWatch sw = ses.search;
+                    if (sw != null && sw.needsWrap()) {
                         wrapUpFinds(ses);
                         break;
                     }
@@ -3414,7 +3420,8 @@ final class ChatHub {
     /** Passes a clear change directly to the currently running job (adds USER bubble + noteLine). Main thread. */
     private String addChangeNote(Sessions.Session ses, String text) {
         ses.carriedOn = 0; // (the user's word, while it works: its leader may carry on by itself again)
-        if (ses.search != null) ses.search.userSaid(text);
+        SearchWatch sw = ses.search;
+        if (sw != null) sw.userSaid(text);
         // writing to the agent while paused in the browser's live view: the user is done there
         MayaService svc = MayaService.get();
         if (svc != null && svc.pausedForBrowser()) svc.resume();
@@ -3585,7 +3592,8 @@ final class ChatHub {
         text = text == null ? "" : text.trim();
         if (text.isEmpty() || !ses.running) return null;
         ses.carriedOn = 0;
-        if (ses.search != null) ses.search.userSaid(text);
+        SearchWatch sw = ses.search;
+        if (sw != null) sw.userSaid(text);
         Sessions.Msg note = null;
         for (int i = ses.messages.size() - 1; i >= 0; i--) {
             if (ses.messages.get(i).kind == Bubble.Kind.USER) {
@@ -4415,22 +4423,23 @@ final class ChatHub {
 
     /** A web search or page fetch/opening step of an agent: this request's search watch sees it. */
     private static void noteSearchTool(Sessions.Session ses, String tool, JSONObject in, String id) {
-        if (ses == null || ses.search == null || tool == null) return;
+        SearchWatch w = ses == null ? null : ses.search;
+        if (w == null || tool == null) return;
         String name = tool.startsWith(TOOL_PREFIX) ? tool.substring(TOOL_PREFIX.length()) : tool;
         String lower = name.toLowerCase(java.util.Locale.ROOT);
         boolean search = "websearch".equals(lower) || "web_search".equals(lower) || "webfetch".equals(lower)
                 || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower) || ShopPage.SHOW_PRICES_TOOL.equals(lower)
                 || "browser_open".equals(lower) || "browser_read".equals(lower) || "open_url".equals(lower);
         if (!search) return;
-        ses.search.sawSearch();
+        w.sawSearch();
         if ("webfetch".equals(lower) || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower)) {
             String url = in == null ? "" : in.optString("url", in.optString("uri", ""));
-            ses.search.pageReading(id, url); // (counted when it has brought something: see result)
+            w.pageReading(id, url); // (counted when it has brought something: see result)
             return;
         }
         if (in == null || !("open_url".equals(lower) || "browser_open".equals(lower))) return;
         String url = in.optString("url", in.optString("uri", ""));
-        if (!url.isEmpty()) ses.search.sawUrl(url);
+        if (!url.isEmpty()) w.sawUrl(url);
     }
 
     /** A successful read of the screen or the browser page on a shop that was opened. */
@@ -4440,31 +4449,53 @@ final class ChatHub {
         return "read_screen".equals(n) || "browser_read".equals(n) || "screen_text".equals(n);
     }
 
+    /** True when this Maya chat's run has ended or been stopped (any thread). False for outside sessions (chat == null). */
+    boolean isRunStopped(String chat) {
+        if (chat == null) return false;
+        Sessions.Session s = byId(chat);
+        return s == null || !s.running || "stopped".equals(s.outcome);
+    }
+
+    /** True when this MCP call's run is still the chat's active, non-stopped run (any thread). */
+    static boolean runLive(Sessions.Session s, String chat, String run) {
+        if (s == null || !s.running || "stopped".equals(s.outcome)) return false;
+        return !McpServer.over(run) && (run == null || McpServer.takesEvent(chat, run));
+    }
+
+    /** Snapshots the chat's SearchWatch once, only while this MCP call's run is still live (not stopped/over/replaced). */
+    static SearchWatch activeSearch(Sessions.Session s, String chat, String run) {
+        return runLive(s, chat, run) ? s.search : null;
+    }
+
     /** Whether takeSearchReminder(chat) would hand one over now (any thread). */
     boolean hasSearchReminder(String chat) {
         Sessions.Session s = byId(chat);
-        if (s == null || !s.running || s.search == null) return false;
+        SearchWatch w = s == null ? null : s.search;
+        if (s == null || !s.running || w == null) return false;
         synchronized (s.notes) {
-            return s.handId == null && s.search.due(SystemClock.elapsedRealtime());
+            return s.handId == null && w.due(SystemClock.elapsedRealtime());
         }
     }
 
     /** The chat's request asks for everything (false when it isn't known). */
     boolean wantsAllResults(String chat) {
         Sessions.Session s = byId(chat);
-        return s != null && s.search != null && s.search.wantsAll();
+        SearchWatch w = s == null ? null : s.search;
+        return w != null && w.wantsAll();
     }
 
     /** The chat's request asks to compare (false when it isn't known). */
     boolean askedToCompare(String chat) {
         Sessions.Session s = byId(chat);
-        return s != null && s.search != null && s.search.comparing();
+        SearchWatch w = s == null ? null : s.search;
+        return w != null && w.comparing();
     }
 
     /** The person's answer to a question card: "Keep looking" there counts too, and a list item's job keeps it. */
     void askAnswered(String chat, String answer) {
         Sessions.Session s = byId(chat);
-        if (s != null && s.search != null) s.search.userSaid(answer);
+        SearchWatch w = s == null ? null : s.search;
+        if (w != null) w.userSaid(answer);
         if (s != null) {
             synchronized (s.jobQueue) {
                 JobWait.cardAnswered(s.jobQueue, answer);
@@ -4475,48 +4506,56 @@ final class ChatHub {
     /** One shop/look-up search reminder for this request, appended to a phone tool's answer (any thread). */
     String takeSearchReminder(String chat) {
         Sessions.Session s = byId(chat);
-        if (s == null || !s.running || s.search == null) return null;
+        SearchWatch w = s == null ? null : s.search;
+        if (s == null || !s.running || w == null) return null;
         synchronized (s.notes) {
             if (s.handId != null) return null; // (a hand-over under way will say it, or give it back)
-            String r = s.search.reminder(SystemClock.elapsedRealtime());
+            String r = w.reminder(SystemClock.elapsedRealtime());
             if (r == null) return null;
-            s.search.reminderDelivered();
-            s.search.handed(SystemClock.elapsedRealtime());
+            w.reminderDelivered();
+            w.handed(SystemClock.elapsedRealtime());
             return r;
         }
     }
 
     /** First shop page with a price: the agent says that result now. Null when this screen is not that page. */
     String takeFirstShop(String chat, String screen) {
-        Sessions.Session s = byId(chat);
-        SearchWatch w = s == null ? null : s.search;
-        if (s == null || !s.running || w == null || screen == null) return null;
+        return firstShopForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), screen);
+    }
+
+    static String firstShopForRun(Sessions.Session s, String chat, String run, String screen) {
+        SearchWatch w = activeSearch(s, chat, run);
+        if (w == null || screen == null) return null;
         w.screenRead();
         return w.firstShopLine(screen);
     }
 
     /** Records a {@code read_shop_page} result (success or failure) on this chat's search watch (any thread). */
     void noteShopPage(String chat, ShopPage.Result res) {
-        Sessions.Session s = byId(chat);
-        SearchWatch w = s == null ? null : s.search;
-        if (s == null || !s.running || w == null || res == null) return;
-        w.recordShopPage(res);
+        recordShopPageForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), res);
+    }
+
+    static void recordShopPageForRun(Sessions.Session s, String chat, String run, ShopPage.Result res) {
+        SearchWatch w = activeSearch(s, chat, run);
+        if (w != null && res != null) w.recordShopPage(res);
     }
 
     /** Handles {@code show_prices(items)} on this chat's search watch (any thread). */
     String showPrices(String chat, JSONArray items) {
-        Sessions.Session s = byId(chat);
-        SearchWatch w = s == null ? null : s.search;
-        if (s == null || !s.running || w == null) {
-            return "Refused: no active job in this chat.";
-        }
+        return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items);
+    }
+
+    static String showPricesForRun(Sessions.Session s, String chat, String run, JSONArray items) {
+        SearchWatch w = activeSearch(s, chat, run);
+        if (w == null) return "Refused: no active job in this chat.";
         return w.showPrices(items);
     }
 
     /** Consumes the one-shop, one-job browser allow granted when the user tapped "Check <shop> in the browser". */
     synchronized boolean consumeShopBrowserAllow(String chat, String site) {
         Sessions.Session s = byId(chat);
-        if (s == null || site == null || site.isEmpty() || !site.equals(s.shopBrowserOnceSite)) return false;
+        if (!runLive(s, chat, McpServer.CALLER_RUN.get())) return false;
+        if (site == null || site.isEmpty() || !site.equals(s.shopBrowserOnceSite)) return false;
         s.shopBrowserOnceSite = null;
         return true;
     }
@@ -4561,9 +4600,12 @@ final class ChatHub {
 
     /** First priced shop page from {@code read_shop_page}: say that result now, once. */
     String takeFirstShopPage(String chat, ShopPage.Result res) {
-        Sessions.Session s = byId(chat);
-        SearchWatch w = s == null ? null : s.search;
-        if (s == null || !s.running || w == null || res == null || !res.ok) return null;
+        return firstShopPageForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), res);
+    }
+
+    static String firstShopPageForRun(Sessions.Session s, String chat, String run, ShopPage.Result res) {
+        SearchWatch w = activeSearch(s, chat, run);
+        if (w == null || res == null || !res.ok) return null;
         return w.firstShopLine(res.text);
     }
 
@@ -4580,7 +4622,8 @@ final class ChatHub {
         synchronized (s.notes) {
             if (s.handId != null) return "";
             boolean has = !s.notes.isEmpty();
-            String reminder = s.search == null ? null : s.search.reminder(SystemClock.elapsedRealtime());
+            SearchWatch w = s.search;
+            String reminder = w == null ? null : w.reminder(SystemClock.elapsedRealtime());
             if (!has && reminder == null) return "";
             byte[] b = new byte[12];
             new java.security.SecureRandom().nextBytes(b);
@@ -4618,8 +4661,11 @@ final class ChatHub {
             if (id.equals(s.handedId)) return true;
             if (!id.equals(s.handId) || !s.running || "stopped".equals(s.outcome)) return false;
             passed = s.handNotes != null && !s.handNotes.isEmpty();
-            if (s.handHadReminder && s.search != null) s.search.handed(SystemClock.elapsedRealtime());
-            if (s.handHadReminder && s.search != null) s.search.reminderDelivered();
+            SearchWatch w = s.search;
+            if (s.handHadReminder && w != null) {
+                w.handed(SystemClock.elapsedRealtime());
+                w.reminderDelivered();
+            }
             s.handedId = id;
             s.handId = null;
             s.handNotes = null;
@@ -4721,6 +4767,10 @@ final class ChatHub {
     private static final long BACKGROUND_RELEASE_MS = 60_000;
 
     private void startRun(Sessions.Session ses) {
+        startRun(ses, null);
+    }
+
+    private void startRun(Sessions.Session ses, SearchWatch keepSearch) {
         foldThought(ses); // (one an earlier run left open, which never said it ended)
         dropLiveReply(ses);
         GraceRules.Job.clear();
@@ -4750,16 +4800,18 @@ final class ChatHub {
         ses.heldErrors.clear();
         ses.runStartedAt = System.currentTimeMillis();
         ses.handHadReminder = false;
-        ses.search = ses.parent.isEmpty() && ses.member.isEmpty()
-                ? (ses.shopLookUpRun ? new SearchWatch(lastUserPrompt(ses), ses.runFrom, true)
-                        : new SearchWatch(lastUserPrompt(ses), ses.runFrom))
-                : null;
+        SearchWatch watch = keepSearch != null ? keepSearch
+                : (ses.parent.isEmpty() && ses.member.isEmpty()
+                        ? (ses.shopLookUpRun ? new SearchWatch(lastUserPrompt(ses), ses.runFrom, true)
+                                : new SearchWatch(lastUserPrompt(ses), ses.runFrom))
+                        : null);
+        ses.search = watch;
         Tools.runStarted(ses.id);
         StepLog.runStarted(app, ses);
         Prefs.setBusy(app, ses.id, true);
         ses.textAt = 0;
         ses.answerTurn = false;
-        if (ses.search != null) watchSearch(ses, ses.runId);
+        if (keepSearch == null && watch != null) watchSearch(ses, ses.runId);
     }
 
     /** How often a watched look-up is checked: by the clock, so it also comes while a page read hangs. */
@@ -4769,14 +4821,15 @@ final class ChatHub {
 
     private void watchSearch(Sessions.Session ses, int runId) {
         main.postDelayed(() -> {
-            if (!ses.running || ses.runId != runId || ses.search == null || ses.outcome != null) return;
+            SearchWatch w = ses.search;
+            if (!ses.running || ses.runId != runId || w == null || ses.outcome != null) return;
             // a team's, a routine's or a schedule's run goes its own way; a lite agent's next turn is a new conversation
             if (ses.team != null || ses.schedule != null || ses.scheduledRun || ruleRuns.contains(ses.id) || Lite.on(ses)) return;
             MayaService svc = MayaService.get();
             long now = SystemClock.elapsedRealtime();
             boolean held = MayaService.cardWaiting(ses.id) || TakeOver.active(ses.id) || svc != null && svc.paused()
                     || ses.textAt > 0 && now - ses.textAt < WRITING_MS;
-            if (!held && ses.search.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now))) haltForAnswer(ses);
+            if (!held && w.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now))) haltForAnswer(ses);
             else watchSearch(ses, runId);
         }, SEARCH_TICK_MS);
     }
@@ -4798,7 +4851,8 @@ final class ChatHub {
             ses.status = "";
             if (!sessions.all.contains(ses)) return;
             if (!answerTurn(ses)) {
-                if (ses.search != null && ses.search.needsWrap()) wrapUpFinds(ses);
+                SearchWatch w = ses.search;
+                if (w != null && w.needsWrap()) wrapUpFinds(ses);
                 else {
                     runEnded(ses);
                     jobEnded(ses, false);
@@ -4853,9 +4907,8 @@ final class ChatHub {
             return false;
         }
         for (Sessions.Msg m : heard) m.heard = true;
-        startRun(ses);
+        startRun(ses, watch); // wrap stays due until this turn gives text or wrapUpFinds closes it
         run[0] = ses.runId;
-        ses.search = watch; // wrap stays due until this turn gives text or wrapUpFinds closes it
         ses.answerTurn = true;
         Tools.answering(ses.id);
         // one request to the user: its time runs on from the start, and only the end says how long it took
@@ -4870,9 +4923,10 @@ final class ChatHub {
 
     /** The answer turn could not start: the owner still gets what was found so far, not a helper-gone fail. */
     private void wrapUpFinds(Sessions.Session ses) {
-        if (ses.search != null) {
-            ses.search.takeAnswerTurn();
-            ses.search.answered();
+        SearchWatch w = ses.search;
+        if (w != null) {
+            w.takeAnswerTurn();
+            w.answered();
         }
         ses.outcome = null;
         ses.running = false;
@@ -4936,19 +4990,20 @@ final class ChatHub {
         if (!handed) ses.shopLookUpRun = false;
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
-        if (!handed && !"stopped".equals(ses.outcome) && ses.search != null && ses.parent.isEmpty()) {
-            String unattached = ses.search.consumeUnattachedPriceList();
+        SearchWatch w = ses.search;
+        if (!handed && !"stopped".equals(ses.outcome) && w != null && ses.parent.isEmpty()) {
+            String unattached = w.consumeSilentEndReply(ses.gotText, ses.outcome);
             if (unattached != null) {
                 sessions.add(ses, Bubble.Kind.MAYA, unattached, null);
                 ses.lastReply = unattached;
                 ses.gotText = true;
                 Sessions.Msg pm = ses.messages.get(ses.messages.size() - 1);
                 for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, pm);
-                String spoken = ses.search.spokenShopAnswer(unattached);
+                String spoken = w.spokenShopAnswer(unattached);
                 if (SpokenAsk.aloud(app, ses) && !CodexLive.on()) Voice.speakFor(app, ses.id, spoken);
                 CodexLive.agentSaid(ses, spoken);
             }
-            for (ShopPage.ChoiceRow row : ses.search.takeFailedShops()) {
+            for (ShopPage.ChoiceRow row : w.takeFailedShops()) {
                 Sessions.Msg cm = new Sessions.Msg(Bubble.Kind.NOTE, row.label());
                 cm.shopChoice = row;
                 sessions.add(ses, cm);
@@ -5006,13 +5061,14 @@ final class ChatHub {
             long now = SystemClock.elapsedRealtime();
             m.thoughtFrom = since > 0 && since <= now ? since : now;
         }
+        SearchWatch sw = ses.search;
         if (whole) {
             if (ses.thoughtFilter != null) ses.thoughtFilter.reset();
-            String clean = ses.search != null ? ses.search.scrubExchange(text.trim()) : text.trim();
+            String clean = sw != null ? sw.scrubExchange(text.trim()) : text.trim();
             if (!clean.isEmpty()) m.thoughtWhole = m.thoughtWhole.isEmpty() ? clean : m.thoughtWhole + "\n\n" + clean;
             m.thoughtLive = "";
         } else {
-            ShopPage.ExchangeGuard guard = ses.search != null ? ses.search.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
+            ShopPage.ExchangeGuard guard = sw != null ? sw.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
             if (ses.thoughtFilter == null) ses.thoughtFilter = new ShopPage.LiveFilter();
             m.thoughtLive = ses.thoughtFilter.append(text, guard);
         }
@@ -5039,7 +5095,8 @@ final class ChatHub {
         ses.thought = null;
         m.thinking = false;
         if (ses.thoughtFilter != null) {
-            ShopPage.ExchangeGuard guard = ses.search != null ? ses.search.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
+            SearchWatch sw = ses.search;
+            ShopPage.ExchangeGuard guard = sw != null ? sw.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
             String flushed = ses.thoughtFilter.finish(guard);
             ses.thoughtFilter.reset();
             if (!flushed.isEmpty()) {
@@ -5195,15 +5252,16 @@ final class ChatHub {
         if (id.isEmpty()) return;
         boolean shopNotRead = !live && text != null && text.trim().startsWith("Could not be read");
         boolean stepFailed = failed || shopNotRead;
-        if (!live && ses.search != null) {
-            ses.search.pageResult(id, stepFailed);
+        SearchWatch sw = ses.search;
+        if (!live && sw != null) {
+            sw.pageResult(id, stepFailed);
             if (!stepFailed) {
                 for (Work w : ses.open) {
                     if (!id.equals(w.id)) continue;
-                    if (screenReadTool(w.tool)) ses.search.screenRead();
+                    if (screenReadTool(w.tool)) sw.screenRead();
                     String low = w.tool == null ? "" : w.tool.toLowerCase(java.util.Locale.ROOT);
                     if ("websearch".equals(low) || "web_search".equals(low) || "web-search".equals(low)) {
-                        ses.search.recordSearchUrls(text);
+                        sw.recordSearchUrls(text);
                     }
                     break;
                 }
@@ -5378,9 +5436,10 @@ final class ChatHub {
         seen.url = url;
         Sessions.Session s = sessions.find(chat);
         if (s == null || seen.work == null || s.incognito) return;
-        if (s.search != null && url != null && !url.isEmpty()) {
-            s.search.sawSearch();
-            s.search.sawUrl(url);
+        SearchWatch sw = s.search;
+        if (sw != null && url != null && !url.isEmpty()) {
+            sw.sawSearch();
+            sw.sawUrl(url);
         }
         seen.work.picture(path, app, url);
         if (!s.open.contains(seen.work)) StepLog.keep(s, seen.work); // (its page's address came after it was written)
@@ -5475,7 +5534,8 @@ final class ChatHub {
     private void liveReply(Sessions.Session ses, String delta) {
         if (ses == null || delta == null || delta.isEmpty()) return;
         if (ses.liveFilter == null) ses.liveFilter = new ShopPage.LiveFilter();
-        ShopPage.ExchangeGuard guard = ses.search != null ? ses.search.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
+        SearchWatch sw = ses.search;
+        ShopPage.ExchangeGuard guard = sw != null ? sw.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
         String shown = ses.liveFilter.append(delta, guard);
         if (ses.liveMsg == null) {
             if (shown.trim().isEmpty()) return;
@@ -5513,11 +5573,12 @@ final class ChatHub {
         }
         // the agent a chat was switched to has answered: the conversation is its own from here on
         if (kind == Bubble.Kind.MAYA && ses.handover != null) ses.handover = null;
+        SearchWatch sw = ses.search;
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
-            if (ses.search != null) {
-                text = ses.search.formatShopAnswer(text);
-                ses.search.answered(text);
+            if (sw != null) {
+                text = sw.formatShopAnswer(text);
+                sw.answered(text);
             }
         }
         sessions.add(ses, kind, text, files);
@@ -5543,7 +5604,7 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA && !viewing.contains(ses) && ses.parent.isEmpty()) ses.unread = true;
         // not during a live voice call: the voice tells the user itself (nor a helper's report, which is for its parent)
         if (kind == Bubble.Kind.MAYA && !text.isEmpty() && SpokenAsk.aloud(app, ses) && !CodexLive.on() && ses.parent.isEmpty()) {
-            String spoken = ses.search != null ? ses.search.spokenShopAnswer(text) : text;
+            String spoken = sw != null ? sw.spokenShopAnswer(text) : text;
             Voice.speakFor(app, ses.id, spoken); // (a newer reply of this chat drops what is still queued from the old one)
         }
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);

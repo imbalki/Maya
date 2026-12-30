@@ -116,14 +116,13 @@ public class SearchHaltTest {
         String hub = src("ChatHub.java");
         String turn = method(hub, "private boolean answerTurn(Sessions.Session ses) {");
         assertTrue(turn.contains("SearchWatch watch = ses.search"));
-        int start = at(turn, "startRun(ses)");
+        int start = at(turn, "startRun(ses, watch)");
         assertFalse("clearing search after startRun drops wrap when the answer helper is BUSY or dies",
                 turn.contains("ses.search = null"));
-        int keep = turn.indexOf("ses.search = watch", start);
-        assertTrue("the halted watch is kept after startRun so BUSY or a dead helper can still wrap", keep > start);
+        assertTrue("the halted watch is passed into startRun so BUSY or a dead helper can still wrap", start > 0);
         String wrapUp = method(hub, "private void wrapUpFinds(Sessions.Session ses) {");
-        assertTrue("wrap-up closes the due flag so it fires once", wrapUp.contains("ses.search.answered()"));
-        String startRun = method(hub, "private void startRun(Sessions.Session ses) {");
+        assertTrue("wrap-up closes the due flag so it fires once", wrapUp.contains("w.answered()"));
+        String startRun = method(hub, "private void startRun(Sessions.Session ses, SearchWatch keepSearch) {");
         assertTrue("a new request replaces the watch, so a pending wrap is cancelled",
                 startRun.contains("new SearchWatch("));
         String stop = method(hub, "void stop(Sessions.Session ses) {");

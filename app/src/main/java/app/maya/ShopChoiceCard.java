@@ -30,8 +30,10 @@ final class ShopChoiceCard {
         }
         String heading = msg.text != null && !msg.text.isEmpty() ? msg.text : row.label();
         card.addView(st != null ? st.text(c, heading, 15f, 400, st.text) : text(c, heading, 14, TEXT), full());
-        addActionButton(card, c, hub, ses, msg, st, row.checkLabel(), row.usedCheck, true, 8, onOpenLink);
-        addActionButton(card, c, hub, ses, msg, st, ShopPage.ChoiceRow.TRY_ANOTHER, row.usedOther, false, 6, onOpenLink);
+        if (row.offersBrowserCheck()) {
+            addActionButton(card, c, hub, ses, msg, st, row.checkLabel(), row.usedCheck, true, 8, onOpenLink);
+        }
+        addActionButton(card, c, hub, ses, msg, st, ShopPage.ChoiceRow.TRY_ANOTHER, row.usedOther, false, row.offersBrowserCheck() ? 6 : 8, onOpenLink);
         if (!row.url.isEmpty()) {
             TextView link = st != null ? st.text(c, ShopPage.ChoiceRow.OPEN_PAGE, 15f, 500, st.accentText)
                     : text(c, ShopPage.ChoiceRow.OPEN_PAGE, 14, ACCENT_TEXT);
@@ -41,6 +43,11 @@ final class ShopChoiceCard {
             card.addView(link, wrap());
         }
         return card;
+    }
+
+    /** Only choices that open the phone browser fold the bubble panel; "Try another shop" keeps the chat open. */
+    static boolean foldsOnTap(boolean checkInBrowser) {
+        return checkInBrowser;
     }
 
     private static void addActionButton(LinearLayout card, Context c, ChatHub hub, Sessions.Session ses,
@@ -53,7 +60,7 @@ final class ShopChoiceCard {
             String err = hub.sendShopChoice(ses, msg, checkInBrowser);
             if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
             else paintUsed(b, true);
-            if (err == null && onOpenLink != null) onOpenLink.run();
+            if (err == null && foldsOnTap(checkInBrowser) && onOpenLink != null) onOpenLink.run();
         });
         LinearLayout.LayoutParams lp = full();
         lp.topMargin = dp(c, topDp);

@@ -475,7 +475,7 @@ final class SearchWatch {
             failedShops.remove(h);
         }
         shopPages.add(r);
-        if (!askedKey.isEmpty()) {
+        if (!askedKey.isEmpty() && (h.isEmpty() || ShopPage.sameShopSite(h, r.url))) {
             readPages.put(askedKey, r);
             allowedLinks.add(askedKey);
         }
@@ -573,6 +573,19 @@ final class SearchWatch {
             speakListOnLastReply = true;
             lastShortAnswer = "";
             return priceList.text;
+        }
+        return null;
+    }
+
+    /**
+     * At a clean run end: returns any unattached price list first; otherwise, if this was a price look-up (or used shop
+     * tools) and the AI wrote no text, returns a visible fallback line so the user never gets silence.
+     */
+    synchronized String consumeSilentEndReply(boolean gotText, String outcome) {
+        String list = consumeUnattachedPriceList();
+        if (list != null) return list;
+        if (!gotText && outcome == null && (usedShopTools || shop)) {
+            return ShopPage.fallbackLine(shopPages);
         }
         return null;
     }
