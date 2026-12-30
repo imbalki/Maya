@@ -177,7 +177,8 @@ public class CardTextTest {
         assertEquals(R.string.card_keep_password, Tools.keepWarn(pw, null));
         Tools.KeepPage otp = new Tools.KeepPage();
         otp.otpOrCard = true;
-        assertEquals(R.string.card_keep_otp, Tools.keepWarn(otp, null));
+        assertEquals(R.string.card_keep_bank, Tools.keepWarn(otp, null));
+        assertEquals(R.string.card_keep_otp, Tools.keepWarn(otp, "com.google.android.apps.messaging"));
 
         // Volume (no title/label/app in the card text; formats integer volume)
         String xml = TestFiles.read("src/main/res/values/strings.xml");
