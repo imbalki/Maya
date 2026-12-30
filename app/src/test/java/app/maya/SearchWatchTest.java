@@ -432,7 +432,8 @@ public class SearchWatchTest {
         shop.pageResult("a", false);
         assertEquals(SearchWatch.FIRST_LINE, shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
         assertTrue(SearchWatch.FIRST_LINE.contains("Exchange: say only 'exchange available, up to X'"));
-        assertTrue(SearchWatch.OPEN_ONCE.contains("phone_open_url"));
+        assertTrue(SearchWatch.FIRST_LINE.contains("never subtract an 'up to' amount"));
+        assertTrue(SearchWatch.SEARCH_TEXT.contains("read_shop_page"));
         assertNull("first shop once", shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
         String confirmed = "Flipkart has it at ₹1,41,999.";
         assertEquals("a shop was read, so the answer stands", confirmed, shop.markUnconfirmed(confirmed));

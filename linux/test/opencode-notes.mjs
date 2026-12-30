@@ -89,12 +89,13 @@ const freshRun = async (tag) => {
 
   process.env.MAYA_SHOPPING = "1";
   run = await freshRun("shop-cap");
-  for (let i = 0; i < 3; i++) await run("webfetch");
-  const oneShop = await run("webfetch");
-  check("cap with fewer than two shops tells to open on the phone",
+  check("shopping webfetch on a shop URL tells to use phone_read_shop_page",
+    (await run("webfetch")) === "Use phone_read_shop_page for shop pages.");
+  for (let i = 0; i < 3; i++) await run("phone_read_shop_page");
+  const oneShop = await run("phone_read_shop_page");
+  check("cap counts phone_read_shop_page and stops cleanly with fewer than two shops",
     oneShop.startsWith("No more page reads for this look-up. ")
-      && oneShop.includes("phone_open_url")
-      && oneShop.includes("If that fails too, say in one line which shop could not be read."));
+      && oneShop.includes("say which shop could not be read."));
   delete process.env.MAYA_SHOPPING;
 
   globalThis.fetch = realFetch;
@@ -102,13 +103,11 @@ const freshRun = async (tag) => {
 }
 
 {
-  const SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
-    + "giving a price. If webfetch fails, open it on the phone.";
+  const SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
+    + "shop's own page (sorted search pages first) before giving a price.";
   const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
-    + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'. "
-    + "Do not work out a price with it.";
-  const OPEN_ONCE = "Open this shop's search page once with phone_open_url and read the price there. "
-    + "If that fails too, say in one line which shop could not be read.";
+    + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
+    + "never subtract an 'up to' amount.";
   const env = ["MAYA_PAGE_READS", "MAYA_SHOPPING", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
   delete process.env.MAYA_NOTES_URL;
   delete process.env.MAYA_NOTES_TOKEN;
@@ -121,54 +120,53 @@ const freshRun = async (tag) => {
   delete process.env.MAYA_PAGE_READS;
   delete process.env.MAYA_SHOPPING;
   let afterFn = await loadAfter("hint-free");
-  let ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
+  let ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 ShopOne" } };
   await afterFn(ev);
-  check("no search hint without the variable", ev.result.content === "₹1,15,990 Flipkart");
+  check("no search hint without the variable", ev.result.content === "₹1,15,990 ShopOne");
 
   process.env.MAYA_PAGE_READS = "5";
   afterFn = await loadAfter("hint-reads");
-  ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
+  ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 ShopOne" } };
   await afterFn(ev);
-  check("a non-shopping look-up does not get the shop-page hint", ev.result.content === "₹1,15,990 Flipkart");
+  check("a non-shopping look-up does not get the shop-page hint", ev.result.content === "₹1,15,990 ShopOne");
 
   process.env.MAYA_SHOPPING = "1";
   afterFn = await loadAfter("hint-on");
-  ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
+  ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 ShopOne" } };
   await afterFn(ev);
-  check("websearch tells to webfetch the shop page", ev.result.content.includes("₹1,15,990 Flipkart")
+  check("websearch tells to use phone_read_shop_page", ev.result.content.includes("₹1,15,990 ShopOne")
     && ev.result.content.endsWith(SEARCH_TEXT));
 
-  ev = { tool: "webfetch", sessionID: "main", status: "completed",
-    input: { url: "https://www.google.com/search?q=s25" }, result: { content: "₹1,15,990 from search" } };
+  ev = { tool: "phone_read_shop_page", sessionID: "main", status: "completed",
+    input: { url: "https://www.google.com/search?q=phone" }, result: { content: "₹1,15,990 from search" } };
   await afterFn(ev);
   check("a search-engine page is not a shop", ev.result.content === "₹1,15,990 from search");
 
-  ev = { tool: "webfetch", sessionID: "main", status: "completed",
-    input: { url: "https://www.flipkart.com/item" }, result: { content: "no price here" } };
+  ev = { tool: "phone_read_shop_page", sessionID: "main", status: "completed",
+    input: { url: "https://shop1.example/item" }, result: { content: "no price here" } };
   await afterFn(ev);
   check("a shop page without a price is silent", ev.result.content === "no price here");
 
-  ev = { tool: "webfetch", sessionID: "main", status: "completed",
-    input: { url: "https://www.flipkart.com/item" }, result: { content: "Samsung S25 Ultra ₹1,41,999" } };
+  ev = { tool: "phone_read_shop_page", sessionID: "main", status: "completed",
+    input: { url: "https://shop1.example/item" }, result: { content: "Could not be read (shop1.example): HTTP 503." } };
+  await afterFn(ev);
+  check("a could-not-be-read shop page does not trigger first-shop line",
+    ev.result.content === "Could not be read (shop1.example): HTTP 503.");
+
+  ev = { tool: "phone_read_shop_page", sessionID: "main", status: "completed",
+    input: { url: "https://shop1.example/item" }, result: { content: "Nova X10 ₹1,41,999" } };
   await afterFn(ev);
   check("first priced shop page says to tell it now", ev.result.content.endsWith(FIRST_LINE));
 
-  ev = { tool: "webfetch", sessionID: "main", status: "completed",
-    input: { url: "https://www.amazon.in/item" }, result: { content: "₹1,39,999" } };
+  ev = { tool: "phone_read_shop_page", sessionID: "main", status: "completed",
+    input: { url: "https://shop2.example/item" }, result: { content: "₹1,39,999" } };
   await afterFn(ev);
   check("later shop pages do not repeat it", ev.result.content === "₹1,39,999");
 
-  ev = { tool: "webfetch", sessionID: "main", status: "error",
-    input: { url: "https://www.flipkart.com/item" }, result: { content: "₹1,41,999" } };
+  ev = { tool: "phone_read_shop_page", sessionID: "main", status: "error",
+    input: { url: "https://shop2.example/item" }, result: { content: "₹1,41,999" } };
   await afterFn(ev);
-  check("a failed page read is not a shop result", !ev.result.content.endsWith(FIRST_LINE)
-    && ev.result.content.endsWith(OPEN_ONCE));
-
-  ev = { tool: "webfetch", sessionID: "main", status: "error",
-    input: { url: "https://www.amazon.in/item" },
-    error: "StatusCode: non 2xx status code (503 GET https://www.amazon.in/item)" };
-  await afterFn(ev);
-  check("a 503 shop page tells to open on the phone", ev.result && ev.result.content.endsWith(OPEN_ONCE));
+  check("a failed page read is not a shop result", !ev.result.content.endsWith(FIRST_LINE));
 
   for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 }

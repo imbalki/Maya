@@ -23,10 +23,12 @@ public class NotesPluginTest {
         assertTrue("search snippets are not a shop page", js.contains(SearchWatch.SEARCH_TEXT));
         assertTrue("first priced shop page is said at once", js.contains(SearchWatch.FIRST_LINE));
         assertTrue("exchange is on the shop-page line", js.contains("Exchange: say only 'exchange available, up to X'"));
-        assertTrue("failed shop page or one-shop cap opens the phone once", js.contains(SearchWatch.OPEN_ONCE));
-        assertTrue("a 503 or blocked fetch still gets the phone line", js.contains("function shopFetchFailed")
-                && js.contains("event.status === \"error\""));
-        assertTrue("the page-read cap with one shop still allows the phone try", js.contains("shopPages < 2"));
+        assertTrue("shopping look-ups redirect shop webfetch to phone_read_shop_page",
+                js.contains("function redirectShopWebfetch") && js.contains("Use phone_read_shop_page for shop pages."));
+        assertTrue("page-read cap counts phone_read_shop_page", js.contains("isShopPageTool"));
+        assertFalse("older OPEN_ONCE line removed", js.contains("OPEN_ONCE"));
+        assertFalse("older shopFetchFailed line removed", js.contains("shopFetchFailed"));
+        assertTrue("the page-read cap with one shop still stops cleanly", js.contains("shopPages < 2"));
         assertTrue("shop-page hints are only for shopping look-ups", js.contains("MAYA_SHOPPING")
                 && js.contains("function shoppingLookUp()"));
         assertFalse("never writes the run's token to a file", js.contains("writeFile") || js.contains("appendFile"));

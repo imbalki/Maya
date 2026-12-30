@@ -102,14 +102,22 @@ async function after(ctx, event, cache) {
   if (text) append(event.result, text);
 }
 
-// Watched look-ups (MAYA_PAGE_READS): search snippets are not a shop page; the first priced shop page is said now.
-const SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before giving a price. If webfetch fails, open it on the phone.";
-const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, or say which could not be read and why. Exchange: say only 'exchange available, up to X'. Do not work out a price with it.";
-const OPEN_ONCE = "Open this shop's search page once with phone_open_url and read the price there. If that fails too, say in one line which shop could not be read.";
+// Watched look-ups (MAYA_PAGE_READS): search snippets are not a shop page; shopping uses phone_read_shop_page.
+const SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the shop's own page (sorted search pages first) before giving a price.";
+const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, or say which could not be read and why. Exchange: say only 'exchange available, up to X'; never subtract an 'up to' amount.";
+const USE_SHOP_TOOL = "Use phone_read_shop_page for shop pages.";
 const PRICE = /(?:₹|\brs\.?|\binr\b|[$€£])\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+\b|\b\d{1,2}(?:,\d{2}){2,}\b/iu;
 const SEARCH_HOST = /^(?:www\.|m\.)?(?:google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|yandex\.[a-z.]+|search\.brave\.com|brave\.com|ecosia\.org|startpage\.com|baidu\.com|qwant\.com)$/i;
 let saidFirst = false;
 let shopPages = 0;
+
+function isWebFetch(tool) {
+  return tool === "webfetch" || tool === "web_fetch";
+}
+
+function isShopPageTool(tool) {
+  return tool === "phone_read_shop_page" || tool === "read_shop_page";
+}
 
 function watchedLookUp() {
   const limit = parseInt((typeof process !== "undefined" && process.env && process.env.MAYA_PAGE_READS) || "", 10);
@@ -143,16 +151,6 @@ function hostOf(url) {
   return u;
 }
 
-function shopFetchFailed(event) {
-  const tool = event.tool;
-  if (tool !== "webfetch" && tool !== "web_fetch") return false;
-  if (SEARCH_HOST.test(hostOf(event.input && (event.input.url || event.input.uri)))) return false;
-  if (event.status === "error") return true;
-  const t = (resultText(event.result) + " " + (event.error || "")).toLowerCase();
-  if (!t.trim()) return true;
-  return /\b503\b/.test(t) || t.includes("blocked") || t.includes("non 2xx");
-}
-
 function hintAfter(event) {
   if (!event || !shoppingLookUp()) return;
   const tool = event.tool;
@@ -160,19 +158,16 @@ function hintAfter(event) {
     append(event.result, SEARCH_TEXT);
     return;
   }
-  if (tool !== "webfetch" && tool !== "web_fetch") return;
+  if (!isShopPageTool(tool) && !isWebFetch(tool)) return;
   if (SEARCH_HOST.test(hostOf(event.input && (event.input.url || event.input.uri)))) return;
-  if (shopFetchFailed(event)) {
-    if (!event.result) event.result = { content: event.error || "" };
-    append(event.result, OPEN_ONCE);
-    return;
-  }
   if (event.status !== "completed" || !event.result) return;
-  if (PRICE.test(resultText(event.result))) {
+  const text = resultText(event.result);
+  if (!text.trim() || text.trim().startsWith("Could not be read")) return;
+  if (PRICE.test(text)) {
     shopPages++;
     if (!saidFirst) {
       saidFirst = true;
-      append(event.result, FIRST_LINE);
+      if (!text.includes(FIRST_LINE)) append(event.result, FIRST_LINE);
     }
   }
 }
@@ -188,16 +183,24 @@ function limitPageRead(event) {
 }
 
 // A watched look-up (MAYA_PAGE_READS, set by maya-run) gets that many page reads in a run, its sub-agents' too; the
-// next one is refused, so the agent opens a site on the phone. "Keep looking" from the user lifts it (asked of Maya).
+// next one is refused. "Keep looking" from the user lifts it (asked of Maya).
 const NO_MORE_READS = "No more page reads for this look-up. If you have what was asked, answer now. If not, open "
   + "the best site for it on the phone with open_url (with the date and places in the address when you know how), "
   + "and use its filter.";
+const NO_MORE_SHOP_READS = "No more page reads for this look-up. Answer now with what you have, and say which shop could not be read.";
 let pageReads = 0;
 
 function overPageReads(event) {
-  if (!event || event.tool !== "webfetch") return false;
+  if (!event || (!isWebFetch(event.tool) && !isShopPageTool(event.tool))) return false;
   const limit = parseInt((typeof process !== "undefined" && process.env && process.env.MAYA_PAGE_READS) || "", 10);
   return limit > 0 && ++pageReads > limit;
+}
+
+function redirectShopWebfetch(event) {
+  if (!event || !shoppingLookUp() || !isWebFetch(event.tool)) return false;
+  const url = event.input && (event.input.url || event.input.uri);
+  if (SEARCH_HOST.test(hostOf(url))) return false;
+  return true;
 }
 
 async function refuseUnlessLifted() {
@@ -213,9 +216,7 @@ async function refuseUnlessLifted() {
       // no answer: the limit stands
     }
   }
-  throw new Error(shoppingLookUp() && shopPages < 2
-    ? "No more page reads for this look-up. " + OPEN_ONCE
-    : NO_MORE_READS);
+  throw new Error(shoppingLookUp() && shopPages < 2 ? NO_MORE_SHOP_READS : NO_MORE_READS);
 }
 
 export default {
@@ -224,6 +225,7 @@ export default {
     const cache = new Map();
     try {
       await ctx.tool.hook("execute.before", (event) => {
+        if (redirectShopWebfetch(event)) throw new Error(USE_SHOP_TOOL);
         try {
           limitPageRead(event);
         } catch (e) {

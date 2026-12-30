@@ -58,6 +58,8 @@ public class WebDigestTest {
     public void webChecksArePageVisitsAndSearchesNotTapsInsideAPage() throws Exception {
         assertTrue(WebDigest.check(Work.WEB, "WebFetch"));
         assertTrue(WebDigest.check(Work.WEB, "browser_open"));
+        assertTrue(WebDigest.check(Work.WEB, "read_shop_page"));
+        assertTrue(WebDigest.check(Work.OTHER, "read_shop_page"));
         assertTrue(WebDigest.check(Work.WEB, "WebSearch"));
         assertFalse(WebDigest.check(Work.WEB, "browser_click"));
         assertFalse(WebDigest.check(Work.WEB, "browser_type"));

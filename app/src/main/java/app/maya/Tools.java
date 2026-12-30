@@ -132,6 +132,14 @@ final class Tools {
                 "Open an installed app by its name (e.g. 'Messenger') or package name." + FreshScreen.NOTE,
                 props().put("app", strProp("App name or package")), "app"));
         t.put(tool("list_apps", "List launchable apps with their package names.", props()));
+        t.put(tool(ShopPage.TOOL,
+                "Read a public shop's search or product page (http/https only; sorted search pages first). "
+                        + "Uses ordinary mobile headers (10 s) and, if that fails, is empty or is a check page, opens "
+                        + "the address once in the phone's browser and reads the screen (20 s), pressing nothing, then "
+                        + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
+                        + "accounts. Returns shortened readable page text (prices, bank offers, stock, seller, storage, "
+                        + "colour, and exchange as 'exchange available, up to X').",
+                props().put("url", strProp("Public http(s) address of a shop's search or product page")), "url"));
         t.put(tool("open_url",
                 "Open a link on the phone the way tapping it would. For a named service, check list_apps first and "
                         + "use its app if it is installed; if the person named an app or site, use that one. https:// pages open in the user's browser or "
@@ -839,6 +847,11 @@ final class Tools {
             WENT.set(true);
             return browser.call(name, a);
         }
+        if (ShopPage.TOOL.equals(name)) {
+            svc.onToolActivity(name, false);
+            WENT.set(true);
+            return text(readShopPage(a.optString("url")));
+        }
         // a chat in background mode works on a display of its own: it needs no unlocked screen and no turn at it; so
         // do sessions outside Maya when the user switched that on
         // a background chat may look at the user's real screen (read only): no hidden screen, no helper, no adb
@@ -1363,7 +1376,7 @@ final class Tools {
     /** Answers that mean the action didn't happen: Maya refused it, the user said no, or it failed. */
     private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:", "Not called:",
             "NOT ANSWERED", "Error", "No installed app matches ", "Several apps match ", "Could not open ",
-            "Element is not visible"};
+            "Could not be read", "Element is not visible"};
 
     /** Did this answer say the action wasn't done? (its first words) */
     static boolean notDone(JSONObject r) {
@@ -3144,6 +3157,10 @@ final class Tools {
                 } catch (Exception ignored) {
                 }
                 return svc.getString(R.string.activity_opening, app);
+            }
+            case ShopPage.TOOL: {
+                String h = Uri.parse(a.optString("url")).getHost();
+                return svc.getString(R.string.hub_tool_web_fetch, h == null ? a.optString("url") : h);
             }
             case "open_url": {
                 String mail = MailFlow.stepLabel(a.optString("url"));
@@ -5279,6 +5296,159 @@ final class Tools {
         StringBuilder sb = new StringBuilder();
         for (String l : lines) sb.append(l).append('\n');
         return sb.toString();
+    }
+
+    /**
+     * Reads a public shop page: step (a) ordinary mobile HTTP (10 s), step (b) phone browser once (20 s) pressing
+     * nothing and returning where the owner was, step (c) "Could not be read" with reason.
+     */
+    private String readShopPage(String url) {
+        if (ruleRun()) return "Could not be read: a notification rule's run does not read web pages.";
+        String host = Uri.parse(url == null ? "" : url).getHost();
+        svc.showActivity(svc.getString(R.string.hub_tool_web_fetch, host == null || host.isEmpty() ? String.valueOf(url) : host), null);
+        ShopPage.Result res = ShopPage.read(url, this::readShopPageInBrowser);
+        String caller = McpServer.CALLER_CHAT.get();
+        ChatHub hub = ChatHub.get(svc);
+        if (res.ok) {
+            hub.noteShopPage(caller, res);
+            String first = hub.takeFirstShopPage(caller, res);
+            if (first != null) return res.text + "\n\n" + first;
+        }
+        return res.text;
+    }
+
+    /** Phone-browser fallback for {@link ShopPage}: skipped if background/without-apps, user active, card open, or locked. */
+    private ShopPage.PhoneReply readShopPageInBrowser(String url, int timeoutMs) {
+        String caller = McpServer.CALLER_CHAT.get();
+        String req = ChatHub.get(svc).currentRequest();
+        if (ShopPage.backgroundOnly(req)) {
+            return ShopPage.PhoneReply.fail("skipped because you asked to work in the background or without apps");
+        }
+        if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
+        if (HandBack.taken() || svc.paused() || TakeOver.active(caller)) {
+            return ShopPage.PhoneReply.fail("skipped because you are using the phone");
+        }
+        if (MayaService.cardWaiting(caller) || (svc.bubble() != null && svc.bubble().confirming())) {
+            return ShopPage.PhoneReply.fail("skipped because a card is open");
+        }
+        if (Triggers.locked(svc)) return ShopPage.PhoneReply.fail("skipped because the phone is locked");
+        if (!ToolSwitch.onForCaller(svc, "read_screen")) {
+            return ShopPage.PhoneReply.fail("skipped because read_screen is off");
+        }
+        String browserPkg = resolveBrowserPackage();
+        if (browserPkg == null) return ShopPage.PhoneReply.fail("no phone browser available");
+
+        String prevPkg = frontPkg();
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage(browserPkg)
+                .putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, svc.getPackageName())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        CodexLive.taskOpens(caller);
+        HandBack.act();
+        LeaveSpeech.mayaNav();
+        try {
+            svc.startActivity(i);
+        } catch (Exception e) {
+            return ShopPage.PhoneReply.fail("could not open phone browser");
+        }
+
+        long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(5_000, timeoutMs);
+        String bestScreen = "";
+        String bestUrl = "";
+        try {
+            Thread.sleep(1_500);
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
+                if (HandBack.taken() || svc.paused() || TakeOver.active(caller)
+                        || MayaService.cardWaiting(caller)
+                        || (svc.bubble() != null && svc.bubble().confirming())) {
+                    return ShopPage.PhoneReply.fail("skipped because you took over or a card opened");
+                }
+                boolean[] seen = new boolean[5];
+                String print = screenPrint(seen);
+                String front = frontPkg();
+                boolean inBrowser = front != null && Guard.browser(svc, front);
+                boolean blank = !inBrowser || print == null || seen[4] || (!seen[1] && front.contains("chrome"));
+                if (!blank) {
+                    Thread.sleep(800);
+                    if (stoppedNow() != null || HandBack.taken() || svc.paused() || TakeOver.active(caller)
+                            || MayaService.cardWaiting(caller)) {
+                        return ShopPage.PhoneReply.fail("skipped because you took over or a card opened");
+                    }
+                    bestUrl = browserUrlBar(front);
+                    bestScreen = readScreen();
+                    if (bestScreen != null && !bestScreen.trim().isEmpty()) {
+                        String blocked = ShopPage.detectScreenBlock(bestScreen);
+                        if (blocked != null) return ShopPage.PhoneReply.success(bestUrl, bestScreen);
+                        if (SearchWatch.hasCurrencyPrice(bestScreen)
+                                || !bestScreen.toLowerCase(Locale.ROOT).contains("hang on, loading")) {
+                            return ShopPage.PhoneReply.success(bestUrl, bestScreen);
+                        }
+                    }
+                }
+                Thread.sleep(500);
+            }
+            if (!bestScreen.trim().isEmpty()) return ShopPage.PhoneReply.success(bestUrl, bestScreen);
+            return ShopPage.PhoneReply.fail("page did not finish loading in 20 s");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ShopPage.PhoneReply.fail("interrupted");
+        } finally {
+            // Go back to where the owner was, only if they did not take over and a card is not waiting.
+            if (stoppedNow() == null && !HandBack.taken() && !svc.paused() && !TakeOver.active(caller)
+                    && !MayaService.cardWaiting(caller)
+                    && (svc.bubble() == null || !svc.bubble().confirming())) {
+                String nowFront = frontPkg();
+                if (nowFront != null && Guard.browser(svc, nowFront) && (prevPkg == null || !prevPkg.equals(nowFront))) {
+                    HandBack.act();
+                    LeaveSpeech.mayaNav();
+                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                    try {
+                        Thread.sleep(350);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+        }
+    }
+
+    /** Finds the phone's browser package (never a shop app and never Maya itself). */
+    private String resolveBrowserPackage() {
+        PackageManager pm = svc.getPackageManager();
+        Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"))
+                .addCategory(Intent.CATEGORY_BROWSABLE);
+        ResolveInfo def = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY);
+        if (def != null && def.activityInfo != null) {
+            String p = def.activityInfo.packageName;
+            if (p != null && !p.isEmpty() && !"android".equals(p) && !svc.getPackageName().equals(p)) return p;
+        }
+        List<ResolveInfo> all = pm.queryIntentActivities(probe, 0);
+        if (all != null) {
+            for (ResolveInfo ri : all) {
+                if (ri.activityInfo == null) continue;
+                String p = ri.activityInfo.packageName;
+                if (p != null && !p.isEmpty() && !"android".equals(p) && !svc.getPackageName().equals(p)) return p;
+            }
+        }
+        return null;
+    }
+
+    /** Reads the front browser's URL bar when visible, normalized to an http(s) URL, or "". */
+    private String browserUrlBar(String pkg) {
+        if (pkg == null) return "";
+        for (AccessibilityWindowInfo w : windows()) {
+            AccessibilityNodeInfo root = FreshTree.root(w);
+            if (root == null || !pkg.contentEquals(String.valueOf(root.getPackageName()))) continue;
+            for (AccessibilityNodeInfo bar : root.findAccessibilityNodeInfosByViewId(pkg + ":id/url_bar")) {
+                if (bar.getText() == null) continue;
+                String raw = bar.getText().toString().trim();
+                if (raw.isEmpty() || raw.contains(" ")) continue;
+                return raw.contains("://") ? raw : "https://" + raw;
+            }
+        }
+        return "";
     }
 
     /** An http(s) link opened in the user's browser, kept in Maya's own tabs (never the person's own tabs). */

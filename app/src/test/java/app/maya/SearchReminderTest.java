@@ -18,7 +18,8 @@ public class SearchReminderTest {
         assertTrue("a returned reminder is handed again", hub.contains("if (s.handHadReminder && s.search != null) s.search.reminderDelivered();"));
         assertTrue("search tools feed the watch", hub.contains("private static void noteSearchTool"));
         assertTrue(hub.contains("sawSearch()") && hub.contains("sawUrl(url)"));
-        assertTrue("webfetch shops are counted from the page's address", hub.contains("pageReading(id,"));
+        assertTrue("webfetch and read_shop_page shops are counted from the page's address",
+                hub.contains("pageReading(id,") && hub.contains("ShopPage.TOOL.equals(lower)"));
         assertTrue("a screen read after open counts as a shop result", hub.contains("screenRead()"));
         assertTrue(hub.contains("screenReadTool"));
         assertTrue("phone tool answers carry it too", TestFiles.read("src/main/java/app/maya/Tools.java").contains("takeSearchReminder"));

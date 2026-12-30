@@ -4238,11 +4238,11 @@ final class ChatHub {
         String name = tool.startsWith(TOOL_PREFIX) ? tool.substring(TOOL_PREFIX.length()) : tool;
         String lower = name.toLowerCase(java.util.Locale.ROOT);
         boolean search = "websearch".equals(lower) || "web_search".equals(lower) || "webfetch".equals(lower)
-                || "web_fetch".equals(lower) || "browser_open".equals(lower) || "browser_read".equals(lower)
-                || "open_url".equals(lower);
+                || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower) || "browser_open".equals(lower)
+                || "browser_read".equals(lower) || "open_url".equals(lower);
         if (!search) return;
         ses.search.sawSearch();
-        if ("webfetch".equals(lower) || "web_fetch".equals(lower)) {
+        if ("webfetch".equals(lower) || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower)) {
             String url = in == null ? "" : in.optString("url", in.optString("uri", ""));
             ses.search.pageReading(id, url); // (counted when it has brought something: see result)
             return;
@@ -4305,7 +4305,22 @@ final class ChatHub {
         Sessions.Session s = byId(chat);
         if (s == null || !s.running || s.search == null || screen == null) return null;
         s.search.screenRead();
+        s.search.recordShopText(screen);
         return s.search.firstShopLine(screen);
+    }
+
+    /** Records a successful {@code read_shop_page} result on this chat's search watch (any thread). */
+    void noteShopPage(String chat, ShopPage.Result res) {
+        Sessions.Session s = byId(chat);
+        if (s == null || !s.running || s.search == null || res == null || !res.ok) return;
+        s.search.recordShopPage(res);
+    }
+
+    /** First priced shop page from {@code read_shop_page}: say that result now, once. */
+    String takeFirstShopPage(String chat, ShopPage.Result res) {
+        Sessions.Session s = byId(chat);
+        if (s == null || !s.running || s.search == null || res == null || !res.ok) return null;
+        return s.search.firstShopLine(res.text);
     }
 
     /**
@@ -4897,12 +4912,17 @@ final class ChatHub {
     /** What a step came to, or (live) its output so far. */
     private void result(Sessions.Session ses, String id, String text, boolean failed, long ms, String diff, boolean live) {
         if (id.isEmpty()) return;
+        boolean shopNotRead = !live && text != null && text.trim().startsWith("Could not be read");
+        boolean stepFailed = failed || shopNotRead;
         if (!live && ses.search != null) {
-            ses.search.pageResult(id, failed);
-            if (!failed) {
+            ses.search.pageResult(id, stepFailed);
+            if (!stepFailed) {
                 for (Work w : ses.open) {
                     if (!id.equals(w.id)) continue;
                     if (screenReadTool(w.tool)) ses.search.screenRead();
+                    if (screenReadTool(w.tool) || "webfetch".equalsIgnoreCase(w.tool) || "web_fetch".equalsIgnoreCase(w.tool)) {
+                        ses.search.recordShopText(text);
+                    }
                     break;
                 }
             }
@@ -4913,7 +4933,7 @@ final class ChatHub {
                 w.soFar(text);
                 return;
             }
-            w.done(text, failed, ms, diff);
+            w.done(text, ShopPage.TOOL.equals(w.tool) ? stepFailed : failed, ms, diff);
             ses.open.remove(w);
             StepLog.keep(ses, w);
             if ("Bash".equals(w.tool)) { // (another may still run beside it)
@@ -5549,6 +5569,7 @@ final class ChatHub {
             case "websearch":
             case "web_search":
             case "web-search": return MayaApp.str(R.string.hub_tool_web_search, said(full, in.optString("query"), 40));
+            case ShopPage.TOOL:
             case "WebFetch":
             case "webfetch":
             case "web_fetch":

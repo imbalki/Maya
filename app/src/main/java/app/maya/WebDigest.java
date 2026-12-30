@@ -66,7 +66,8 @@ final class WebDigest {
         String lower = t.toLowerCase(Locale.ROOT);
         // Old OpenCode chats saved these before Work knew their names: they were kind OTHER with a past line.
         if ("websearch".equals(lower) || "web_search".equals(lower)
-                || "webfetch".equals(lower) || "web_fetch".equals(lower)) return true;
+                || "webfetch".equals(lower) || "web_fetch".equals(lower)
+                || ShopPage.TOOL.equals(lower)) return true;
         if (kind != Work.WEB) return false;
         return !("browser_click".equals(lower) || "browser_type".equals(lower) || "browser_scroll".equals(lower)
                 || "browser_back".equals(lower) || "browser_tabs".equals(lower) || "browser_screenshot".equals(lower)

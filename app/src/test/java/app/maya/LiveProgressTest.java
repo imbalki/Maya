@@ -77,7 +77,7 @@ public class LiveProgressTest {
             assertEquals(name, "Checked search results", s.past);
             assertEquals(name, "searching the web", s.now);
         }
-        for (String name : new String[]{"webfetch", "WEB_FETCH", "WebFetch"}) {
+        for (String name : new String[]{"webfetch", "WEB_FETCH", "WebFetch", "read_shop_page"}) {
             LiveProgress.Step s = LiveProgress.describe("o", Work.OTHER, name, "Using " + name, "", "", "", "",
                     false, false);
             assertEquals(name, "Checked a web page", s.past);

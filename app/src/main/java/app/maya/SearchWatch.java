@@ -31,14 +31,11 @@ final class SearchWatch {
             + "to keep looking.";
     /** First shop page that has a price: say it at once, then a second shop. */
     static final String FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
-            + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'. "
-            + "Do not work out a price with it.";
+            + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
+            + "never subtract an 'up to' amount.";
     /** Search snippets are not a shop page. */
-    static final String SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
-            + "giving a price. If webfetch fails, open it on the phone.";
-    /** Shop page failed, or the page-read cap with fewer than two shops: one try on the phone. */
-    static final String OPEN_ONCE = "Open this shop's search page once with phone_open_url and read the price there. "
-            + "If that fails too, say in one line which shop could not be read.";
+    static final String SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
+            + "shop's own page (sorted search pages first) before giving a price.";
     /** One line under a shopping answer whose price was not read on a shop page. */
     static final String UNCONFIRMED = "This price is from search results. I could not confirm it on the shop's page.";
     private static final Pattern PRICE = Pattern.compile(
@@ -106,6 +103,15 @@ final class SearchWatch {
     private final Set<String> found = new LinkedHashSet<>();
     /** Last site opened on the phone, for a screen read that names no address. */
     private String lastOpened = "";
+    /** Numbers read on shop pages in this job, for the exchange-subtraction guard. */
+    private final Set<Long> readPrices = new LinkedHashSet<>();
+    private final Set<Long> readBankOffers = new LinkedHashSet<>();
+    private final Set<Long> readExchangeUpTo = new LinkedHashSet<>();
+    /**
+     * Reserved for a future app-owned user-approval card for a real exchange check. Never set by the AI or any tool
+     * argument (empty in production today).
+     */
+    private final Set<Long> approvedRealExchange = new LinkedHashSet<>();
 
     SearchWatch(String request, long startMs) {
         this.start = startMs;
@@ -403,10 +409,47 @@ final class SearchWatch {
         return s != null && CURRENCY.matcher(s).find();
     }
 
+    /** Records a successful {@code read_shop_page} result: its site and the numbers read on the page. */
+    synchronized void recordShopPage(ShopPage.Result r) {
+        if (r == null || !r.ok) return;
+        sawSearch();
+        pageRead = true;
+        String h = !r.site.isEmpty() ? r.site : site(r.url);
+        if (!h.isEmpty()) found.add(h);
+        readPrices.addAll(r.prices);
+        readBankOffers.addAll(r.bankOffers);
+        readExchangeUpTo.addAll(r.exchangeUpTo);
+    }
+
+    /** Records prices, bank offers, and exchange "up to" amounts from any other shop page/screen read in this job. */
+    synchronized void recordShopText(String text) {
+        if (!shop || text == null || text.trim().isEmpty()) return;
+        ShopPage.collectFromText(text, readPrices, readBankOffers, readExchangeUpTo);
+    }
+
+    /**
+     * App-owned hook for a future user-approved real exchange value check. Never exposed to the AI or tool arguments.
+     */
+    synchronized void recordApprovedRealExchange(long amount) {
+        if (amount > 0) approvedRealExchange.add(amount);
+    }
+
+    /** Scrubs forbidden exchange-subtracted amounts from a shopping look-up answer; leaves other questions untouched. */
+    synchronized String scrubExchange(String answer) {
+        if (!shop || answer == null || answer.isEmpty()) return answer;
+        return ShopPage.scrubExchange(answer, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
+    }
+
+    /** Live-text variant: holds back only an open trailing sentence containing a forbidden exchange-subtracted amount. */
+    synchronized String scrubExchangeLive(String textSoFar) {
+        if (!shop || textSoFar == null || textSoFar.isEmpty()) return textSoFar;
+        return ShopPage.scrubExchangeLive(textSoFar, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
+    }
+
     /**
      * The first shop page in this job that has a price: say that result now, then a second shop. Once.
      */
-    String firstShopLine(String page) {
+    synchronized String firstShopLine(String page) {
         if (!shop || saidFirst || found.isEmpty() || !hasPrice(page)) return null;
         saidFirst = true;
         return FIRST_LINE;

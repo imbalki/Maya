@@ -5,7 +5,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-/** Shopping and look-up sit in one short prompt section: product first, two shops, webfetch, no Buy. */
+/** Shopping and look-up sit in one short prompt section: product first, two shops, read_shop_page, no Buy. */
 public class ShoppingPromptTest {
 
     private static void sameRules(String path) throws Exception {
@@ -19,14 +19,20 @@ public class ShoppingPromptTest {
         assertFalse(path, p.contains("mix exchange, PIN or cards"));
         assertTrue(path, p.contains("exchange \"up to\"") || p.contains("\"up to\" amount")
                 || p.contains("available, up to"));
-        assertTrue(path, p.contains("never subtract") || p.contains("Never subtract"));
+        assertTrue(path, p.contains("never subtracted") || p.contains("never subtract"));
+        assertTrue(path, p.contains("also when they ask about exchange offers"));
+        assertTrue(path, p.contains("named the phone and approved the check"));
+        assertFalse(path, p.contains("Exchange not asked"));
         assertTrue(path, p.contains("as low as"));
         assertTrue(path, p.contains("shop's own page"));
+        assertTrue(path, p.contains("sorted search pages first"));
+        assertTrue(path, p.contains("Two different prices for one product: give both with their page"));
         assertTrue(path, p.contains("say which and why"));
         assertTrue(path, p.contains("at most one other way"));
         assertTrue(path, p.contains("no form"));
         assertTrue(path, p.contains("phone saved in a shop's app"));
-        assertTrue(path, p.contains("webfetch"));
+        assertTrue(path, p.contains("read_shop_page"));
+        assertFalse(path, p.contains("webfetch"));
         assertTrue(path, p.contains("5 page reads"));
         assertFalse(path, p.contains("3 page reads"));
         assertTrue(path, p.contains("both ends"));

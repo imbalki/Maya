@@ -144,8 +144,8 @@ final class LiveProgress {
     }
 
     private static boolean isWebTool(String low) {
-        return "webfetch".equals(low) || "web_fetch".equals(low) || "open_url".equals(low)
-                || "browser_open".equals(low) || low.startsWith("browser_");
+        return "webfetch".equals(low) || "web_fetch".equals(low) || ShopPage.TOOL.equals(low)
+                || "open_url".equals(low) || "browser_open".equals(low) || low.startsWith("browser_");
     }
 
     private static boolean isPhoneTool(String t) {
