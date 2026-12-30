@@ -202,6 +202,11 @@ public class GuardSettingsTest {
         int ask = media.indexOf("volumeCard");
         int set = media.indexOf("setStreamVolume");
         assertTrue("volume shows a card", ask >= 0 && set > ask);
+        assertTrue("success names Changed", media.contains("Changed. Media volume set to"));
+        assertTrue("a missing AudioManager does not throw", media.contains("am == null")
+                && media.contains("Not changed. The phone has no media volume control."));
+        assertTrue("setStreamVolume is caught", media.contains("catch (Exception e)")
+                && media.contains("Not changed. Couldn't set media volume."));
         assertTrue("play skip has no card", media.contains("KEYCODE_MEDIA_PLAY"));
         String play = media.substring(media.indexOf("if (!\"status\".equals(action))"));
         assertFalse("play does not ask", play.contains("askConfirm") || play.contains("volumeCard")
@@ -217,6 +222,8 @@ public class GuardSettingsTest {
         assertTrue("Always is stored only from a tap", card.contains("ord.named && tap")
                 && card.contains("keepAlways"));
         assertTrue(card.contains("keepWhileUsing") && card.contains("keepNever"));
+        assertTrue("refusals name Not changed", card.contains("Not changed. BLOCKED")
+                && card.contains("Not changed. Not tapped"));
         assertTrue("an earlier Always skips the card", card.contains("listed") && card.contains("sessionAllows"));
         assertTrue(card.indexOf("sessionAllows") < card.indexOf("askQuestionWithOrigin"));
         String xml = TestFiles.read("src/main/res/values/strings.xml");

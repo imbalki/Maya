@@ -568,9 +568,14 @@ final class PhoneTools {
             if (volume < 0 || volume > 100) return "Give volume as 0 to 100.";
             String no = volumeCard(volume);
             if (no != null) return no;
-            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(volume / 100f * max), 0);
-            return "Media volume set to " + volume + "%.";
+            if (am == null) return "Not changed. The phone has no media volume control.";
+            try {
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(volume / 100f * max), 0);
+                return "Changed. Media volume set to " + volume + "%.";
+            } catch (Exception e) {
+                return "Not changed. Couldn't set media volume.";
+            }
         }
         if (!"status".equals(action)) {
             int key = "play".equals(action) ? android.view.KeyEvent.KEYCODE_MEDIA_PLAY

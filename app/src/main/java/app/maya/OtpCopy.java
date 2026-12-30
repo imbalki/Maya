@@ -59,7 +59,9 @@ final class OtpCopy {
                     + "|\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?\\s*(?:Rs\\.?|INR)");
     private static final Pattern PAY_WORD = Pattern.compile(
             "(?i)\\b(?:paid|payment|debited|credited|spent|charged|purchase|txn|transaction)\\b");
-    private static final Pattern KEYEVENT_PASTE = Pattern.compile("(?s).*\\bkeyevent\\s+279\\b.*");
+    /** A phone_shell token that starts the input command (keyevent, keycombination, text, tap). */
+    private static final Pattern INPUT_CMD = Pattern.compile(
+            "(?s)(?:^|[\\n;&|]|&&|\\|\\|)\\s*input\\b|'\\s*input\\b|\"\\s*input\\b|`\\s*input\\b");
 
     private static volatile boolean settingClip;
     private static volatile boolean clipOurs;
@@ -205,7 +207,8 @@ final class OtpCopy {
             for (Hit h : hits) {
                 if (h.service.toLowerCase(Locale.ROOT).contains(want)) m.add(h);
             }
-            if (!m.isEmpty()) pool = m;
+            if (m.isEmpty()) return Pick.which(hits);
+            pool = m;
         }
         if (pool.size() == 1) return Pick.one(pool.get(0));
         if (!uniqueCode(pool) || !uniqueService(pool)) return Pick.which(pool);
@@ -263,11 +266,11 @@ final class OtpCopy {
         return s.equals("paste") || s.startsWith("paste ");
     }
 
-    /** phone_shell that would read the clipboard or fire Android's paste key (279 / KEYCODE_PASTE). */
+    /** phone_shell that starts input or touches the clipboard. Key numbers are not listed. */
     static boolean shellReadsClip(String cmd) {
         if (cmd == null || cmd.isEmpty()) return false;
         String s = cmd.toLowerCase(Locale.ROOT);
-        return s.contains("clipboard") || s.contains("keycode_paste") || KEYEVENT_PASTE.matcher(s).matches();
+        return s.contains("clipboard") || INPUT_CMD.matcher(s.trim()).find();
     }
 
     /**
@@ -298,17 +301,38 @@ final class OtpCopy {
 
     // ------------------------------------------------------------------ the phone
 
+    /**
+     * Caller identity for ownGate. ThreadLocal is empty after runOnMain, so this is read on the tool thread.
+     */
+    static final class Caller {
+        final String chat;
+        final String run;
+        final Sessions.Session ses;
+
+        Caller(String chat, String run, Sessions.Session ses) {
+            this.chat = chat;
+            this.run = run;
+            this.ses = ses;
+        }
+    }
+
+    /** chat, run and session on this thread. svc may be null in tests. */
+    static Caller takeCaller(MayaService svc) {
+        return new Caller(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get(),
+                svc == null ? null : ToolSwitch.caller(svc));
+    }
+
+    static String ownCheck(Caller who, String[] own) {
+        if (who != null && who.ses != null && (who.ses.autoRun || who.ses.scheduledRun)) return ONLY_OWN;
+        if (own == null || own.length < 1 || own[0] == null || own[0].trim().isEmpty()) return ONLY_OWN;
+        return null;
+    }
+
     private static String ownGate(MayaService svc) throws InterruptedException {
+        final Caller who = takeCaller(svc);
         final String[] why = new String[1];
         Runnable check = () -> {
-            Sessions.Session ses = ToolSwitch.caller(svc);
-            if (ses != null && (ses.autoRun || ses.scheduledRun)) {
-                why[0] = ONLY_OWN;
-                return;
-            }
-            String chat = McpServer.CALLER_CHAT.get();
-            String[] own = ChatHub.get(svc).ownWords(chat);
-            if (own[0] == null || own[0].trim().isEmpty()) why[0] = ONLY_OWN;
+            why[0] = ownCheck(who, ChatHub.get(svc).ownWords(who.chat));
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {
             check.run();
@@ -329,7 +353,6 @@ final class OtpCopy {
     private static Hit askWhich(MayaService svc, List<Hit> hits) throws InterruptedException {
         List<Choice> choices = choices(hits);
         if (choices.isEmpty()) return null;
-        if (choices.size() == 1) return choices.get(0).hit;
         List<String> options = new ArrayList<>();
         for (Choice c : choices) options.add(c.label);
         MayaCards.next(MayaCards.Action.QUESTION);

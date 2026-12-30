@@ -112,6 +112,28 @@ public class OtpCopyTest {
     }
 
     @Test
+    public void namedServiceWithNoMatchAsksWhichNamingSenders() {
+        List<String[]> rows = rows(
+                row(NOW - 30_000, "AMZN", "Your Amazon OTP is " + AMAZON + "."),
+                row(NOW - 40_000, "VM-HDFCBK", "HDFC Bank OTP " + BANK + ". Paid Rs 1,250."));
+        OtpCopy.Pick p = OtpCopy.pick(OtpCopy.hits(rows, NOW), "PayPal");
+        assertNull("no silent fallback to all codes", p.one);
+        assertNotNull(p.which);
+        assertEquals(2, p.which.size());
+        List<String> labels = OtpCopy.optionLabels(p.which);
+        assertEquals(Arrays.asList("AMZN", "VM-HDFCBK"), labels);
+        String q = OtpCopy.whichQuestion(labels);
+        assertTrue(q.contains("AMZN") && q.contains("VM-HDFCBK"));
+        assertFalse(OtpCopy.leaksDigits(q, AMAZON));
+        assertFalse(OtpCopy.leaksDigits(q, BANK));
+        OtpCopy.Pick one = OtpCopy.pick(OtpCopy.hits(rows(
+                row(NOW - 10_000, "AMZN", "Your Amazon OTP is " + AMAZON + ".")), NOW), "PayPal");
+        assertNull(one.one);
+        assertEquals(1, one.which.size());
+        assertEquals("AMZN", one.which.get(0).service);
+    }
+
+    @Test
     public void senderLabelStripsDigits() {
         assertEquals("AMZN", OtpCopy.senderLabel("AMZN"));
         assertEquals("VM-HDFCBK", OtpCopy.senderLabel("VM-HDFCBK"));
@@ -192,13 +214,18 @@ public class OtpCopyTest {
     }
 
     @Test
-    public void shellReadsClipMatchesClipboardAndPasteKey() {
+    public void shellReadsClipMatchesInputAndClipboard() {
         assertTrue(OtpCopy.shellReadsClip("dumpsys clipboard"));
         assertTrue(OtpCopy.shellReadsClip("cmd clipboard"));
         assertTrue(OtpCopy.shellReadsClip("input keyevent KEYCODE_PASTE"));
         assertTrue(OtpCopy.shellReadsClip("input keyevent 279"));
+        assertTrue(OtpCopy.shellReadsClip("input keycombination 113 50"));
+        assertTrue(OtpCopy.shellReadsClip("input keyevent --longpress 279"));
+        assertTrue(OtpCopy.shellReadsClip("INPUT text hello"));
+        assertTrue(OtpCopy.shellReadsClip("sh -c 'input keyevent --longpress 279'"));
         assertFalse(OtpCopy.shellReadsClip("ls /sdcard"));
         assertFalse(OtpCopy.shellReadsClip("echo 279"));
+        assertFalse(OtpCopy.shellReadsClip("dumpsys input"));
         assertFalse(OtpCopy.shellReadsClip(""));
         assertFalse(OtpCopy.shellReadsClip(null));
     }
@@ -216,6 +243,70 @@ public class OtpCopyTest {
         assertFalse(OtpCopy.stillSame(""));
         assertFalse(OtpCopy.held());
         assertFalse(OtpCopy.stillSame(AMAZON));
+    }
+
+    @Test
+    public void ownGateCapturesCallerBeforeARealThreadHop() throws Exception {
+        McpServer.CALLER_CHAT.set("chat-live");
+        McpServer.CALLER_RUN.set("run-live");
+        try {
+            OtpCopy.Caller before = OtpCopy.takeCaller(null);
+            assertEquals("chat-live", before.chat);
+            assertEquals("run-live", before.run);
+            java.util.concurrent.atomic.AtomicReference<OtpCopy.Caller> inside = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<OtpCopy.Caller> captured = new java.util.concurrent.atomic.AtomicReference<>();
+            Thread t = new Thread(() -> {
+                inside.set(OtpCopy.takeCaller(null));
+                captured.set(before);
+            });
+            t.start();
+            t.join(3000);
+            assertNotNull(inside.get());
+            assertNull("CALLER_CHAT is empty after the hop", inside.get().chat);
+            assertNull("CALLER_RUN is empty after the hop", inside.get().run);
+            assertEquals("chat-live", captured.get().chat);
+            assertEquals("run-live", captured.get().run);
+            assertEquals(OtpCopy.ONLY_OWN, OtpCopy.ownCheck(before, new String[]{null, null}));
+            assertNull(OtpCopy.ownCheck(before, new String[]{"copy the Amazon code", "1:1"}));
+            String otp = TestFiles.read("src/main/java/app/maya/OtpCopy.java");
+            String gate = otp.substring(otp.indexOf("private static String ownGate"), otp.indexOf("private static Hit askWhich"));
+            int take = gate.indexOf("takeCaller(");
+            int hop = gate.indexOf("runOnMain");
+            assertTrue("ownGate captures caller before runOnMain", take >= 0 && take < hop);
+            assertTrue(take >= 0 && gate.indexOf("CALLER_CHAT.get()") < 0 && gate.indexOf("ToolSwitch.caller") < 0);
+        } finally {
+            McpServer.CALLER_CHAT.remove();
+            McpServer.CALLER_RUN.remove();
+        }
+    }
+
+    @Test
+    public void sendSettingsPictureMediaCaptureCallerBeforeHop() throws Exception {
+        String send = TestFiles.read("src/main/java/app/maya/DirectPhone.java");
+        int fields = send.indexOf("CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get()");
+        assertTrue(fields >= 0);
+        String own = send.substring(send.indexOf("private static String[] own("), send.indexOf("static String heard("));
+        assertTrue(own.contains("ownWords(chat)"));
+        assertTrue(own.indexOf("CALLER_CHAT.get()") < 0);
+        assertTrue(own.indexOf("ToolSwitch.caller") < 0);
+        String pic = TestFiles.read("src/main/java/app/maya/GalleryAttach.java");
+        String run = pic.substring(pic.indexOf("static String run("), pic.indexOf("private static String sendKept"));
+        int chat = run.indexOf("CALLER_CHAT.get()");
+        int hop = run.indexOf("runOnMain");
+        assertTrue(chat >= 0 && hop > chat);
+        assertTrue(run.substring(hop).indexOf("CALLER_CHAT.get()") < 0);
+        assertTrue(run.substring(hop).indexOf("ToolSwitch.caller") < 0);
+        String phone = TestFiles.read("src/main/java/app/maya/PhoneTools.java");
+        String media = phone.substring(phone.indexOf("private String media("), phone.indexOf("private String nowPlaying("));
+        assertTrue(media.indexOf("runOnMain") < 0);
+        assertTrue(media.indexOf("CALLER_CHAT.get()") < 0);
+        assertTrue(media.indexOf("ToolSwitch.caller") < 0);
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String review = tools.substring(tools.indexOf("private String review("), tools.indexOf("private String unreadBuy("));
+        int rChat = review.indexOf("final String chat = McpServer.CALLER_CHAT.get()");
+        int rHop = review.lastIndexOf("runOnMain");
+        assertTrue(rChat >= 0 && rHop > rChat);
+        assertTrue(review.substring(rHop).indexOf("CALLER_CHAT.get()") < 0);
     }
 
     @Test
