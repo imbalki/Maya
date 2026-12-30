@@ -6,16 +6,13 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.junit.Test;
 
 /**
  * Pure-JVM tests running production code for:
  * - typing a short answer (1 to 3 words, e.g. "yes") while an approval card is open keeps the box & card and never approves;
  * - Bubble's stateBoxKey changes whenever the waiting list or its paused state changes;
- * - dictated/typed note messages match where the words really went (waiting list, unclear, kept, change);
- * - "Not pressed." is recognized by Tools.notDone().
+ * - dictated/typed note messages match where the words really went (waiting list, unclear, kept, change).
  */
 public class ComposerAndQueueFixesTest {
 
@@ -149,17 +146,5 @@ public class ComposerAndQueueFixesTest {
         // 8. Answered question or ordinary sent message -> no note toast.
         assertNull(JobWait.toastFor(JobWait.NotePlace.QUESTION, changeMsg, waitingMsg, unclearMsg, keptMsg));
         assertNull(JobWait.toastFor(JobWait.NotePlace.SENT, changeMsg, waitingMsg, unclearMsg, keptMsg));
-    }
-
-    @Test
-    public void notPressedIsRecognizedAsNotDoneByTools() throws Exception {
-        JSONObject notPressed = new JSONObject().put("content", new JSONArray()
-                .put(new JSONObject().put("text",
-                        "Not pressed. The user approved, but Send is no longer on the screen.")));
-        assertTrue("\"Not pressed.\" must count as notDone", Tools.notDone(notPressed));
-
-        JSONObject done = new JSONObject().put("content", new JSONArray()
-                .put(new JSONObject().put("text", "Tapped.")));
-        assertFalse("normal tap result is done", Tools.notDone(done));
     }
 }

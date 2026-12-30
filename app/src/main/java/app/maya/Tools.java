@@ -1397,7 +1397,7 @@ final class Tools {
     private static final java.util.Map<String, String> lastStep = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Answers that mean the action didn't happen: Maya refused it, the user said no, or it failed. */
-    private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not pressed.", "Not typed", "Not sent:", "Not called:",
+    private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:", "Not called:",
             "NOT ANSWERED", "Error", "No installed app matches ", "Several apps match ", "Could not open ",
             "Could not be read", "Element is not visible"};
 
