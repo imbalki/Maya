@@ -180,15 +180,37 @@ public class JobWaitLifeTest {
 
     @Test
     public void wordsWhileAQuestionIsOpenAnswerItAndNeverEnterTheList() {
-        assertEquals(JobWait.Route.QUESTION, JobWait.route("the blue one", true, true));
-        assertEquals(JobWait.Route.QUESTION, JobWait.route("after that buy milk", true, true));
-        assertEquals(JobWait.Route.QUESTION, JobWait.route("the second" + SPOKEN_ROOM, true, true));
+        assertEquals(JobWait.Route.QUESTION, JobWait.route("the blue one", true, false, true));
+        assertEquals(JobWait.Route.QUESTION, JobWait.route("after that buy milk", true, false, true));
+        assertEquals(JobWait.Route.QUESTION, JobWait.route("the second" + SPOKEN_ROOM, true, false, true));
         // no question: as before
-        assertEquals(JobWait.Route.LIST, JobWait.route("buy milk", false, true));
-        assertEquals(JobWait.Route.LIST, JobWait.route("after that buy milk", false, true));
-        assertEquals(JobWait.Route.CHANGE, JobWait.route("get the blue one instead", false, true));
+        assertEquals(JobWait.Route.LIST, JobWait.route("buy milk", false, false, true));
+        assertEquals(JobWait.Route.LIST, JobWait.route("after that buy milk", false, false, true));
+        assertEquals(JobWait.Route.CHANGE, JobWait.route("get the blue one instead", false, false, true));
         assertEquals("a chat without a list keeps notes as before", JobWait.Route.CHANGE,
-                JobWait.route("buy milk", false, false));
+                JobWait.route("buy milk", false, false, false));
+    }
+
+    @Test
+    public void plainAnswersWhileAnApprovalCardIsOpenNeverEnterTheList() {
+        for (String w : new String[]{"yes", "no", "ok", "okay", "stop", "don't", "Yes please", "no thanks", "go ahead",
+                "don't send", "this time", "never", "always", "send it", "wait", "Cancel.", "no" + SPOKEN_ROOM}) {
+            assertEquals(w, JobWait.Route.KEEP, JobWait.route(w, false, true, true));
+            assertTrue(w, JobWait.plainAnswer(w));
+        }
+        // longer words may go to the list, as unclear (never as a clear change or a clear new job)
+        assertEquals(JobWait.Route.LIST, JobWait.route("after that order the printer ink", false, true, true));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.kindFor("after that order the printer ink", true));
+        assertEquals(JobWait.Route.LIST, JobWait.route("send it to my other address instead", false, true, true));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.kindFor("send it to my other address instead", true));
+        assertFalse(JobWait.plainAnswer("book a table for four tonight"));
+        // no approval card: as before
+        assertEquals(JobWait.Route.CHANGE, JobWait.route("stop", false, false, true));
+        assertEquals(JobWait.Route.LIST, JobWait.route("yes", false, false, true));
+        assertEquals("a chat without a list keeps notes as before", JobWait.Route.CHANGE,
+                JobWait.route("yes", false, true, false));
+        // a question card takes words first
+        assertEquals(JobWait.Route.QUESTION, JobWait.route("yes", true, false, true));
     }
 
     // ---- 4. own words of a list item's job
@@ -208,8 +230,12 @@ public class JobWaitLifeTest {
         assertTrue(JobWait.cardAnswered(c.list,
                 "ANSWER: \u201cSecond\u201d The user may have changed the screen meanwhile: call read_screen before going on."));
         assertEquals("next message the plumber\nthe one at home\nSecond", JobWait.ownWords(c.list));
+        assertTrue("a change the owner makes to it is their own request for this job",
+                JobWait.ownerChanged(c.list, "send it to Ravi instead" + SPOKEN_ROOM));
+        assertEquals("next message the plumber\nthe one at home\nSecond\nsend it to Ravi instead", JobWait.ownWords(c.list));
 
         c.end(false); // failed without an answer: the next item's job gets none of these
+        assertFalse("no list item runs: a change is the chat's, as today", JobWait.ownerChanged(c.list, "instead the red one"));
         JobWait.Item b = JobWait.add(c.list, "next order paper", 2L, false, JobWait.Kind.NEW);
         assertSame(b, c.tap(null));
         assertEquals("next order paper", JobWait.ownWords(c.list));

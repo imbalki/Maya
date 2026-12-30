@@ -47,6 +47,9 @@ public class JobListHubTest {
 
         JobWait.cardAnswered(s.jobQueue, "ANSWER: \u201cthe one at home\u201d");
         assertEquals("next message the plumber\nthe one at home", ChatHub.ownWords(s)[0]);
+        JobWait.ownerChanged(s.jobQueue, "the plumber Ravi instead");
+        assertEquals("a change the owner made is their own words for this job",
+                "next message the plumber\nthe one at home\nthe plumber Ravi instead", ChatHub.ownWords(s)[0]);
 
         JobWait.jobEnded(s.jobQueue, false, true);
         assertEquals("once it ended the chat's own rule applies again",
@@ -107,6 +110,12 @@ public class JobListHubTest {
         assertTrue(add.indexOf("questionOpen(ses)") < route + 80);
         assertTrue(add.indexOf("answerQuestion(ses, text, spoken)") > route);
         assertTrue("never queued when it is an answer", add.indexOf("enqueueJobWait(") > add.indexOf("case LIST:"));
+        assertTrue("an approval card's plain answer stays in the box", add.indexOf("approvalOpen(ses)") >= 0
+                && add.indexOf("case KEEP:") > 0 && add.indexOf("ChatActivity.keepUnsent", add.indexOf("case KEEP:")) > 0);
+        assertTrue("spoken words too", method(hub(), "void enqueueSpokenDuringJob(Sessions.Session ses, String text) {")
+                .contains("case KEEP:"));
+        assertTrue("a change to a running list item is the owner's own words for it",
+                method(hub(), "private String addChangeNote(Sessions.Session ses, String text) {").contains("JobWait.ownerChanged("));
     }
 
     @Test

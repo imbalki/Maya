@@ -3246,19 +3246,31 @@ final class ChatHub {
         }
         boolean spoken = spokenNote != null || ses.spokenAsk;
         boolean list = canJobQueue(ses);
-        switch (JobWait.route(text, list && questionOpen(ses), list)) {
+        boolean approval = list && approvalOpen(ses);
+        switch (JobWait.route(text, list && questionOpen(ses), approval, list)) {
             case QUESTION: // the agent's question waits: the words are its answer, never a request for the list
                 if (!answerQuestion(ses, text, spoken)) {
                     ChatActivity.keepUnsent(ses, text); // (the card went meanwhile: the words wait in the box)
                     changed();
                 }
                 return null;
+            case KEEP: // "yes", "no", "stop" while an approval card waits: an answer to it (a tap), never a request
+                ChatActivity.keepUnsent(ses, text);
+                changed();
+                return null;
             case LIST:
-                enqueueJobWait(ses, text, spoken, JobWait.classify(text));
+                enqueueJobWait(ses, text, spoken, JobWait.kindFor(text, approval));
                 return null;
             default:
                 return addChangeNote(ses, text);
         }
+    }
+
+    /** An approval card (not a question) of this chat is open now. Main thread. */
+    static boolean approvalOpen(Sessions.Session ses) {
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null && b.pendingOptions() == null;
     }
 
     /** The agent's question card of this chat is open now (an approval card is no question). Main thread. */
@@ -3285,24 +3297,30 @@ final class ChatHub {
         if (ses == null || sessions.find(ses.id) != ses) return;
         text = text == null ? "" : text.trim();
         if (text.isEmpty()) return;
-        // (nor while the agent's question waits: live voice found these words began before it, so they are no answer,
-        // and they are no request for the list either)
-        if (!ses.running || !canJobQueue(ses) || questionOpen(ses)) {
+        if (!ses.running || !canJobQueue(ses)) {
             ChatActivity.keepUnsent(ses, text);
             changed();
             return;
         }
-        JobWait.Kind kind = JobWait.classify(text);
-        if (kind == JobWait.Kind.CHANGE) {
-            String prev = spokenNote;
-            spokenNote = SPOKEN_ROOM;
-            try {
-                addChangeNote(ses, text);
-            } finally {
-                spokenNote = prev;
+        boolean approval = approvalOpen(ses);
+        switch (JobWait.route(text, questionOpen(ses), approval, true)) {
+            case QUESTION: // (live voice found these words began before the question: no answer, and no request)
+            case KEEP: // (a plain "yes" or "no" while an approval card waits: never a request)
+                ChatActivity.keepUnsent(ses, text);
+                changed();
+                return;
+            case CHANGE: {
+                String prev = spokenNote;
+                spokenNote = SPOKEN_ROOM;
+                try {
+                    addChangeNote(ses, text);
+                } finally {
+                    spokenNote = prev;
+                }
+                return;
             }
-        } else {
-            enqueueJobWait(ses, text, true, kind);
+            default:
+                enqueueJobWait(ses, text, true, JobWait.kindFor(text, approval));
         }
     }
 
@@ -3356,6 +3374,9 @@ final class ChatHub {
         if (svc != null && svc.pausedForBrowser()) svc.resume();
         add(ses, Bubble.Kind.USER, text);
         Sessions.Msg note = ses.messages.get(ses.messages.size() - 1);
+        synchronized (ses.jobQueue) { // (the owner's own request for a running list item's job: its own words too)
+            JobWait.ownerChanged(ses.jobQueue, text);
+        }
         synchronized (ses.notes) {
             ses.notes.add(spokenNote == null ? text : text + spokenNote);
             ses.noteMsgs.add(note);

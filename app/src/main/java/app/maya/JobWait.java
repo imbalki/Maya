@@ -19,6 +19,9 @@ import java.util.regex.Pattern;
  * from           | what happens                                                  | to
  * ---------------+---------------------------------------------------------------+-----------------------------------
  * (new words)    | said or typed while the agent's question card is open         | not listed: they answer that card
+ * (new words)    | a plain answer ("yes", "no", "ok", "stop", "don't") while an    | not listed: kept in the message box
+ *                | approval card is open                                         | (such a card takes a tap)
+ * (new words)    | anything longer while an approval card is open                | UNCLEAR
  * (new words)    | clearly a change to the running job                           | not listed: a note to that job
  * (new words)    | clearly a separate new job                                    | WAITING
  * (new words)    | anything else                                                 | UNCLEAR
@@ -44,15 +47,16 @@ import java.util.regex.Pattern;
  * runs and an item waits; it hides once an item has started or none is left.
  * Every end of a job (done, wrap-up, error, limit, Stop, its give-up, a wait for another AI given up) reaches the
  * list through one place, ChatHub.jobEnded, which calls jobEnded below. A restart reaches it through fromJson.
- * Own words of a list item's job (whom the owner named, see DirectRules): that item's words and the answers given
- * on question cards during it, nothing else.
+ * Own words of a list item's job (whom the owner named, see DirectRules): that item's words, the changes the owner
+ * made to it while it ran (a clear change, or "Change this job") and the answers given on question cards during it,
+ * nothing else.
  * </pre>
  */
 final class JobWait {
     enum Kind { CHANGE, NEW, UNCLEAR }
 
-    /** Where words said or typed while a job runs go. */
-    enum Route { QUESTION, CHANGE, LIST }
+    /** Where words said or typed while a job runs go (KEEP: back in the message box). */
+    enum Route { QUESTION, KEEP, CHANGE, LIST }
 
     enum State {
         UNCLEAR("unclear"),
@@ -84,7 +88,7 @@ final class JobWait {
         final boolean spoken;
         /** UNCLEAR only: the job it was said during has ended, so its choices are "Do it" and "Remove". */
         boolean jobOver;
-        /** RUNNING only: the owner's answers on question cards during its job (never saved). */
+        /** RUNNING only: the owner's changes to its job and answers on question cards during it (never saved). */
         final List<String> answers = new ArrayList<>();
         /** False only while waiting for disk save confirmation before showing in the live block. */
         transient boolean persisted = true;
@@ -158,13 +162,36 @@ final class JobWait {
     }
 
     /**
-     * Words said or typed while a job runs: an open question card of the chat takes them first (never the list),
-     * then a clear change goes to the job, and the rest to the list (when the chat has one).
+     * Words said or typed while a job runs: an open question card of the chat takes them first (never the list); while
+     * an approval card is open a plain answer stays in the message box; then a clear change goes to the job, and the
+     * rest to the list (when the chat has one).
      */
-    static Route route(String raw, boolean questionOpen, boolean listOn) {
+    static Route route(String raw, boolean questionOpen, boolean approvalOpen, boolean listOn) {
         if (questionOpen) return Route.QUESTION;
+        if (approvalOpen && listOn && plainAnswer(raw)) return Route.KEEP;
+        if (approvalOpen && listOn) return Route.LIST; // (as UNCLEAR, see kindFor: the owner says which it is)
         if (!listOn || classify(raw) == Kind.CHANGE) return Route.CHANGE;
         return Route.LIST;
+    }
+
+    /** How words routed to the list are listed: always UNCLEAR while an approval card is open. */
+    static Kind kindFor(String raw, boolean approvalOpen) {
+        if (approvalOpen) return Kind.UNCLEAR;
+        Kind k = classify(raw);
+        return k == Kind.CHANGE ? Kind.UNCLEAR : k;
+    }
+
+    /** Plain answers to a card, such as "yes", "no", "ok", "stop", "don't" (up to three words). */
+    private static final java.util.Set<String> PLAIN = new java.util.HashSet<>(java.util.Arrays.asList(
+            "always", "never", "wait", "hold on", "send", "send it", "allow", "fine", "right", "correct",
+            "wrong", "change", "change it", "edit", "skip", "later", "not now", "thanks", "thank you", "alright"));
+
+    static boolean plainAnswer(String raw) {
+        String c = VoiceAnswers.clean(ownerWordsOnly(raw));
+        if (c.isEmpty() || c.split(" ").length > 3) return false;
+        VoiceAnswers.Heard h = VoiceAnswers.parse(c);
+        return h == VoiceAnswers.Heard.YES || h == VoiceAnswers.Heard.NO || h == VoiceAnswers.Heard.ONCE
+                || PLAIN.contains(c) || PLAIN.contains(c.replaceFirst("^(please|ok|okay) ", ""));
     }
 
     /**
@@ -286,6 +313,20 @@ final class JobWait {
         for (Item it : list) {
             if (it.state == State.RUNNING) {
                 it.answers.add(a);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The owner changed the running list item's job (a clear change, or "Change this job"): their own words for it. */
+    static boolean ownerChanged(List<Item> list, String words) {
+        if (list == null) return false;
+        String w = ownerWordsOnly(words);
+        if (w.isEmpty()) return false;
+        for (Item it : list) {
+            if (it.state == State.RUNNING) {
+                it.answers.add(w);
                 return true;
             }
         }
