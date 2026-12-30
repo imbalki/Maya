@@ -113,12 +113,12 @@ final class MailFlow {
 
     /** Whole labels that send a mail, with or without "button". Not prefixes, Reply, Reply all, Forward or Sent. */
     private static final Pattern SEND_LABEL = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:send(?:\\s+(?:mail|email|message|now))?|schedule\\s+send)(?:\\s+button)?[^\\p{L}]*$");
+            "(?iu)^[^\\p{L}]*(?:send(?:\\s+(?:mail|email|message|now|again))?|re-?send|schedule\\s+send)(?:\\s+button)?[^\\p{L}]*$");
 
     private static final Set<String> SEND_IDS = new HashSet<>(Arrays.asList(
             "send", "send_button", "sendbutton", "btn_send", "input_send", "conversation_send", "fab_send",
             "ime_send", "send_btn", "action_send", "compose_send_btn", "send_mail", "send_email", "send_message",
-            "schedule_send"));
+            "schedule_send", "resend", "send_again", "btn_resend", "resend_button", "action_resend"));
 
     /** Does this label alone name a mail send control (including Schedule send)? */
     static boolean isSendLabel(String label) {
@@ -140,8 +140,32 @@ final class MailFlow {
 
     /** Enter/submit in a listed mail app asks on a Send card unless the field is a search box. */
     static boolean mailEnterNeedsCard(String pkg, boolean searchField) {
-        return SendRules.mailApp(pkg) && !searchField;
+        return mailEnterNeedsCard(pkg, searchField, false);
     }
+
+    /** headerField: To, Cc, Bcc or Subject, where Enter only moves on to the next field: no card there. */
+    static boolean mailEnterNeedsCard(String pkg, boolean searchField, boolean headerField) {
+        return SendRules.mailApp(pkg) && !searchField && !headerField;
+    }
+
+    /** Is this input a mail's To, Cc, Bcc or Subject field (not its body)? */
+    static boolean headerField(String viewId, String hint, String desc) {
+        String id = idTail(viewId);
+        if (!id.isEmpty() && !ID_CC_BCC_TOGGLE.matcher(id).find() && !ID_BODY.matcher(id).find()
+                && (ID_TO.matcher(id).find() || ID_CC.matcher(id).find() || ID_BCC.matcher(id).find()
+                || ID_SUBJECT.matcher(id).find())) return true;
+        for (String s : new String[]{hint, desc}) {
+            String c = Guard.cleanText(s);
+            if (c == null) continue;
+            if (LABEL_TO.matcher(c).matches() || LABEL_CC.matcher(c).matches() || LABEL_BCC.matcher(c).matches()
+                    || LABEL_SUBJECT.matcher(c).matches()) return true;
+        }
+        return false;
+    }
+
+    /** Keyboard keys that only move on from a header field (Next, Done, Go, Enter, Return). */
+    private static final Pattern KEYBOARD_MOVES = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:next|done|go|enter|return)(?:\\s+(?:key|button))?[^\\p{L}]*$");
 
     private static final Pattern KEYBOARD_SEND_LABEL = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:send|enter|return|done|go|submit)(?:\\s+(?:mail|email|message|now|key|button))?[^\\p{L}]*$");
@@ -154,6 +178,15 @@ final class MailFlow {
      */
     static boolean mailKeyboardSend(String frontPkg, boolean keyboardWindow, List<String> labels,
                                     String viewId, boolean searchField) {
+        return mailKeyboardSend(frontPkg, keyboardWindow, labels, viewId, searchField, false);
+    }
+
+    /**
+     * headerField: the focused input is To, Cc, Bcc or Subject: Next, Done, Go or Enter there only moves on to the next
+     * field, so no card; a key that says Send still asks.
+     */
+    static boolean mailKeyboardSend(String frontPkg, boolean keyboardWindow, List<String> labels,
+                                    String viewId, boolean searchField, boolean headerField) {
         if (!SendRules.mailApp(frontPkg) || !keyboardWindow || searchField) return false;
         boolean hasLabel = false;
         if (labels != null) {
@@ -161,14 +194,65 @@ final class MailFlow {
                 String t = Guard.cleanText(l);
                 if (t == null) continue;
                 hasLabel = true;
+                if (headerField && KEYBOARD_MOVES.matcher(t).matches()) return false;
                 if (KEYBOARD_SEND_LABEL.matcher(t).matches()) return true;
                 if (KEYBOARD_NEXT_OR_SEARCH.matcher(t).matches()) return false;
             }
         }
         if (viewId == null) return false;
         String id = idTail(viewId);
-        if (id.contains("send") || id.contains("enter") || id.contains("submit")) return true;
+        if (id.contains("send") || id.contains("submit")) return true;
+        if (headerField) return false; // (an unnamed action or Enter key in a header field moves on)
+        if (id.contains("enter")) return true;
         return !hasLabel && (id.contains("ime_action") || id.equals("key_pos_ime_action"));
+    }
+
+    // ------------------------------------------------------------------ Schedule send
+
+    static final String UNKNOWN_TIME = "Maya can't see the time";
+    private static final Pattern SCHEDULE_LABEL = Pattern.compile("(?iu)^[^\\p{L}]*schedule\\s+send(?:\\s+button)?[^\\p{L}]*$");
+    private static final Pattern TIME_CHOICE = Pattern.compile("(?iu)(?<![\\p{L}\\p{Nd}])(?:\\d{1,2}[:.]\\d{2}|\\d{1,2}\\s*[ap]\\.?m\\.?"
+            + "|morning|afternoon|evening|tonight|tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![\\p{L}])");
+    private static final Pattern NOT_A_TIME_CHOICE = Pattern.compile("(?iu)pick\\s+(?:a\\s+)?date|custom|cancel|date\\s*(?:&|and)\\s*time");
+    private static final Pattern DATE_OR_TIME = Pattern.compile("(?iu)(?<![\\p{L}\\p{Nd}])(?:\\d{1,2}[:.]\\d{2}(?:\\s*[ap]\\.?m\\.?)?"
+            + "|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}|\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+            + "|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)(?![\\p{L}\\p{Nd}])");
+
+    /**
+     * Schedule send in a listed mail app: the tap that fixes the time is the real send. A time choice on the Schedule
+     * send sheet ("Tomorrow morning, Dec 31, 8:00 AM") returns that choice; a Schedule send button returns the date
+     * and time its window shows, or UNKNOWN_TIME. Null for every other tap, and for "Pick date &amp; time".
+     * row: the tapped control's own words; label: its button label; screen: short texts in its window.
+     */
+    static String scheduleAt(String row, String label, List<String> screen) {
+        if (label != null && SCHEDULE_LABEL.matcher(label.trim()).matches()) {
+            List<String> when = new ArrayList<>();
+            if (screen != null) {
+                for (String s : screen) {
+                    String c = Guard.cleanText(s);
+                    if (c != null && c.length() <= 40 && DATE_OR_TIME.matcher(c).find() && !when.contains(c)) when.add(c);
+                }
+            }
+            return when.isEmpty() ? UNKNOWN_TIME : joinCsv(when);
+        }
+        boolean sheet = false;
+        if (screen != null) {
+            for (String s : screen) {
+                String c = Guard.cleanText(s);
+                if (c != null && SCHEDULE_LABEL.matcher(c).matches()) sheet = true;
+            }
+        }
+        String r = Guard.cleanText(row);
+        if (!sheet || r == null || r.length() > 80) return null;
+        if (NOT_A_TIME_CHOICE.matcher(r).find() || !TIME_CHOICE.matcher(r).find()) return null;
+        return r;
+    }
+
+    /** A Send card for Schedule send says when the mail goes. */
+    static String withScheduleTime(String card, String when) {
+        String w = Guard.cleanText(when);
+        if (w == null) return card;
+        return (card == null || card.isEmpty() ? "" : card + "\n") + "Schedule send: " + w;
     }
 
     // ------------------------------------------------------------------ mail compose snapshot and card

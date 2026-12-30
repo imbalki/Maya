@@ -3749,9 +3749,11 @@ final class Tools {
         AccessibilityNodeInfo focused = findFocusedInput();
         boolean search = focused != null && (inWeb(focused)
                 ? Guard.pageSearch(focused) && !Guard.sendsBeside(focused) : Guard.searchField(focused));
+        boolean header = focused != null && !inWeb(focused) && MailFlow.headerField(focused.getViewIdResourceName(),
+                str(focused.getHintText()), str(focused.getContentDescription()));
         return MailFlow.mailKeyboardSend(front, true,
                 java.util.Arrays.asList(Guard.buttonLabel(n), Guard.riskyLabel(n), str(n.getText()), str(n.getContentDescription())),
-                n.getViewIdResourceName(), search);
+                n.getViewIdResourceName(), search, header);
     }
 
     /**
@@ -3809,7 +3811,9 @@ final class Tools {
         Guard.clearUnread();
         String pkg = str(target.getPackageName());
         String front = frontPkg();
-        boolean isMailSend = mailSend(pkg, target) || mailSend(pkg, hit) || (reach != null && mailSend(pkg, reach))
+        // Schedule send: the tap that fixes the time is the real send, so it asks there, with the time on the card
+        String scheduleAt = scheduleAt(pkg, named);
+        boolean isMailSend = scheduleAt != null || mailSend(pkg, target) || mailSend(pkg, hit) || (reach != null && mailSend(pkg, reach))
                 || mailKeyboardSend(front, target) || mailKeyboardSend(front, hit)
                 || (reach != null && mailKeyboardSend(front, reach));
         // deleting, paying and sending ask in every app, on every setting
@@ -3911,7 +3915,12 @@ final class Tools {
             if (note != null) {
                 note.why = settingsAsk ? "settingsAsk" : must != null ? "must" : userAsks ? "listed_ask" : "risky";
             }
-            return guardAction(what, card, draft(), send, byRule, other, must, match, ord);
+            SCHEDULE_AT.set(scheduleAt);
+            try {
+                return guardAction(what, card, draft(), send, byRule, other, must, match, ord);
+            } finally {
+                SCHEDULE_AT.remove();
+            }
         }
         if (!"smart".equals(mode)) {
             Guard.log("mode_pass", "go");
@@ -4325,7 +4334,30 @@ final class Tools {
     private String sendCard(Guard.ScreenSnap s) {
         String body = s != null && s.mail != null ? s.mail.body : s != null ? s.text : null;
         String quote = body != null ? svc.getString(R.string.tools_card_quote, body) : null;
-        return sendCardText(frontName(), s, quote);
+        return MailFlow.withScheduleTime(sendCardText(frontName(), s, quote), SCHEDULE_AT.get());
+    }
+
+    /** While a Schedule send tap asks (see guard): when the mail goes, for its card. */
+    private static final ThreadLocal<String> SCHEDULE_AT = new ThreadLocal<>();
+
+    /** A Schedule send choice or button in a listed mail app: when the mail goes (see MailFlow.scheduleAt), else null. */
+    private static String scheduleAt(String pkg, AccessibilityNodeInfo n) {
+        if (n == null || !SendRules.mailApp(pkg) || inWeb(n)) return null;
+        java.util.List<String> row = new java.util.ArrayList<>();
+        texts(n, row, new int[]{8});
+        AccessibilityNodeInfo top = n;
+        for (int i = 0; i < 40 && top.getParent() != null; i++) top = top.getParent(); // (its own window only)
+        java.util.List<String> screen = new java.util.ArrayList<>();
+        texts(top, screen, new int[]{300});
+        return MailFlow.scheduleAt(android.text.TextUtils.join(", ", row), Guard.buttonLabel(n), screen);
+    }
+
+    private static void texts(AccessibilityNodeInfo n, java.util.List<String> out, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        String t = n.isShowingHintText() ? null : Guard.cleanText(str(n.getText()));
+        if (t == null) t = Guard.cleanText(str(n.getContentDescription()));
+        if (t != null && !out.contains(t)) out.add(t);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) texts(c, out, left);
     }
 
     static String sendCardText(String app, Guard.ScreenSnap s, String quote) {
@@ -4479,7 +4511,8 @@ final class Tools {
             boolean nowSearch = web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target);
             boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                     && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && (SendRules.mailApp(pkg) ? !MailFlow.mailEnterNeedsCard(pkg, nowSearch)
+                    && (SendRules.mailApp(pkg) ? !MailFlow.mailEnterNeedsCard(pkg, nowSearch, !web && MailFlow.headerField(
+                    target.getViewIdResourceName(), str(target.getHintText()), str(target.getContentDescription())))
                     : bar ? Guard.barSearch(value, target.getViewIdResourceName())
                     : Guard.searchEnter(wasSearch, nowSearch, must != null));
             // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
