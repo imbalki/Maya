@@ -283,7 +283,7 @@ public class GuardSettingsTest {
                 tools.indexOf("private String swipe("));
         assertFalse("scrolling the page does not ask", scroll.contains("mustAskNode"));
         assertTrue("long_press goes through tap's guard",
-                tools.contains("case \"long_press\": return text(tap(a, true))"));
+                tools.contains("case \"long_press\": return text(withApprovedCard(tap(a, true), APPROVED_CARD.get()))"));
         assertTrue(tools.contains("case \"long_press\": r = tap(a, true);"));
         String g = tools.substring(tools.indexOf("private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit)"),
                 tools.indexOf("\n    private String tapCard"));
