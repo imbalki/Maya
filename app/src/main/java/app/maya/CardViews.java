@@ -1,151 +1,433 @@
 package app.maya;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import android.text.Layout;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
- * Shared Android view helpers for approval/question cards in both Bubble and ChatActivity:
- * packing adjacent short choices two in a row, measuring option sizes, and showing a visible
- * "More below" sign whenever choices or the whole card are cut below the fold.
+ * The one card helper for both the floating chat (Bubble) and the full chat (ChatActivity), see CardLayout:
+ * - {@link Shell} is one scroller holding the whole card (label, full text, choices, buttons, in that order) with a
+ *   "More below" sign over its bottom edge, shown exactly while more can be scrolled.
+ * - {@link Choices} packs a card's choices into rows once, when the card is built, and again as a whole only when the
+ *   card's width or the font changes, never while measuring.
+ * - {@link Panel} is the chat column holding the header, state lines, shrinking message list, card and message box,
+ *   keeping at least 40% of the panel for an open card by giving up the message list and state lines first.
  */
 final class CardViews {
     private CardViews() {
     }
 
-    /** Visible "More below" cue shown under any scrolling choices or whole-card scroller when cut. */
+    /** The "More below ↓" sign: opaque, so it reads over the card's words; a tap scrolls down. */
     static TextView moreBelowView(Context c, MayaChatStyle st) {
         TextView t = st.text(c, c.getString(R.string.card_more_below), 12f, 600, st.accentText);
         t.setGravity(Gravity.CENTER);
-        t.setPaddingRelative(MayaLook.dp(c, 10), MayaLook.dp(c, 4), MayaLook.dp(c, 10), MayaLook.dp(c, 4));
-        t.setBackground(st.rounded(c, Theme.withAlpha(st.accent, 0x18), 10));
-        t.setVisibility(View.GONE);
+        t.setPaddingRelative(MayaLook.dp(c, 10), MayaLook.dp(c, 6), MayaLook.dp(c, 10), MayaLook.dp(c, 6));
+        t.setBackground(new LayerDrawable(new Drawable[]{
+                st.rounded(c, st.card, 10), st.rounded(c, Theme.withAlpha(st.accent, 0x18), 10)}));
+        t.setVisibility(View.INVISIBLE);
         return t;
     }
 
-    /** Natural height of the "More below" sign (including any vertical margin), in pixels. */
-    static int measureMoreHeight(TextView more, int width, int extraMargin) {
-        int h = more.getMeasuredHeight();
-        if (h <= 0) {
-            more.measure(
-                    View.MeasureSpec.makeMeasureSpec(Math.max(1, width), View.MeasureSpec.AT_MOST),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            h = more.getMeasuredHeight();
+    /** Marks every view from leaf up to stopAt (exclusive) for re-measurement so no measure cache skips a child. */
+    static void forcePath(View leaf, View stopAt) {
+        View v = leaf;
+        while (v != null && v != stopAt) {
+            v.forceLayout();
+            ViewParent p = v.getParent();
+            v = p instanceof View ? (View) p : null;
         }
-        return Math.max(1, h) + Math.max(0, extraMargin);
     }
 
     /**
-     * Measures each choice button's single-column height (including {@code vertMargin}) and its natural
-     * single-line width so {@link CardLayout#plan} can decide whether adjacent short choices fit two in a row.
-     * Returns {@code {singleHeights, naturalWidths}}.
+     * One scroller for the whole card. Add {@link #view} where the card goes and the card's parts to {@link #body},
+     * top to bottom. The scroller is as tall as the card, up to its room (the parent's measure spec, and cap when
+     * given); the sign follows the real scroll range after every layout and every scroll, whatever changed.
      */
-    static int[][] measureOptions(List<Button> buttons, int rowWidth, int vertMargin) {
-        int n = buttons == null ? 0 : buttons.size();
-        int[] heights = new int[n];
-        int[] widths = new int[n];
-        int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
-        int fullW = View.MeasureSpec.makeMeasureSpec(Math.max(1, rowWidth), View.MeasureSpec.EXACTLY);
-        for (int i = 0; i < n; i++) {
-            Button b = buttons.get(i);
-            b.measure(any, any);
-            widths[i] = b.getMeasuredWidth();
-            b.measure(fullW, any);
-            heights[i] = b.getMeasuredHeight() + Math.max(0, vertMargin);
-        }
-        return new int[][]{heights, widths};
-    }
+    static final class Shell {
+        final FrameLayout view;
+        final ScrollView scroll;
+        final LinearLayout body;
+        final TextView more;
+        private final IntSupplier cap;
+        private int measuredCap = -1;
 
-    /** Compact key identifying a row grouping, so repacking only runs when the layout changes. */
-    static String rowsKey(int[][] rows) {
-        if (rows == null) return "single";
-        StringBuilder sb = new StringBuilder();
-        for (int r = 0; r < rows.length; r++) {
-            if (r > 0) sb.append('|');
-            for (int c = 0; c < rows[r].length; c++) {
-                if (c > 0) sb.append(',');
-                sb.append(rows[r][c]);
-            }
+        Shell(Context c, MayaChatStyle st, IntSupplier cap) {
+            this.cap = cap;
+            body = new LinearLayout(c);
+            body.setOrientation(LinearLayout.VERTICAL);
+            scroll = new ScrollView(c) {
+                @Override
+                protected void onMeasure(int w, int h) {
+                    int most = Shell.this.cap == null ? 0 : Shell.this.cap.getAsInt();
+                    measuredCap = most;
+                    if (most > 0) {
+                        int size = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? most
+                                : Math.min(most, MeasureSpec.getSize(h));
+                        h = MeasureSpec.makeMeasureSpec(Math.max(1, size), MeasureSpec.AT_MOST);
+                    }
+                    super.onMeasure(w, h);
+                }
+            };
+            scroll.addView(body, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT));
+            more = moreBelowView(c, st);
+            view = new FrameLayout(c) {
+                @Override
+                protected void onMeasure(int w, int h) {
+                    int most = Shell.this.cap == null ? 0 : Shell.this.cap.getAsInt();
+                    if (most > 0) {
+                        int size = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? most
+                                : Math.min(most, MeasureSpec.getSize(h));
+                        h = MeasureSpec.makeMeasureSpec(Math.max(1, size), MeasureSpec.AT_MOST);
+                    }
+                    super.onMeasure(w, h);
+                }
+            };
+            view.addView(scroll, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT));
+            view.addView(more, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            more.setOnClickListener(v -> scroll.smoothScrollBy(0,
+                    Math.max(MayaLook.dp(v.getContext(), 120), scroll.getHeight() * 2 / 3)));
+            scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> sync());
+            scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> sync());
+            body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> sync());
         }
-        return sb.toString();
+
+        int measuredCap() {
+            return measuredCap;
+        }
+
+        /** Shows the sign exactly while more can be scrolled (INVISIBLE otherwise: no new layout for it). */
+        void sync() {
+            int window = scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom();
+            boolean show = window > 0 && CardLayout.moreBelow(body.getHeight(), window, scroll.getScrollY());
+            int want = show ? View.VISIBLE : View.INVISIBLE;
+            if (more.getVisibility() != want) more.setVisibility(want);
+        }
+
+        /** A new card starts at the top. */
+        void toTop() {
+            scroll.scrollTo(0, 0);
+            sync();
+        }
+
+        /** The room given by cap changed since the last measure (a bar above or below changed): measure again. */
+        void recheckCap() {
+            if (cap != null && cap.getAsInt() != measuredCap) scroll.requestLayout();
+        }
     }
 
     /**
-     * Places {@code buttons} into {@code container} either one per row ({@code rows == null}) or
-     * according to {@code rows} (1 or 2 choice indices per row). Existing click listeners are preserved.
+     * A card's choices in rows: two short neighbours side by side (each fits half the width), order kept. Packed once
+     * when the card is built (set) and rebuilt as a whole only when the width or the font changes (a new layout
+     * width, or repackNow after a rotation or font change); never moved while measuring.
      */
-    static void packOptionRows(Context c, LinearLayout container, List<Button> buttons, int[][] rows,
-                               int gap, int vertMargin, boolean marginOnBottom) {
-        for (int i = 0; i < buttons.size(); i++) {
-            Button b = buttons.get(i);
-            if (b.getParent() instanceof ViewGroup) ((ViewGroup) b.getParent()).removeView(b);
+    static final class Choices {
+        final LinearLayout view;
+        private final Context c;
+        private final int gap, vert;
+        private final boolean marginOnBottom;
+        private final List<Button> buttons = new ArrayList<>();
+        private int width = -1;
+        private float font = -1f;
+        private String key;
+
+        Choices(Context c, int gap, int vert, boolean marginOnBottom) {
+            this.c = c;
+            this.gap = gap;
+            this.vert = vert;
+            this.marginOnBottom = marginOnBottom;
+            view = new LinearLayout(c);
+            view.setOrientation(LinearLayout.VERTICAL);
+            view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                final int w = r - l;
+                if (!buttons.isEmpty() && CardLayout.repack(width, font, w, fontScale())) {
+                    v.post(() -> {
+                        int liveW = view.getWidth();
+                        if (!buttons.isEmpty() && liveW > 0 && CardLayout.repack(width, font, liveW, fontScale())) {
+                            pack(liveW);
+                        }
+                    });
+                }
+            });
         }
-        container.removeAllViews();
-        container.setOrientation(LinearLayout.VERTICAL);
-        if (rows == null) {
-            for (int i = 0; i < buttons.size(); i++) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                if (marginOnBottom) lp.bottomMargin = vertMargin;
-                else lp.topMargin = vertMargin;
-                container.addView(buttons.get(i), lp);
+
+        /** A new card's choices, packed at once for the width the card has (or will have: widthGuess). */
+        void set(List<Button> choices, int widthGuess) {
+            buttons.clear();
+            if (choices != null) buttons.addAll(choices);
+            key = null;
+            int live = view.isAttachedToWindow() ? view.getWidth() : 0;
+            pack(widthGuess > 0 ? widthGuess : live);
+        }
+
+        /** The font or screen changed: the rows are packed again as a whole for the new target width. */
+        void repackNow(int widthGuess) {
+            key = null;
+            pack(widthGuess > 0 ? widthGuess : view.getWidth());
+        }
+
+        List<Button> buttons() {
+            return buttons;
+        }
+
+        private float fontScale() {
+            return c.getResources().getConfiguration().fontScale;
+        }
+
+        private void pack(int w) {
+            width = w;
+            font = fontScale();
+            int[] widths = new int[buttons.size()];
+            for (int i = 0; i < widths.length; i++) widths[i] = naturalWidth(buttons.get(i));
+            int[][] rows = CardLayout.pairRows(widths, Math.max(1, w), gap);
+            String k = CardLayout.rowsKey(rows);
+            if (k.equals(key) && view.getChildCount() == rows.length) return;
+            key = k;
+            build(rows);
+        }
+
+        /** A label's one-line width with its button's padding, from the text alone (the button is not measured). */
+        private static int naturalWidth(Button b) {
+            CharSequence t = b.getText();
+            int text = (int) Math.ceil(Layout.getDesiredWidth(t == null ? "" : t, b.getPaint()));
+            return Math.max(b.getMinWidth(), text + b.getCompoundPaddingLeft() + b.getCompoundPaddingRight());
+        }
+
+        private void build(int[][] rows) {
+            for (Button b : buttons) {
+                if (b.getParent() instanceof ViewGroup) ((ViewGroup) b.getParent()).removeView(b);
             }
-            return;
-        }
-        for (int[] row : rows) {
-            if (row.length == 1) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                if (marginOnBottom) lp.bottomMargin = vertMargin;
-                else lp.topMargin = vertMargin;
-                container.addView(buttons.get(row[0]), lp);
-            } else if (row.length >= 2) {
-                LinearLayout line = new LinearLayout(c);
-                line.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-                line.addView(buttons.get(row[0]), left);
-                LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-                right.setMarginStart(gap);
-                line.addView(buttons.get(row[1]), right);
+            view.removeAllViews();
+            for (int[] row : rows) {
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                if (marginOnBottom) rlp.bottomMargin = vertMargin;
-                else rlp.topMargin = vertMargin;
-                container.addView(line, rlp);
+                if (marginOnBottom) rlp.bottomMargin = vert;
+                else rlp.topMargin = vert;
+                if (row.length == 1) {
+                    view.addView(buttons.get(row[0]), rlp);
+                    continue;
+                }
+                LinearLayout line = new LinearLayout(c);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                line.addView(buttons.get(row[0]), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+                LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+                right.setMarginStart(gap);
+                line.addView(buttons.get(row[1]), right);
+                view.addView(line, rlp);
             }
         }
     }
 
-    /** Connects a "More below" sign to its ScrollView: tap scrolls down, scroll updates visibility. */
-    static void wireScrollMore(ScrollView scroller, TextView sign) {
-        sign.setOnClickListener(v -> {
-            int step = Math.max(MayaLook.dp(v.getContext(), 120), scroller.getHeight() * 2 / 3);
-            scroller.smoothScrollBy(0, step);
-        });
-        scroller.setOnScrollChangeListener((v, x, y, ox, oy) -> {
-            if (sign.getVisibility() != View.GONE) {
-                int want = scroller.canScrollVertically(1) ? View.VISIBLE : View.INVISIBLE;
-                if (sign.getVisibility() != want) sign.setVisibility(want);
-            }
-        });
-    }
+    /**
+     * Shared vertical chat panel for both Bubble and ChatActivity. Gives an open card at least 40% of the panel
+     * (never pushing the message box off screen) by letting the weighted chat list shrink to 0 first and shedding or
+     * shrinking the state lines in priority order next.
+     */
+    static final class Panel extends LinearLayout {
+        private static final class StateEntry {
+            final View view;
+            final boolean canShrink;
 
-    /** Sets the "More below" sign visible while the scroller has more content below, invisible at bottom, gone when inactive. */
-    static void syncMoreSign(ScrollView scroller, TextView sign, boolean active) {
-        if (!active) {
-            if (sign.getVisibility() != View.GONE) sign.setVisibility(View.GONE);
-            return;
+            StateEntry(View view, boolean canShrink) {
+                this.view = view;
+                this.canShrink = canShrink;
+            }
         }
-        int want = scroller.canScrollVertically(1) ? View.VISIBLE : View.INVISIBLE;
-        if (sign.getVisibility() != want) sign.setVisibility(want);
+
+        private final IntSupplier fallbackHeight;
+        private final List<StateEntry> stateEntries = new ArrayList<>();
+        private final Map<View, LayoutParams> savedParams = new HashMap<>();
+        private View cardHost;
+        private Supplier<Shell> shellSupplier;
+        private int cardInnerCap;
+
+        Panel(Context c, IntSupplier fallbackHeight) {
+            super(c);
+            this.fallbackHeight = fallbackHeight;
+            setOrientation(VERTICAL);
+        }
+
+        void setCard(View cardHost, Supplier<Shell> shellSupplier) {
+            this.cardHost = cardHost;
+            this.shellSupplier = shellSupplier;
+        }
+
+        /** Registers a state line in give-up order: earlier entries give up their room before later ones. */
+        void addState(View view, boolean canShrink) {
+            if (view != null) stateEntries.add(new StateEntry(view, canShrink));
+        }
+
+        int cardInnerCap() {
+            return cardInnerCap;
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            Shell shell = shellSupplier == null ? null : shellSupplier.get();
+            for (StateEntry e : stateEntries) {
+                LayoutParams own = ownParams(e.view);
+                LayoutParams lp = (LayoutParams) e.view.getLayoutParams();
+                if (lp != null && own != null
+                        && (lp.height != own.height || lp.topMargin != own.topMargin || lp.bottomMargin != own.bottomMargin)) {
+                    lp.height = own.height;
+                    lp.topMargin = own.topMargin;
+                    lp.bottomMargin = own.bottomMargin;
+                    forcePath(e.view, this);
+                }
+            }
+            if (cardInnerCap != 0) {
+                cardInnerCap = 0;
+                if (shell != null) forcePath(shell.scroll, this);
+            }
+            super.onMeasure(w, h);
+
+            int specH = MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED ? MeasureSpec.getSize(h) : Integer.MAX_VALUE;
+            int capH = fallbackHeight != null ? fallbackHeight.getAsInt() : 0;
+            int availH = Math.max(1, Math.min(specH, capH > 0 ? capH : specH));
+            boolean cardShown = cardHost != null && cardHost.getVisibility() == VISIBLE
+                    && shell != null && shell.view.getVisibility() == VISIBLE;
+            if (!cardShown) {
+                int over = over(availH);
+                if (over > 0) {
+                    boolean changed = false;
+                    int minShrink = MayaLook.dp(getContext(), 48);
+                    for (StateEntry e : stateEntries) {
+                        if (!e.canShrink || e.view.getVisibility() == GONE || over <= 0) continue;
+                        int cur = e.view.getMeasuredHeight();
+                        int next = Math.max(Math.min(cur, minShrink), cur - over);
+                        if (next < cur) {
+                            ((LayoutParams) e.view.getLayoutParams()).height = next;
+                            over -= (cur - next);
+                            forcePath(e.view, this);
+                            changed = true;
+                        }
+                    }
+                    if (changed) super.onMeasure(w, h);
+                }
+                return;
+            }
+
+            int n = stateEntries.size();
+            int[] naturalH = new int[n];
+            int[] margins = new int[n];
+            boolean[] shrink = new boolean[n];
+            int stateTotal = 0;
+            for (int i = 0; i < n; i++) {
+                StateEntry e = stateEntries.get(i);
+                shrink[i] = e.canShrink;
+                if (e.view.getVisibility() == GONE) continue;
+                LayoutParams own = ownParams(e.view);
+                naturalH[i] = e.view.getMeasuredHeight();
+                margins[i] = own == null ? 0 : own.topMargin + own.bottomMargin;
+                if (naturalH[i] > 0) stateTotal += naturalH[i] + margins[i];
+            }
+
+            int taken = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child == cardHost || child.getVisibility() == GONE || isStateView(child)) continue;
+                LayoutParams lp = (LayoutParams) child.getLayoutParams();
+                if (lp != null && lp.weight > 0f) continue;
+                taken += child.getMeasuredHeight() + (lp == null ? 0 : lp.topMargin + lp.bottomMargin);
+            }
+
+            LayoutParams cardLp = (LayoutParams) cardHost.getLayoutParams();
+            int cardMargins = cardLp == null ? 0 : cardLp.topMargin + cardLp.bottomMargin;
+            int room = CardLayout.cardRoom(availH, getPaddingTop() + getPaddingBottom(), taken, cardMargins);
+            int initialCap = CardLayout.cardCap(room, stateTotal, availH);
+            int cardChrome = verticalChromeBetween(shell.view, cardHost);
+            int cardNatural = cardChrome + shell.body.getMeasuredHeight();
+            int sRoom = CardLayout.stateRoom(room, cardNatural, initialCap);
+            int[] caps = CardLayout.stateCaps(naturalH, margins, sRoom, shrink);
+            int keptState = 0;
+            boolean changed = false;
+            for (int i = 0; i < n; i++) {
+                if (caps[i] > 0) keptState += caps[i] + margins[i];
+                if (caps[i] != naturalH[i]) {
+                    View sv = stateEntries.get(i).view;
+                    LayoutParams lp = (LayoutParams) sv.getLayoutParams();
+                    if (caps[i] <= 0) {
+                        lp.height = 0;
+                        lp.topMargin = 0;
+                        lp.bottomMargin = 0;
+                    } else {
+                        lp.height = caps[i];
+                    }
+                    forcePath(sv, this);
+                    changed = true;
+                }
+            }
+            int finalCardCap = CardLayout.cardCap(room, keptState, availH);
+            cardInnerCap = Math.max(1, finalCardCap - cardChrome);
+            if (shell.measuredCap() != cardInnerCap || cardHost.getMeasuredHeight() > finalCardCap) {
+                forcePath(shell.scroll, this);
+                changed = true;
+            }
+            if (changed) super.onMeasure(w, h);
+        }
+
+        private boolean isStateView(View v) {
+            for (StateEntry e : stateEntries) if (e.view == v) return true;
+            return false;
+        }
+
+        private LayoutParams ownParams(View v) {
+            ViewGroup.LayoutParams cur = v.getLayoutParams();
+            if (!(cur instanceof LayoutParams)) return null;
+            LayoutParams saved = savedParams.get(v);
+            if (saved == null) {
+                saved = new LayoutParams((LayoutParams) cur);
+                savedParams.put(v, saved);
+            }
+            return saved;
+        }
+
+        private static int verticalChromeBetween(View inner, View outerInclusive) {
+            int sum = 0;
+            View cur = inner;
+            while (cur != null && cur != outerInclusive) {
+                ViewGroup.LayoutParams gp = cur.getLayoutParams();
+                if (gp instanceof MarginLayoutParams) {
+                    MarginLayoutParams mp = (MarginLayoutParams) gp;
+                    sum += mp.topMargin + mp.bottomMargin;
+                }
+                ViewParent p = cur.getParent();
+                if (!(p instanceof View)) break;
+                View pv = (View) p;
+                sum += pv.getPaddingTop() + pv.getPaddingBottom();
+                cur = pv;
+            }
+            return sum;
+        }
+
+        private int over(int availH) {
+            int used = getPaddingTop() + getPaddingBottom();
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v.getVisibility() == GONE) continue;
+                LayoutParams p = (LayoutParams) v.getLayoutParams();
+                used += v.getMeasuredHeight() + (p == null ? 0 : p.topMargin + p.bottomMargin);
+            }
+            return used - availH;
+        }
     }
 }

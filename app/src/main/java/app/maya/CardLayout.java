@@ -4,56 +4,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Fits a card's text and its choices into the room the panel has (see Bubble.buildPanel and
- * ChatActivity.renderApproval). The text always gets its full height first:
- * 1. If text plus single-column choices fit, show everything without scrolling.
- * 2. Else if pairing adjacent short choices two in a row makes everything fit, pair them.
- * 3. Else if full text plus at least the first two choices (and a "More below" sign) fit, scroll only the choices.
- * 4. Else let the whole card scroll as one (text first, choices and buttons under it) with a "More below" sign,
- *    so nobody reaches the buttons without passing the words.
+ * The rules of an approval or question card, for the floating chat (Bubble) and the full chat (ChatActivity) alike.
+ * One card is one column in one scroller: label, the full text, then the choices and the buttons, in that order.
+ * There are no modes: a card taller than its room scrolls, and a "More below" sign shows exactly while more can be
+ * scrolled (see CardViews.Shell). So no button is reachable in a long card without scrolling past all the words, and
+ * a short card shows everything at once.
+ * The choices are packed into rows once, when the card is built, from the labels' widths and the card's width (two
+ * short neighbours side by side, order kept); they are packed again, as a whole, only when that width or the font
+ * changes, never while measuring.
  * Plain Java, so the rules are tested directly on the JVM.
  */
 final class CardLayout {
-    /** Inner text/answers take their full height when the whole card is the scroller (fits in a MeasureSpec). */
-    static final int UNBOUNDED = 1_000_000;
-
-    enum Mode {
-        /** Full text and all single-column choices fit without scrolling. */
-        FIT,
-        /** Full text and all choices fit when adjacent short choices are placed two in a row. */
-        PAIRED_FIT,
-        /** Full text is visible; choices scroll with at least the first two visible and a "More below" sign. */
-        SCROLL_OPTIONS,
-        /** Text alone is too tall for fixed buttons/choices: whole card scrolls as one with a "More below" sign. */
-        WHOLE_CARD
-    }
-
-    static final class Plan {
-        final Mode mode;
-        /** Cap for the inner text scroller (full text height, or UNBOUNDED when whole card scrolls). */
-        final int textMax;
-        /** Cap for the inner options scroller (0 when no choices, or UNBOUNDED when whole card scrolls). */
-        final int optionsMax;
-        /** True when adjacent short choices are placed two in a row. */
-        final boolean paired;
-        /** True when the whole card scrolls as a single scroller, text first and buttons under it. */
-        final boolean wholeCardScrolls;
-        /** True whenever content is cut below the visible area and a visible "More below" sign must show. */
-        final boolean moreBelow;
-        /** Option indices per row (length 1 for full-width, length 2 for two in a row). */
-        final int[][] rows;
-
-        Plan(Mode mode, int textMax, int optionsMax, boolean paired, boolean wholeCardScrolls,
-             boolean moreBelow, int[][] rows) {
-            this.mode = mode;
-            this.textMax = textMax;
-            this.optionsMax = optionsMax;
-            this.paired = paired;
-            this.wholeCardScrolls = wholeCardScrolls;
-            this.moreBelow = moreBelow;
-            this.rows = rows;
-        }
-    }
+    /** The least share of the panel the card keeps while the keyboard is open or in landscape: 40%. */
+    static final int MIN_SHARE_PERCENT = 40;
 
     private CardLayout() {
     }
@@ -61,29 +24,78 @@ final class CardLayout {
     /**
      * Room the card may take so it and the whole message box sit above the navigation bar.
      * window is the chat column's height (or the screen); padding is the root's own padding (status and navigation
-     * bars); taken is every visible sibling except the card and the shrinking message list; other is the card's
-     * own margins.
+     * bars); taken is every visible fixed sibling (header, message box); other is the card's own margins.
      */
     static int cardRoom(int window, int padding, int taken, int other) {
         return Math.max(1, Math.max(0, window) - Math.max(0, padding) - Math.max(0, taken) - Math.max(0, other));
     }
 
     /**
-     * When even the shortest text area cannot fit with the rest of the card, the whole card scrolls so every
-     * button stays reachable and the message box stays whole.
+     * The most height the card may take. room is what is left once the fixed parts (header, message box) are in and
+     * the chat list has given up all of its height; state is the height of the chat's state lines, which give up their
+     * room next. The card keeps at least 40% of the panel (never more than room, so the message box stays whole).
      */
-    static boolean wholeCardScrolls(int room, int shortest) {
-        return Math.max(0, shortest) > Math.max(1, room);
+    static int cardCap(int room, int state, int panel) {
+        int r = Math.max(1, room);
+        int floor = Math.min(r, Math.max(1, Math.max(0, panel) * MIN_SHARE_PERCENT / 100));
+        return Math.max(floor, r - Math.max(0, state));
     }
 
-    /** A text area cut down to whole lines under its top padding (less than one line of room is left as it is). */
-    static int wholeLines(int room, int top, int line) {
-        return line > 0 && room - top >= line ? top + (room - top) / line * line : room;
+    /** The room the state lines keep under a card of natural height cardNatural capped at cap. */
+    static int stateRoom(int room, int cardNatural, int cap) {
+        return Math.max(0, Math.max(1, room) - Math.min(Math.max(0, cardNatural), Math.max(0, cap)));
     }
 
     /**
-     * Packs adjacent short choices two in a row whenever both fit in half the available row width
-     * (preserving order). Each row holds 1 or 2 option indices.
+     * How much height each state line keeps within stateBudget, given in give-up order (index 0 gives up its room
+     * first; the last index is kept longest). A shrinkable state box (e.g. a state scroller) takes partial remaining
+     * room; a fixed state bar folds cleanly to 0 when its full height and margins do not fit.
+     */
+    static int[] stateCaps(int[] heights, int[] margins, int stateBudget, boolean[] canShrink) {
+        int n = heights == null ? 0 : heights.length;
+        int[] out = new int[n];
+        int left = Math.max(0, stateBudget);
+        for (int i = n - 1; i >= 0; i--) {
+            int h = Math.max(0, heights[i]);
+            if (h == 0) continue;
+            int m = margins != null && i < margins.length ? Math.max(0, margins[i]) : 0;
+            if (h + m <= left) {
+                out[i] = h;
+                left -= h + m;
+            } else if (canShrink != null && i < canShrink.length && canShrink[i] && left > m) {
+                out[i] = left - m;
+                left = 0;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether a waiting card is shown in the floating panel right now: only when a card waits, no picker/chats list
+     * is open, and the panel is showing the chat the card belongs to (or the card comes from outside Maya's chats).
+     */
+    static boolean cardVisibleInPanel(boolean hasPendingCard, String cardChatId,
+                                      String currentChatId, boolean showingList) {
+        if (!hasPendingCard || showingList) return false;
+        return cardChatId == null || cardChatId.equals(currentChatId);
+    }
+
+    /**
+     * The "More below" sign shows exactly while more can be scrolled: the content (whole card column) is taller than
+     * the scroller's window and the window is not at its end yet.
+     */
+    static boolean moreBelow(int content, int window, int scrollY) {
+        return Math.max(0, scrollY) < scrollRange(content, window);
+    }
+
+    /** How far the card's scroller can move: 0 when everything is visible at once. */
+    static int scrollRange(int content, int window) {
+        return Math.max(0, Math.max(0, content) - Math.max(0, window));
+    }
+
+    /**
+     * Packs adjacent short choices two in a row whenever both fit in half the row's width (order kept). Each row holds
+     * 1 or 2 option indices.
      */
     static int[][] pairRows(int[] optionWidths, int rowWidth, int gap) {
         int n = optionWidths == null ? 0 : optionWidths.length;
@@ -105,110 +117,76 @@ final class CardLayout {
         return rows.toArray(new int[0][]);
     }
 
-    /** Height of each packed row: the taller of the row's choices. */
-    static int[] rowHeights(int[][] rows, int[] optionHeights) {
-        if (rows == null || rows.length == 0) return new int[0];
-        int[] out = new int[rows.length];
+    /** Compact key of a row grouping, so the rows are rebuilt only when the grouping itself changes. */
+    static String rowsKey(int[][] rows) {
+        if (rows == null) return "";
+        StringBuilder sb = new StringBuilder();
         for (int r = 0; r < rows.length; r++) {
-            int h = 0;
-            for (int idx : rows[r]) {
-                if (optionHeights != null && idx >= 0 && idx < optionHeights.length) {
-                    h = Math.max(h, Math.max(0, optionHeights[idx]));
-                }
+            if (r > 0) sb.append('|');
+            for (int c = 0; c < rows[r].length; c++) {
+                if (c > 0) sb.append(',');
+                sb.append(rows[r][c]);
             }
-            out[r] = h;
         }
-        return out;
-    }
-
-    /** Height required to keep at least the first two choices in view (or the only choice if there is one). */
-    static int firstTwoHeight(int[][] rows, int[] rowHeights) {
-        if (rows == null || rows.length == 0 || rowHeights == null || rowHeights.length == 0) return 0;
-        if (rows[0].length >= 2 || rows.length == 1) return Math.max(0, rowHeights[0]);
-        return Math.max(0, rowHeights[0]) + Math.max(0, rowHeights[1]);
+        return sb.toString();
     }
 
     /**
-     * Plans the card layout for a room of {@code room} px and fixed chrome of {@code fixed} px (header, padding,
-     * margins, countdown/heard row, and bottom buttons such as Skip/Type my own or Deny/Change/Approve).
+     * Whether the rows packed for (width, font) must be packed again for (newWidth, newFont): only when the width or
+     * the font changed. A new card, a keyboard or a changed room never repacks.
      */
-    static Plan plan(int room, int fixed, int textFull, int[] singleHeights,
-                     int[] optionWidths, int rowWidth, int gap, int moreSignHeight) {
-        int availRoom = Math.max(1, room);
-        int chrome = Math.max(0, fixed);
-        int text = Math.max(0, textFull);
-        int sign = Math.max(0, moreSignHeight);
-        int budget = availRoom - chrome;
-        int n = singleHeights == null ? 0 : singleHeights.length;
-
-        if (n == 0) {
-            if (text <= budget) {
-                return new Plan(Mode.FIT, text, 0, false, false, false, new int[0][]);
-            }
-            return new Plan(Mode.WHOLE_CARD, UNBOUNDED, 0, false, true, true, new int[0][]);
-        }
-
-        int singleTotal = sum(singleHeights);
-        int[][] single = singleRows(n);
-        if (text + singleTotal <= budget) {
-            return new Plan(Mode.FIT, text, singleTotal, false, false, false, single);
-        }
-
-        int[][] pairedRows = optionWidths != null && optionWidths.length == n
-                ? pairRows(optionWidths, rowWidth, gap) : single;
-        boolean hasPair = pairedRows.length < n;
-        int[] pairedHeights = hasPair ? rowHeights(pairedRows, singleHeights) : singleHeights;
-        int pairedTotal = hasPair ? sum(pairedHeights) : singleTotal;
-        if (hasPair && text + pairedTotal <= budget) {
-            return new Plan(Mode.PAIRED_FIT, text, pairedTotal, true, false, false, pairedRows);
-        }
-
-        int[][] scrollRows = hasPair ? pairedRows : single;
-        int[] scrollHeights = hasPair ? pairedHeights : singleHeights;
-        int two = firstTwoHeight(scrollRows, scrollHeights);
-        int optSpace = budget - text - sign;
-        if (optSpace >= two && two > 0) {
-            int optCap = Math.min(hasPair ? pairedTotal : singleTotal, optSpace);
-            return new Plan(Mode.SCROLL_OPTIONS, text, optCap, hasPair, false, true, scrollRows);
-        }
-
-        return new Plan(Mode.WHOLE_CARD, UNBOUNDED, UNBOUNDED, hasPair, true, true, scrollRows);
+    static boolean repack(int width, float font, int newWidth, float newFont) {
+        return newWidth > 0 && (newWidth != width || Float.compare(font, newFont) != 0);
     }
 
-    /** The most heights the two scrolling areas may take, in pixels: {textMax, optionsMax}. */
-    static int[] fit(int available, int textFull, int[] optionHeights) {
-        int avail = Math.max(1, available);
-        int text = Math.max(0, textFull);
-        int n = optionHeights == null ? 0 : optionHeights.length;
-        if (n == 0) return new int[]{Math.min(text, avail), 0};
-        int optTotal = sum(optionHeights);
-        if (text + optTotal <= avail) return new int[]{text, optTotal};
-        int two = Math.max(0, optionHeights[0]) + (n > 1 ? Math.max(0, optionHeights[1]) : 0);
-        // Text gets its full height first whenever at least the first two choices still fit beneath it.
-        if (text + two <= avail) return new int[]{text, Math.min(optTotal, avail - text)};
-        // Fallback when text alone is too tall to leave room for two choices (callers using plan()
-        // switch to whole-card scrolling; fit() still keeps a valid non-overflowing split).
-        int textMin = Math.min(text, Math.max(1, avail / 5));
-        int optMin = Math.min(two, Math.max(0, avail - textMin));
-        if (optMin == 0 && two > 0) optMin = Math.min(two, Math.max(0, avail / 2));
-        int opt = Math.max(optMin, Math.min(optTotal, Math.max(optMin, avail - textMin)));
-        int textRoom = Math.min(text, Math.max(1, avail - opt));
-        if (textRoom < textMin && opt > optMin) {
-            opt = Math.max(optMin, avail - textMin);
-            textRoom = Math.min(text, Math.max(1, avail - opt));
+    /**
+     * Where each block of a card's single column sits (top, bottom), stacked top to bottom with gap pixels between
+     * them: the label, the text, each choice row and the button row, in the order given. Used to reason about the
+     * card as laid out by the views: nothing overlaps and the order is kept.
+     */
+    static int[][] stack(int[] heights, int gap) {
+        int n = heights == null ? 0 : heights.length;
+        int[][] out = new int[n][2];
+        int y = 0;
+        for (int i = 0; i < n; i++) {
+            if (i > 0) y += Math.max(0, gap);
+            out[i][0] = y;
+            y += Math.max(0, heights[i]);
+            out[i][1] = y;
         }
-        return new int[]{textRoom, opt};
-    }
-
-    private static int sum(int[] xs) {
-        int t = 0;
-        for (int x : xs) t += Math.max(0, x);
-        return t;
-    }
-
-    private static int[][] singleRows(int n) {
-        int[][] out = new int[n][1];
-        for (int i = 0; i < n; i++) out[i][0] = i;
         return out;
+    }
+
+    /**
+     * Bounding boxes {left, top, right, bottom} of each choice button as built by CardViews.Choices for packed rows
+     * starting at topY inside a container of width rowWidth. Single-choice rows span the full width; paired rows split
+     * width evenly with hGap between left and right buttons, and vGap separates rows.
+     */
+    static int[][] choiceBoxes(int[][] rows, int optionCount, int topY, int rowWidth,
+                               int rowHeight, int hGap, int vGap, boolean marginOnBottom) {
+        int n = Math.max(0, optionCount);
+        int[][] boxes = new int[n][4];
+        if (rows == null || n == 0) return boxes;
+        int w = Math.max(1, rowWidth);
+        int h = Math.max(1, rowHeight);
+        int gx = Math.max(0, hGap);
+        int gy = Math.max(0, vGap);
+        int y = topY;
+        for (int[] row : rows) {
+            if (row == null || row.length == 0) continue;
+            if (!marginOnBottom) y += gy;
+            if (row.length == 1) {
+                int idx = row[0];
+                if (idx >= 0 && idx < n) boxes[idx] = new int[]{0, y, w, y + h};
+            } else {
+                int leftW = Math.max(1, (w - gx) / 2);
+                int rightX = leftW + gx;
+                if (row[0] >= 0 && row[0] < n) boxes[row[0]] = new int[]{0, y, leftW, y + h};
+                if (row[1] >= 0 && row[1] < n) boxes[row[1]] = new int[]{rightX, y, w, y + h};
+            }
+            y += h;
+            if (marginOnBottom) y += gy;
+        }
+        return boxes;
     }
 }
