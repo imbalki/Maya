@@ -133,19 +133,41 @@ public class ApprovalLimitsTest {
         assertTrue("the compose area is walked, not 12 nodes",
                 tools.contains("composeAttach") && tools.contains("walkComposeAttach"));
         assertFalse("the empty paperclip is not an attachment", tools.contains("rowHasAttach"));
-        assertTrue("the send mark is per job", guard.contains("pendingSendFor") && guard.contains("pendingSendRun"));
-        assertTrue(tools.contains("endSendMarkIfEmpty"));
+        assertTrue("the send mark is a map by job",
+                guard.contains("ConcurrentHashMap") && guard.contains("pendingSend")
+                        && guard.contains("private static String jobId()"));
+        assertFalse(guard.contains("pendingSendFor"));
+        assertFalse(guard.contains("pendingSendRun"));
+        assertFalse(guard.contains("pendingSendPkg"));
+        assertTrue(tools.contains("endSendMarkIfCleared"));
+        assertFalse(tools.contains("endSendMarkIfEmpty"));
+        assertFalse(tools.contains("contactListRow"));
+        assertEquals("", Tools.low(null));
+        assertEquals("abc", Tools.low("ABC"));
+        assertTrue(tools.contains("low(n.getViewIdResourceName())"));
+        assertFalse(tools.contains("str(n.getViewIdResourceName()).toLowerCase"));
+        assertFalse(tools.contains("str(p.getClassName()).toLowerCase"));
+        int safety = tools.indexOf("\"safety_error\"");
+        assertTrue("an exception in the send check shows a card", safety >= 0);
+        String catchBit = tools.substring(Math.max(0, safety - 280), Math.min(tools.length(), safety + 280));
+        assertTrue(catchBit.contains("catch (InterruptedException"));
+        assertTrue(catchBit.contains("catch (Exception"));
+        assertTrue(catchBit.contains("Guard.Must.SEND"));
         String prompt = TestFiles.read("linux/system-prompt.md");
         assertTrue(prompt.contains("Call confirm before a send"));
+        assertTrue(prompt.contains("Call it last, when the receiver, the text and any attachment are in place"));
         assertTrue(prompt.contains("Do not call confirm before a pay, delete or settings press"));
         String mcp = TestFiles.read("src/main/java/app/maya/McpServer.java");
         assertTrue(mcp.contains("call confirm before a send"));
+        assertTrue(mcp.contains("when the receiver, the text and any attachment are in place"));
         assertTrue(mcp.contains("do not call confirm before a pay, delete or settings press"));
         String lite = TestFiles.read("linux/lite-prompt.md");
         assertTrue(lite.contains("Call it before a send"));
+        assertTrue(lite.contains("Call it last, when the receiver, the text and any attachment are in place"));
         String spec = tools.substring(tools.indexOf("t.put(tool(\"confirm\""),
                 tools.indexOf("t.put(tool(\"ask\""));
         assertTrue(spec.contains("Call confirm before a send"));
+        assertTrue(spec.contains("Call it last, when the receiver, the text and any attachment are in place"));
     }
 
     @Test
@@ -170,8 +192,8 @@ public class ApprovalLimitsTest {
         assertTrue("the mark stays after Attach", Guard.forceSendCard(wa, "Done", null, false));
         Guard.forget("t");
         Guard.markSendConfirm(wa);
-        assertFalse("a contact-list row gets no card", Guard.forceSendCard(wa, "Alice", null, false, true));
-        assertTrue("a name that is not a contact row still cards", Guard.forceSendCard(wa, "Alice", null, false, false));
+        assertTrue("a contact-list row gets the card while the mark is on",
+                Guard.forceSendCard(wa, "Alice", null, false));
         assertFalse("left the app", Guard.forceSendCard("com.google.android.gm", "Done", null, false));
         assertFalse("leaving ends the mark", Guard.forceSendCard(wa, "Done", null, false));
         Guard.markSendConfirm(wa);
@@ -180,10 +202,16 @@ public class ApprovalLimitsTest {
         Guard.sendCardShown();
         assertTrue("the mark stays when a send card is answered",
                 Guard.forceSendCard(wa, "Done", null, false));
-        Guard.endSendMarkIfEmpty("still typed");
+        Guard.endSendMarkIfCleared("still typed", "still typed");
         assertTrue("a filled box keeps the mark", Guard.forceSendCard(wa, "Done", null, false));
-        Guard.endSendMarkIfEmpty("");
-        assertFalse("empty box after an approved press ends the mark",
+        Guard.endSendMarkIfCleared("", "");
+        assertTrue("an empty box at any other time ends nothing", Guard.forceSendCard(wa, "Done", null, false));
+        Guard.endSendMarkIfCleared(null, "");
+        assertTrue("an unreadable box before the press ends nothing", Guard.forceSendCard(wa, "Done", null, false));
+        Guard.endSendMarkIfCleared("hi", null);
+        assertTrue("an unreadable box after the press ends nothing", Guard.forceSendCard(wa, "Done", null, false));
+        Guard.endSendMarkIfCleared("hi", "");
+        assertFalse("a filled box emptied by an approved press ends the mark",
                 Guard.forceSendCard(wa, "Done", null, false));
         Guard.markSendConfirm(wa);
         Guard.screenTaken();
@@ -191,6 +219,32 @@ public class ApprovalLimitsTest {
         Guard.markSendConfirm(wa);
         Guard.forget("t");
         assertFalse("the job ending ends the mark", Guard.forceSendCard(wa, "Done", null, false));
+    }
+
+    @Test
+    public void sendMarkIsAMapPerJob() {
+        String wa = "com.whatsapp";
+        String gm = "com.google.android.gm";
+        try {
+            McpServer.CALLER_RUN.set("job1");
+            Guard.markSendConfirm(wa);
+            McpServer.CALLER_RUN.set("job2");
+            Guard.markSendConfirm(gm);
+            McpServer.CALLER_RUN.set("job1");
+            assertTrue("job 1 still cards in WhatsApp", Guard.forceSendCard(wa, "Done", null, false));
+            McpServer.CALLER_RUN.set("job2");
+            assertTrue("job 2 still cards in Gmail", Guard.forceSendCard(gm, "Done", null, false));
+            McpServer.CALLER_RUN.set("job1");
+            assertFalse("job 1 leaving Gmail ends only job 1",
+                    Guard.forceSendCard(gm, "Done", null, false));
+            McpServer.CALLER_RUN.set("job1");
+            assertFalse("job 1's mark is gone", Guard.forceSendCard(wa, "Done", null, false));
+            McpServer.CALLER_RUN.set("job2");
+            assertTrue("job 2 is still marked", Guard.forceSendCard(gm, "Done", null, false));
+        } finally {
+            McpServer.CALLER_RUN.remove();
+            Guard.forget("t");
+        }
     }
 
     @Test

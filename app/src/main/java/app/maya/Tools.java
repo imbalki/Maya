@@ -264,7 +264,8 @@ final class Tools {
                         + "REQUIRED before posting, sending, buying, deleting, or changing settings. "
                         + "Not for putting something the user asked for in a basket or cart: that is not buying. "
                         + "Call confirm before a send: it does not show a card; Maya asks at the Send press, and the "
-                        + "card shows who, which app and the text. One approval covers one named place (site or app) and action: name "
+                        + "card shows who, which app and the text. Call it last, when the receiver, the text and any "
+                        + "attachment are in place, directly before pressing Send. One approval covers one named place (site or app) and action: name "
                         + "the site and what is uploaded, sent or run there (commands like curl too). Another site, or "
                         + "a second try somewhere else, needs a new confirm first; never upload full content as a test. "
                         + "Show the exact text or action. Returns APPROVED, DENIED, or CHANGES REQUESTED with "
@@ -3287,7 +3288,9 @@ final class Tools {
             if (!TapPlan.same(press, button(Guard.nodeAt(windows(), x, y)), true)) return TAP_CHANGED;
         }
         tapping(hit);
+        String beforeDraft = sendDraft();
         boolean ok = gesture(at(x, y), longPress ? 700 : 60);
+        Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
         return tapped(ok, longPress, x, y, was, key, cx, cy, screen);
     }
 
@@ -3397,12 +3400,14 @@ final class Tools {
         if (way == TapPlan.Way.CLICK) {
             if (!background() && svc.paused()) return "Not tapped: the user has the phone now.";
             HandBack.act();
+            String beforeDraft = sendDraft();
             long from = android.os.SystemClock.elapsedRealtime();
             boolean ok = aim.own.performAction(longPress ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
             pace(PRESS, from);
             if (!ok) return "Not tapped: this element doesn't take a direct click" + (aim.cover == null ? "" : ", and something lies over it")
                     + ". Scroll it to the middle of the screen, or try another route.";
             passThrough(false);
+            Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
             String after = afterAction(print, 1200);
             String done = tapDone(after, longPress);
             if (done != null) after = done;
@@ -3412,7 +3417,9 @@ final class Tools {
                     + (after.isEmpty() ? " Call read_screen to see the result." : after)
                     + (aim.over == TapPlan.Over.MAYBE && after.contains(NOTHING_CHANGED) ? " If it really did nothing, tap it once more: Maya then uses a finger." : "");
         }
+        String beforeDraft = sendDraft();
         boolean ok = gesture(at(aim.x, aim.y), longPress ? 700 : 60);
+        Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
         return tapped(ok, longPress, aim.x, aim.y, print, key, aim.x, aim.y, screen);
     }
 
@@ -3770,6 +3777,7 @@ final class Tools {
             Guard.log("off_limits", "block");
             return ownScreen("taps");
         }
+        try {
         AccessibilityNodeInfo reach = note != null ? note.reach : null;
         AccessibilityNodeInfo picked = element != null ? element : hit;
         if (picked == null) picked = reach;
@@ -3836,9 +3844,7 @@ final class Tools {
                 || hit != null && hit.isEditable()
                 || named != null && named.isEditable();
         if (must == null) {
-            Guard.endSendMarkIfEmpty(draft());
-            boolean contactRow = contactListRow(target) || contactListRow(hit) || contactListRow(named);
-            if (Guard.forceSendCard(pkg, label, viewId, textBox, contactRow)) must = Guard.Must.SEND;
+            if (Guard.forceSendCard(pkg, label, viewId, textBox)) must = Guard.Must.SEND;
         }
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
@@ -3908,6 +3914,12 @@ final class Tools {
         Guard.log("review", "ask");
         return review(what, card, target, draft(),
                 () -> Guard.runRule(svc, str(target.getPackageName())));
+        } catch (InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            Guard.log("safety_error", "ask");
+            return guardAction("Tap “this”", in -> tapCard(null, in), sendDraft(), true, false, false, Guard.Must.SEND);
+        }
     }
 
     /** The text about to be sent, from the field being typed in (it can take a walk of the screen), or null. */
@@ -3915,6 +3927,15 @@ final class Tools {
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence text = field == null || field.isShowingHintText() ? null : field.getText();
         return text == null ? null : text.toString();
+    }
+
+    /** Draft for the send-mark compare: null if the box can't be read. */
+    private String sendDraft() {
+        try {
+            return draft();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** App, window title, draft and button as this screen shows them now. */
@@ -3946,23 +3967,27 @@ final class Tools {
     }
 
     private AttachSeen composeAttach() {
-        AccessibilityNodeInfo field = findFocusedInput();
-        if (field == null) return AttachSeen.unsure();
-        AccessibilityNodeInfo area = field;
-        for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
-        AttachSeen seen = AttachSeen.none();
-        walkComposeAttach(area, seen);
-        return seen;
+        try {
+            AccessibilityNodeInfo field = findFocusedInput();
+            if (field == null) return AttachSeen.unsure();
+            AccessibilityNodeInfo area = field;
+            for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
+            AttachSeen seen = AttachSeen.none();
+            walkComposeAttach(area, seen);
+            return seen;
+        } catch (Exception e) {
+            return AttachSeen.unsure();
+        }
     }
 
     private static void walkComposeAttach(AccessibilityNodeInfo n, AttachSeen seen) {
         if (n == null) return;
-        String id = str(n.getViewIdResourceName()).toLowerCase(Locale.ROOT);
+        String id = low(n.getViewIdResourceName());
         String desc = str(n.getContentDescription());
         String text = str(n.getText());
-        String low = (desc + " " + text + " " + id).toLowerCase(Locale.ROOT);
+        String joined = (desc + " " + text + " " + id).toLowerCase(Locale.ROOT);
         boolean namedBtn = n.isClickable() && (eqAttachBtn(desc) || eqAttachBtn(text));
-        if (!namedBtn && (low.contains("attached") || low.contains("attachment") || low.contains("remove attachment"))) {
+        if (!namedBtn && (joined.contains("attached") || joined.contains("attachment") || joined.contains("remove attachment"))) {
             seen.present = true;
             String label = text == null || text.trim().isEmpty() ? desc : text;
             if (label != null && !label.trim().isEmpty() && !eqAttachBtn(label)) seen.name = label.trim();
@@ -3975,20 +4000,6 @@ final class Tools {
         String l = label.trim();
         return l.equalsIgnoreCase("attach") || l.equalsIgnoreCase("add attachment")
                 || l.equalsIgnoreCase("attach file") || l.equalsIgnoreCase("paperclip");
-    }
-
-    /** A row in a contact list: choosing it while the send mark is on gets no card. */
-    private static boolean contactListRow(AccessibilityNodeInfo n) {
-        if (n == null) return false;
-        boolean inList = false, contact = false;
-        for (AccessibilityNodeInfo p = n; p != null; p = p.getParent()) {
-            String c = str(p.getClassName()).toLowerCase(Locale.ROOT);
-            String id = str(p.getViewIdResourceName()).toLowerCase(Locale.ROOT);
-            if (c.contains("listview") || c.contains("recyclerview") || c.contains("gridview")
-                    || c.contains("adapterview")) inList = true;
-            if (c.contains("contact") || id.contains("contact")) contact = true;
-        }
-        return inList && contact;
     }
 
     /**
@@ -4235,6 +4246,11 @@ final class Tools {
         return s == null ? null : s.toString();
     }
 
+    /** Lowercase, never null: a missing class, id, text or description is "". */
+    static String low(CharSequence s) {
+        return s == null ? "" : s.toString().toLowerCase(Locale.ROOT);
+    }
+
     private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo n, boolean longPress) {
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 8; i++) {
@@ -4340,6 +4356,7 @@ final class Tools {
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
+            String beforeDraft = sendDraft();
             Thread.sleep(150);
             HandBack.act();
             CharSequence sendsIn = target.getPackageName();
@@ -4349,6 +4366,7 @@ final class Tools {
                 used(sendsIn);
                 settle(before, false, Settle.APPEAR_MS); // the screen given with the answer is the one it led to
             }
+            Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
             result += sent ? " Pressed enter: submitted." : " Enter action not supported here; tap the send button instead.";
         }
         return result;

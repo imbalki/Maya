@@ -208,6 +208,7 @@ final class Guard {
     }
 
     private static String words(String id) {
+        if (id == null) return "";
         return id.toLowerCase(Locale.ROOT).replaceAll("[-_./:\\s]+", " ").trim();
     }
 
@@ -305,8 +306,16 @@ final class Guard {
     private static String approvedRun;
     /** What the pending approval's confirm said: a message whose text is known must be that one (see takeApproval). */
     private static String approvedText;
-    /** After confirm for a send: this job's next press in this package gets a send card. Per job, never shared. */
-    private static String pendingSendPkg, pendingSendFor, pendingSendRun;
+    /** After confirm for a send: this job's next press in this package gets a send card. Map by job id. */
+    private static final class SendMark {
+        final String pkg, who, run;
+        SendMark(String pkg, String who, String run) {
+            this.pkg = pkg;
+            this.who = who;
+            this.run = run;
+        }
+    }
+    private static final java.util.Map<String, SendMark> pendingSend = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Apps that start on "hard limit": messaging, email, social, calls, shopping, payments, banking. */
     private static final java.util.Set<String> HARD_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -898,45 +907,44 @@ final class Guard {
     static synchronized void forget(String chat) {
         if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
-        if (pendingSendFor == null || java.util.Objects.equals(pendingSendFor, chat)) clearSendMark();
+        pendingSend.entrySet().removeIf(e -> e.getValue().who == null || java.util.Objects.equals(e.getValue().who, chat));
+    }
+
+    private static String jobId() {
+        String run = McpServer.CALLER_RUN.get();
+        if (run != null && !run.isEmpty()) return "run:" + run;
+        String w = who();
+        if (w != null && !w.isEmpty()) return "who:" + w;
+        return "none";
     }
 
     /**
      * Confirm for a send: a later press in this app that is not Back, Up, Close, Cancel, Search, a text box or a
      * scroll gets a send card, even if the button is not recognised as Send. Back/Close/Cancel keep the mark.
-     * Attach, Add attachment, Emoji and a contact-list row get no card. The mark ends when the text box is empty
-     * after an approved press, Maya leaves the app, or the job ends.
+     * Attach, Add attachment and Emoji get no card. A contact-list row gets the card. The mark ends when the app is
+     * left, the job ends, or an approved press emptied a text box that had text.
      */
     static synchronized void markSendConfirm(String pkg) {
-        pendingSendFor = who();
-        pendingSendRun = McpServer.CALLER_RUN.get();
-        pendingSendPkg = pkg == null || pkg.isEmpty() ? null : pkg;
+        pendingSend.put(jobId(), new SendMark(pkg == null || pkg.isEmpty() ? null : pkg, who(),
+                McpServer.CALLER_RUN.get()));
     }
 
     /**
      * True when this press should get a send card because of the confirm mark. Harmless nav, a text box, Attach,
-     * Add attachment, Emoji and a contact-list row do not; an icon with no label does. Leaving the app ends the mark.
+     * Add attachment and Emoji do not; an icon with no label does. Leaving the app ends this job's mark.
      */
     static synchronized boolean forceSendCard(String pkg, String label, String viewId, boolean textBox) {
-        return forceSendCard(pkg, label, viewId, textBox, false);
-    }
-
-    static synchronized boolean forceSendCard(String pkg, String label, String viewId, boolean textBox,
-            boolean contactRow) {
-        if (pendingSendPkg == null) return false;
-        if (pendingSendFor != null && !java.util.Objects.equals(pendingSendFor, who())) return false;
-        if (pendingSendRun != null && !java.util.Objects.equals(pendingSendRun, McpServer.CALLER_RUN.get())) {
-            clearSendMark();
-            return false;
-        }
+        SendMark m = pendingSend.get(jobId());
+        if (m == null || m.pkg == null) return false;
+        if (m.who != null && !java.util.Objects.equals(m.who, who())) return false;
         if (pkg == null) return false;
-        if (!pendingSendPkg.equals(pkg)) {
-            clearSendMark();
+        if (!m.pkg.equals(pkg)) {
+            pendingSend.remove(jobId());
             return false;
         }
         if (textBox) return false;
         if (harmlessNav(label, viewId)) return false;
-        if (contactRow || namedAttachOrEmoji(label)) return false;
+        if (namedAttachOrEmoji(label)) return false;
         return true;
     }
 
@@ -946,18 +954,22 @@ final class Guard {
         return eqWord(l, "attach") || eqWord(l, "add attachment") || eqWord(l, "emoji");
     }
 
-    /** The compose box is empty after an approved press: this job's send mark is done. */
-    static synchronized void endSendMarkIfEmpty(String draft) {
-        if (pendingSendPkg == null) return;
-        if (draft == null || draft.trim().isEmpty()) clearSendMark();
+    /**
+     * After an approved press: end this job's mark only if a text box that had text is empty now.
+     * An empty or unreadable box at any other time ends nothing.
+     */
+    static synchronized void endSendMarkIfCleared(String before, String after) {
+        if (before == null || before.trim().isEmpty()) return;
+        if (after == null || !after.trim().isEmpty()) return;
+        pendingSend.remove(jobId());
     }
 
     private static void clearSendMark() {
-        pendingSendPkg = pendingSendFor = pendingSendRun = null;
+        pendingSend.clear();
     }
 
     static synchronized void sendCardShown() {
-        // the mark stays through the card; endSendMarkIfEmpty / leaving the app / forget end it
+        // the mark stays through the card; leaving the app, the job ending, or a cleared box end it
     }
 
     /** Use the pending approval, if any (one approval, one action). */
@@ -1312,7 +1324,7 @@ final class Guard {
     static String settingsKind(AccessibilityNodeInfo n, String activity) {
         for (int i = 0; n != null && i < 8; i++, n = n.getParent()) {
             String cls = str(n.getClassName());
-            if (activity != null && !activity.isEmpty()) cls = cls + " " + activity;
+            if (activity != null && !activity.isEmpty()) cls = (cls == null ? "" : cls) + " " + activity;
             String k = securityKind(str(n.getPackageName()), n.getViewIdResourceName(), buttonLabel(n), cls,
                     n.isCheckable());
             if (k != null) return k;
@@ -1326,7 +1338,7 @@ final class Guard {
         if (settingsKind(n, activity) != null) return true;
         String pkg = str(n.getPackageName());
         String cls = str(n.getClassName());
-        if (activity != null && !activity.isEmpty()) cls = cls + " " + activity;
+        if (activity != null && !activity.isEmpty()) cls = (cls == null ? "" : cls) + " " + activity;
         AccessibilityNodeInfo sw = switchNode(n);
         boolean checkable = sw != null;
         Boolean checked = sw == null ? null : sw.isChecked();
