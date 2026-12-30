@@ -43,12 +43,15 @@ public class ComposerAndQueueFixesTest {
         assertFalse(JobWait.keepsComposerAndCard(JobWait.NotePlace.UNCLEAR));
         assertFalse(JobWait.keepsComposerAndCard(JobWait.NotePlace.QUESTION));
 
-        // Typed "yes" NEVER counts as approval for any approval action.
-        for (MayaCards.Action action : new MayaCards.Action[]{
-                MayaCards.Action.MESSAGE, MayaCards.Action.CALL, MayaCards.Action.PAYMENT,
-                MayaCards.Action.DELETE, MayaCards.Action.OTHER, MayaCards.Action.UNCLEAR}) {
-            assertFalse("TYPED must never approve " + action,
-                    VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TYPED, true));
+        // Typed "yes" NEVER counts as approval for any approval action (only QUESTION accepts typed answers).
+        for (MayaCards.Action action : MayaCards.Action.values()) {
+            if (action == MayaCards.Action.QUESTION) {
+                assertTrue("TYPED answers QUESTION",
+                        VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TYPED, true));
+            } else {
+                assertFalse("TYPED must never approve " + action,
+                        VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TYPED, true));
+            }
         }
     }
 
