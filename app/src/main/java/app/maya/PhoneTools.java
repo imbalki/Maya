@@ -290,12 +290,15 @@ final class PhoneTools {
         Intent send = new Intent(Intent.ACTION_SEND);
         if (!path.isEmpty()) {
             File f = agentFile(path);
-            File out = FilesProvider.shareFile(svc, f.getName());
+            String chat = McpServer.CALLER_CHAT.get();
+            File out = FilesProvider.shareFile(svc, chat, f.getName());
+            if (out == null) return "Could not share that file from this chat.";
             copy(new FileInputStream(f), new java.io.FileOutputStream(out));
-            Uri u = FilesProvider.shareUri(f.getName());
+            Uri u = FilesProvider.shareUri(chat, out.getName());
+            if (u == null) return "Could not share that file from this chat.";
             send.setType(svc.getContentResolver().getType(u)).putExtra(Intent.EXTRA_STREAM, u)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            send.setClipData(ClipData.newRawUri(f.getName(), u));
+            send.setClipData(ClipData.newRawUri(out.getName(), u));
         } else {
             send.setType("text/plain");
         }

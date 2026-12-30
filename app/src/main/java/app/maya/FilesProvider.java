@@ -124,17 +124,79 @@ public class FilesProvider extends ContentProvider {
         return out;
     }
 
-    /** A file from Maya's Linux handed to the share sheet (share): a copy, by its name. */
-    static File shareFile(android.content.Context c, String name) {
-        File dir = new File(c.getCacheDir(), "share");
-        File[] old = dir.listFiles();
-        if (old != null) for (File f : old) f.delete(); // one share at a time
-        dir.mkdirs();
+    /** True when chat can name a share-cache folder: letters, digits, _ and - only. */
+    static boolean shareChatOk(String chat) {
+        return chat != null && chat.matches("[A-Za-z0-9_-]{1,64}");
+    }
+
+    /** True when name is a single file name, not a path. */
+    static boolean shareNameOk(String name) {
+        return name != null && !name.isEmpty() && name.indexOf('/') < 0 && name.indexOf('\\') < 0
+                && !name.equals(".") && !name.equals("..") && !name.startsWith(".") && !name.contains("..");
+    }
+
+    /** This chat's folder under cache/share. Null when the chat is not theirs. */
+    static File shareDir(File cacheDir, String chat) {
+        if (cacheDir == null || !shareChatOk(chat)) return null;
+        return new File(new File(cacheDir, "share"), chat);
+    }
+
+    /**
+     * A unique name in dir: the original stem plus milliseconds, then a counter if that file is already there.
+     */
+    static String uniqueShareName(File dir, String name, long nowMs) {
+        if (!shareNameOk(name)) return null;
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        String candidate = base + "_" + nowMs + ext;
+        int n = 0;
+        while (dir != null && new File(dir, candidate).exists()) {
+            n++;
+            if (n > 999) return null;
+            candidate = base + "_" + nowMs + "_" + n + ext;
+        }
+        return candidate;
+    }
+
+    /**
+     * A copy for this chat's share or attach. Each chat has its own folder; a write never deletes another
+     * chat's files. Names add milliseconds (and a counter) so two attaches cannot replace each other.
+     */
+    static File shareFile(File cacheDir, String chat, String name, long nowMs) {
+        File dir = shareDir(cacheDir, chat);
+        String unique = uniqueShareName(dir, name, nowMs);
+        if (dir == null || unique == null) return null;
+        if (!(dir.isDirectory() || dir.mkdirs())) return null;
+        return new File(dir, unique);
+    }
+
+    static File shareFile(android.content.Context c, String chat, String name) {
+        return c == null ? null : shareFile(c.getCacheDir(), chat, name, System.currentTimeMillis());
+    }
+
+    static String shareUriString(String chat, String name) {
+        if (!shareChatOk(chat) || !shareNameOk(name)) return null;
+        return "content://" + AUTHORITY + "/share/" + chat + "/" + name;
+    }
+
+    static Uri shareUri(String chat, String name) {
+        String s = shareUriString(chat, name);
+        return s == null ? null : Uri.parse(s);
+    }
+
+    /** The file a share URI names, or null when the chat or name is not theirs. */
+    static File shareLocated(File cacheDir, String chat, String name) {
+        File dir = shareDir(cacheDir, chat);
+        if (dir == null || !shareNameOk(name)) return null;
         return new File(dir, name);
     }
 
-    static Uri shareUri(String name) {
-        return Uri.parse("content://" + AUTHORITY + "/share/" + Uri.encode(name));
+    /** A file in cache/share/&lt;chat&gt;/. */
+    static boolean isShareCopy(File f) {
+        File chatDir = f == null ? null : f.getParentFile();
+        File root = chatDir == null ? null : chatDir.getParentFile();
+        return root != null && "share".equals(root.getName()) && shareChatOk(chatDir.getName());
     }
 
     /** A file of Maya's Linux handed out from the Files screen, with the chat whose folders it may be in (or null). */
@@ -204,8 +266,8 @@ public class FilesProvider extends ContentProvider {
             }
             return null;
         }
-        if (p.size() == 2 && "share".equals(p.get(0)) && !p.get(1).contains("/") && !p.get(1).startsWith(".")) {
-            return new File(new File(getContext().getCacheDir(), "share"), p.get(1));
+        if (p.size() == 3 && "share".equals(p.get(0))) {
+            return shareLocated(getContext().getCacheDir(), p.get(1), p.get(2));
         }
         return null;
     }
@@ -289,7 +351,7 @@ public class FilesProvider extends ContentProvider {
         MatrixCursor c = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
         String name = f.equals(apkFile(getContext())) ? "app.apk"
                 : f.getParentFile() != null && "updates".equals(f.getParentFile().getName()) ? "maya.apk"
-                : f.getParentFile() != null && "share".equals(f.getParentFile().getName()) ? f.getName()
+                : isShareCopy(f) ? f.getName()
                 : f.getParentFile() != null && "attachments".equals(f.getParentFile().getName())
                 ? Attachments.name(f.getName()) : "photo.jpg";
         c.addRow(new Object[]{name, f.length()});

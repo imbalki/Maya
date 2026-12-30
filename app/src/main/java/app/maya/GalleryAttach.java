@@ -147,20 +147,23 @@ final class GalleryAttach {
 
     /** Attach a picture this chat kept (the path screenshot keep returned). */
     private static String sendKept(MayaService svc, JSONObject a, File kept) throws Exception {
-        File out = FilesProvider.shareFile(svc, kept.getName());
+        String chat = McpServer.CALLER_CHAT.get();
+        File out = FilesProvider.shareFile(svc, chat, kept.getName());
+        if (out == null) return "Could not attach that picture. Nothing was opened.";
         try (FileInputStream in = new FileInputStream(kept);
              java.io.FileOutputStream os = new java.io.FileOutputStream(out)) {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
         }
-        Uri u = FilesProvider.shareUri(kept.getName());
+        Uri u = FilesProvider.shareUri(chat, out.getName());
+        if (u == null) return "Could not attach that picture. Nothing was opened.";
         String app = a.optString("app", GMAIL).trim();
         if (app.isEmpty()) app = GMAIL;
         Intent send = new Intent(Intent.ACTION_SEND).setType("image/jpeg")
                 .putExtra(Intent.EXTRA_STREAM, u)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        send.setClipData(ClipData.newRawUri(kept.getName(), u));
+        send.setClipData(ClipData.newRawUri(out.getName(), u));
         String to = a.optString("to").trim();
         if (!to.isEmpty()) send.putExtra(Intent.EXTRA_EMAIL, new String[]{to});
         if (!a.optString("subject").isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, a.optString("subject"));
