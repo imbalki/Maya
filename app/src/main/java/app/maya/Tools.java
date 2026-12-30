@@ -4786,7 +4786,11 @@ final class Tools {
             }
             return "Pressed back." + afterAction(before, 1000);
         }
-        if (StayOpen.refusesSystemButton(button, svc.getPackageName().equals(frontPkg()), McpServer.CALLER_CHAT.get() != null))
+        String chat = McpServer.CALLER_CHAT.get();
+        boolean mayaInFront = svc.getPackageName().equals(frontPkg());
+        String own = chat != null && mayaInFront && ("home".equals(button) || "recents".equals(button))
+                ? ownWords(chat) : null;
+        if (StayOpen.refusesSystemButton(button, mayaInFront, chat != null, own))
             return svc.getString(R.string.maya_stay_open_refused);
         int action;
         switch (button) {
@@ -4804,6 +4808,30 @@ final class Tools {
         String after = afterAction(before, 1000);
         // (home at home: it is where it was asked to be)
         return "Pressed " + button + "." + (!"back".equals(button) && after.contains(NOTHING_CHANGED) ? "" : after);
+    }
+
+    /** Owner's own chat words for this task (never notification-rule text or screen content), or null if unavailable. */
+    private String ownWords(String chat) {
+        if (chat == null || ruleRun()) return null;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return ChatHub.get(svc).ownWords(chat)[0];
+        }
+        final String[] out = new String[1];
+        final CountDownLatch got = new CountDownLatch(1);
+        svc.runOnMain(() -> {
+            try {
+                out[0] = ChatHub.get(svc).ownWords(chat)[0];
+            } finally {
+                got.countDown();
+            }
+        });
+        try {
+            if (!got.await(2, TimeUnit.SECONDS)) return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return out[0];
     }
 
     private List<ResolveInfo> launchables() {
