@@ -721,7 +721,23 @@ final class ChatHub {
      * that member in the team's chat, a team's chat sends it to the ones in to (none: the leader), any other chat as it
      * is. files, linux, to: null for none. Returns an error text, or null when sent.
      */
+    /** Where the latest sendFromUser/addNote on the main thread actually went (kept in box, waiting list, change…). */
+    private JobWait.NotePlace lastNotePlace = JobWait.NotePlace.SENT;
+
+    JobWait.NotePlace lastNotePlace() {
+        return lastNotePlace;
+    }
+
+    String noteMessage(Sessions.Session ses, JobWait.NotePlace place) {
+        return JobWait.toastFor(place,
+                noteLine(ses),
+                app.getString(R.string.maya_queue_added_waiting),
+                app.getString(R.string.maya_queue_added_unclear),
+                app.getString(R.string.maya_queue_kept_in_box));
+    }
+
     String sendFromUser(Sessions.Session ses, String text, List<String> files, List<String> linux, java.util.Collection<String> to) {
+        lastNotePlace = JobWait.NotePlace.SENT;
         CodexLive.stopSpeech(); // the person sent: nothing older may speak
         clearRetryOnNewMessage(ses);
         NotifyPrompt.markPending(app);
@@ -3285,10 +3301,17 @@ final class ChatHub {
      */
     String addNote(Sessions.Session ses, String text) {
         text = text == null ? "" : text.trim();
-        if (text.isEmpty()) return null;
-        if (sessions.find(ses.id) != ses) return null; // (deleted meanwhile: a message would bring it back)
+        if (text.isEmpty()) {
+            lastNotePlace = JobWait.NotePlace.KEPT;
+            return null;
+        }
+        if (sessions.find(ses.id) != ses) {
+            lastNotePlace = JobWait.NotePlace.KEPT;
+            return null; // (deleted meanwhile: a message would bring it back)
+        }
         if (!ses.running) {
             String err = send(ses, text, null);
+            lastNotePlace = err == null ? JobWait.NotePlace.SENT : JobWait.NotePlace.KEPT;
             // (refused, its agent being updated say: the words wait in the chat's message box, kept as its draft)
             if (err != null) {
                 ChatActivity.keepUnsent(ses, text);
@@ -3299,21 +3322,27 @@ final class ChatHub {
         boolean spoken = spokenNote != null || ses.spokenAsk;
         boolean list = canJobQueue(ses);
         boolean approval = list && approvalOpen(ses);
-        switch (JobWait.route(text, list && questionOpen(ses), approval, list)) {
+        JobWait.Route route = JobWait.route(text, list && questionOpen(ses), approval, list);
+        switch (route) {
             case QUESTION: // the agent's question waits: the words are its answer, never a request for the list
-                if (!answerQuestion(ses, text, spoken)) {
+                boolean answered = answerQuestion(ses, text, spoken);
+                lastNotePlace = JobWait.notePlace(route, text, approval, answered);
+                if (!answered) {
                     ChatActivity.keepUnsent(ses, text); // (the card went meanwhile: the words wait in the box)
                     changed();
                 }
                 return null;
             case KEEP: // "yes", "no", "stop" while an approval card waits: an answer to it (a tap), never a request
+                lastNotePlace = JobWait.notePlace(route, text, approval, false);
                 ChatActivity.keepUnsent(ses, text);
                 changed();
                 return null;
             case LIST:
+                lastNotePlace = JobWait.notePlace(route, text, approval, false);
                 enqueueJobWait(ses, text, spoken, JobWait.kindFor(text, approval));
                 return null;
             default:
+                lastNotePlace = JobWait.notePlace(route, text, approval, false);
                 return addChangeNote(ses, text);
         }
     }

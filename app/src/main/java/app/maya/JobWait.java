@@ -58,6 +58,9 @@ final class JobWait {
     /** Where words said or typed while a job runs go (KEEP: back in the message box). */
     enum Route { QUESTION, KEEP, CHANGE, LIST }
 
+    /** Where words handed to ChatHub.addNote actually went (keeps the box/card up and picks the matching message). */
+    enum NotePlace { SENT, QUESTION, CHANGE, WAITING, UNCLEAR, KEPT }
+
     enum State {
         UNCLEAR("unclear"),
         WAITING("waiting"),
@@ -179,6 +182,66 @@ final class JobWait {
         if (approvalOpen) return Kind.UNCLEAR;
         Kind k = classify(raw);
         return k == Kind.CHANGE ? Kind.UNCLEAR : k;
+    }
+
+    /** Resolves where words went while a job ran, so the composer keeps the box/card and toasts match reality. */
+    static NotePlace notePlace(Route route, String raw, boolean approvalOpen, boolean questionAnswered) {
+        if (route == null) return NotePlace.KEPT;
+        switch (route) {
+            case QUESTION:
+                return questionAnswered ? NotePlace.QUESTION : NotePlace.KEPT;
+            case KEEP:
+                return NotePlace.KEPT;
+            case LIST:
+                if (ownerWordsOnly(raw).isEmpty()) return NotePlace.KEPT;
+                return kindFor(raw, approvalOpen) == Kind.NEW ? NotePlace.WAITING : NotePlace.UNCLEAR;
+            default:
+                return NotePlace.CHANGE;
+        }
+    }
+
+    /** True when Bubble.send() / ChatActivity must keep the words in the box and leave an open approval card up. */
+    static boolean keepsComposerAndCard(NotePlace place) {
+        return place == NotePlace.KEPT;
+    }
+
+    /** Picks the short notice matching where a note actually went (null when nothing should be toasted). */
+    static String toastFor(NotePlace place, String changeMsg, String waitingMsg, String unclearMsg, String keptMsg) {
+        if (place == null) return null;
+        switch (place) {
+            case CHANGE:
+                return changeMsg;
+            case WAITING:
+                return waitingMsg;
+            case UNCLEAR:
+                return unclearMsg;
+            case KEPT:
+                return keptMsg;
+            default:
+                return null;
+        }
+    }
+
+    /** Keeps unsent words in a composer box without doubling them when the box already holds the same text. */
+    static String mergeUnsent(String now, String text) {
+        String t = text == null ? "" : text.trim();
+        String n = now == null ? "" : now.trim();
+        if (t.isEmpty()) return now == null ? "" : now;
+        if (n.isEmpty() || n.equals(t)) return t;
+        return now + "\n" + t;
+    }
+
+    /** Stable signature of the visible waiting list and its paused state so Bubble redraws on every change. */
+    static String listKey(List<Item> list, boolean paused) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(paused ? 'P' : 'A');
+        if (list != null) {
+            for (Item it : list) {
+                if (it == null || !it.visible()) continue;
+                sb.append('|').append(it.id).append(':').append(it.state.wire).append(':').append(it.jobOver ? '1' : '0');
+            }
+        }
+        return sb.toString();
     }
 
     /** Plain answers to a card, such as "yes", "no", "ok", "stop", "don't" (up to three words). */

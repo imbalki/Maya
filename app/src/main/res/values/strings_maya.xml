@@ -108,4 +108,7 @@
     <string name="maya_queue_spoken_ask">Change this job, or do it after?</string>
     <string name="maya_queue_do_it">Do it</string>
     <string name="maya_queue_unclear_ended">Do it or remove?</string>
+    <string name="maya_queue_added_waiting">Added to the waiting list</string>
+    <string name="maya_queue_added_unclear">Added to the waiting list: change this job, or do it after?</string>
+    <string name="maya_queue_kept_in_box">Kept in the message box</string>
 </resources>

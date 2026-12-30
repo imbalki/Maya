@@ -1997,10 +1997,18 @@ final class Bubble implements ChatHub.Listener {
             toast(err);
             return;
         }
+        if (JobWait.keepsComposerAndCard(hub.lastNotePlace())) {
+            String msg = hub.noteMessage(ses, hub.lastNotePlace());
+            if (msg != null) toast(msg);
+            return;
+        }
         putInput("");
         quoting.set(null);
-        if (note) toast(hub.noteLine(ses));
-        collapse();
+        if (note) {
+            String msg = hub.noteMessage(ses, hub.lastNotePlace());
+            if (msg != null) toast(msg);
+        }
+        if (pendingConfirm == null) collapse();
     }
 
     /** The quote waiting over the message box (Ui.Quoting); a chat switch takes it away. */
@@ -2218,12 +2226,14 @@ final class Bubble implements ChatHub.Listener {
                     return;
                 }
                 // (over by now: the words go as a message, which the chat shows; an open question takes them as its
-                // answer, see ChatHub.addNote, and nothing is added to the job then)
-                boolean note = ses.running && !ChatHub.questionOpen(ses);
+                // answer, see ChatHub.addNote; otherwise toast matches where they went: change, waiting list, unclear, kept)
                 ses.spokenAsk = true; // (said to the working agent: the latest request)
                 String e = hub.addNote(ses, text);
                 if (e != null) toast(e);
-                else if (note) toast(hub.noteLine(ses));
+                else {
+                    String msg = hub.noteMessage(ses, hub.lastNotePlace());
+                    if (msg != null) toast(msg);
+                }
             }
 
             @Override
@@ -2788,6 +2798,24 @@ final class Bubble implements ChatHub.Listener {
     private ScrollView stateScroll;
     private int stateRoom = Integer.MAX_VALUE;
 
+    /** Cache key for {@link #paintStateBox()} including the chat's waiting list and paused state. */
+    static String stateBoxKey(Sessions.Session ses, boolean recheck, boolean autoApplies) {
+        StringBuilder key = new StringBuilder(ses.id).append('|').append(recheck).append('|').append(ses.interrupted)
+                .append('|').append(ses.running).append('|').append(ses.pendingFreeCheck)
+                .append('|').append(ses.pendingFreeCheckFailed).append('|').append(ses.pendingFreeCheckError)
+                .append('|').append(ses.hasPendingContinuation()).append('|').append(ses.pendingSends.size())
+                .append('|').append(ses.brainName()).append('|').append(ses.autoWaitAt)
+                .append('|').append(ses.autoTriedAt).append('|').append(ses.autoWaitAt != 0 && autoApplies);
+        for (FreeModels.SavedSend ps : ses.pendingSends) {
+            key.append('|').append(ps.id).append(':').append(ps.state.wire()).append(':').append(ps.reason);
+        }
+        for (Schedules.Later l : ses.later) key.append('|').append(l.id).append('@').append(l.at);
+        synchronized (ses.jobQueue) {
+            key.append('|').append(JobWait.listKey(ses.jobQueue, ses.jobQueuePaused));
+        }
+        return key.toString();
+    }
+
     /**
      * What the chat screen shows over its message box from the chat's state, in its order (ChatCards): a rule's Check
      * again, the card of a run Android cut off, Auto waiting for a free agent, the messages scheduled for later (a tap
@@ -2797,18 +2825,9 @@ final class Bubble implements ChatHub.Listener {
         if (stateBox == null) return;
         Sessions.Session ses = sessions.current;
         boolean recheck = Triggers.canRecheck(svc, ses);
-        StringBuilder key = new StringBuilder(ses.id).append('|').append(recheck).append('|').append(ses.interrupted)
-                .append('|').append(ses.running).append('|').append(ses.pendingFreeCheck)
-                .append('|').append(ses.pendingFreeCheckFailed).append('|').append(ses.pendingFreeCheckError)
-                .append('|').append(ses.hasPendingContinuation()).append('|').append(ses.pendingSends.size())
-                .append('|').append(ses.brainName()).append('|').append(ses.autoWaitAt)
-                .append('|').append(ses.autoTriedAt).append('|').append(ses.autoWaitAt != 0 && Auto.applies(svc, ses));
-        for (FreeModels.SavedSend ps : ses.pendingSends) {
-            key.append('|').append(ps.id).append(':').append(ps.state.wire()).append(':').append(ps.reason);
-        }
-        for (Schedules.Later l : ses.later) key.append('|').append(l.id).append('@').append(l.at);
-        if (!key.toString().equals(stateKey)) {
-            stateKey = key.toString();
+        String key = stateBoxKey(ses, recheck, Auto.applies(svc, ses));
+        if (!key.equals(stateKey)) {
+            stateKey = key;
             stateBox.removeAllViews();
             if (recheck) stateBox.addView(ChatCards.recheck(svc, ses, st), ChatCards.recheckParams(svc, st));
             for (View card : new View[]{ChatCards.interrupted(svc, hub, ses, st), ChatCards.autoWait(svc, hub, ses, st)}) {

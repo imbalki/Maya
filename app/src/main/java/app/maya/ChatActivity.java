@@ -1461,6 +1461,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
             return;
         }
+        if (JobWait.keepsComposerAndCard(hub.lastNotePlace())) {
+            String msg = hub.noteMessage(ses, hub.lastNotePlace());
+            if (msg != null) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            return;
+        }
         hideComposerKeyboard();
         puttingInput = true;
         try {
@@ -1503,6 +1508,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         String err = hub.sendFromUser(ses, text, ownFiles, ownLinux, ownTo);
         if (err != null) {
             Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (JobWait.keepsComposerAndCard(hub.lastNotePlace())) {
+            String msg = hub.noteMessage(ses, hub.lastNotePlace());
+            if (msg != null) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
             return;
         }
         setInputText("");
@@ -4516,13 +4526,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     static void keepUnsent(Sessions.Session ses, String text) {
         ChatActivity a = SCREENS.get(ses.id);
         if (a != null && !a.isFinishing() && a.input != null) {
-            String now = a.input.getText().toString();
-            a.setInputText(now.trim().isEmpty() ? text : now + "\n" + text);
+            a.setInputText(JobWait.mergeUnsent(a.input.getText().toString(), text));
             a.input.setSelection(a.input.length());
             return;
         }
-        String kept = KEPT.get(ses.id);
-        KEPT.put(ses.id, kept == null || kept.trim().isEmpty() ? text : kept + "\n" + text);
+        KEPT.put(ses.id, JobWait.mergeUnsent(KEPT.get(ses.id), text));
     }
 
     /** Whether words typed in that chat wait there unsent. Main thread. */
