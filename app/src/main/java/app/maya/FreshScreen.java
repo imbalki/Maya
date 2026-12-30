@@ -22,7 +22,7 @@ final class FreshScreen {
     private static final String LITE_NOTE = " Call read_screen to see the result.";
 
     private static final Set<String> TOOLS = new HashSet<>(Arrays.asList("tap", "long_press", "type_text", "scroll",
-            "swipe", "press", "open_app", "open_url", "wait_for", "find", "do_steps"));
+            "swipe", "press", "open_app", "open_url", OpenChat.NAME, "wait_for", "find", "do_steps"));
 
     /** Answers after which there is nothing new to show, or the agent has to stop, wait or ask first. */
     private static final String[] NOTHING_TO_SHOW = {"BLOCKED", "DENIED", "STOPPED", "PAUSED", "SCREEN CHANGED",

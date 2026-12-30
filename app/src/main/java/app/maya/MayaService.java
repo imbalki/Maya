@@ -1716,7 +1716,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 }
                 return null;
             }, card, say);
-            if (!over.get() || !UNANSWERED.equals(a.text)) return a.text; // (answered, or closed, at the last moment)
+            if (!over.get() || !UNANSWERED.equals(a.text)) {
+                Tools.recordPhoneScreenTap(a, options);
+                return a.text; // (answered, or closed, at the last moment)
+            }
             Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
             return "NO ANSWER in " + AskRules.NO_ANSWER_MS / 1000 + " seconds: go on with \u201c" + fallback + "\u201d and tell the "
                     + "user that you chose it. This is not an approval of anything.";

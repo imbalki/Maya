@@ -32,7 +32,7 @@ final class ToolSwitch {
             {"info", "device_status", "notifications", "reply_notification", "location", "calendar_events",
                     "add_calendar_event", "media", "clipboard_read", "clipboard_write", "call_log", "sms_list",
                     OtpCopy.NAME},
-            {"quick", DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, "set_alarm", "set_timer", "take_photo", "notify"},
+            {"quick", DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, DirectPhone.OPEN_CHAT, "set_alarm", "set_timer", "take_photo", "notify"},
             {"talk", "confirm", "ask", "request_linux_tools"},
             {"browser", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll",
                     "browser_back", "browser_screenshot", "browser_tabs"},

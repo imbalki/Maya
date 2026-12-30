@@ -28,7 +28,8 @@ import org.json.JSONArray;
  * call. The rules are DirectRules. Nothing here writes a number or the words anywhere.
  */
 final class DirectPhone implements DirectRules.Phone {
-    static final String TEXT = "send_text", CALL = "call_contact", SEARCH = "contacts_search";
+    static final String TEXT = "send_text", CALL = "call_contact", SEARCH = "contacts_search",
+            OPEN_CHAT = OpenChat.NAME;
     private static final long SENT_MS = 60_000L, START_MS = 5000L;
 
     private final MayaService svc;
@@ -55,6 +56,16 @@ final class DirectPhone implements DirectRules.Phone {
                 + "never the Contacts app or a chat app. Returns whether one, several or none match; it never returns numbers. "
                 + "Several or none match: ask the user, never guess or use a name from a page. Messages still only go to approved contacts.",
                 Tools.props().put("name", Tools.strProp("The name as the user said it, or the number they gave")), "name"));
+        t.put(Tools.tool(OPEN_CHAT, "Open a WhatsApp or WhatsApp Business chat directly for a named contact or number, "
+                + "with optional pre-filled text or picture. Use this first for any reply, text or picture to a named "
+                + "contact in WhatsApp instead of opening the app and searching. Finds the contact with the saved contacts "
+                + "(several matches ask the user; no match says so). NEVER sends: check the fresh screen (to reply, read "
+                + "the last messages first) and tap Send when ready (Maya asks on a card)." + FreshScreen.NOTE,
+                Tools.props().put("app", Tools.strProp("App: \"whatsapp\" (default) or \"whatsapp_business\""))
+                        .put("to", Tools.strProp("The contact's name as the user said it, or the number they gave"))
+                        .put("text", Tools.strProp("Optional: message text to pre-fill (or caption with a picture)"))
+                        .put("picture", Tools.strProp("Optional: path of a picture kept or shown in this chat, or in /root/.maya/work")),
+                "app", "to"));
     }
 
     static String run(MayaService svc, SendRules.Channel ch, String to, String text) throws InterruptedException {
@@ -74,6 +85,60 @@ final class DirectPhone implements DirectRules.Phone {
         DirectPhone p = new DirectPhone(svc);
         String words = DirectRules.MEMORY.words(p.chat(), p.mark(), p.ownWords());
         return DirectRules.search(name, p.contacts(true), words, p.numbers(), p.region());
+    }
+
+    /** Resolved contact for {@code open_chat}: either one target or an error message (never leaking numbers/names). */
+    static final class ChatTarget {
+        final DirectRules.Target target;
+        final String error;
+
+        ChatTarget(DirectRules.Target target, String error) {
+            this.target = target;
+            this.error = error;
+        }
+    }
+
+    /**
+     * Resolves a contact for {@code open_chat} using the same contact lookup rules as {@code send_text}:
+     * several matches ask the owner on Maya's choice card; no match says so; numbers without a country code use the
+     * phone's country (SIM, network, or locale).
+     */
+    static ChatTarget resolveForChat(MayaService svc, String to, String appLabel) throws InterruptedException {
+        if (to == null || to.trim().isEmpty()) {
+            return new ChatTarget(null, "Not opened: say who the chat is for (contact name or number).");
+        }
+        DirectPhone p = new DirectPhone(svc);
+        if (p.over()) return new ChatTarget(null, "Not opened: the task was stopped.");
+        String region = p.chatRegion();
+        ContactNames.NumberNorm norm = ContactNames.e164(region);
+        String mark = p.mark();
+        String words = DirectRules.MEMORY.words(p.chat(), mark, p.ownWords());
+        DirectRules.Found f = DirectRules.find(to.trim(), p.contacts(SendRules.digits(to.trim()) == null), words, norm, region);
+        if (f.why != null) return new ChatTarget(null, "Not opened: " + f.why);
+        if (f.targets.size() == 1) return new ChatTarget(f.targets.get(0), null);
+        List<String> names = new ArrayList<>();
+        for (DirectRules.Target t : f.targets) names.add(p.who(t));
+        DirectRules.Answer a = p.ask(MayaCards.Action.MESSAGE,
+                svc.getString(R.string.maya_open_chat_which, appLabel), names, f.targets);
+        if (a.pick == DirectRules.Pick.ONE && a.index >= 0 && a.index < f.targets.size()) {
+            return new ChatTarget(f.targets.get(a.index), null);
+        }
+        if (a.pick == DirectRules.Pick.WORDS && !VoiceAnswers.refuses(a.words)) {
+            DirectRules.MEMORY.said(p.chat(), mark, a.words);
+            return new ChatTarget(null, "Not opened: " + DirectRules.OWN_WORDS + " " + a.words
+                    + " Do what they say; if it's unclear, ask them.");
+        }
+        return new ChatTarget(null, "Not opened: the user did not choose a contact. Stop here and ask them.");
+    }
+
+    private String chatRegion() {
+        String net = null;
+        try {
+            TelephonyManager tm = svc.getSystemService(TelephonyManager.class);
+            if (tm != null) net = tm.getNetworkCountryIso();
+        } catch (RuntimeException ignored) {
+        }
+        return OpenChat.pickRegion(region(), net, java.util.Locale.getDefault().getCountry());
     }
 
     // ------------------------------------------------------------------ the user's words, and what they said no to
@@ -102,6 +167,13 @@ final class DirectPhone implements DirectRules.Phone {
             DirectRules.MEMORY.said(chat, own(svc, chat)[1], a.words);
         }
         return answer;
+    }
+
+    /** The owner's own answers on question cards in this job (never card options, page text, or other people's messages). */
+    static String cardWords(MayaService svc, String chat) throws InterruptedException {
+        if (chat == null) return "";
+        String mark = own(svc, chat)[1];
+        return DirectRules.MEMORY.words(chat, mark, "");
     }
 
     @Override

@@ -16,9 +16,11 @@ final class Settle {
     static final long APPEAR_MS = 1500;
     /** A change in only a few lines counts as what the action did from here on: before, it may be a ticker's. */
     static final long SMALL_MS = 600;
+    /** Faster settle for plain taps inside a multi-tap do_steps batch in the same steady non-browser app. */
+    static final long FAST_POLL_MS = 60, FAST_APPEAR_MS = 300, FAST_QUIET_MS = 100, FAST_SMALL_MS = 100;
 
     private final String before;
-    private final boolean open;
+    private final boolean open, fast;
     private final long appear;
     private String last;
     private long since, from;
@@ -29,9 +31,24 @@ final class Settle {
      * wait for any change at all, the time to come to rest only starts then (0: not waited for).
      */
     Settle(String before, boolean open, long appear) {
+        this(before, open, appear, false);
+    }
+
+    Settle(String before, boolean open, long appear, boolean fast) {
         this.before = before;
         this.open = open;
-        this.appear = open || before != null ? appear : 0;
+        this.fast = fast && !open;
+        this.appear = open || before != null ? (this.fast ? Math.min(appear, FAST_APPEAR_MS) : appear) : 0;
+    }
+
+    /** True for a plain tap inside a multi-tap do_steps batch in the same non-browser app. */
+    static boolean fastTapStep(String action, String prevAction, String nextAction, boolean hasUntil, boolean browser) {
+        if (hasUntil || browser || !"tap".equals(action)) return false;
+        return "tap".equals(nextAction) || "tap".equals(prevAction);
+    }
+
+    long pollMs() {
+        return fast ? FAST_POLL_MS : POLL_MS;
     }
 
     /** Something else shows that the action did something (a toast): no more waiting for a change. */
@@ -56,11 +73,12 @@ final class Settle {
         }
         any = true;
         moved |= !java.util.Objects.equals(before, print);
-        if (!changed && (t >= appear || moved && (t >= SMALL_MS || !nearly(before, print)))) {
+        long small = fast && !web ? FAST_SMALL_MS : SMALL_MS;
+        if (!changed && (t >= appear || moved && (t >= small || !nearly(before, print)))) {
             changed = true;
             if (!open) from = t;
         }
-        long quiet = print == null ? QUIET_BLIND_MS : web ? QUIET_WEB_MS : QUIET_MS;
+        long quiet = print == null ? QUIET_BLIND_MS : web ? QUIET_WEB_MS : fast ? FAST_QUIET_MS : QUIET_MS;
         if (!busy && changed && t - since >= quiet) return Verdict.READY;
         return changed && t - from >= (open ? OPEN_MS : busy ? BUSY_MS : STEP_MS) ? Verdict.GIVE_UP : Verdict.WAIT;
     }

@@ -43,9 +43,11 @@ final class SearchWatch {
             + "one or two short sentences, without repeating the list.";
     /** Search snippets are not a shop page. */
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
-            + "shop's own page (sorted search pages first) before giving a price.";
-    /** One line under a shopping answer whose price was not read on a shop page. */
-    static final String UNCONFIRMED = "This price is from search results. I could not confirm it on the shop's page.";
+            + "shop's own page (sorted search pages first) before giving a price. Any price only seen in search "
+            + "results must be called \"seen in search results, not checked\", never \"cheapest\".";
+    /** One line under a shop or travel answer whose price was only seen in search results, not checked on a live page. */
+    static final String UNCONFIRMED = "Seen in search results, not checked on the live page.";
+    private static final Pattern CHEAPEST = Pattern.compile("(?iu)\\bcheapest\\b");
     private static final Pattern PRICE = Pattern.compile(
             "(?iu)(?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s?\\d[\\d,]*(?:\\.\\d+)?|\\b\\d{1,3}(?:,\\d{3})+\\b|\\b\\d{1,2}(?:,\\d{2}){2,}\\b");
     private static final Pattern CURRENCY = Pattern.compile("(?iu)(?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s?\\d");
@@ -100,11 +102,11 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll, compare, basket, skipEarly, shop, shopLookUpKind;
+    private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, backgroundOnly, shopLookUpKind;
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
-    private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst;
+    private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
     /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
@@ -151,7 +153,9 @@ final class SearchWatch {
                 || SCREENSHOT.matcher(q).find() || DELIVERY.matcher(q).find();
         this.shopLookUpKind = shopLookUp;
         this.watch = shopLookUp || (!keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q)));
-        this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !travel(q));
+        this.travel = travel(q);
+        this.backgroundOnly = ShopPage.backgroundOnly(q);
+        this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !this.travel);
     }
 
     /** Look-up plus send/open/etc: the look-up part is watched. A command that is only open/set is not. */
@@ -325,6 +329,19 @@ final class SearchWatch {
         return go;
     }
 
+    /**
+     * Before searching in a shopping look-up, at most ONE pre-search question card (for example broad product kinds)
+     * is allowed; a second pre-search question before any search runs is refused so the agent starts searching.
+     */
+    synchronized String claimPreSearchAsk(boolean handsOn) {
+        if (!shop || searching || handsOn) return null;
+        if (preSearchAsked) {
+            return "You already asked one question before searching. Never ask a second question; start searching now with what the user answered.";
+        }
+        preSearchAsked = true;
+        return null;
+    }
+
     /** A web search or a page was opened: this request is really searching (not only acting in apps). */
     synchronized void sawSearch() {
         if (watch) searching = true;
@@ -458,7 +475,7 @@ final class SearchWatch {
         usedShopTools = true;
         sawSearch();
         if (!r.ok) {
-            ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r);
+            ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r, backgroundOnly);
             if (row != null) {
                 String key = !row.site.isEmpty() ? row.site : row.url;
                 failedShops.put(key, row);
@@ -553,7 +570,7 @@ final class SearchWatch {
         String scrubbed = ShopPage.scrubExchange(answer, cachedGuard);
         String verified = ShopPage.verifyLinks(scrubbed, allowedLinks);
         boolean hasShort = ShopPage.hasRealText(verified);
-        String shortText = hasShort ? verified : "";
+        String shortText = hasShort ? (found.isEmpty() ? softenCheapest(verified) : verified) : "";
         lastShortAnswer = shortText;
         if (priceList != null && !priceListAttached) {
             priceListAttached = true;
@@ -614,14 +631,31 @@ final class SearchWatch {
         return FIRST_LINE;
     }
 
+    /** Replaces "cheapest" with "lowest seen" when a price was only seen in search results and not checked live. */
+    static String softenCheapest(String answer) {
+        if (answer == null || answer.isEmpty()) return answer;
+        java.util.regex.Matcher m = CHEAPEST.matcher(answer);
+        if (!m.find()) return answer;
+        m.reset();
+        StringBuffer sb = new StringBuffer(answer.length() + 16);
+        while (m.find()) {
+            String w = m.group(0);
+            String rep = !w.isEmpty() && Character.isUpperCase(w.charAt(0)) ? "Lowest seen" : "lowest seen";
+            m.appendReplacement(sb, rep);
+        }
+        return m.appendTail(sb).toString();
+    }
+
     /**
-     * The answer, with one line under it ONLY when {@code read_shop_page} or {@code show_prices} was used,
-     * the answer has a currency price, and no shop page was read. All other answers are untouched.
+     * For shops, flights, trains and hotels: when a price was only seen in search results (no live page was read),
+     * removes "cheapest" and appends {@link #UNCONFIRMED}. All other answers are untouched.
      */
     synchronized String markUnconfirmed(String answer) {
-        if (answer == null || !(usedShopTools || (shop && searching)) || !found.isEmpty() || !hasCurrencyPrice(answer)) return answer;
-        if (answer.contains(UNCONFIRMED) || answer.contains(ShopPage.SEARCH_ONLY_NOTE)) return answer;
-        return answer + "\n" + UNCONFIRMED;
+        boolean priced = hasCurrencyPrice(answer) || (travel && hasPrice(answer));
+        if (answer == null || !(usedShopTools || ((shop || travel) && searching)) || !found.isEmpty() || !priced) return answer;
+        String clean = softenCheapest(answer);
+        if (clean.contains(UNCONFIRMED) || clean.contains(ShopPage.SEARCH_ONLY_NOTE)) return clean;
+        return clean + "\n" + UNCONFIRMED;
     }
 
     /** A URL's site name (host without www/m or its port), or "" for links that aren't a public web site. */

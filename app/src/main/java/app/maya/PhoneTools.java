@@ -145,18 +145,27 @@ final class PhoneTools {
             case "clipboard_write": return text(clipboardWrite(a.getString("text")));
             case "set_alarm": return text(setAlarm(a));
             case "set_timer": return text(setTimer(a));
-            case "share": return text(share(a));
+            case "share":
+            case "take_photo":
+            case "add_calendar_event":
+            case GalleryAttach.NAME: {
+                String blocked = Tools.backgroundScreenBlockMessage(svc, null);
+                if (blocked != null) return text(blocked);
+                switch (name) {
+                    case "share": return text(share(a));
+                    case "take_photo": return takePhoto(a.optString("why"));
+                    case "add_calendar_event": return text(addCalendarEvent(a));
+                    default: return text(GalleryAttach.run(svc, a));
+                }
+            }
             case "save_to_downloads": return text(saveToDownloads(a));
             case "device_status": return text(deviceStatus());
-            case "take_photo": return takePhoto(a.optString("why"));
             case "location": return text(location());
             case "notifications": return text(notifications(a.optString("app")));
             case "media": return text(media(a.getString("action"), a.optInt("volume", -1)));
             case "calendar_events": return text(calendarEvents(a.optString("from"), a.optInt("days", 1)));
-            case "add_calendar_event": return text(addCalendarEvent(a));
             case "call_log": return text(callLog(a));
             case "sms_list": return text(smsList(a));
-            case GalleryAttach.NAME: return text(GalleryAttach.run(svc, a));
             case DirectPhone.TEXT: return text(DirectPhone.run(svc, SendRules.Channel.SMS, a.optString("to"), a.optString("text")));
             case DirectPhone.SEARCH: return text(DirectPhone.search(svc, a.optString("name")));
             case DirectPhone.CALL: return text(DirectPhone.run(svc, SendRules.Channel.CALL, a.optString("to"), null));
@@ -287,6 +296,19 @@ final class PhoneTools {
         }
         if (!f.isFile()) throw new IllegalArgumentException("There's no file at " + path + ".");
         return f;
+    }
+
+    /** Resolves a picture path for {@code open_chat}: this chat's kept/shown pictures or allowed agent files. */
+    File resolveChatFile(String path) throws Exception {
+        String chat = McpServer.CALLER_CHAT.get();
+        if (chat != null) {
+            try {
+                File kept = GalleryAttach.keptPicture(FilePlaces.attachments(svc, chat), chat, path, path);
+                if (kept != null) return kept;
+            } catch (Exception ignored) {
+            }
+        }
+        return agentFile(path);
     }
 
     private String share(JSONObject a) throws Exception {
