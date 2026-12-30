@@ -151,7 +151,8 @@ final class AccountGuard {
     static boolean grantsAccountOnce(String summary) {
         if (!isAccountConfirmSummary(summary)) return false;
         boolean hasAddress = EMAIL_PAT.matcher(summary).find() || PHONE_ADDR.matcher(summary).find();
-        boolean hasSite = SITE_HINT.matcher(summary).find();
+        String withoutEmail = EMAIL_PAT.matcher(summary).replaceAll(" ");
+        boolean hasSite = SITE_HINT.matcher(withoutEmail).find();
         return hasAddress && hasSite;
     }
 
