@@ -126,7 +126,9 @@ public class SearchHaltTest {
         String startRun = method(hub, "private void startRun(Sessions.Session ses) {");
         assertTrue("a new request replaces the watch, so a pending wrap is cancelled",
                 startRun.contains("new SearchWatch("));
-        assertTrue(src("ChatHub.java").contains("ses.search.userStopped()"));
+        String stop = method(hub, "void stop(Sessions.Session ses) {");
+        assertTrue("the person's Stop marks the search watch stopped so it does not wrap",
+                stop.contains("SearchWatch sw = ses.search;") && stop.contains("sw.userStopped()"));
     }
 
     private static void assertEqualsWrapUp() {

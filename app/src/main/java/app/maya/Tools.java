@@ -5386,21 +5386,24 @@ final class Tools {
                 .setPackage(browserPkg)
                 .putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, svc.getPackageName())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        CodexLive.taskOpens(caller);
-        HandBack.act();
-        LeaveSpeech.mayaNav();
-        svc.collapseBubble();
-        svc.onToolActivity("open_url", false);
-        try {
-            svc.startActivity(i);
-        } catch (Exception e) {
-            return ShopPage.PhoneReply.fail("could not open phone browser");
-        }
-
-        long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(5_000, timeoutMs);
         String bestScreen = "";
         String bestUrl = "";
+        boolean opened = false;
         try {
+            HandBack.begin();
+            CodexLive.taskOpens(caller);
+            LeaveSpeech.mayaNav();
+            svc.collapseBubble();
+            svc.onToolActivity("open_url", false);
+            try {
+                HandBack.act();
+                svc.startActivity(i);
+                opened = true;
+            } catch (Exception e) {
+                return ShopPage.PhoneReply.fail("could not open phone browser");
+            }
+
+            long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(5_000, timeoutMs);
             Thread.sleep(1_500);
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
@@ -5408,6 +5411,7 @@ final class Tools {
                     return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                 }
                 boolean[] seen = new boolean[5];
+                HandBack.look();
                 String print = screenPrint(seen);
                 String front = frontPkg();
                 boolean inBrowser = front != null && Guard.browser(svc, front);
@@ -5417,8 +5421,10 @@ final class Tools {
                     if (stoppedNow() != null || ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
                         return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                     }
+                    HandBack.look();
                     bestUrl = browserUrlBar(front);
                     bestScreen = readScreen();
+                    HandBack.look();
                     if (bestScreen != null && !bestScreen.trim().isEmpty()) {
                         String blocked = ShopPage.detectScreenBlock(bestScreen);
                         if (blocked != null) return ShopPage.PhoneReply.success(bestUrl, bestScreen);
@@ -5430,14 +5436,27 @@ final class Tools {
                 }
                 Thread.sleep(500);
             }
+            HandBack.look();
             if (!bestScreen.trim().isEmpty()) return ShopPage.PhoneReply.success(bestUrl, bestScreen);
             return ShopPage.PhoneReply.fail("page did not finish loading in 20 s");
+        } catch (HandBack.Taken t) {
+            return ShopPage.PhoneReply.skipped(opened
+                    ? "skipped because you took over or a card opened"
+                    : "skipped because you are using the phone");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return ShopPage.PhoneReply.fail("interrupted");
         } finally {
-            returnAfterShopBrowser(caller, browserPkg, prevPkg, prevClass, openedSite, SearchWatch.site(bestUrl),
-                    touchBefore, takeoversBefore);
+            try {
+                if (opened) {
+                    returnAfterShopBrowser(caller, browserPkg, prevPkg, prevClass, openedSite, SearchWatch.site(bestUrl),
+                            touchBefore, takeoversBefore);
+                }
+            } catch (HandBack.Taken ignored) {
+                // owner took control meanwhile: leave the screen alone
+            } finally {
+                HandBack.end();
+            }
         }
     }
 
@@ -5458,12 +5477,13 @@ final class Tools {
                                         String openedSite, String finalSite,
                                         long touchBefore, long takeoversBefore) {
         if (stoppedNow() != null) return;
-        boolean touched = ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore);
+        if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) return;
+        HandBack.look();
         String nowFront = frontPkg();
         String nowUrl = browserPkg.equals(nowFront) ? browserUrlBar(nowFront) : "";
         boolean ownPage = ShopPage.isOwnOpenedPage(nowFront, browserPkg, nowUrl, openedSite, finalSite);
         ShopPage.ReturnAction first = ShopPage.decideBrowserReturn(
-                touched, ownPage, false, prevPkg, browserPkg, svc.getPackageName());
+                false, ownPage, false, prevPkg, browserPkg, svc.getPackageName());
         if (first == ShopPage.ReturnAction.NONE) return;
         if (first == ShopPage.ReturnAction.BACK_ONCE) {
             HandBack.act();
@@ -5476,12 +5496,13 @@ final class Tools {
                 return;
             }
             if (stoppedNow() != null) return;
-            boolean touchedAfter = ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore);
+            if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) return;
+            HandBack.look();
             String frontAfter = frontPkg();
             String urlAfter = browserPkg.equals(frontAfter) ? browserUrlBar(frontAfter) : "";
             boolean stillOwn = ShopPage.isOwnOpenedPage(frontAfter, browserPkg, urlAfter, openedSite, finalSite);
             ShopPage.ReturnAction next = ShopPage.decideBrowserReturn(
-                    touchedAfter, stillOwn, true, prevPkg, browserPkg, svc.getPackageName());
+                    false, stillOwn, true, prevPkg, browserPkg, svc.getPackageName());
             bringAppBackAfterShopBrowser(caller, prevPkg, prevClass, next);
             return;
         }

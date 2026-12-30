@@ -129,7 +129,8 @@ public class HandBackTest {
         for (int i = 0; i < lines.length; i++) {
             String l = lines[i];
             if (!l.contains(".performAction(") && !l.contains("svc.dispatchGesture(") && !l.contains("svc.performGlobalAction(")
-                    && !l.contains("svc.startActivity(launch)") && !l.contains("svc.startActivity(i)") && !l.contains("svc.takeScreenshot(")
+                    && !l.contains("svc.startActivity(launch)") && !l.contains("svc.startActivity(i)")
+                    && !l.contains("svc.startActivity(back)") && !l.contains("svc.takeScreenshot(")
                     && !l.contains("svc.getWindows()")) continue;
             found++;
             boolean gated = false;
@@ -137,6 +138,13 @@ public class HandBackTest {
             assertTrue("line " + (i + 1) + ": " + l.trim(), gated);
         }
         assertTrue("found them", found >= 11);
+        String shopBrowser = tools.substring(tools.indexOf("private ShopPage.PhoneReply readShopPageInBrowser("),
+                tools.indexOf("private boolean ownerTouchedDuringShopBrowser("));
+        assertTrue("browser part of read_shop_page arms and closes the HandBack gate",
+                shopBrowser.contains("HandBack.begin()") && shopBrowser.contains("HandBack.end()")
+                        && shopBrowser.contains("catch (HandBack.Taken"));
+        assertTrue("browser part of read_shop_page checks HandBack after readScreen",
+                shopBrowser.indexOf("HandBack.look()", shopBrowser.indexOf("readScreen()")) > 0);
         assertFalse("nothing may swallow the stop", tools.contains("catch (Throwable") || tools.contains("catch (Error"));
         for (String f : new String[]{"PhoneTools", "GalleryAttach"})
             assertTrue(f, TestFiles.read("src/main/java/app/maya/" + f + ".java").contains("HandBack.act()"));
