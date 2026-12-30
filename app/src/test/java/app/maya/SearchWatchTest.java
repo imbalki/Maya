@@ -423,6 +423,8 @@ public class SearchWatchTest {
         SearchWatch unread = new SearchWatch("Find the S25 Ultra price", T0);
         unread.sawSearch();
         String price = "It's ₹1,15,990 on Flipkart.";
+        assertEquals("without read_shop_page or show_prices, answer is untouched", price, unread.markUnconfirmed(price));
+        unread.recordShopPage(ShopPage.Result.fail("https://www.flipkart.com/item", "flipkart.com", "HTTP 503"));
         assertEquals(price + "\n" + SearchWatch.UNCONFIRMED, unread.markUnconfirmed(price));
         unread.answered(unread.markUnconfirmed(price));
         assertFalse("priced answer is saved with the line", unread.due(T0 + SearchWatch.LIMIT_MS));
@@ -433,6 +435,7 @@ public class SearchWatchTest {
         assertEquals(SearchWatch.FIRST_LINE, shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
         assertTrue(SearchWatch.FIRST_LINE.contains("Exchange: say only 'exchange available, up to X'"));
         assertTrue(SearchWatch.FIRST_LINE.contains("never subtract an 'up to' amount"));
+        assertTrue(SearchWatch.FIRST_LINE.contains("phone_show_prices"));
         assertTrue(SearchWatch.SEARCH_TEXT.contains("read_shop_page"));
         assertNull("first shop once", shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
         String confirmed = "Flipkart has it at ₹1,41,999.";

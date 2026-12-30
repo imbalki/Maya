@@ -107,7 +107,8 @@ const freshRun = async (tag) => {
     + "shop's own page (sorted search pages first) before giving a price.";
   const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
     + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
-    + "never subtract an 'up to' amount.";
+    + "never subtract an 'up to' amount. After a price look-up call phone_show_prices once and write only "
+    + "one or two short sentences, without repeating the list.";
   const env = ["MAYA_PAGE_READS", "MAYA_SHOPPING", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
   delete process.env.MAYA_NOTES_URL;
   delete process.env.MAYA_NOTES_TOKEN;

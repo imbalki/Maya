@@ -1,6 +1,9 @@
 package app.maya;
 
+import org.json.JSONArray;
+
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,7 +37,8 @@ final class SearchWatch {
     /** First shop page that has a price: say it at once, then a second shop. */
     static final String FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
             + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
-            + "never subtract an 'up to' amount.";
+            + "never subtract an 'up to' amount. After a price look-up call phone_show_prices once and write only "
+            + "one or two short sentences, without repeating the list.";
     /** Search snippets are not a shop page. */
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
             + "shop's own page (sorted search pages first) before giving a price.";
@@ -105,22 +109,30 @@ final class SearchWatch {
     private final Set<String> found = new LinkedHashSet<>();
     /** Last site opened on the phone, for a screen read that names no address. */
     private String lastOpened = "";
-    /** Numbers read on shop pages in this job, for the exchange-subtraction guard. */
-    private final Set<Long> readPrices = new LinkedHashSet<>();
-    private final Set<Long> readBankOffers = new LinkedHashSet<>();
-    private final Set<Long> readBankOfferPrices = new LinkedHashSet<>();
-    private final Set<Long> readExchangeUpTo = new LinkedHashSet<>();
-    private final Map<Long, String> priceLabels = new LinkedHashMap<>();
-    private final Map<Long, String> exchangeLabels = new LinkedHashMap<>();
+    /** True only once {@code read_shop_page} or {@code show_prices} has been used in this job. */
+    private boolean usedShopTools;
+    /** Shop pages read by {@code read_shop_page} in this job (kept per page, never mixed across shops). */
+    private final List<ShopPage.Result> shopPages = new ArrayList<>();
+    /** Structured offers returned by {@code read_shop_page}, keyed by canonical https URL. */
+    private final Map<String, ShopPage.Offer> readOffers = new LinkedHashMap<>();
+    /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
+    private final Set<String> searchUrls = new LinkedHashSet<>();
+    /** Verified clean https links read in this job (for link verification on the AI's short text). */
+    private final Set<String> allowedLinks = new LinkedHashSet<>();
+    /** Failed shop reads in this job (by site), turned into persistent chat button rows under the results. */
+    private final Map<String, ShopPage.ChoiceRow> failedShops = new LinkedHashMap<>();
     /**
      * Reserved for a future app-owned user-approval card for a real exchange check. Never set by the AI or any tool
      * argument (empty in production today).
      */
     private final Set<Long> approvedRealExchange = new LinkedHashSet<>();
-    /** Verified clean https product links returned by {@code read_shop_page} in this job. */
-    private final Set<String> allowedLinks = new LinkedHashSet<>();
-    /** Pending non-blocking tap choices for shops that needed the browser or failed in the browser (in order, by site). */
-    private final Map<String, ShopPage.Choice> pendingChoices = new LinkedHashMap<>();
+    /** Cached per-page exchange guard (rebuilt only when a page or approved exchange is recorded). */
+    private ShopPage.ExchangeGuard cachedGuard = ShopPage.ExchangeGuard.INACTIVE;
+    /** App-built sorted L1/L2/L3 price list from {@code show_prices}, attached once under the reply. */
+    private ShopPage.PriceList priceList;
+    private boolean priceListAttached;
+    private boolean speakListOnLastReply;
+    private String lastShortAnswer = "";
 
     SearchWatch(String request, long startMs) {
         this.start = startMs;
@@ -282,7 +294,7 @@ final class SearchWatch {
     /** The person's Stop: nothing starts after it. */
     void userStopped() {
         userStopped = true;
-        clearPendingChoices();
+        clearFailedShops();
     }
 
     /** The ended run is over: true, once, when the answer turn is to start. */
@@ -419,17 +431,16 @@ final class SearchWatch {
         return s != null && CURRENCY.matcher(s).find();
     }
 
-    /** Records a {@code read_shop_page} result: its site, numbers, verified product links, or pending tap choice. */
+    /** Records a {@code read_shop_page} result: per-page numbers, offers, verified links, or a failed-shop chat row. */
     synchronized void recordShopPage(ShopPage.Result r) {
         if (r == null) return;
+        usedShopTools = true;
         sawSearch();
         if (!r.ok) {
-            if (shop) {
-                ShopPage.Choice c = ShopPage.Choice.of(r);
-                if (c != null) {
-                    String key = !c.site.isEmpty() ? c.site : c.url;
-                    pendingChoices.put(key, c);
-                }
+            ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r);
+            if (row != null) {
+                String key = !row.site.isEmpty() ? row.site : row.url;
+                failedShops.put(key, row);
             }
             return;
         }
@@ -437,114 +448,123 @@ final class SearchWatch {
         String h = !r.site.isEmpty() ? r.site : site(r.url);
         if (!h.isEmpty()) {
             found.add(h);
-            pendingChoices.remove(h);
+            failedShops.remove(h);
         }
-        readPrices.addAll(r.prices);
-        readBankOffers.addAll(r.bankOffers);
-        readBankOfferPrices.addAll(r.bankOfferPrices);
-        readExchangeUpTo.addAll(r.exchangeUpTo);
-        for (Map.Entry<Long, String> e : r.priceLabels.entrySet()) {
-            if (!priceLabels.containsKey(e.getKey())) priceLabels.put(e.getKey(), e.getValue());
-        }
-        for (Map.Entry<Long, String> e : r.exchangeLabels.entrySet()) {
-            if (!exchangeLabels.containsKey(e.getKey())) exchangeLabels.put(e.getKey(), e.getValue());
-        }
-        ShopPage.pruneSubtractedPrices(readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange, priceLabels);
+        shopPages.add(r);
+        String selfKey = ShopPage.canonicalShopUrl(r.url);
+        if (!selfKey.isEmpty()) allowedLinks.add(selfKey);
         allowedLinks.addAll(r.productLinks);
-    }
-
-    /** Carries read prices, offers, exchange caps, and verified product links into a follow-up turn of the same job. */
-    synchronized void carryShopState(SearchWatch prev) {
-        if (prev == null) return;
-        synchronized (prev) {
-            readPrices.addAll(prev.readPrices);
-            readBankOffers.addAll(prev.readBankOffers);
-            readBankOfferPrices.addAll(prev.readBankOfferPrices);
-            readExchangeUpTo.addAll(prev.readExchangeUpTo);
-            for (Map.Entry<Long, String> e : prev.priceLabels.entrySet()) {
-                if (!priceLabels.containsKey(e.getKey())) priceLabels.put(e.getKey(), e.getValue());
+        for (Map.Entry<String, ShopPage.Offer> e : r.offers.entrySet()) {
+            if (e.getKey().equals(selfKey) || !readOffers.containsKey(e.getKey())) {
+                readOffers.put(e.getKey(), e.getValue());
             }
-            for (Map.Entry<Long, String> e : prev.exchangeLabels.entrySet()) {
-                if (!exchangeLabels.containsKey(e.getKey())) exchangeLabels.put(e.getKey(), e.getValue());
-            }
-            approvedRealExchange.addAll(prev.approvedRealExchange);
-            ShopPage.pruneSubtractedPrices(readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange, priceLabels);
-            allowedLinks.addAll(prev.allowedLinks);
-            found.addAll(prev.found);
         }
+        cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange);
     }
 
-    /** Takes the first pending non-blocking shop choice in order (when results have been shown); null when none. */
-    synchronized ShopPage.Choice takePendingChoice() {
-        if (pendingChoices.isEmpty()) return null;
-        java.util.Iterator<Map.Entry<String, ShopPage.Choice>> it = pendingChoices.entrySet().iterator();
-        ShopPage.Choice c = it.next().getValue();
-        it.remove();
-        return c;
+    /** Records canonical {@code https://} shop URLs seen in web search output for this job. */
+    synchronized void recordSearchUrls(String text) {
+        if (text == null || text.isEmpty()) return;
+        searchUrls.addAll(ShopPage.extractShopUrls(text));
     }
 
-    /** Takes all pending non-blocking shop choices in order and clears the queue. */
-    synchronized List<ShopPage.Choice> takePendingChoices() {
-        if (pendingChoices.isEmpty()) return java.util.Collections.emptyList();
-        List<ShopPage.Choice> out = new ArrayList<>(pendingChoices.values());
-        pendingChoices.clear();
+    /**
+     * Handles {@code show_prices(items)} for this job: fills read offers from {@code read_shop_page} (the AI cannot
+     * change them), allows search-only results seen in this job's search results, and refuses unknown addresses.
+     */
+    synchronized String showPrices(JSONArray items) {
+        usedShopTools = true;
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readOffers, searchUrls);
+        if (res.list != null) {
+            priceList = res.list;
+            priceListAttached = false;
+            for (ShopPage.Offer o : res.list.items) allowedLinks.add(o.url);
+        }
+        return res.message;
+    }
+
+    /** True when {@code read_shop_page} or {@code show_prices} has been used in this job. */
+    synchronized boolean usedShopTools() {
+        return usedShopTools;
+    }
+
+    /** Per-page exchange guard for this job (inactive unless {@code read_shop_page} or {@code show_prices} was used). */
+    synchronized ShopPage.ExchangeGuard exchangeGuard() {
+        return usedShopTools ? cachedGuard : ShopPage.ExchangeGuard.INACTIVE;
+    }
+
+    /** Takes all failed shops from this job (in order) to add persistent chat button rows under the results. */
+    synchronized List<ShopPage.ChoiceRow> takeFailedShops() {
+        if (failedShops.isEmpty()) return Collections.emptyList();
+        List<ShopPage.ChoiceRow> out = new ArrayList<>(failedShops.values());
+        failedShops.clear();
         return out;
     }
 
-    /** Drops any pending shop choices (e.g. after Stop). */
-    synchronized void clearPendingChoices() {
-        pendingChoices.clear();
-    }
-
-    /** Records prices, bank offers, and exchange "up to" amounts from any other shop page/screen read in this job. */
-    synchronized void recordShopText(String text) {
-        if (!shop || text == null || text.trim().isEmpty()) return;
-        ShopPage.collectFromText(text, readPrices, readBankOffers, readBankOfferPrices, readExchangeUpTo,
-                priceLabels, exchangeLabels);
-        ShopPage.pruneSubtractedPrices(readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange, priceLabels);
+    /** Drops any failed-shop rows (e.g. after Stop). */
+    synchronized void clearFailedShops() {
+        failedShops.clear();
     }
 
     /**
      * App-owned hook for a future user-approved real exchange value check. Never exposed to the AI or tool arguments.
      */
     synchronized void recordApprovedRealExchange(long amount) {
-        if (amount > 0) approvedRealExchange.add(amount);
+        if (amount > 0) {
+            approvedRealExchange.add(amount);
+            cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange);
+        }
     }
 
     /**
-     * Cleans a shopping answer: strips forbidden exchange subtractions and unverified links; leaves other questions
-     * alone. Never turns a non-empty shopping reply into an empty string.
+     * Cleans and formats a reply ONLY when {@code read_shop_page} or {@code show_prices} was used in this job:
+     * drops sentences with forbidden exchange subtractions, verifies links, attaches the app-built price list under
+     * the answer (once), or falls back to {@code <Shop>: ₹P. Exchange available, up to ₹X.} if nothing is left.
+     * Answers in all other jobs are returned untouched.
      */
-    synchronized String cleanShopAnswer(String answer) {
-        if (!shop || answer == null || answer.trim().isEmpty()) return answer;
-        String scrubbed = ShopPage.scrubExchange(answer, readPrices, readBankOffers, readBankOfferPrices,
-                readExchangeUpTo, approvedRealExchange);
+    synchronized String formatShopAnswer(String answer) {
+        speakListOnLastReply = false;
+        if (!usedShopTools || answer == null || answer.trim().isEmpty()) return answer;
+        String scrubbed = ShopPage.scrubExchange(answer, cachedGuard);
         String verified = ShopPage.verifyLinks(scrubbed, allowedLinks);
-        if (!ShopPage.hasRealText(verified)) {
-            return ShopPage.fallbackAfterScrub(answer, readPrices, readBankOffers, readExchangeUpTo,
-                    approvedRealExchange, priceLabels, exchangeLabels);
+        boolean hasShort = ShopPage.hasRealText(verified);
+        String shortText = hasShort ? verified : "";
+        lastShortAnswer = shortText;
+        if (priceList != null && !priceListAttached) {
+            priceListAttached = true;
+            speakListOnLastReply = true;
+            return hasShort ? shortText + "\n\n" + priceList.text : priceList.text;
         }
-        return verified;
+        if (!hasShort) {
+            return ShopPage.fallbackLine(shopPages);
+        }
+        return markUnconfirmed(shortText);
     }
 
-    /** Spoken form of a shopping answer: L1 only plus "The list is on the screen." when an L1 list is present. */
-    synchronized String spokenShopAnswer(String cleanedAnswer) {
-        if (!shop || cleanedAnswer == null || cleanedAnswer.isEmpty()) return cleanedAnswer;
-        return ShopPage.spokenShopAnswer(cleanedAnswer);
+    /** If the AI called {@code show_prices} and ended without writing text, returns the built list once. */
+    synchronized String consumeUnattachedPriceList() {
+        if (priceList != null && !priceListAttached) {
+            priceListAttached = true;
+            speakListOnLastReply = true;
+            lastShortAnswer = "";
+            return priceList.text;
+        }
+        return null;
     }
 
-    /** Scrubs forbidden exchange-subtracted amounts from a shopping look-up answer; leaves other questions untouched. */
+    /** Spoken form: the AI's short answer, plus only L1's price and shop if the answer did not already say them. */
+    synchronized String spokenShopAnswer(String savedAnswer) {
+        if (!usedShopTools || savedAnswer == null || savedAnswer.isEmpty()) return savedAnswer;
+        if (speakListOnLastReply && priceList != null) {
+            return ShopPage.spokenAnswer(lastShortAnswer, priceList);
+        }
+        return savedAnswer;
+    }
+
+    /** Scrubs forbidden exchange-subtracted sentences; leaves jobs without {@code read_shop_page}/{@code show_prices} untouched. */
     synchronized String scrubExchange(String answer) {
-        if (!shop || answer == null || answer.isEmpty()) return answer;
-        return ShopPage.scrubExchange(answer, readPrices, readBankOffers, readBankOfferPrices,
-                readExchangeUpTo, approvedRealExchange);
-    }
-
-    /** Live-text variant: holds back only an open trailing sentence containing a forbidden exchange-subtracted amount. */
-    synchronized String scrubExchangeLive(String textSoFar) {
-        if (!shop || textSoFar == null || textSoFar.isEmpty()) return textSoFar;
-        return ShopPage.scrubExchangeLive(textSoFar, readPrices, readBankOffers, readBankOfferPrices,
-                readExchangeUpTo, approvedRealExchange);
+        if (!usedShopTools || answer == null || answer.isEmpty()) return answer;
+        return ShopPage.scrubExchange(answer, cachedGuard);
     }
 
     /**
@@ -557,12 +577,12 @@ final class SearchWatch {
     }
 
     /**
-     * The answer, with one line under it when this is a shopping look-up, the answer has a currency price, and no
-     * shop page was read. The answer itself is unchanged.
+     * The answer, with one line under it ONLY when {@code read_shop_page} or {@code show_prices} was used,
+     * the answer has a currency price, and no shop page was read. All other answers are untouched.
      */
-    String markUnconfirmed(String answer) {
-        if (answer == null || !shop || !found.isEmpty() || !hasCurrencyPrice(answer)) return answer;
-        if (answer.contains(UNCONFIRMED)) return answer;
+    synchronized String markUnconfirmed(String answer) {
+        if (answer == null || !usedShopTools || !found.isEmpty() || !hasCurrencyPrice(answer)) return answer;
+        if (answer.contains(UNCONFIRMED) || answer.contains(ShopPage.SEARCH_ONLY_NOTE)) return answer;
         return answer + "\n" + UNCONFIRMED;
     }
 

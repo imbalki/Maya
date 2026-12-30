@@ -2710,6 +2710,8 @@
     <string name="tool_open_url_info">Opens a link the way tapping it would</string>
     <string name="tool_read_shop_page">Read a shop page</string>
     <string name="tool_read_shop_page_info">Reads a public shop page without pressing anything</string>
+    <string name="tool_show_prices">Show price list</string>
+    <string name="tool_show_prices_info">Builds the sorted price list with links under the answer</string>
     <string name="tool_share">Share</string>
     <string name="tool_share_info">Opens Android\'s share sheet with a text or a file</string>
     <string name="tool_save_to_downloads">Save to Downloads</string>

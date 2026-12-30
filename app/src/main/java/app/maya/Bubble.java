@@ -5072,6 +5072,11 @@ final class Bubble implements ChatHub.Listener {
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
+                if (m != null && m.shopChoice != null) {
+                    v = ShopChoiceCard.build(svc, hub, renderedFor, m, st, this::collapse);
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
                 TextView tv = st.text(svc, text, 12f, 400, st.muted);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;

@@ -42,6 +42,8 @@ final class Sessions {
         boolean noPictures;
         /** A notice card: a free OpenRouter model failed or timed out, with Try again and Choose another model. Saved. */
         boolean modelTrouble;
+        /** Persistent chat row for a shop page that could not be read (buttons + link). Saved. */
+        ShopPage.ChoiceRow shopChoice;
         /**
          * An error that ended the agent's run (its engine's, or Maya giving up on it): what the agent said just before
          * it narrated a step it never got to, not an answer (a lite chat's history leaves it out). Saved.
@@ -332,14 +334,11 @@ final class Sessions {
         transient boolean handHadReminder;
         /** This request's shop/look-up search watch (SearchWatch; not saved). */
         transient SearchWatch search;
-        /** One-shop, one-job browser allow granted when the owner taps "Open it now" or after "Do it when I'm done". */
+        /** One-shop, one-job browser allow granted when the user taps "Check <shop> in the browser". */
         transient String shopBrowserOnceSite;
-        /** Shop readings carried into the follow-up turn triggered by a shop choice card (not saved). */
-        transient SearchWatch carrySearch;
-        /** Queued "Open it now" / "Try another shop" tap received while a job runs (not saved; Stop drops it). */
-        transient final ShopPage.FollowUpQueue shopFollowUp = new ShopPage.FollowUpQueue();
-        /** Live text_delta buffer and in-flight draft message scrubbed with ChatHub.scrubLive (not saved). */
-        transient StringBuilder liveText;
+        /** Incremental live sentence filter and in-flight draft message (not saved). */
+        transient ShopPage.LiveFilter liveFilter;
+        transient ShopPage.LiveFilter thoughtFilter;
         transient Msg liveMsg;
         /** Why Maya is stopping this run itself (its agent stopped answering, ChatHub.giveUp), or null. */
         transient String gaveUp;
@@ -879,6 +878,7 @@ final class Sessions {
             if (m.freeLimit) mo.put("fl", true);
             if (m.noPictures) mo.put("np", true);
             if (m.modelTrouble) mo.put("mt", true);
+            if (m.shopChoice != null) mo.put("sc", m.shopChoice.toJson());
             if (m.cut) mo.put("ct", true);
             if (m.edited) mo.put("e", true);
             if (m.notDone) mo.put("nd", true);
@@ -1100,6 +1100,7 @@ final class Sessions {
             msg.freeLimit = m.optBoolean("fl");
             msg.noPictures = m.optBoolean("np");
             msg.modelTrouble = m.optBoolean("mt");
+            if (m.optJSONObject("sc") != null) msg.shopChoice = ShopPage.ChoiceRow.fromJson(m.optJSONObject("sc"));
             msg.cut = m.optBoolean("ct");
             msg.edited = m.optBoolean("e");
             msg.notDone = m.optBoolean("nd");

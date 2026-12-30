@@ -5446,6 +5446,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     p.width = LinearLayout.LayoutParams.MATCH_PARENT;
                     break;
                 }
+                if (m != null && m.shopChoice != null) {
+                    v = ShopChoiceCard.build(this, hub, ses, m, chatStyle, null);
+                    p.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                    break;
+                }
                 TextView tv = chatStyle.text(this, text, 14f, 400, chatStyle.muted);
                 tv.setGravity(Gravity.CENTER);
                 p.width = LinearLayout.LayoutParams.MATCH_PARENT;

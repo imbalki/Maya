@@ -345,93 +345,80 @@ public class ShopPageTest {
     }
 
     @Test
-    public void exchangeGuardCutsS25OneClauseOnlyAndPreservesRest() {
-        // Exact pattern from the recorded s25-1 failure (using neutral shop/product names).
+    public void exchangeGuardDropsWholeOffendingSentenceAndPreservesCleanSentences() {
+        ShopPage.Result r = ShopPage.read(
+                "https://shop1.example/nova-x10",
+                PUBLIC_DNS,
+                (url, ms) -> new ShopPage.HttpReply(200, "", SAMPLE_NORMAL_HTML, ""),
+                null);
+        assertTrue(r.ok);
+        ShopPage.ExchangeGuard guard = ShopPage.buildExchangeGuard(
+                Collections.singletonList(r), Collections.emptySet());
+        assertTrue(guard.active());
+
+        // Whole sentence with P - B - X (₹67,849) is dropped; never cuts inside a sentence.
         String answer = "On ShopOne the Nova X10 512 GB is ₹1,41,999, or ₹1,37,999 with the ₹4,000 bank offer. "
-                + "Exchange is available for up to ₹70,150 off (depends on your old phone, condition and PIN), "
-                + "which could bring it down to roughly ₹67,849. ShopTwo's price couldn't be read from here.";
+                + "Exchange could bring it down to roughly ₹67,849. "
+                + "ShopTwo could not be read from here.";
 
-        String cleaned = ShopPage.scrubExchange(
-                answer,
-                longs(141999, 137999),
-                longs(4000),
-                longs(70150),
-                Collections.emptySet());
-
+        String cleaned = ShopPage.scrubExchange(answer, guard);
         assertEquals(
                 "On ShopOne the Nova X10 512 GB is ₹1,41,999, or ₹1,37,999 with the ₹4,000 bank offer. "
-                        + "Exchange is available for up to ₹70,150 off (depends on your old phone, condition and PIN). "
-                        + "ShopTwo's price couldn't be read from here.",
+                        + "ShopTwo could not be read from here.",
                 cleaned);
+
+        // Rounding to 100 ("about ₹67,800") is also dropped.
+        String rounded = "ShopOne lists it at ₹1,41,999. With exchange it is about ₹67,800.";
+        assertEquals("ShopOne lists it at ₹1,41,999.", ShopPage.scrubExchange(rounded, guard));
     }
 
     @Test
-    public void exchangeGuardHandlesRoundingTo100WholeSentenceFallbackUnmentionedPricesAndRealPrices() {
-        // 1. Rounded to 100 ("about ₹67,800") and P - X ("around ₹71,850")
-        String rounded = "ShopOne lists it at ₹1,41,999 with a ₹4,000 bank offer. "
-                + "Exchange is available, up to ₹70,150, bringing it to about ₹67,800.";
-        String out1 = ShopPage.scrubExchange(rounded, longs(141999), longs(4000), longs(70150), Collections.emptySet());
-        assertFalse(out1.contains("67,800"));
-        assertTrue(out1.contains("₹1,41,999"));
-        assertTrue(out1.contains("up to ₹70,150"));
+    public void exchangeGuardKeepsUpToCapWhenPriceIsDoubleXAndApprovedRealExchange() {
+        String doubleXHtml = "<html><body><h1>Nova X10</h1><div>₹1,40,000</div>"
+                + "<div>Exchange offer Up to ₹70,000</div></body></html>";
+        ShopPage.Result rDouble = ShopPage.read("https://shop1.example/nova", PUBLIC_DNS,
+                (url, ms) -> new ShopPage.HttpReply(200, "", doubleXHtml, ""), null);
+        ShopPage.ExchangeGuard gDouble = ShopPage.buildExchangeGuard(
+                Collections.singletonList(rDouble), Collections.emptySet());
+        String cap = "ShopOne lists it at ₹1,40,000. Exchange is available, up to ₹70,000.";
+        assertEquals("up to X itself is never dropped", cap, ShopPage.scrubExchange(cap, gDouble));
 
-        // 2. Whole-sentence fallback when clause cannot be cut cleanly
-        String wholeSent = "ShopOne lists it at ₹1,41,999. With maximum exchange it drops to ₹71,849. "
-                + "Exchange is available, up to ₹70,150.";
-        String out2 = ShopPage.scrubExchange(wholeSent, longs(141999), Collections.emptySet(), longs(70150), Collections.emptySet());
-        assertEquals("ShopOne lists it at ₹1,41,999. Exchange is available, up to ₹70,150.", out2);
-
-        // 3. Several prices on the page: only prices named in the answer count
-        // Page had 89,569 and 1,41,999, exchange up to 20,000. Answer names 1,41,999 and a different accessory at 69,569 (89569 - 20000).
-        String unmentionedP = "ShopOne has the 512 GB at ₹1,41,999, and a separate model at ₹69,569. Exchange is available, up to ₹20,000.";
-        String out3 = ShopPage.scrubExchange(unmentionedP, longs(89569, 141999), Collections.emptySet(), longs(20000), Collections.emptySet());
-        assertEquals("price computed from an unnamed page price is not cut", unmentionedP, out3);
-
-        // 4. If a shop page shows that same amount as a real price, it stays
-        String realPriceOverlap = "ShopOne has the 512 GB at ₹1,41,999 and the base model at ₹71,849. Exchange is available, up to ₹70,150.";
-        String out4 = ShopPage.scrubExchange(realPriceOverlap, longs(141999, 71849), Collections.emptySet(), longs(70150), Collections.emptySet());
-        assertEquals("real shop price matching P - X stays", realPriceOverlap, out4);
-
-        // 5. P == 2 * X must never cut the "up to X" amount itself
-        String doubleX = "ShopOne lists it at ₹1,40,000. Exchange is available, up to ₹70,000.";
-        String out5 = ShopPage.scrubExchange(doubleX, longs(140000), Collections.emptySet(), longs(70000), Collections.emptySet());
-        assertEquals("up to X itself is never cut", doubleX, out5);
+        ShopPage.Result rNormal = ShopPage.read("https://shop1.example/nova2", PUBLIC_DNS,
+                (url, ms) -> new ShopPage.HttpReply(200, "", SAMPLE_NORMAL_HTML, ""), null);
+        ShopPage.ExchangeGuard gApproved = ShopPage.buildExchangeGuard(
+                Collections.singletonList(rNormal), longs(70150));
+        String approved = "ShopOne lists it at ₹1,41,999. With your approved phone exchange it is ₹67,849.";
+        assertEquals("approved real exchange value stays", approved, ShopPage.scrubExchange(approved, gApproved));
     }
 
     @Test
-    public void exchangeGuardKeepsUserApprovedRealExchangeValue() {
-        // App-only approval slot (empty in production today; reserved for future user-approval card flow).
-        String approved = "ShopOne lists the Nova X10 at ₹1,41,999 (₹1,37,999 with ₹4,000 bank offer). "
-                + "For your approved OldPhone 12, the shop's exchange value is ₹25,000, bringing the total to ₹1,12,999.";
-        String out = ShopPage.scrubExchange(
-                approved,
-                longs(141999, 137999),
-                longs(4000),
-                longs(25000, 70150),
-                longs(25000));
-        assertEquals("approved real exchange value stays", approved, out);
-    }
+    public void liveFilterEmitsOnlyFinishedSentencesOnceWhenXPresent() {
+        ShopPage.Result r = ShopPage.read("https://shop1.example/nova", PUBLIC_DNS,
+                (url, ms) -> new ShopPage.HttpReply(200, "", SAMPLE_NORMAL_HTML, ""), null);
+        ShopPage.ExchangeGuard guard = ShopPage.buildExchangeGuard(
+                Collections.singletonList(r), Collections.emptySet());
 
-    @Test
-    public void liveTextHoldsBackOnlyTheOpenSentenceWithForbiddenAmount() {
-        Set<Long> p = longs(141999, 137999);
-        Set<Long> b = longs(4000);
-        Set<Long> x = longs(70150);
+        ShopPage.LiveFilter live = new ShopPage.LiveFilter();
+        // Unfinished first sentence is held until it finishes.
+        assertEquals("", live.append("On ShopOne it is ₹1,41,999", guard));
+        assertEquals(0, live.checkedSentences());
 
-        String s1 = "On ShopOne it is ₹1,41,999, or ₹1,37,999 with the ₹4,000 bank offer. ";
-        String s2Safe = "Exchange is available for up to ₹70,150 off (depends on your old phone)";
-        String s2BadOpen = s2Safe + ", which could bring it down to roughly ₹67,849";
-        String s2Closed = s2BadOpen + ".";
+        // Finished sentence 1 is checked once and shown immediately.
+        assertEquals("On ShopOne it is ₹1,41,999. ", live.append(". ", guard));
+        assertEquals(1, live.checkedSentences());
 
-        // Before the forbidden amount appears: both sentence 1 and open sentence 2 show at once.
-        assertEquals(s1 + s2Safe, ShopPage.scrubExchangeLive(s1 + s2Safe, p, b, x, Collections.emptySet()));
+        // Unfinished sentence 2 containing forbidden ₹67,849 is never shown while open.
+        assertEquals("On ShopOne it is ₹1,41,999. ", live.append("With exchange it drops to ₹67,849", guard));
+        assertEquals(1, live.checkedSentences());
 
-        // While sentence 2 is still open and has ₹67,849: sentence 1 stays shown; ONLY open sentence 2 is held.
-        assertEquals(s1.trim(), ShopPage.scrubExchangeLive(s1 + s2BadOpen, p, b, x, Collections.emptySet()));
+        // Once sentence 2 finishes, it is checked once and dropped; sentence 1 stays untouched.
+        assertEquals("On ShopOne it is ₹1,41,999. ", live.append(". ", guard));
+        assertEquals(2, live.checkedSentences());
 
-        // As soon as sentence 2 ends: only the offending clause is cut and the rest shows immediately.
-        assertEquals(s1.trim() + " " + s2Safe + ".",
-                ShopPage.scrubExchangeLive(s1 + s2Closed, p, b, x, Collections.emptySet()));
+        // Clean trailing sentence is checked once on finish().
+        live.append("ShopTwo could not be read.", guard);
+        assertEquals("On ShopOne it is ₹1,41,999. ShopTwo could not be read.", live.finish(guard));
+        assertEquals(3, live.checkedSentences());
     }
 
     @Test

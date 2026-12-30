@@ -140,6 +140,20 @@ final class Tools {
                         + "accounts. Returns shortened readable page text (prices, bank offers, stock, seller, storage, "
                         + "colour, and exchange as 'exchange available, up to X').",
                 props().put("url", strProp("Public http(s) address of a shop's search or product page")), "url"));
+        JSONObject priceItem = new JSONObject().put("type", "object")
+                .put("properties", props()
+                        .put("url", strProp("Exact product or shop page address from read_shop_page or this job's search results"))
+                        .put("shop", strProp("Shop name (used only for a search-only result not read with read_shop_page)"))
+                        .put("price", strProp("Price as search showed it (used only for a search-only result not read with read_shop_page)")))
+                .put("required", new JSONArray().put("url"));
+        t.put(tool(ShopPage.SHOW_PRICES_TOOL,
+                "Show up to 3 matching price results under your answer (lowest price first, with links and exchange lines built by Maya). "
+                        + "Call once after a price look-up, then write only one or two short sentences without repeating the list. "
+                        + "For addresses read with read_shop_page, Maya fills price, shop, details, bank offer and link itself.",
+                props().put("items", new JSONObject().put("type", "array").put("minItems", 1)
+                        .put("maxItems", ShopPage.MAX_PRICE_ITEMS).put("items", priceItem)
+                        .put("description", "Up to 3 results that really match the asked product")),
+                "items"));
         t.put(tool("open_url",
                 "Open a link on the phone the way tapping it would. For a named service, check list_apps first and "
                         + "use its app if it is installed; if the person named an app or site, use that one. https:// pages open in the user's browser or "
@@ -851,6 +865,11 @@ final class Tools {
             svc.onToolActivity(name, false);
             WENT.set(true);
             return text(readShopPage(a.optString("url")));
+        }
+        if (ShopPage.SHOW_PRICES_TOOL.equals(name)) {
+            svc.onToolActivity(name, false);
+            WENT.set(true);
+            return text(showPrices(a.optJSONArray("items")));
         }
         // a chat in background mode works on a display of its own: it needs no unlocked screen and no turn at it; so
         // do sessions outside Maya when the user switched that on
@@ -3158,6 +3177,8 @@ final class Tools {
                 }
                 return svc.getString(R.string.activity_opening, app);
             }
+            case ShopPage.SHOW_PRICES_TOOL:
+                return svc.getString(R.string.tool_show_prices);
             case ShopPage.TOOL: {
                 String h = Uri.parse(a.optString("url")).getHost();
                 return svc.getString(R.string.hub_tool_web_fetch, h == null ? a.optString("url") : h);
@@ -5298,6 +5319,12 @@ final class Tools {
         return sb.toString();
     }
 
+    private String showPrices(JSONArray items) {
+        if (ruleRun()) return "Refused: a notification rule's run does not show price lists.";
+        String caller = McpServer.CALLER_CHAT.get();
+        return ChatHub.get(svc).showPrices(caller, items);
+    }
+
     /**
      * Reads a public shop page: step (a) ordinary mobile HTTP (10 s), step (b) phone browser once (20 s) pressing
      * nothing and returning where the owner was, step (c) "Could not be read" with reason.
@@ -5340,6 +5367,7 @@ final class Tools {
         if (browserPkg == null) return ShopPage.PhoneReply.fail("no phone browser available");
 
         String prevPkg = frontPkg();
+        String prevClass = svc.foregroundClass();
         AutoPause ap = svc.autoPauser();
         long touchBefore = ap != null ? ap.lastTouch() : 0L;
         long takeoversBefore = HandBack.takeovers();
@@ -5397,7 +5425,7 @@ final class Tools {
             Thread.currentThread().interrupt();
             return ShopPage.PhoneReply.fail("interrupted");
         } finally {
-            returnAfterShopBrowser(caller, browserPkg, prevPkg, openedSite, SearchWatch.site(bestUrl),
+            returnAfterShopBrowser(caller, browserPkg, prevPkg, prevClass, openedSite, SearchWatch.site(bestUrl),
                     touchBefore, takeoversBefore);
         }
     }
@@ -5413,9 +5441,9 @@ final class Tools {
     /**
      * Returns to where the owner was after reading a shop page in the browser:
      * never presses Back more than once; if Maya's own opened page is still in front, brings the earlier app or Maya
-     * back; if the owner touched the phone meanwhile or left that page, leaves everything as it is.
+     * screen back; if the owner touched the phone meanwhile or left that page, leaves everything alone.
      */
-    private void returnAfterShopBrowser(String caller, String browserPkg, String prevPkg,
+    private void returnAfterShopBrowser(String caller, String browserPkg, String prevPkg, String prevClass,
                                         String openedSite, String finalSite,
                                         long touchBefore, long takeoversBefore) {
         if (stoppedNow() != null) return;
@@ -5443,13 +5471,13 @@ final class Tools {
             boolean stillOwn = ShopPage.isOwnOpenedPage(frontAfter, browserPkg, urlAfter, openedSite, finalSite);
             ShopPage.ReturnAction next = ShopPage.decideBrowserReturn(
                     touchedAfter, stillOwn, true, prevPkg, browserPkg, svc.getPackageName());
-            bringAppBackAfterShopBrowser(caller, prevPkg, next);
+            bringAppBackAfterShopBrowser(caller, prevPkg, prevClass, next);
             return;
         }
-        bringAppBackAfterShopBrowser(caller, prevPkg, first);
+        bringAppBackAfterShopBrowser(caller, prevPkg, prevClass, first);
     }
 
-    private void bringAppBackAfterShopBrowser(String caller, String prevPkg, ShopPage.ReturnAction action) {
+    private void bringAppBackAfterShopBrowser(String caller, String prevPkg, String prevClass, ShopPage.ReturnAction action) {
         if (action == ShopPage.ReturnAction.NONE) return;
         Intent back = null;
         if (action == ShopPage.ReturnAction.BRING_PREV_APP && prevPkg != null && !prevPkg.isEmpty()) {
@@ -5459,9 +5487,15 @@ final class Tools {
             }
         }
         if (back == null) {
-            back = caller != null && !caller.isEmpty()
-                    ? new Intent(svc, ChatActivity.class).putExtra("id", caller)
-                    : svc.getPackageManager().getLaunchIntentForPackage(svc.getPackageName());
+            if (prevClass != null && prevClass.startsWith(svc.getPackageName() + ".")
+                    && !prevClass.endsWith(".ChatActivity")) {
+                back = new Intent().setClassName(svc, prevClass)
+                        .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            } else {
+                back = caller != null && !caller.isEmpty()
+                        ? new Intent(svc, ChatActivity.class).putExtra("id", caller)
+                        : svc.getPackageManager().getLaunchIntentForPackage(svc.getPackageName());
+            }
         }
         if (back == null) return;
         back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

@@ -923,11 +923,9 @@ final class ChatHub {
         FreeModels.SendGate.SenderKind kindNow = replayingFromGate ? replayingKind : sendingKind;
         if (TroubleRetry.clearsOnNewMessage(kindNow)) clearRetryOnNewMessage(ses);
         boolean isUserReq = (userSend || kindNow == FreeModels.SendGate.SenderKind.USER)
-                && !scheduled && !rule && !sendingOwn && !sendingShopFollowUp;
-        if (isUserReq) {
-            ses.shopFollowUp.clear();
-            MayaService svcNow = MayaService.get();
-            if (svcNow != null) svcNow.cancelShopWhenDoneForRequest(ses.id, text);
+                && !scheduled && !rule && !sendingOwn;
+        if (isUserReq && !sendingBrowserAllow) {
+            ses.shopBrowserOnceSite = null;
         }
         // an edit's copy the user writes in again is a chat like any: its folder counts as its from now on
         if (ses.editCopy) {
@@ -2666,13 +2664,11 @@ final class ChatHub {
         return false;
     }
 
-    /** Stop every chat that is working (the bubble's stop button), and cancel any pending shop waits. */
+    /** Stop every chat that is working (the bubble's stop button). */
     void stopAll() {
-        MayaService svc = MayaService.get();
-        if (svc != null) svc.cancelShopWhenDone();
         for (Sessions.Session s : new java.util.ArrayList<>(sessions.all)) {
-            s.shopFollowUp.clear();
-            if (s.search != null) s.search.clearPendingChoices();
+            s.shopBrowserOnceSite = null;
+            if (s.search != null) s.search.clearFailedShops();
             if (!s.running) continue;
             if (!s.member.isEmpty()) { // (its team's leader doesn't carry on by itself after it: until the user writes)
                 Sessions.Session lead = sessions.find(s.parent);
@@ -2696,9 +2692,7 @@ final class ChatHub {
 
     /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
-        ses.shopFollowUp.clear();
-        MayaService svcStop = MayaService.get();
-        if (svcStop != null) svcStop.cancelShopWhenDone(ses.id);
+        ses.shopBrowserOnceSite = null;
         if (ses.search != null) ses.search.userStopped(); // (no answer turn after the person's Stop)
         synchronized (ses.jobQueue) { // Stop always pauses the waiting list, even if a run just ended
             if (JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = true;
@@ -4265,8 +4259,8 @@ final class ChatHub {
         String name = tool.startsWith(TOOL_PREFIX) ? tool.substring(TOOL_PREFIX.length()) : tool;
         String lower = name.toLowerCase(java.util.Locale.ROOT);
         boolean search = "websearch".equals(lower) || "web_search".equals(lower) || "webfetch".equals(lower)
-                || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower) || "browser_open".equals(lower)
-                || "browser_read".equals(lower) || "open_url".equals(lower);
+                || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower) || ShopPage.SHOW_PRICES_TOOL.equals(lower)
+                || "browser_open".equals(lower) || "browser_read".equals(lower) || "open_url".equals(lower);
         if (!search) return;
         ses.search.sawSearch();
         if ("webfetch".equals(lower) || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower)) {
@@ -4332,7 +4326,6 @@ final class ChatHub {
         Sessions.Session s = byId(chat);
         if (s == null || !s.running || s.search == null || screen == null) return null;
         s.search.screenRead();
-        s.search.recordShopText(screen);
         return s.search.firstShopLine(screen);
     }
 
@@ -4343,7 +4336,16 @@ final class ChatHub {
         s.search.recordShopPage(res);
     }
 
-    /** Consumes the one-shop, one-job browser allow when the owner tapped "Open it now" or after "Do it when I'm done". */
+    /** Handles {@code show_prices(items)} on this chat's search watch (any thread). */
+    String showPrices(String chat, JSONArray items) {
+        Sessions.Session s = byId(chat);
+        if (s == null || !s.running || s.search == null) {
+            return "Refused: no active job in this chat.";
+        }
+        return s.search.showPrices(items);
+    }
+
+    /** Consumes the one-shop, one-job browser allow granted when the user tapped "Check <shop> in the browser". */
     boolean consumeShopBrowserAllow(String chat, String site) {
         Sessions.Session s = byId(chat);
         if (s == null || site == null || site.isEmpty() || !site.equals(s.shopBrowserOnceSite)) return false;
@@ -4351,50 +4353,41 @@ final class ChatHub {
         return true;
     }
 
-    /** True only while launching a shop-choice follow-up turn so it does not self-cancel shop waits. */
-    private boolean sendingShopFollowUp;
-
-    /** Runs a follow-up turn allowing the browser once for this shop and job only, preserving earlier shop links/prices. */
-    void runShopBrowserOnce(Sessions.Session ses, ShopPage.Choice choice) {
-        scheduleShopFollowUp(ses, ShopPage.Choice.Action.OPEN_NOW, choice);
-    }
-
-    /** Runs a follow-up turn to check one other shop, preserving earlier shop links/prices. */
-    void tryAnotherShop(Sessions.Session ses, ShopPage.Choice choice) {
-        scheduleShopFollowUp(ses, ShopPage.Choice.Action.TRY_ANOTHER, choice);
-    }
+    /** True only while a shop-choice button is sending its sentence, so {@link #send} keeps the one-job browser allow. */
+    private boolean sendingBrowserAllow;
 
     /**
-     * Queues a tapped shop follow-up ("Open it now" or "Try another shop") so a tap while a job runs is never lost:
-     * runs immediately when idle, or once when the running job ends; Stop drops it; each choice runs at most once.
+     * Sends a persistent shop-choice row's sentence as the user's own new message in {@code ses}, exactly like typing
+     * it. Each button is one-shot (cannot be pressed twice); "Check <shop> in the browser" grants browser permission
+     * for that shop in that one job.
      */
-    private void scheduleShopFollowUp(Sessions.Session ses, ShopPage.Choice.Action action, ShopPage.Choice choice) {
-        if (ses == null || choice == null) return;
-        if (!ses.shopFollowUp.queue(action, choice)) return;
-        final long ver = ses.shopFollowUp.version();
-        main.post(() -> {
-            if (!sessions.all.contains(ses) || ses.shopFollowUp.version() != ver || busy(ses)) return;
-            ShopPage.FollowUp next = ses.shopFollowUp.take();
-            if (next != null) launchShopFollowUp(ses, next);
-        });
-    }
-
-    private void launchShopFollowUp(Sessions.Session ses, ShopPage.FollowUp next) {
-        if (ses == null || next == null || next.choice == null || !sessions.all.contains(ses) || busy(ses)) return;
-        if (next.action == ShopPage.Choice.Action.OPEN_NOW) {
-            ses.shopBrowserOnceSite = next.choice.site;
-        }
-        ses.carrySearch = ses.search;
-        String prompt = next.action == ShopPage.Choice.Action.OPEN_NOW
-                ? "Check " + next.choice.shopName + " now with read_shop_page (" + next.choice.url
-                + ") and update the price list."
-                : "Try one other shop instead of " + next.choice.shopName + " and update the price list.";
-        sendingShopFollowUp = true;
+    String sendShopChoice(Sessions.Session ses, Sessions.Msg msg, boolean checkInBrowser) {
+        if (ses == null || msg == null || msg.shopChoice == null) return null;
+        ShopPage.ChoiceRow row = msg.shopChoice;
+        if (checkInBrowser ? !row.claimCheck() : !row.claimOther()) return null;
+        String sentence = checkInBrowser ? row.checkLabel() : ShopPage.ChoiceRow.TRY_ANOTHER;
+        String prevAllow = ses.shopBrowserOnceSite;
+        if (checkInBrowser) ses.shopBrowserOnceSite = row.site;
+        boolean prevFlag = sendingBrowserAllow;
+        sendingBrowserAllow = checkInBrowser;
+        String err;
         try {
-            send(ses, prompt);
+            err = sendFromUser(ses, sentence, null, null, null);
         } finally {
-            sendingShopFollowUp = false;
+            sendingBrowserAllow = prevFlag;
         }
+        if (err != null) {
+            if (checkInBrowser) {
+                row.unclaimCheck();
+                ses.shopBrowserOnceSite = prevAllow;
+            } else {
+                row.unclaimOther();
+            }
+            return err;
+        }
+        sessions.save(ses);
+        changed();
+        return null;
     }
 
     /** First priced shop page from {@code read_shop_page}: say that result now, once. */
@@ -4589,10 +4582,6 @@ final class ChatHub {
         ses.handHadReminder = false;
         ses.search = ses.parent.isEmpty() && ses.member.isEmpty()
                 ? new SearchWatch(lastUserPrompt(ses), ses.runFrom) : null;
-        if (ses.search != null && ses.carrySearch != null) {
-            ses.search.carryShopState(ses.carrySearch);
-            ses.carrySearch = null;
-        }
         Tools.runStarted(ses.id);
         StepLog.runStarted(app, ses);
         Prefs.setBusy(app, ses.id, true);
@@ -4774,26 +4763,26 @@ final class ChatHub {
         if (!handed) ses.shopBrowserOnceSite = null;
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
-        if (!handed) CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
         if (!handed && !"stopped".equals(ses.outcome) && ses.search != null && ses.parent.isEmpty()) {
-            List<ShopPage.Choice> choices = ses.search.takePendingChoices();
-            if (!choices.isEmpty()) {
-                MayaService svc = MayaService.get();
-                if (svc != null) svc.offerShopChoices(ses, choices);
+            String unattached = ses.search.consumeUnattachedPriceList();
+            if (unattached != null) {
+                sessions.add(ses, Bubble.Kind.MAYA, unattached, null);
+                ses.lastReply = unattached;
+                ses.gotText = true;
+                Sessions.Msg pm = ses.messages.get(ses.messages.size() - 1);
+                for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, pm);
+                String spoken = ses.search.spokenShopAnswer(unattached);
+                if (SpokenAsk.aloud(app, ses) && !CodexLive.on()) Voice.speakFor(app, ses.id, spoken);
+                CodexLive.agentSaid(ses, spoken);
+            }
+            for (ShopPage.ChoiceRow row : ses.search.takeFailedShops()) {
+                Sessions.Msg cm = new Sessions.Msg(Bubble.Kind.NOTE, row.label());
+                cm.shopChoice = row;
+                sessions.add(ses, cm);
+                for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, cm);
             }
         }
-        if (!handed) {
-            if ("stopped".equals(ses.outcome)) {
-                ses.shopFollowUp.clear();
-            } else if (!ses.shopFollowUp.isEmpty()) {
-                final long ver = ses.shopFollowUp.version();
-                main.post(() -> {
-                    if (!sessions.all.contains(ses) || ses.shopFollowUp.version() != ver || busy(ses)) return;
-                    ShopPage.FollowUp next = ses.shopFollowUp.take();
-                    if (next != null) launchShopFollowUp(ses, next);
-                });
-            }
-        }
+        if (!handed) CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
         if (!handed) switchSoon(ses);
         // a repeating quiet scheduled run that found nothing new ends without a notification (a failed one, or a
         // one-time check, always says so)
@@ -4845,14 +4834,17 @@ final class ChatHub {
             m.thoughtFrom = since > 0 && since <= now ? since : now;
         }
         if (whole) {
-            if (!text.trim().isEmpty()) m.thoughtWhole = m.thoughtWhole.isEmpty() ? text.trim() : m.thoughtWhole + "\n\n" + text.trim();
+            if (ses.thoughtFilter != null) ses.thoughtFilter.reset();
+            String clean = ses.search != null ? ses.search.scrubExchange(text.trim()) : text.trim();
+            if (!clean.isEmpty()) m.thoughtWhole = m.thoughtWhole.isEmpty() ? clean : m.thoughtWhole + "\n\n" + clean;
             m.thoughtLive = "";
         } else {
-            m.thoughtLive += text;
+            ShopPage.ExchangeGuard guard = ses.search != null ? ses.search.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
+            if (ses.thoughtFilter == null) ses.thoughtFilter = new ShopPage.LiveFilter();
+            m.thoughtLive = ses.thoughtFilter.append(text, guard);
         }
         String live = m.thoughtLive.trim();
-        String raw = m.thoughtWhole.isEmpty() ? live : live.isEmpty() ? m.thoughtWhole : m.thoughtWhole + "\n\n" + live;
-        m.thought = scrubLive(ses, raw);
+        m.thought = m.thoughtWhole.isEmpty() ? live : live.isEmpty() ? m.thoughtWhole : m.thoughtWhole + "\n\n" + live;
         m.thoughtMs = SystemClock.elapsedRealtime() - m.thoughtFrom;
         thinkingStatus(ses);
         if (!made) return; // (the chat and the bubble draw it again from the message on the change that follows)
@@ -4873,8 +4865,15 @@ final class ChatHub {
         if (m == null) return;
         ses.thought = null;
         m.thinking = false;
+        if (ses.thoughtFilter != null) {
+            ShopPage.ExchangeGuard guard = ses.search != null ? ses.search.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
+            String flushed = ses.thoughtFilter.finish(guard);
+            ses.thoughtFilter.reset();
+            if (!flushed.isEmpty()) {
+                m.thought = m.thoughtWhole.isEmpty() ? flushed : m.thoughtWhole + "\n\n" + flushed;
+            }
+        }
         m.thoughtLive = "";
-        if (ses.search != null && m.thought != null) m.thought = ses.search.scrubExchange(m.thought);
         sessions.save(ses);
     }
 
@@ -5029,8 +5028,9 @@ final class ChatHub {
                 for (Work w : ses.open) {
                     if (!id.equals(w.id)) continue;
                     if (screenReadTool(w.tool)) ses.search.screenRead();
-                    if (screenReadTool(w.tool) || "webfetch".equalsIgnoreCase(w.tool) || "web_fetch".equalsIgnoreCase(w.tool)) {
-                        ses.search.recordShopText(text);
+                    String low = w.tool == null ? "" : w.tool.toLowerCase(java.util.Locale.ROOT);
+                    if ("websearch".equals(low) || "web_search".equals(low) || "web-search".equals(low)) {
+                        ses.search.recordSearchUrls(text);
                     }
                     break;
                 }
@@ -5039,7 +5039,7 @@ final class ChatHub {
         for (Work w : new ArrayList<>(ses.open)) {
             if (!id.equals(w.id)) continue;
             if (live) {
-                w.soFar(scrubLive(ses, text));
+                w.soFar(text);
                 return;
             }
             w.done(text, ShopPage.TOOL.equals(w.tool) ? stepFailed : failed, ms, diff);
@@ -5292,18 +5292,12 @@ final class ChatHub {
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
     }
 
-    /** Live-text scrubbing helper for streaming UIs: holds back only an open sentence with a forbidden exchange sum. */
-    static String scrubLive(Sessions.Session ses, String textSoFar) {
-        if (ses == null || ses.search == null || textSoFar == null) return textSoFar;
-        return ses.search.scrubExchangeLive(textSoFar);
-    }
-
-    /** Updates the in-flight live reply draft from streaming {@code text_delta} chunks, scrubbed with {@link #scrubLive}. */
+    /** Updates the in-flight live reply draft incrementally; when the job has an exchange X, emits only finished sentences. */
     private void liveReply(Sessions.Session ses, String delta) {
         if (ses == null || delta == null || delta.isEmpty()) return;
-        if (ses.liveText == null) ses.liveText = new StringBuilder();
-        ses.liveText.append(delta);
-        String shown = scrubLive(ses, ses.liveText.toString());
+        if (ses.liveFilter == null) ses.liveFilter = new ShopPage.LiveFilter();
+        ShopPage.ExchangeGuard guard = ses.search != null ? ses.search.exchangeGuard() : ShopPage.ExchangeGuard.INACTIVE;
+        String shown = ses.liveFilter.append(delta, guard);
         if (ses.liveMsg == null) {
             if (shown.trim().isEmpty()) return;
             Sessions.Msg m = new Sessions.Msg(Bubble.Kind.MAYA, shown);
@@ -5319,7 +5313,7 @@ final class ChatHub {
     /** Drops any transient live reply draft before the final cleaned/saved message is added or when a run ends. */
     private void dropLiveReply(Sessions.Session ses) {
         if (ses == null) return;
-        if (ses.liveText != null) ses.liveText.setLength(0);
+        if (ses.liveFilter != null) ses.liveFilter.reset();
         if (ses.liveMsg == null) return;
         if (ses.messages.remove(ses.liveMsg)) ses.removals++;
         ses.liveMsg = null;
@@ -5342,11 +5336,8 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
-            boolean hadText = !text.trim().isEmpty();
             if (ses.search != null) {
-                text = ses.search.cleanShopAnswer(text);
-                if (hadText && text.trim().isEmpty()) text = ShopPage.NO_PRICE_EXCHANGE_LINE;
-                text = ses.search.markUnconfirmed(text);
+                text = ses.search.formatShopAnswer(text);
                 ses.search.answered(text);
             }
         }
@@ -5717,6 +5708,8 @@ final class ChatHub {
             case "websearch":
             case "web_search":
             case "web-search": return MayaApp.str(R.string.hub_tool_web_search, said(full, in.optString("query"), 40));
+            case ShopPage.SHOW_PRICES_TOOL:
+                return MayaApp.str(R.string.tool_show_prices);
             case ShopPage.TOOL:
             case "WebFetch":
             case "webfetch":

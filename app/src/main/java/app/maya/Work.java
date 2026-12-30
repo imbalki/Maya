@@ -205,6 +205,9 @@ final class Work {
                 more.put("query", in.optString("query"));
                 past = str(R.string.work_web_searched, brief(in.optString("query")));
                 break;
+            case ShopPage.SHOW_PRICES_TOOL:
+                past = str(R.string.tool_show_prices);
+                break;
             case ShopPage.TOOL:
             case "WebFetch":
             case "webfetch":

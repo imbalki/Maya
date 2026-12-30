@@ -6,90 +6,131 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
- * JVM tests for the owner's two corrections:
- * Point 5 (non-blocking choices instead of a dead end) and Point 7 (L1/L2/L3 verified product links & spoken L1-only).
+ * Plain-Java tests for Section A (app-built price list via {@code show_prices}, order, persistence, spoken L1),
+ * Section C (persistent one-shot chat buttons without timers or queues), and Section D (browser return).
  */
 public class ShopChoiceAndListTest {
     private static final long T0 = 10_000;
     private static final ShopPage.Resolver PUBLIC_DNS = host ->
             new InetAddress[]{InetAddress.getByAddress(new byte[]{93, (byte) 184, (byte) 216, 34})};
 
-    @Test
-    public void skippedBrowserProducesNeedsBrowserChoiceWithThreeExactOptions() {
-        ShopPage.Result r = ShopPage.read(
-                "https://www.amazon.example/s?k=nova+x10",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.skipped("skipped because you asked to work in the background"));
+    private static ShopPage.Result readHtml(String url, String html) {
+        return ShopPage.read(url, PUBLIC_DNS, (u, ms) -> new ShopPage.HttpReply(200, "", html, ""), null);
+    }
 
-        assertFalse(r.ok);
-        assertEquals(ShopPage.FailureKind.NEEDS_BROWSER, r.failureKind);
-        ShopPage.Choice c = ShopPage.Choice.of(r);
-        assertNotNull(c);
-        assertEquals(ShopPage.Choice.Kind.NEEDS_BROWSER, c.kind);
-        assertEquals("Amazon needs the browser to show its price.", c.question);
-        assertEquals(Arrays.asList("Open it now", "Do it when I'm done", "Skip Amazon"), c.options);
-        assertEquals(ShopPage.Choice.Action.OPEN_NOW, c.actionFor("Open it now"));
-        assertEquals(ShopPage.Choice.Action.WHEN_DONE, c.actionFor("Do it when I'm done"));
-        assertEquals(ShopPage.Choice.Action.SKIP, c.actionFor("Skip Amazon"));
+    // ---------------------------------------------------------------- Section A: show_prices & app-built price list
+
+    @Test
+    public void showPricesFillsFromReadShopPageSortsLowestFirstAndIgnoresAiOverrides() throws Exception {
+        ShopPage.Result r1 = readHtml("https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1&lid=track",
+                "<html><head><title>Nova X10 (512 GB, Slate Gray)</title></head><body>"
+                        + "<h1>Nova X10 5G (Slate Gray, 512 GB)</h1>"
+                        + "<div>Price: ₹1,41,999</div>"
+                        + "<div>Buy at ₹1,37,999 with SampleBank card</div>"
+                        + "<div>Exchange offer Up to ₹70,150</div>"
+                        + "<div>Seller: RetailCo India</div>"
+                        + "<div>In stock</div></body></html>");
+        ShopPage.Result r2 = readHtml("https://www.amazon.example/dp/B0TEST1234?utm_source=ad",
+                "<html><head><title>Nova X10 (512 GB, Titanium Blue)</title></head><body>"
+                        + "<h1>Nova X10 5G (Titanium Blue, 512 GB)</h1>"
+                        + "<div>₹1,24,999.00</div>"
+                        + "<div>M.R.P.: ₹1,49,999.00</div>"
+                        + "<div>Bank offer: ₹5,000 instant discount on ExampleBank card</div>"
+                        + "<div>Exchange Your Old Phone Save upto ₹28,000</div>"
+                        + "<div>Sold by AlphaRetail</div>"
+                        + "<div>In stock</div></body></html>");
+        assertTrue(r1.ok && r2.ok);
+
+        SearchWatch w = new SearchWatch("Find Nova X10 512 GB price", T0);
+        w.recordShopPage(r1);
+        w.recordShopPage(r2);
+        w.recordSearchUrls("Search hit: https://www.croma.example/nova-x10/p/999 ₹1,35,000");
+
+        // AI passes items out of order AND tries to fake Flipkart's price & shop name.
+        JSONArray items = new JSONArray()
+                .put(new JSONObject()
+                        .put("url", "https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1&utm_medium=x")
+                        .put("shop", "FakeShop")
+                        .put("price", "₹100"))
+                .put(new JSONObject()
+                        .put("url", "https://www.croma.example/nova-x10/p/999")
+                        .put("shop", "Croma")
+                        .put("price", "₹1,35,000"))
+                .put(new JSONObject()
+                        .put("url", "https://www.amazon.example/dp/B0TEST1234"));
+
+        String toolMsg = w.showPrices(items);
+        assertTrue(toolMsg.contains("Price list ready (3)"));
+
+        String saved = w.formatShopAnswer("Found Nova X10 512 GB at three shops.");
+        String[] lines = saved.split("\n");
+        assertEquals("Found Nova X10 512 GB at three shops.", lines[0]);
+        // Order lowest first: L1 Amazon ₹1,24,999, L2 Croma ₹1,35,000 (search-only), L3 Flipkart ₹1,41,999.
+        assertTrue("L1 is lowest price (Amazon) with details and bank offer",
+                lines[2].startsWith("L1  ₹1,24,999  [Amazon](https://www.amazon.example/dp/B0TEST1234)")
+                        && lines[2].contains("Titanium Blue")
+                        && lines[2].contains("AlphaRetail")
+                        && lines[2].contains("₹1,19,999 with bank offer"));
+        assertTrue("L2 is search-only Croma marked not confirmed",
+                lines[3].equals("L2  ₹1,35,000  [Croma](https://www.croma.example/nova-x10/p/999), "
+                        + ShopPage.SEARCH_ONLY_NOTE));
+        assertTrue("L3 uses read Flipkart price/shop, ignoring AI fake price/shop",
+                lines[4].startsWith("L3  ₹1,41,999  [Flipkart](https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1)")
+                        && lines[4].contains("Slate Gray")
+                        && lines[4].contains("RetailCo India")
+                        && lines[4].contains("₹1,37,999 with bank offer"));
+        assertFalse("AI fake price/shop ignored", saved.contains("FakeShop") || saved.contains("₹100"));
+        assertTrue("separate exchange line for Amazon", saved.contains("Exchange available, up to ₹28,000 (Amazon)"));
+        assertTrue("separate exchange line for Flipkart", saved.contains("Exchange available, up to ₹70,150 (Flipkart)"));
+        assertFalse("no subtracted exchange price in list", saved.contains("96,999") || saved.contains("71,849") || saved.contains("67,849"));
+
+        // Spoken: AI short answer + L1 price & shop (since short answer didn't say them), never L2/L3/URLs.
+        String spoken = w.spokenShopAnswer(saved);
+        assertEquals("Found Nova X10 512 GB at three shops. Lowest price: ₹1,24,999 at Amazon.", spoken);
+        assertFalse(spoken.contains("1,35,000") || spoken.contains("1,41,999") || spoken.contains("https://"));
     }
 
     @Test
-    public void browserFailureProducesOpenPageAndTryAnotherShopChoices() {
-        ShopPage.Result checkFail = ShopPage.read(
-                "https://www.amazon.example/dp/B0TEST1234",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.success(u, "Click the button below to continue shopping\nContinue shopping"));
+    public void spokenAnswerDoesNotRepeatL1WhenShortAnswerAlreadySaidPriceAndShop() throws Exception {
+        ShopPage.Result r = readHtml("https://www.amazon.example/dp/B0TEST1234",
+                "<html><body><h1>Nova X10</h1><div>₹1,24,999</div><div>In stock</div></body></html>");
+        SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
+        w.recordShopPage(r);
+        w.showPrices(new JSONArray().put(new JSONObject().put("url", "https://www.amazon.example/dp/B0TEST1234")));
 
-        assertFalse(checkFail.ok);
-        assertEquals(ShopPage.FailureKind.BROWSER_FAILED, checkFail.failureKind);
-        ShopPage.Choice c = ShopPage.Choice.of(checkFail);
-        assertNotNull(c);
-        assertEquals(ShopPage.Choice.Kind.BROWSER_FAILED, c.kind);
-        assertEquals("Amazon could not be read (robot check).", c.question);
-        assertEquals(Arrays.asList("Open the page", "Try another shop"), c.options);
-        assertEquals(ShopPage.Choice.Action.OPEN_PAGE, c.actionFor("Open the page"));
-        assertEquals(ShopPage.Choice.Action.TRY_ANOTHER, c.actionFor("Try another shop"));
-
-        ShopPage.Result signInFail = ShopPage.read(
-                "https://www.shop1.example/ap/signin?next=/item",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(200, "", "", ""),
-                null);
-        assertFalse(signInFail.ok);
-        assertEquals(ShopPage.FailureKind.BROWSER_FAILED, signInFail.failureKind);
-        ShopPage.Choice c2 = ShopPage.Choice.of(signInFail);
-        assertNotNull(c2);
-        assertTrue(c2.question.contains("sign-in required"));
-        assertEquals(Arrays.asList("Open the page", "Try another shop"), c2.options);
+        String saved = w.formatShopAnswer("Amazon has the lowest price at ₹1,24,999.");
+        assertEquals("Amazon has the lowest price at ₹1,24,999.", w.spokenShopAnswer(saved));
     }
 
     @Test
-    public void safetyBlockedPrivateAddressNeverProducesBrowserChoice() {
-        ShopPage.Result priv = ShopPage.read(
-                "https://shop1.example/go",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(302, "http://192.168.1.1/admin", "", ""),
-                null);
-        assertFalse(priv.ok);
-        assertEquals(ShopPage.FailureKind.SAFETY_BLOCKED, priv.failureKind);
-        assertNull("private redirect must never offer Open it now / Open the page", ShopPage.Choice.of(priv));
+    public void inventedAddressIsRefused() throws Exception {
+        SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
+        JSONArray items = new JSONArray().put(new JSONObject()
+                .put("url", "https://madeup.example/nova-x10")
+                .put("shop", "MadeUp")
+                .put("price", "₹99,999"));
+        String reply = w.showPrices(items);
+        assertTrue("invented address refused with short reason",
+                reply.startsWith("Refused:") && reply.contains("madeup.example/nova-x10"));
+        assertNull("no unattached list stored on refusal", w.consumeUnattachedPriceList());
     }
 
     @Test
-    public void productLinksAreCleanedOfTrackingPartsSameSiteHttpsOnlyAndPlacedNextToLines() {
+    public void oneResultOnlyAndSearchPageProductLinksWork() throws Exception {
         String searchHtml = "<html><body>"
                 + "<div class=\"card\">"
-                + "<a href=\"/Nova-X10-512GB/dp/B0TEST1234/ref=sr_1_1?dib=abc&amp;qid=999&amp;utm_source=ad#reviews\">"
+                + "<a href=\"/Nova-X10-512GB/dp/B0TEST1234/ref=sr_1_1?dib=abc&amp;utm_source=ad#reviews\">"
                 + "Nova X10 Pro 5G (512 GB, Slate Gray)</a>"
                 + "<div>₹1,24,999</div><div>In stock</div>"
                 + "</div>"
@@ -98,278 +139,179 @@ public class ShopChoiceAndListTest {
                 + "Nova X10 Pro 5G (512 GB, Titanium Blue)</a>"
                 + "<div>₹1,29,999</div><div>In stock</div>"
                 + "</div>"
-                + "<a href=\"https://other-ad.example/deal/123\">External ad link</a>"
-                + "<a href=\"http://shop1.example/Nova-X10/dp/B0HTTP\">Insecure HTTP link</a>"
+                + "<a href=\"https://other-ad.example/deal/123\">External ad</a>"
+                + "<a href=\"http://shop1.example/Nova-X10/dp/B0HTTP\">Insecure HTTP</a>"
                 + "<a href=\"/cart\">Cart</a>"
                 + "</body></html>";
 
-        ShopPage.Result r = ShopPage.read(
-                "https://shop1.example/s?k=nova+x10&s=price-asc-rank",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(200, "", searchHtml, ""),
-                null);
-
+        ShopPage.Result r = readHtml("https://shop1.example/s?k=nova+x10&s=price-asc-rank", searchHtml);
         assertTrue(r.ok);
         String clean1 = "https://shop1.example/Nova-X10-512GB/dp/B0TEST1234";
         String clean2 = "https://shop1.example/Nova-X10-Blue/dp/B0SPON5678";
-        assertTrue("direct product link cleaned of /ref=, tracking params, and fragment", r.productLinks.contains(clean1));
-        assertTrue("same-site sponsored product link unwrapped and cleaned", r.productLinks.contains(clean2));
+        assertTrue(r.productLinks.contains(clean1));
+        assertTrue(r.productLinks.contains(clean2));
         assertEquals("external, http-only, cart, and search URLs excluded", 2, r.productLinks.size());
-        assertTrue("link placed right next to its product line", r.text.contains("Nova X10 Pro 5G (512 GB, Slate Gray) (" + clean1 + ")"));
-        assertTrue("second link placed right next to its product line", r.text.contains("Nova X10 Pro 5G (512 GB, Titanium Blue) (" + clean2 + ")"));
-        assertFalse("tracking params never returned to AI", r.text.contains("utm_source") || r.text.contains("dib=abc"));
+
+        // One result only: fewer than 3 is fine.
+        SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
+        w.recordShopPage(r);
+        String msg = w.showPrices(new JSONArray().put(new JSONObject().put("url", clean1)));
+        assertTrue(msg.contains("Price list ready (1)"));
+        String saved = w.formatShopAnswer("Only one matching variant was found.");
+        assertTrue(saved.contains("L1  ₹1,24,999  [shop1.example](" + clean1 + "), Slate Gray"));
+        assertFalse("no L2 line when only one result", saved.contains("L2  "));
     }
 
     @Test
-    public void linkVerificationKeepsReturnedProductLinksAndStripsMadeUpLinksWithoutDroppingLine() {
+    public void nothingReadableLeavesUnconfirmedNoteAndFailedShopRows() {
+        ShopPage.Result fail1 = ShopPage.read("https://www.amazon.example/s?k=nova", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
+                (u, ms) -> ShopPage.PhoneReply.skipped("skipped because you asked to work in the background"));
+        ShopPage.Result fail2 = ShopPage.read("https://www.flipkart.example/dp/X10", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
+                (u, ms) -> ShopPage.PhoneReply.success(u, "Click the button below to continue shopping"));
+        assertFalse(fail1.ok);
+        assertFalse(fail2.ok);
+
+        SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
+        w.recordShopPage(fail1);
+        w.recordShopPage(fail2);
+
+        String ans = w.formatShopAnswer("Neither shop could be read; search snippets mention ₹1,25,000.");
+        assertTrue("unconfirmed note added when nothing was readable", ans.endsWith(SearchWatch.UNCONFIRMED));
+
+        List<ShopPage.ChoiceRow> rows = w.takeFailedShops();
+        assertEquals("one row for each failed shop", 2, rows.size());
+        assertEquals("Check Amazon in the browser", rows.get(0).checkLabel());
+        assertEquals("Check Flipkart in the browser", rows.get(1).checkLabel());
+        assertEquals("Try another shop", ShopPage.ChoiceRow.TRY_ANOTHER);
+        assertEquals("Open the page", ShopPage.ChoiceRow.OPEN_PAGE);
+    }
+
+    @Test
+    public void listAndChoiceRowSurviveRestartAndButtonUsedOnce() throws Exception {
+        // 1. Price list is saved directly inside the chat message's text (with Markdown links) so it survives restart.
+        ShopPage.Result r = readHtml("https://www.amazon.example/dp/B0TEST1234",
+                "<html><body><h1>Nova X10</h1><div>₹1,24,999</div><div>Exchange offer Up to ₹28,000</div></body></html>");
+        SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
+        w.recordShopPage(r);
+        w.showPrices(new JSONArray().put(new JSONObject().put("url", "https://www.amazon.example/dp/B0TEST1234")));
+        String savedText = w.formatShopAnswer("Amazon has it in stock.");
+
+        JSONObject savedMsgJson = new JSONObject().put("k", Bubble.Kind.MAYA.name()).put("t", savedText);
+        JSONObject reloadedMsgJson = new JSONObject(savedMsgJson.toString());
+        Sessions.Msg reloadedMsg = new Sessions.Msg(
+                Bubble.Kind.valueOf(reloadedMsgJson.getString("k")), reloadedMsgJson.getString("t"));
+        assertEquals("list with links is intact after restart", savedText, reloadedMsg.text);
+        assertTrue(reloadedMsg.text.contains("L1  ₹1,24,999  [Amazon](https://www.amazon.example/dp/B0TEST1234)"));
+        assertTrue(reloadedMsg.text.contains("Exchange available, up to ₹28,000"));
+
+        // 2. ChoiceRow buttons can only be pressed once, and used state survives restart JSON round-trip.
+        ShopPage.Result fail = ShopPage.read("https://www.amazon.example/s?k=nova", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
+                (u, ms) -> ShopPage.PhoneReply.skipped("skipped because you are using the phone"));
+        ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(fail);
+        assertNotNull(row);
+        assertEquals("Check Amazon in the browser", row.checkLabel());
+        assertTrue("first press of Check in browser succeeds", row.claimCheck());
+        assertFalse("second press of Check in browser refused", row.claimCheck());
+        assertTrue("first press of Try another shop succeeds", row.claimOther());
+        assertFalse("second press of Try another shop refused", row.claimOther());
+
+        ShopPage.ChoiceRow afterRestart = ShopPage.ChoiceRow.fromJson(new JSONObject(row.toJson().toString()));
+        assertNotNull(afterRestart);
+        assertEquals("Amazon", afterRestart.shop);
+        assertEquals("amazon.example", afterRestart.site);
+        assertEquals("https://www.amazon.example/s?k=nova", afterRestart.url);
+        assertFalse("Check button stays used after restart", afterRestart.claimCheck());
+        assertFalse("Try another button stays used after restart", afterRestart.claimOther());
+    }
+
+    @Test
+    public void safetyBlockedAddressNeverCreatesChoiceRowAndLaterSuccessClearsFailedShop() {
+        ShopPage.Result priv = ShopPage.read("https://shop1.example/go", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(302, "http://192.168.1.1/admin", "", ""), null);
+        assertEquals(ShopPage.FailureKind.SAFETY_BLOCKED, priv.failureKind);
+        assertNull("private redirect never offers chat buttons", ShopPage.ChoiceRow.of(priv));
+
+        ShopPage.Result fail1 = ShopPage.read("https://www.amazon.example/s?k=nova", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
+                (u, ms) -> ShopPage.PhoneReply.skipped("skipped"));
+        ShopPage.Result fail2 = ShopPage.read("https://www.shop2.example/dp/X10", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
+                (u, ms) -> ShopPage.PhoneReply.success(u, "Verify you are human"));
+        ShopPage.Result ok1 = readHtml("https://www.amazon.example/dp/B0OK",
+                "<html><body><h1>Nova X10</h1><div>₹1,24,999</div></body></html>");
+
+        SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
+        w.recordShopPage(fail1);
+        w.recordShopPage(fail2);
+        w.recordShopPage(ok1);
+        List<ShopPage.ChoiceRow> rem = w.takeFailedShops();
+        assertEquals("only still-failed shop gets a row", 1, rem.size());
+        assertEquals("shop2.example", rem.get(0).site);
+    }
+
+    @Test
+    public void timersQueuesAndWhenDoneAreRemovedAndChatButtonsSendAsUserMessage() throws Exception {
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        assertFalse("Do it when I'm done quiet timer removed from MayaService", svc.contains("shopWhenDone"));
+        assertFalse("offerShopChoice modal card removed from MayaService", svc.contains("offerShopChoice"));
+        assertFalse("cancelsWhenDone removed from MayaService", svc.contains("cancelsWhenDone"));
+
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertFalse("FollowUpQueue removed from ChatHub", hub.contains("shopFollowUp"));
+        assertFalse("cancelShopWhenDone removed from ChatHub", hub.contains("cancelShopWhenDone"));
+        assertTrue("button sends sentence via sendFromUser just like typing",
+                hub.contains("String sendShopChoice(") && hub.contains("err = sendFromUser(ses, sentence, null, null, null);"));
+        assertTrue("one-shop browser allow granted on Check tap and cleared on run end / Stop",
+                hub.contains("ses.shopBrowserOnceSite = row.site;")
+                        && hub.contains("consumeShopBrowserAllow(")
+                        && hub.contains("if (!handed) ses.shopBrowserOnceSite = null;"));
+
+        String shopPage = TestFiles.read("src/main/java/app/maya/ShopPage.java");
+        assertFalse("FollowUpQueue removed from ShopPage", shopPage.contains("class FollowUpQueue"));
+        assertFalse("Do it when I'm done removed from ShopPage", shopPage.contains("Do it when I'm done"));
+
+        String sessions = TestFiles.read("src/main/java/app/maya/Sessions.java");
+        assertTrue("Sessions persists shopChoice row",
+                sessions.contains("ShopPage.ChoiceRow shopChoice;")
+                        && sessions.contains("m.shopChoice.toJson()")
+                        && sessions.contains("ShopPage.ChoiceRow.fromJson("));
+    }
+
+    @Test
+    public void linkVerificationKeepsReadLinksAndStripsMadeUpLinks() {
         String shop1Clean = "https://shop1.example/nova-x10/p/itm123?pid=SKU1";
         String shop2Clean = "https://shop2.example/Nova-X10/dp/B0TEST1234";
         Set<String> allowed = new LinkedHashSet<>(Arrays.asList(shop1Clean, shop2Clean));
 
-        String answer = "L1: ₹1,24,999 — [ShopTwo](https://shop2.example/Nova-X10/dp/B0TEST1234/ref=sr_1_1?utm_medium=x) (Titanium Gray, ₹1,19,999 with bank offer)\n"
-                + "L2: ₹1,41,999 — [ShopOne](https://shop1.example/nova-x10/p/itm123?pid=SKU1&lid=track&otracker=1) (Slate Blue, ₹1,37,999 with bank offer)\n"
-                + "L3: ₹1,45,000 — [FakeShop](https://madeup.example/nova-x10) — [Open](https://madeup.example/buy)";
-
+        String answer = "Check [ShopTwo](https://shop2.example/Nova-X10/dp/B0TEST1234/ref=sr_1_1?utm_medium=x) "
+                + "or [FakeShop](https://madeup.example/nova-x10) — [Open](https://madeup.example/buy)";
         String checked = ShopPage.verifyLinks(answer, allowed);
-        assertTrue("L1 link kept and cleaned of tracking", checked.contains("[ShopTwo](" + shop2Clean + ")"));
-        assertTrue("L2 link kept and cleaned of tracking while keeping pid", checked.contains("[ShopOne](" + shop1Clean + ")"));
+        assertTrue("read link kept and cleaned", checked.contains("[ShopTwo](" + shop2Clean + ")"));
         assertFalse("made-up URL removed", checked.contains("madeup.example"));
-        assertTrue("L3 line text kept without a link", checked.contains("L3: ₹1,45,000 — FakeShop"));
-        assertFalse("generic [Open] label for unverified URL dropped cleanly", checked.contains("[Open]"));
-
-        // Bare made-up URL is also stripped while keeping the rest of the line.
-        String bare = "L1: ₹1,24,999 at ShopTwo — https://hallucinated.example/item";
-        assertEquals("L1: ₹1,24,999 at ShopTwo", ShopPage.verifyLinks(bare, allowed));
+        assertTrue("label kept without link", checked.contains("FakeShop"));
+        assertFalse("generic [Open] dropped", checked.contains("[Open]"));
     }
 
-    @Test
-    public void spokenAnswerSaysL1OnlyAndThatListIsOnScreen() {
-        String full = "Found 2 matching offers for Nova X10 512 GB:\n"
-                + "L1: ₹1,24,999 — [ShopTwo](https://shop2.example/dp/B0TEST1234) (Titanium Gray, ₹1,19,999 with bank offer)\n"
-                + "L2: ₹1,41,999 — [ShopOne](https://shop1.example/p/itm123) (Slate Blue, ₹1,37,999 with bank offer)";
-
-        String spoken = ShopPage.spokenShopAnswer(full);
-        assertTrue("spoken includes L1 price and shop", spoken.contains("₹1,24,999") && spoken.contains("ShopTwo"));
-        assertTrue("spoken says list is on the screen", spoken.endsWith("The list is on the screen."));
-        assertFalse("spoken omits L2", spoken.contains("1,41,999") || spoken.contains("ShopOne"));
-        assertFalse("spoken never reads raw URLs", spoken.contains("https://"));
-
-        // Non-L1 reply stays untouched.
-        String plain = "Which storage size do you want: 256 GB or 512 GB?";
-        assertEquals(plain, ShopPage.spokenShopAnswer(plain));
-    }
+    // ---------------------------------------------------------------- Section D: Browser return
 
     @Test
-    public void searchWatchCarriesVerifiedLinksAndPendingChoiceAcrossFollowUpTurn() {
-        String html1 = "<html><body><a href=\"/nova/p/itm1?pid=A1&amp;lid=trk\">Nova X10 512 GB</a><div>₹1,41,999</div></body></html>";
-        ShopPage.Result r1 = ShopPage.read("https://shop1.example/s?k=nova", PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(200, "", html1, ""), null);
-        ShopPage.Result r2Skipped = ShopPage.read("https://amazon.example/s?k=nova", PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.skipped("skipped because you are using the phone"));
-
-        SearchWatch turn1 = new SearchWatch("Find the Nova X10 512 GB price", T0);
-        turn1.recordShopPage(r1);
-        turn1.recordShopPage(r2Skipped);
-
-        ShopPage.Choice choice = turn1.takePendingChoice();
-        assertNotNull("pending choice recorded for skipped browser shop", choice);
-        assertEquals("Amazon needs the browser to show its price.", choice.question);
-        assertNull("pending choice taken once", turn1.takePendingChoice());
-
-        // Turn 2 (after owner taps Open it now) carries Turn 1's links and reads Amazon.
-        SearchWatch turn2 = new SearchWatch("Find the Nova X10 512 GB price", T0 + 10_000);
-        turn2.carryShopState(turn1);
-        ShopPage.Result r2Ok = ShopPage.read("https://amazon.example/dp/B0TEST1234", PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.success("https://amazon.example/dp/B0TEST1234?ref=x",
-                        "Nova X10 512 GB\n₹1,24,999\nIn stock"));
-        assertTrue(r2Ok.ok);
-        turn2.recordShopPage(r2Ok);
-
-        String combined = "L1: ₹1,24,999 — [Amazon](https://amazon.example/dp/B0TEST1234)\n"
-                + "L2: ₹1,41,999 — [ShopOne](https://shop1.example/nova/p/itm1?pid=A1)\n"
-                + "L3: ₹1,10,000 — [Ghost](https://ghost.example/fake)";
-        String cleaned = turn2.cleanShopAnswer(combined);
-        assertTrue("Amazon link verified", cleaned.contains("https://amazon.example/dp/B0TEST1234"));
-        assertTrue("carried ShopOne link verified", cleaned.contains("https://shop1.example/nova/p/itm1?pid=A1"));
-        assertFalse("made-up link stripped", cleaned.contains("ghost.example"));
-
-        String spoken = turn2.spokenShopAnswer(cleaned);
-        assertTrue(spoken.contains("₹1,24,999") && spoken.contains("Amazon") && spoken.endsWith("The list is on the screen."));
-        assertFalse(spoken.contains("1,41,999"));
-    }
-
-    @Test
-    public void nonBlockingShopChoicesAndQuietWaitAreWiredInServiceHubAndTools() throws Exception {
-        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
-        assertTrue("non-blocking shop choice uses existing askQuestion card",
-                svc.contains("void offerShopChoice(") && svc.contains("bubble.askQuestion("));
-        assertTrue("Do it when I'm done uses existing HandBackQuiet + AutoPause.lastTouch",
-                svc.contains("new HandBackQuiet()") && svc.contains("autoPause.lastTouch()")
-                        && svc.contains("quiet.due(now, lastTouch, busy)"));
-        assertTrue("Open the page checks URL safety and opens ACTION_VIEW without pressing anything",
-                svc.contains("ShopPage.checkUrl(url, null)") && svc.contains("Intent.ACTION_VIEW"));
-
-        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
-        assertTrue("pending shop choices offered after results at run end",
-                hub.contains("ses.search.takePendingChoices()") && hub.contains("svc.offerShopChoices(ses, choices)"));
-        assertTrue("Open it now grants browser allow for one shop and one job only",
-                hub.contains("consumeShopBrowserAllow(") && hub.contains("ses.shopBrowserOnceSite = null;"));
-        assertTrue("follow-up turn carries earlier shop links and numbers",
-                hub.contains("ses.search.carryShopState(ses.carrySearch)"));
-
-        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
-        assertTrue("Tools consumes one-shop browser allow and marks skipped vs failed",
-                tools.contains("hub.consumeShopBrowserAllow(") && tools.contains("ShopPage.PhoneReply.skipped("));
-    }
-
-    @Test
-    public void queuedShopFollowUpRunsOnceWhenJobEndsAndStopDropsIt() throws Exception {
-        ShopPage.Result rSkipped = ShopPage.read(
-                "https://www.amazon.example/s?k=nova+x10",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.skipped("skipped because you are using the phone"));
-        ShopPage.Choice openChoice = ShopPage.Choice.of(rSkipped);
-        assertNotNull(openChoice);
-
-        ShopPage.FollowUpQueue q = new ShopPage.FollowUpQueue();
-        assertTrue("tap while job runs is queued", q.queue(ShopPage.Choice.Action.OPEN_NOW, openChoice));
-        assertFalse("same choice cannot be queued a second time", q.queue(ShopPage.Choice.Action.OPEN_NOW, openChoice));
-        assertFalse("queue has pending follow-up", q.isEmpty());
-
-        ShopPage.FollowUp taken = q.take();
-        assertNotNull("runs once when job ends", taken);
-        assertEquals(ShopPage.Choice.Action.OPEN_NOW, taken.action);
-        assertEquals("amazon.example", taken.choice.site);
-        assertNull("never runs twice", q.take());
-
-        // Try another shop queued while running, then dropped by Stop.
-        ShopPage.Result rFailed = ShopPage.read(
-                "https://shop2.example/dp/X10",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.success(u, "Verify you are human"));
-        ShopPage.Choice tryChoice = ShopPage.Choice.of(rFailed);
-        assertNotNull(tryChoice);
-        long verBefore = q.version();
-        assertTrue(q.queue(ShopPage.Choice.Action.TRY_ANOTHER, tryChoice));
-        q.clear(); // Stop drops it
-        assertTrue("clear bumps version so posted runnables are cancelled", q.version() > verBefore);
-        assertNull("Stop drops pending follow-up", q.take());
-
-        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
-        assertTrue("ChatHub queues Open it now / Try another shop via shopFollowUp",
-                hub.contains("ses.shopFollowUp.queue(action, choice)")
-                        && hub.contains("ses.shopFollowUp.take()"));
-        assertTrue("ChatHub Stop clears shopFollowUp",
-                hub.contains("ses.shopFollowUp.clear();") && hub.contains("s.shopFollowUp.clear();"));
-    }
-
-    @Test
-    public void stopInIdleChatAndNewUnrelatedRequestCancelDoItWhenDone() throws Exception {
-        // Pure rule for new requests cancelling "Do it when I'm done".
-        assertTrue("new request in same chat cancels when-done",
-                MayaService.cancelsWhenDone("chat1", "Amazon", "chat1", "Set an alarm for 7 am"));
-        assertTrue("unrelated request in another chat cancels when-done",
-                MayaService.cancelsWhenDone("chat1", "Amazon", "chat2", "What is the weather tomorrow?"));
-        assertFalse("no scheduled chat -> false",
-                MayaService.cancelsWhenDone(null, "Amazon", "chat1", "Hello"));
-        assertFalse("empty request -> false",
-                MayaService.cancelsWhenDone("chat1", "Amazon", "chat1", "   "));
-
-        // Source checks: Stop cancels when-done even in an idle chat (before `if (!ses.running) return;`).
-        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
-        int stopMethod = hub.indexOf("void stop(Sessions.Session ses) {");
-        int cancelInStop = hub.indexOf("svcStop.cancelShopWhenDone(ses.id);", stopMethod);
-        int idleReturn = hub.indexOf("if (!ses.running) return;", stopMethod);
-        assertTrue("stop(ses) cancels when-done before idle early-return",
-                stopMethod > 0 && cancelInStop > stopMethod && cancelInStop < idleReturn);
-
-        int stopAllMethod = hub.indexOf("void stopAll() {");
-        int cancelInStopAll = hub.indexOf("svc.cancelShopWhenDone();", stopAllMethod);
-        int skipIdleInStopAll = hub.indexOf("if (!s.running) continue;", stopAllMethod);
-        assertTrue("stopAll() cancels when-done even when all chats are idle",
-                stopAllMethod > 0 && cancelInStopAll > stopAllMethod && cancelInStopAll < skipIdleInStopAll);
-
-        assertTrue("new user request cancels when-done",
-                hub.contains("svcNow.cancelShopWhenDoneForRequest(ses.id, text);"));
-
-        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
-        assertTrue("MayaService cancels when-done in stopPaused and onDestroy",
-                svc.contains("void cancelShopWhenDone(final String chatId)")
-                        && svc.contains("void cancelShopWhenDoneForRequest("));
-    }
-
-    @Test
-    public void secondFailedShopAlsoGetsItsChoicesInOrder() throws Exception {
-        ShopPage.Result fail1 = ShopPage.read(
-                "https://www.amazon.example/s?k=nova+x10",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.skipped("skipped because you asked to work in the background"));
-        ShopPage.Result fail2 = ShopPage.read(
-                "https://www.shop2.example/dp/X10",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
-                (u, ms) -> ShopPage.PhoneReply.success(u, "Click the button below to continue shopping"));
-
-        SearchWatch w = new SearchWatch("Find Nova X10 512 GB price", T0);
-        w.recordShopPage(fail1);
-        w.recordShopPage(fail2);
-
-        java.util.List<ShopPage.Choice> all = w.takePendingChoices();
-        assertEquals("both failed shops kept in order", 2, all.size());
-        assertEquals("amazon.example", all.get(0).site);
-        assertEquals("shop2.example", all.get(1).site);
-        assertTrue("queue cleared after take", w.takePendingChoices().isEmpty());
-
-        // If the first failed shop succeeds on a later read, only the second shop remains pending.
-        SearchWatch w2 = new SearchWatch("Find Nova X10 512 GB price", T0);
-        w2.recordShopPage(fail1);
-        w2.recordShopPage(fail2);
-        ShopPage.Result ok1 = ShopPage.read(
-                "https://www.amazon.example/dp/B0OK",
-                PUBLIC_DNS,
-                (u, ms) -> new ShopPage.HttpReply(200, "", "<html><body><h1>Nova X10</h1><div>₹1,24,999</div></body></html>", ""),
-                null);
-        assertTrue(ok1.ok);
-        w2.recordShopPage(ok1);
-        java.util.List<ShopPage.Choice> rem = w2.takePendingChoices();
-        assertEquals("only still-failed second shop stays pending", 1, rem.size());
-        assertEquals("shop2.example", rem.get(0).site);
-
-        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
-        assertTrue("MayaService offers next failed shop after first is answered",
-                svc.contains("void offerShopChoices(") && svc.contains("offerShopChoiceAt(ses, choices, index + 1)"));
-    }
-
-    @Test
-    public void browserReturnPressesBackAtMostOnceBringsPrevAppOrMayaAndRespectsOwnerTouch() throws Exception {
+    public void browserReturnGoesBackOnceToPrevAppOrMayaScreenAndRespectsOwnerTouch() throws Exception {
         String chrome = "com.android.chrome";
         String maya = "app.maya";
         String notes = "com.example.notes";
 
-        // Own opened page detection.
-        assertTrue("same browser and same opened site",
-                ShopPage.isOwnOpenedPage(chrome, chrome, "https://amazon.example/dp/B01", "amazon.example", ""));
-        assertTrue("same browser and redirected final site",
-                ShopPage.isOwnOpenedPage(chrome, chrome, "https://shop2.example/item", "amazon.example", "shop2.example"));
-        assertFalse("user switched to another app -> not own page",
-                ShopPage.isOwnOpenedPage(notes, chrome, "", "amazon.example", ""));
-        assertFalse("user navigated browser to another site -> not own page",
-                ShopPage.isOwnOpenedPage(chrome, chrome, "https://news.example/article", "amazon.example", ""));
+        assertTrue(ShopPage.isOwnOpenedPage(chrome, chrome, "https://amazon.example/dp/B01", "amazon.example", ""));
+        assertTrue(ShopPage.isOwnOpenedPage(chrome, chrome, "https://shop2.example/item", "amazon.example", "shop2.example"));
+        assertFalse(ShopPage.isOwnOpenedPage(notes, chrome, "", "amazon.example", ""));
+        assertFalse(ShopPage.isOwnOpenedPage(chrome, chrome, "https://news.example/article", "amazon.example", ""));
 
-        // Step 1: own page in front, untouched -> Back once.
         assertEquals(ShopPage.ReturnAction.BACK_ONCE,
                 ShopPage.decideBrowserReturn(false, true, false, notes, chrome, maya));
-
-        // Step 2: still on Maya's opened page after 1 Back -> bring earlier app back (never Back again!).
         assertEquals(ShopPage.ReturnAction.BRING_PREV_APP,
                 ShopPage.decideBrowserReturn(false, true, true, notes, chrome, maya));
-
-        // Step 2 when earlier app was Maya (or browser/null) -> bring Maya back.
         assertEquals(ShopPage.ReturnAction.BRING_MAYA,
                 ShopPage.decideBrowserReturn(false, true, true, maya, chrome, maya));
         assertEquals(ShopPage.ReturnAction.BRING_MAYA,
@@ -377,21 +319,20 @@ public class ShopChoiceAndListTest {
         assertEquals(ShopPage.ReturnAction.BRING_MAYA,
                 ShopPage.decideBrowserReturn(false, true, true, null, chrome, maya));
 
-        // Owner touched the phone meanwhile -> leave everything as it is!
+        // User touched phone meanwhile or left our page -> leave everything alone.
         assertEquals(ShopPage.ReturnAction.NONE,
                 ShopPage.decideBrowserReturn(true, true, false, notes, chrome, maya));
         assertEquals(ShopPage.ReturnAction.NONE,
                 ShopPage.decideBrowserReturn(true, true, true, notes, chrome, maya));
-
-        // Maya's opened page is no longer in front -> leave everything as it is!
         assertEquals(ShopPage.ReturnAction.NONE,
                 ShopPage.decideBrowserReturn(false, false, false, notes, chrome, maya));
         assertEquals(ShopPage.ReturnAction.NONE,
                 ShopPage.decideBrowserReturn(false, false, true, notes, chrome, maya));
 
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
-        assertTrue("Tools checks owner touch via lastTouch and takeovers and uses decideBrowserReturn",
-                tools.contains("ap.lastTouch() > touchBefore")
+        assertTrue("Tools captures prevPkg and prevClass, checks owner touch, and uses decideBrowserReturn",
+                tools.contains("String prevClass = svc.foregroundClass();")
+                        && tools.contains("ap.lastTouch() > touchBefore")
                         && tools.contains("HandBack.takeovers() != takeoversBefore")
                         && tools.contains("ShopPage.isOwnOpenedPage(")
                         && tools.contains("ShopPage.decideBrowserReturn(")

@@ -967,7 +967,7 @@ final class FreeModels {
             "read_screen", "screen_text", "screenshot", "list_apps", "current_app", // (not find: it scrolls, and can tap)
             "clipboard_get", "sms_list", "contacts_search", "calendar_events", "location",
             "battery", "notifications", "browser_read", "browser_snapshot", "browser_text",
-            "read", "glob", "grep", "search", "ls", "web_search", "webfetch", ShopPage.TOOL,
+            "read", "glob", "grep", "search", "ls", "web_search", "webfetch", ShopPage.TOOL, ShopPage.SHOW_PRICES_TOOL,
             "skill", "ask", "plan", "todo", "todoread", "todowrite"
     )));
 
