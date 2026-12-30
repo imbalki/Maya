@@ -305,8 +305,8 @@ final class Guard {
     private static String approvedRun;
     /** What the pending approval's confirm said: a message whose text is known must be that one (see takeApproval). */
     private static String approvedText;
-    /** After confirm for a send: the next press in this package gets a send card until that card is shown. */
-    private static String pendingSendPkg;
+    /** After confirm for a send: this job's next press in this package gets a send card. Per job, never shared. */
+    private static String pendingSendPkg, pendingSendFor, pendingSendRun;
 
     /** Apps that start on "hard limit": messaging, email, social, calls, shopping, payments, banking. */
     private static final java.util.Set<String> HARD_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -891,43 +891,73 @@ final class Guard {
     /** The person took the phone, or gave it back: an OK from before isn't for the screen there is now. */
     static synchronized void screenTaken() {
         approvedAt = 0;
-        pendingSendPkg = null;
+        clearSendMark();
     }
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */
     static synchronized void forget(String chat) {
         if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
-        pendingSendPkg = null;
+        if (pendingSendFor == null || java.util.Objects.equals(pendingSendFor, chat)) clearSendMark();
     }
 
     /**
      * Confirm for a send: a later press in this app that is not Back, Up, Close, Cancel, Search, a text box or a
      * scroll gets a send card, even if the button is not recognised as Send. Back/Close/Cancel keep the mark.
-     * The mark ends when a send card is answered, Maya leaves the app, or the job ends.
+     * Attach, Add attachment, Emoji and a contact-list row get no card. The mark ends when the text box is empty
+     * after an approved press, Maya leaves the app, or the job ends.
      */
     static synchronized void markSendConfirm(String pkg) {
+        pendingSendFor = who();
+        pendingSendRun = McpServer.CALLER_RUN.get();
         pendingSendPkg = pkg == null || pkg.isEmpty() ? null : pkg;
     }
 
     /**
-     * True when this press should get a send card because of the confirm mark. Harmless nav, a text box and a
-     * different app do not; an icon with no label does. Leaving the app ends the mark.
+     * True when this press should get a send card because of the confirm mark. Harmless nav, a text box, Attach,
+     * Add attachment, Emoji and a contact-list row do not; an icon with no label does. Leaving the app ends the mark.
      */
     static synchronized boolean forceSendCard(String pkg, String label, String viewId, boolean textBox) {
+        return forceSendCard(pkg, label, viewId, textBox, false);
+    }
+
+    static synchronized boolean forceSendCard(String pkg, String label, String viewId, boolean textBox,
+            boolean contactRow) {
         if (pendingSendPkg == null) return false;
+        if (pendingSendFor != null && !java.util.Objects.equals(pendingSendFor, who())) return false;
+        if (pendingSendRun != null && !java.util.Objects.equals(pendingSendRun, McpServer.CALLER_RUN.get())) {
+            clearSendMark();
+            return false;
+        }
         if (pkg == null) return false;
         if (!pendingSendPkg.equals(pkg)) {
-            pendingSendPkg = null;
+            clearSendMark();
             return false;
         }
         if (textBox) return false;
         if (harmlessNav(label, viewId)) return false;
+        if (contactRow || namedAttachOrEmoji(label)) return false;
         return true;
     }
 
+    private static boolean namedAttachOrEmoji(String label) {
+        if (label == null) return false;
+        String l = label.trim();
+        return eqWord(l, "attach") || eqWord(l, "add attachment") || eqWord(l, "emoji");
+    }
+
+    /** The compose box is empty after an approved press: this job's send mark is done. */
+    static synchronized void endSendMarkIfEmpty(String draft) {
+        if (pendingSendPkg == null) return;
+        if (draft == null || draft.trim().isEmpty()) clearSendMark();
+    }
+
+    private static void clearSendMark() {
+        pendingSendPkg = pendingSendFor = pendingSendRun = null;
+    }
+
     static synchronized void sendCardShown() {
-        pendingSendPkg = null;
+        // the mark stays through the card; endSendMarkIfEmpty / leaving the app / forget end it
     }
 
     /** Use the pending approval, if any (one approval, one action). */
@@ -982,20 +1012,27 @@ final class Guard {
      * screen shows them just before the press. A missing field does not match a value.
      */
     static final class ScreenSnap {
-        final String app, title, text, button;
-        final boolean attach;
+        final String app, title, text, button, attachName;
+        /** null: Maya can't tell; true: an attachment is there; false: none. */
+        final Boolean attach;
 
         ScreenSnap(String app, String title, String text, String button, boolean attach) {
+            this(app, title, text, button, attach, null);
+        }
+
+        ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName) {
             this.app = blankToNull(app);
             this.title = blankToNull(title);
             this.text = blankToNull(text);
             this.button = blankToNull(button);
             this.attach = attach;
+            this.attachName = blankToNull(attachName);
         }
 
         boolean same(ScreenSnap o) {
             if (o == null) return false;
-            return fieldEq(app, o.app) && fieldEq(title, o.title) && fieldEq(text, o.text) && fieldEq(button, o.button);
+            return fieldEq(app, o.app) && fieldEq(title, o.title) && fieldEq(text, o.text) && fieldEq(button, o.button)
+                    && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName);
         }
 
         private static String blankToNull(String s) {

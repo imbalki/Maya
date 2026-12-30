@@ -53,8 +53,9 @@ public class ScreenshotKeepTest {
         assertEquals("unreadable asks", Tools.KeepHow.ASK,
                 Tools.keepHow("com.android.chrome", false, false, false, true));
         assertEquals(Tools.KeepHow.NEVER, Tools.keepHow("com.android.chrome", false, true, false, false));
-        assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.google.android.apps.maps", false, false, false, false));
-        assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.google.android.youtube", false, false, false, false));
+        assertEquals("maps asks", Tools.KeepHow.ASK, Tools.keepHow("com.google.android.apps.maps", false, false, false, false));
+        assertEquals("YouTube asks", Tools.KeepHow.ASK, Tools.keepHow("com.google.android.youtube", false, false, false, false));
+        assertEquals("gallery asks", Tools.KeepHow.ASK, Tools.keepHow("com.google.android.apps.photos", false, false, false, false));
         assertTrue(Tools.keepSecretWords("verification code"));
         assertTrue(Tools.keepSecretWords("CVV"));
         assertTrue(Tools.keepSecretWords("Your OTP is 123456"));
@@ -82,7 +83,13 @@ public class ScreenshotKeepTest {
         assertFalse(Tools.keepAsked(null));
         assertEquals("OTP in messages is never kept", Tools.KeepHow.NEVER,
                 Tools.keepHow("com.google.android.apps.messaging", false, true, false, false));
-        assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.zomato.android", false, false, false, false));
+        assertEquals("food apps that are not shops ask", Tools.KeepHow.ASK,
+                Tools.keepHow("com.zomato.android", false, false, false, false));
+        assertTrue(Tools.keepSecretWords("seed phrase"));
+        assertTrue(Tools.keepSecretWords("recovery phrase"));
+        assertTrue(Tools.keepSecretWords("backup codes"));
+        assertTrue("UPI next to a name@bank address", Tools.keepSecretWords("UPI name@oksbi"));
+        assertFalse("short pin: 12 needs nothing", Tools.keepSecretWords("pin: 12"));
         assertFalse(Tools.keepForbidden("com.android.chrome", false));
         assertFalse("mail is not never-keep; it asks", Tools.keepForbidden("com.google.android.gm", false));
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
@@ -92,6 +99,8 @@ public class ScreenshotKeepTest {
         assertTrue(keep.contains("keepAsked"));
         assertTrue("unasked keep only in a look-up on a shop or browser page",
                 keep.contains("SearchWatch.isLookUp"));
+        assertTrue("unasked auto keep is only shop or browser",
+                keep.contains("shopOrBrowser") && !keep.contains("youtube") && !keep.contains("maps"));
         assertTrue(keep.contains("the user did not ask for a picture"));
         assertTrue(TestFiles.read("src/main/res/values/strings.xml")
                 .contains("Keep a picture of this screen?"));

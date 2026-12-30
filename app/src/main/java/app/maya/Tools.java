@@ -3831,7 +3831,11 @@ final class Tools {
         boolean textBox = target != null && target.isEditable()
                 || hit != null && hit.isEditable()
                 || named != null && named.isEditable();
-        if (must == null && Guard.forceSendCard(pkg, label, viewId, textBox)) must = Guard.Must.SEND;
+        if (must == null) {
+            Guard.endSendMarkIfEmpty(draft());
+            boolean contactRow = contactListRow(target) || contactListRow(hit) || contactListRow(named);
+            if (Guard.forceSendCard(pkg, label, viewId, textBox, contactRow)) must = Guard.Must.SEND;
+        }
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
             return null;
@@ -3912,24 +3916,75 @@ final class Tools {
     /** App, window title, draft and button as this screen shows them now. */
     private Guard.ScreenSnap screenSnap(String button) {
         String title = null;
-        boolean attach = false;
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
                     || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
             CharSequence wt = w.getTitle();
             if (wt != null && (title == null || w.isActive())) title = wt.toString();
         }
-        AccessibilityNodeInfo field = findFocusedInput();
-        if (field != null) attach = rowHasAttach(field.getParent() == null ? field : field.getParent(), 12);
-        return new Guard.ScreenSnap(frontPkg(), title, draft(), button, attach);
+        AttachSeen att = composeAttach();
+        return new Guard.ScreenSnap(frontPkg(), title, draft(), button, att.present, att.name);
     }
 
-    private static boolean rowHasAttach(AccessibilityNodeInfo n, int left) {
-        if (n == null || left <= 0) return false;
-        String s = (str(n.getContentDescription()) + " " + str(n.getViewIdResourceName())).toLowerCase(Locale.ROOT);
-        if (s.contains("attach")) return true;
-        for (AccessibilityNodeInfo c : FreshTree.parts(n)) if (rowHasAttach(c, left - 1)) return true;
-        return false;
+    /** What the compose area shows: an attached file, none, or Maya can't tell. */
+    private static final class AttachSeen {
+        Boolean present;
+        String name;
+        static AttachSeen unsure() {
+            AttachSeen a = new AttachSeen();
+            return a;
+        }
+        static AttachSeen none() {
+            AttachSeen a = new AttachSeen();
+            a.present = false;
+            return a;
+        }
+    }
+
+    private AttachSeen composeAttach() {
+        AccessibilityNodeInfo field = findFocusedInput();
+        if (field == null) return AttachSeen.unsure();
+        AccessibilityNodeInfo area = field;
+        for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
+        AttachSeen seen = AttachSeen.none();
+        walkAttach(area, seen);
+        return seen;
+    }
+
+    private static void walkAttach(AccessibilityNodeInfo n, AttachSeen seen) {
+        if (n == null) return;
+        String id = str(n.getViewIdResourceName()).toLowerCase(Locale.ROOT);
+        String desc = str(n.getContentDescription());
+        String text = str(n.getText());
+        String low = (desc + " " + text + " " + id).toLowerCase(Locale.ROOT);
+        boolean namedBtn = n.isClickable() && (eqAttachBtn(desc) || eqAttachBtn(text));
+        if (!namedBtn && (low.contains("attached") || low.contains("attachment") || low.contains("remove attachment"))) {
+            seen.present = true;
+            String label = text == null || text.trim().isEmpty() ? desc : text;
+            if (label != null && !label.trim().isEmpty() && !eqAttachBtn(label)) seen.name = label.trim();
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkAttach(c, seen);
+    }
+
+    private static boolean eqAttachBtn(String label) {
+        if (label == null) return false;
+        String l = label.trim();
+        return l.equalsIgnoreCase("attach") || l.equalsIgnoreCase("add attachment")
+                || l.equalsIgnoreCase("attach file") || l.equalsIgnoreCase("paperclip");
+    }
+
+    /** A row in a contact list: choosing it while the send mark is on gets no card. */
+    private static boolean contactListRow(AccessibilityNodeInfo n) {
+        if (n == null) return false;
+        boolean inList = false, contact = false;
+        for (AccessibilityNodeInfo p = n; p != null; p = p.getParent()) {
+            String c = str(p.getClassName()).toLowerCase(Locale.ROOT);
+            String id = str(p.getViewIdResourceName()).toLowerCase(Locale.ROOT);
+            if (c.contains("listview") || c.contains("recyclerview") || c.contains("gridview")
+                    || c.contains("adapterview")) inList = true;
+            if (c.contains("contact") || id.contains("contact")) contact = true;
+        }
+        return inList && contact;
     }
 
     /**
@@ -4122,7 +4177,11 @@ final class Tools {
         StringBuilder b = new StringBuilder();
         b.append(app).append('\n').append(who);
         if (s != null && s.text != null) b.append('\n').append(svc.getString(R.string.tools_card_quote, s.text));
-        if (s != null && s.attach) b.append('\n').append("with an attachment");
+        if (s != null && Boolean.TRUE.equals(s.attach)) {
+            b.append('\n').append(s.attachName != null ? "with " + s.attachName : "with an attachment");
+        } else if (s == null || s.attach == null) {
+            b.append('\n').append("Maya can't tell if something is attached");
+        }
         return b.toString();
     }
 
@@ -5279,17 +5338,7 @@ final class Tools {
     }
 
     static boolean keepAutoApp(String pkg) {
-        if (pkg == null || pkg.isEmpty()) return false;
-        if (Guard.shopOrBrowser(pkg)) return true;
-        String p = pkg.toLowerCase(Locale.ROOT);
-        return p.contains("maps") || p.contains("waze") || p.contains("booking") || p.contains("airbnb")
-                || p.contains("expedia") || p.contains("tripadvisor") || p.contains("kayak")
-                || p.contains("uber") || p.contains("lyft")
-                || p.contains("zomato") || p.contains("swiggy") || p.contains("doordash")
-                || p.contains("ubereats") || p.contains("grubhub") || p.contains("deliveroo")
-                || p.contains("youtube") || p.contains("netflix") || p.contains("spotify")
-                || p.contains("hotstar") || p.contains("primevideo") || p.contains("photos")
-                || p.contains("gallery");
+        return Guard.shopOrBrowser(pkg);
     }
 
     static boolean keepNeverApp(String pkg) {
@@ -5304,13 +5353,14 @@ final class Tools {
     private static final java.util.regex.Pattern KEEP_SECRET = java.util.regex.Pattern.compile(
             "(?i)otp|one[ -]?time|verification code|sms code|cvv|cvc|card number"
                     + "|expir(?:y|ation) date|mm\\s*/\\s*yy|ifsc|iban|account number"
-                    + "|available balance|net banking");
+                    + "|available balance|net banking|seed phrase|recovery phrase|backup codes");
     /** Shown password, PIN, passcode, recovery code, UPI ID, Aadhaar, PAN: only with a value next to the word. */
     private static final java.util.regex.Pattern KEEP_SECRET_VALUE = java.util.regex.Pattern.compile(
             "(?i)(?:shown\\s+)?(?:password|passcode|recovery code|upi\\s*id|aadhaar|aadhar|"
                     + "(?<![a-z])pan(?![a-z])|(?<![a-z])(?:m?pin)(?![a-z])(?!\\s*code))"
                     + "[\\s:=#\\-]*"
-                    + "(?:\\d{3,}|\\S+@\\S+|[A-Z]{5}\\d{4}[A-Z]|[A-Za-z]{4,}|\\S{2,}\\d)");
+                    + "(?:\\d{3,}|\\S+@\\S+|[A-Z]{5}\\d{4}[A-Z]|[A-Za-z]{4,}|\\S{2,}\\d)"
+                    + "|(?i)\\bupi\\b[\\s:=#\\-]*\\S+@\\S+");
     private static final java.util.regex.Pattern KEEP_ASKED = java.util.regex.Pattern.compile(
             "(?i)\\b(?:screen\\s*shots?|pictures?|photos?|photographs?)\\b");
 

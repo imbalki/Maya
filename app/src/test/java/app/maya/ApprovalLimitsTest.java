@@ -128,6 +128,12 @@ public class ApprovalLimitsTest {
         assertTrue(web.contains("browserSnap"));
         assertTrue(web.contains("Maya can't see who this goes to"));
         assertTrue(web.contains("!before.same(browserSnap"));
+        assertTrue(tools.contains("Maya can't tell if something is attached"));
+        assertTrue(web.contains("Maya can't tell if something is attached"));
+        assertTrue("the compose area is walked, not 12 nodes", tools.contains("composeAttach") && tools.contains("walkAttach"));
+        assertFalse("the empty paperclip is not an attachment", tools.contains("rowHasAttach"));
+        assertTrue("the send mark is per job", guard.contains("pendingSendFor") && guard.contains("pendingSendRun"));
+        assertTrue(tools.contains("endSendMarkIfEmpty"));
         String prompt = TestFiles.read("linux/system-prompt.md");
         assertTrue(prompt.contains("Call confirm before a send"));
         assertTrue(prompt.contains("Do not call confirm before a pay, delete or settings press"));
@@ -157,15 +163,26 @@ public class ApprovalLimitsTest {
         Guard.forget("t");
         Guard.markSendConfirm(wa);
         assertTrue("an icon with no label is not harmless", Guard.forceSendCard(wa, null, null, false));
-        assertTrue("Attach is not on the harmless list", Guard.forceSendCard(wa, "Attach", null, false));
-        assertTrue("a contact name is not on the harmless list", Guard.forceSendCard(wa, "Alice", null, false));
+        assertFalse("named Attach gets no card while the mark is on", Guard.forceSendCard(wa, "Attach", null, false));
+        assertFalse("Add attachment", Guard.forceSendCard(wa, "Add attachment", null, false));
+        assertFalse("Emoji", Guard.forceSendCard(wa, "Emoji", null, false));
+        assertTrue("the mark stays after Attach", Guard.forceSendCard(wa, "Done", null, false));
+        Guard.forget("t");
+        Guard.markSendConfirm(wa);
+        assertFalse("a contact-list row gets no card", Guard.forceSendCard(wa, "Alice", null, false, true));
+        assertTrue("a name that is not a contact row still cards", Guard.forceSendCard(wa, "Alice", null, false, false));
         assertFalse("left the app", Guard.forceSendCard("com.google.android.gm", "Done", null, false));
         assertFalse("leaving ends the mark", Guard.forceSendCard(wa, "Done", null, false));
         Guard.markSendConfirm(wa);
         assertFalse("a missing app does not end the mark", Guard.forceSendCard(null, "Done", null, false));
         assertTrue(Guard.forceSendCard(wa, "Done", null, false));
         Guard.sendCardShown();
-        assertFalse("the mark ends when the send card is answered",
+        assertTrue("the mark stays when a send card is answered",
+                Guard.forceSendCard(wa, "Done", null, false));
+        Guard.endSendMarkIfEmpty("still typed");
+        assertTrue("a filled box keeps the mark", Guard.forceSendCard(wa, "Done", null, false));
+        Guard.endSendMarkIfEmpty("");
+        assertFalse("empty box after an approved press ends the mark",
                 Guard.forceSendCard(wa, "Done", null, false));
         Guard.markSendConfirm(wa);
         Guard.screenTaken();
@@ -198,5 +215,16 @@ public class ApprovalLimitsTest {
         assertFalse(google.same(chrome));
         Guard.ScreenSnap noButton = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", null, false);
         assertFalse("a missing button is not Send", alice.same(noButton));
+        Guard.ScreenSnap withFile = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", true);
+        Guard.ScreenSnap noFile = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", false);
+        assertFalse("an attachment then none", withFile.same(noFile));
+        Guard.ScreenSnap photo = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", Boolean.TRUE, "photo.jpg");
+        Guard.ScreenSnap doc = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", Boolean.TRUE, "doc.pdf");
+        Guard.ScreenSnap samePhoto = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", Boolean.TRUE, "photo.jpg");
+        assertTrue(photo.same(samePhoto));
+        assertFalse("a different attached file", photo.same(doc));
+        Guard.ScreenSnap unsure = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", null, null);
+        assertFalse("seen then unsure", noFile.same(unsure));
+        assertTrue(unsure.same(new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", null, null)));
     }
 }

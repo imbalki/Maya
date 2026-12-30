@@ -480,7 +480,7 @@ final class BrowserTools {
         String[] page = Browser.page(key);
         String title = page == null ? null : page[1];
         String content = draft == null || draft.trim().isEmpty() ? null : draft.trim();
-        return new Guard.ScreenSnap(host(key), title, content, button, false);
+        return new Guard.ScreenSnap(host(key), title, content, button, null, null);
     }
 
     /** The site of the chat's tab, for cards and messages ("amazon.de"). */
@@ -514,6 +514,11 @@ final class BrowserTools {
             b.append(host(Browser.key(McpServer.CALLER_CHAT.get()))).append('\n').append(who);
             if (before != null && before.text != null) {
                 b.append('\n').append(svc.getString(R.string.tools_card_quote, ChatHub.clip(before.text, 300)));
+            }
+            if (before != null && Boolean.TRUE.equals(before.attach)) {
+                b.append('\n').append(before.attachName != null ? "with " + before.attachName : "with an attachment");
+            } else {
+                b.append('\n').append("Maya can't tell if something is attached");
             }
             summary = b.toString();
         } else {
