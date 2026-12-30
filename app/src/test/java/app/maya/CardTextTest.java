@@ -170,7 +170,8 @@ public class CardTextTest {
         assertEquals("Change a setting for Chrome", withAppNoKind);
 
         // Picture
-        assertEquals(R.string.card_keep_private, Tools.keepWarn(null, null));
+        assertEquals(R.string.card_keep_bank, Tools.keepWarn(null, null));
+        assertEquals(R.string.card_keep_private, Tools.keepWarn(null, "com.android.systemui"));
         Tools.KeepPage pw = new Tools.KeepPage();
         pw.password = true;
         assertEquals(R.string.card_keep_password, Tools.keepWarn(pw, null));

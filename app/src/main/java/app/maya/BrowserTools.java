@@ -379,10 +379,9 @@ final class BrowserTools {
         if (must == null && risky && f.optBoolean("multiline")) must = Guard.Must.SEND;
         boolean ask = must != null || risky && Prefs.guardBuiltin(svc);
         if (ask) {
-            String card = enterCardText(host(key),
+            String blocked = approve("Press Enter to send", enterCardText(host(key),
                     s -> svc.getString(R.string.browser_card_enter, s),
-                    () -> svc.getString(R.string.tools_card_enter));
-            String blocked = approve("Press Enter to send", card, text,
+                    () -> svc.getString(R.string.tools_card_enter)), text,
                     must == null || must == Guard.Must.SEND, must);
             if (blocked != null) return result + " Not sent: " + blocked;
         }
