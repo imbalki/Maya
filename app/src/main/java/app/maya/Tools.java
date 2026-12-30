@@ -925,6 +925,8 @@ final class Tools {
             } catch (HandBack.Taken t) { // they took control in the middle of it
                 acted = HandBack.acted();
             } finally {
+                releasePressHold();
+                clearReturnState();
                 HandBack.end();
             }
             if (screenKey() == null) return text("Stopped: you took control of the phone."); // (Settings → Routines' Run)
@@ -937,7 +939,12 @@ final class Tools {
             String held = svc.awaitResume(name);
             return held != null ? text(held) : handedBack(name, false);
         }
-        return go(name, a);
+        try {
+            return go(name, a);
+        } finally {
+            releasePressHold();
+            clearReturnState();
+        }
     }
 
     /** The tools whose answer is what the screen shows. */
@@ -978,6 +985,8 @@ final class Tools {
                 String held = svc.awaitResume(name);
                 if (held != null) return text(held.startsWith("PAUSED") ? HandBack.waiting(name, acted) : held);
             } finally {
+                releasePressHold();
+                clearReturnState();
                 HandBack.end();
             }
         }
@@ -3230,6 +3239,7 @@ final class Tools {
             return tapPoint(a.getInt("x"), a.getInt("y"), longPress);
         } finally {
             releasePressHold();
+            clearReturnState();
             passThrough(false);
         }
     }
@@ -3946,14 +3956,23 @@ final class Tools {
     }
 
     static final long APPROVE_RETURN_MAX_MS = 1500;
-    static final long APPROVE_RETURN_MOVE_WAIT_MS = 400;
     static final long APPROVE_SETTLE_MAX_MS = 1200;
     static final long APPROVE_SETTLE_STEP_MS = 100;
+    static final String RETURN_CHANGED_NOTE = "The app's screen changed.";
 
     /** Approved press card holding the next queued card on this thread until the press finishes/stops/re-asks. */
     private static final ThreadLocal<String> PRESS_HOLD = new ThreadLocal<>();
     /** Next recursive guardAction card is a re-ask of this approved card id (takes priority ahead of queued cards). */
     private static final ThreadLocal<String> NEXT_REASK = new ThreadLocal<>();
+    /** True once resumeApp has been used for the current action (never a second resumeApp for the same action). */
+    private static final ThreadLocal<Boolean> RESUME_USED = new ThreadLocal<>();
+    /** Optional short note shown on a re-ask card after a failed return. */
+    private static final ThreadLocal<String> REASK_NOTE = new ThreadLocal<>();
+
+    private void clearReturnState() {
+        RESUME_USED.remove();
+        REASK_NOTE.remove();
+    }
 
     private void releasePressHold() {
         NEXT_REASK.remove();
@@ -3964,6 +3983,14 @@ final class Tools {
                 if (svc.bubble() != null) svc.bubble().releasePressHold(holdId);
             });
         }
+    }
+
+    /** Prepends a one-line re-ask note (e.g. after a failed app return) above the card summary. */
+    static String withReaskNote(String summary, String note) {
+        String n = Guard.cleanText(note);
+        if (n == null) return summary;
+        String s = Guard.cleanText(summary);
+        return s == null ? n : n + "\n" + s;
     }
 
     /** One look at windows: whether Maya's overlay/app or focus block is in front, and the target app's ScreenSnap. */
@@ -3996,11 +4023,20 @@ final class Tools {
         final ApproveOutcome outcome;
         final Guard.ScreenSnap after;
         final String stopReason;
+        final boolean usedResumeApp;
+        final boolean returnFailed;
 
         ApproveCheck(ApproveOutcome outcome, Guard.ScreenSnap after, String stopReason) {
+            this(outcome, after, stopReason, false, false);
+        }
+
+        ApproveCheck(ApproveOutcome outcome, Guard.ScreenSnap after, String stopReason,
+                     boolean usedResumeApp, boolean returnFailed) {
             this.outcome = outcome;
             this.after = after;
             this.stopReason = stopReason;
+            this.usedResumeApp = usedResumeApp;
+            this.returnFailed = returnFailed;
         }
     }
 
@@ -4015,17 +4051,18 @@ final class Tools {
     }
 
     /**
-     * After APPROVED: if Maya's own screen (ChatActivity, Home, Saved, etc.) or another app (e.g. Telegram) is in
-     * front, bring the card's app back to front in place within maxReturnMs; once that app is in front, start the
-     * ~1.2 s settle clock and compare with what the card showed. Stop at any point aborts with no press.
+     * After APPROVED: if Maya's own screen (ChatActivity, Home, Saved, etc.) is in front, move Maya to back and wait
+     * up to maxReturnMs (1500 ms) for the card's app before anything else. Only when another app or the launcher is
+     * steadily in front (two consecutive readings), call resumeApp — at most once per action (allowResumeApp). Once
+     * the card's app is active in front, start the ~1.2 s settle clock and compare with what the card showed.
      */
     static ApproveCheck returnAndSettleAfterApprove(Guard.ScreenSnap before,
                                                     java.util.function.Supplier<SnapRead> reader,
                                                     AppReturner returner,
+                                                    boolean allowResumeApp,
                                                     java.util.function.Supplier<String> stopCheck,
                                                     java.util.function.LongSupplier clock,
-                                                    long maxReturnMs, long moveWaitMs,
-                                                    long maxSettleMs, long stepMs,
+                                                    long maxReturnMs, long maxSettleMs, long stepMs,
                                                     Sleeper sleeper) throws InterruptedException {
         if (before == null || !before.readable || before.app == null) {
             return settleAfterApprove(before, reader, stopCheck, clock, maxSettleMs, stepMs, sleeper);
@@ -4045,46 +4082,55 @@ final class Tools {
 
         long returnDeadline = clock.getAsLong() + maxReturnMs;
         boolean movedMaya = false;
-        long movedMayaAt = 0;
         boolean resumedApp = false;
+        String steadyOtherApp = null;
+        int steadyOtherCount = 0;
         SnapRead cur = first;
         while (true) {
             stop = stopCheck.get();
             if (stop != null) {
                 return new ApproveCheck(ApproveOutcome.STOPPED,
-                        cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, stop);
+                        cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap,
+                        stop, resumedApp, false);
             }
             if (cur != null && !cur.mayaOverlayInFront && !cur.mayaAppInFront && cur.targetActive
                     && cur.snap != null && cur.snap.readable && before.app.equals(cur.snap.app)) {
-                return settleAfterApprove(before, reader, stopCheck, clock, maxSettleMs, stepMs, sleeper, cur);
+                ApproveCheck settled = settleAfterApprove(before, reader, stopCheck, clock, maxSettleMs, stepMs, sleeper, cur);
+                return new ApproveCheck(settled.outcome, settled.after, settled.stopReason,
+                        resumedApp, settled.outcome == ApproveOutcome.REASK);
             }
-            long now = clock.getAsLong();
+            if (cur != null && !cur.mayaOverlayInFront && !cur.mayaAppInFront && cur.targetActive
+                    && cur.snap != null && cur.snap.readable && !before.app.equals(cur.snap.app)) {
+                if (cur.snap.app.equals(steadyOtherApp)) steadyOtherCount++;
+                else {
+                    steadyOtherApp = cur.snap.app;
+                    steadyOtherCount = 1;
+                }
+            } else {
+                steadyOtherApp = null;
+                steadyOtherCount = 0;
+            }
             if (cur != null && cur.mayaAppInFront && !movedMaya) {
                 movedMaya = true;
-                movedMayaAt = now;
-                boolean moved = returner.moveMayaToBack();
-                if (!moved && !resumedApp) {
-                    resumedApp = true;
-                    if (!returner.resumeApp(before.app)) {
-                        return new ApproveCheck(ApproveOutcome.REASK,
-                                cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, null);
-                    }
+                returner.moveMayaToBack();
+                returnDeadline = clock.getAsLong() + maxReturnMs;
+            } else if (steadyOtherCount >= 2) {
+                if (!allowResumeApp || resumedApp) {
+                    return new ApproveCheck(ApproveOutcome.REASK, cur.snap, null, resumedApp, true);
                 }
-            } else if (!resumedApp && (
-                    !movedMaya
-                            || (cur != null && !cur.mayaAppInFront && !cur.mayaOverlayInFront && cur.targetActive
-                            && cur.snap != null && cur.snap.readable && !before.app.equals(cur.snap.app))
-                            || (now - movedMayaAt >= moveWaitMs))) {
                 resumedApp = true;
+                steadyOtherApp = null;
+                steadyOtherCount = 0;
                 if (!returner.resumeApp(before.app)) {
-                    return new ApproveCheck(ApproveOutcome.REASK,
-                            cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, null);
+                    return new ApproveCheck(ApproveOutcome.REASK, cur.snap, null, true, true);
                 }
+                returnDeadline = clock.getAsLong() + maxReturnMs;
             }
             long left = returnDeadline - clock.getAsLong();
             if (left <= 0) {
                 return new ApproveCheck(ApproveOutcome.REASK,
-                        cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, null);
+                        cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap,
+                        null, resumedApp, true);
             }
             sleeper.sleep(Math.min(stepMs, left));
             cur = reader.get();
@@ -4144,12 +4190,17 @@ final class Tools {
         return new ApproveCheck(ApproveOutcome.PRESS, last, null);
     }
 
-    /** Flags to bring an already-running app back to front in place (never RESET_TASK_IF_NEEDED or CLEAR_TOP). */
-    static final int RESUME_APP_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK;
+    /** Same flags as Android's Home launcher when tapping an app icon (keeps an existing task on its open screen). */
+    static final int RESUME_APP_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED;
 
-    /** Intent to bring an already-running app back to front in place (never RESET_TASK_IF_NEEDED or CLEAR_TOP). */
+    /**
+     * Builds the exact Home-screen icon tap intent: ACTION_MAIN, CATEGORY_LAUNCHER, launcher component,
+     * and FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED (never CLEAR_TOP or CLEAR_TASK).
+     */
     static Intent resumeAppIntent(Intent launch) {
         if (launch == null) return null;
+        launch.setAction(Intent.ACTION_MAIN);
+        launch.addCategory(Intent.CATEGORY_LAUNCHER);
         launch.setFlags(RESUME_APP_FLAGS);
         return launch;
     }
@@ -4177,8 +4228,9 @@ final class Tools {
     private boolean resumeApp(String pkg) {
         if (pkg == null || pkg.isEmpty() || pkg.equals(svc.getPackageName())) return false;
         try {
-            Intent launch = resumeAppIntent(svc.getPackageManager().getLaunchIntentForPackage(pkg));
-            if (launch == null) return false;
+            Intent launch = svc.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch == null || launch.getComponent() == null) return false;
+            launch = resumeAppIntent(launch);
             CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
             LeaveSpeech.mayaActing();
             HandBack.act();
@@ -4607,6 +4659,9 @@ final class Tools {
                     d -> svc.getString(R.string.tools_card_quote, d),
                     (base, d) -> svc.getString(R.string.tools_card_detail, base, d));
         }
+        String reaskNote = REASK_NOTE.get();
+        REASK_NOTE.remove();
+        if (reaskNote != null) summary = withReaskNote(summary, reaskNote);
         CARD_SHOWN.set(true);
         waits();
         MayaCards.next(must == null && send ? MayaCards.Action.MESSAGE : Guard.cardKind(must));
@@ -4672,9 +4727,10 @@ final class Tools {
                     @Override public boolean resumeApp(String targetPkg) { return Tools.this.resumeApp(targetPkg); }
                 };
                 ApproveCheck check = returnAndSettleAfterApprove(before, () -> readSnap(what), returner,
+                        !Boolean.TRUE.equals(RESUME_USED.get()),
                         this::stopReason, android.os.SystemClock::elapsedRealtime,
-                        APPROVE_RETURN_MAX_MS, APPROVE_RETURN_MOVE_WAIT_MS,
-                        APPROVE_SETTLE_MAX_MS, APPROVE_SETTLE_STEP_MS, Thread::sleep);
+                        APPROVE_RETURN_MAX_MS, APPROVE_SETTLE_MAX_MS, APPROVE_SETTLE_STEP_MS, Thread::sleep);
+                if (check.usedResumeApp) RESUME_USED.set(true);
                 if (check.outcome == ApproveOutcome.STOPPED) {
                     releasePressHold();
                     return check.stopReason;
@@ -4684,6 +4740,7 @@ final class Tools {
                     Guard.log("screen_changed", "ask");
                     String nextDetail = (must == Guard.Must.PAY || must == Guard.Must.DELETE)
                             ? (check.after != null && check.after.readable ? check.after.text : null) : detail;
+                    if (check.returnFailed) REASK_NOTE.set(RETURN_CHANGED_NOTE);
                     NEXT_REASK.set(PRESS_HOLD.get());
                     return guardAction(what, card, nextDetail, send, byRule, otherRisk, must, match, ord);
                 }
@@ -4845,57 +4902,59 @@ final class Tools {
             }
         }
         if (a.optBoolean("submit")) {
-            String pkg = str(target.getPackageName());
-            if (mailEnterRefused(pkg, inWeb(target), Guard.searchField(target))) return MAIL_ENTER_REFUSAL;
-            java.util.function.Function<String, String> card = in -> enterCardText(in,
-                    () -> svc.getString(R.string.tools_card_enter),
-                    appName -> svc.getString(R.string.tools_card_enter_in, appName));
-            // Hard always asks; Smart lets the reviewer decide, as for a tap the rules don't catch. Not for a search
-            // field: Enter there looks something up, it sends nothing (in a money app it asks all the same)
-            boolean send = !Guard.moneyApp(svc, target.getPackageName());
-            // Enter in a message box sends, and in a money app it can pay: those ask on every setting
-            Guard.Must must = !send ? Guard.Must.PAY : Guard.messages(svc, pkg) ? Guard.Must.SEND : null;
-            String mode = must != null ? "hard" : mode(pkg);
-            // a search box, an app's own or a page's, in the user's own run (looking something up on a site sends nothing
-            // to anyone); a browser's address bar goes anywhere, and a notification rule's run asks before every Enter
-            // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
-            boolean web = inWeb(target);
-            boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
-            boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
-                    && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                    && (bar ? Guard.barSearch(value, target.getViewIdResourceName()) : Guard.searchEnter(wasSearch,
-                    web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target), must != null));
-            // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
-            if (search) Guard.afterSearch();
-            // the run rule covers Enter in a browser's own bar only: elsewhere it can send
-            final boolean password = target.isPassword();
-            java.util.function.BooleanSupplier byRule = () -> bar && !password && Guard.runRule(svc, pkg, true);
-            String blocked = search ? null
-                    : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
-                    : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
-            if (blocked != null) {
-                releasePressHold();
-                return result + " Not sent: " + blocked;
-            }
-            String beforeDraft = sendDraft();
-            boolean sent;
-            String before;
-            CharSequence sendsIn;
             try {
-                Thread.sleep(150);
-                HandBack.act();
-                sendsIn = target.getPackageName();
-                before = screenPrint();
-                sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                String pkg = str(target.getPackageName());
+                if (mailEnterRefused(pkg, inWeb(target), Guard.searchField(target))) return MAIL_ENTER_REFUSAL;
+                java.util.function.Function<String, String> card = in -> enterCardText(in,
+                        () -> svc.getString(R.string.tools_card_enter),
+                        appName -> svc.getString(R.string.tools_card_enter_in, appName));
+                // Hard always asks; Smart lets the reviewer decide, as for a tap the rules don't catch. Not for a search
+                // field: Enter there looks something up, it sends nothing (in a money app it asks all the same)
+                boolean send = !Guard.moneyApp(svc, target.getPackageName());
+                // Enter in a message box sends, and in a money app it can pay: those ask on every setting
+                Guard.Must must = !send ? Guard.Must.PAY : Guard.messages(svc, pkg) ? Guard.Must.SEND : null;
+                String mode = must != null ? "hard" : mode(pkg);
+                // a search box, an app's own or a page's, in the user's own run (looking something up on a site sends nothing
+                // to anyone); a browser's address bar goes anywhere, and a notification rule's run asks before every Enter
+                // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
+                boolean web = inWeb(target);
+                boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
+                boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
+                        && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
+                        && (bar ? Guard.barSearch(value, target.getViewIdResourceName()) : Guard.searchEnter(wasSearch,
+                        web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target), must != null));
+                // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
+                if (search) Guard.afterSearch();
+                // the run rule covers Enter in a browser's own bar only: elsewhere it can send
+                final boolean password = target.isPassword();
+                java.util.function.BooleanSupplier byRule = () -> bar && !password && Guard.runRule(svc, pkg, true);
+                String blocked = search ? null
+                        : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
+                        : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
+                if (blocked != null) return result + " Not sent: " + blocked;
+                String beforeDraft = sendDraft();
+                boolean sent;
+                String before;
+                CharSequence sendsIn;
+                try {
+                    Thread.sleep(150);
+                    HandBack.act();
+                    sendsIn = target.getPackageName();
+                    before = screenPrint();
+                    sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                } finally {
+                    releasePressHold();
+                }
+                if (sent) {
+                    used(sendsIn);
+                    settle(before, false, Settle.APPEAR_MS); // the screen given with the answer is the one it led to
+                }
+                Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
+                result += sent ? " Pressed enter: submitted." : " Enter action not supported here; tap the send button instead.";
             } finally {
                 releasePressHold();
+                clearReturnState();
             }
-            if (sent) {
-                used(sendsIn);
-                settle(before, false, Settle.APPEAR_MS); // the screen given with the answer is the one it led to
-            }
-            Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
-            result += sent ? " Pressed enter: submitted." : " Enter action not supported here; tap the send button instead.";
         }
         return result;
     }
@@ -5099,8 +5158,11 @@ final class Tools {
                 if (!TapPlan.same(press, button(Guard.nodeAt(windows(), x1, y1)), true)) return TAP_CHANGED;
             }
             boolean ok = gesture(p, d);
+            releasePressHold();
             return ok ? "Swiped." + afterAction(before, 1000) : "Swipe was cancelled.";
         } finally {
+            releasePressHold();
+            clearReturnState();
             passThrough(false);
         }
     }

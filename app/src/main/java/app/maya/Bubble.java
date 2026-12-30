@@ -123,11 +123,13 @@ final class Bubble implements ChatHub.Listener {
     private boolean expanded, running, passThrough, showingList;
     private final CardFold cardFold = new CardFold();
 
-    static final long PRESS_HOLD_MS = 3_000;
+    /** Safety-net cap on holding a queued card while an approved press runs (normal paths release in finally). */
+    static final long PRESS_HOLD_MS = 10_000;
 
     /**
      * Tracks whether the floating panel was opened by a card (not by the owner) and holds a queued card while an
-     * approved press card folds and presses (up to ~3 s, or until it presses, stops, fails, or re-asks ahead of B).
+     * approved press card folds, returns, settles and presses (released immediately in finally when it presses,
+     * stops, fails, or re-asks ahead of B; 10 s safety net so B is never lost).
      * Cancelling/timing out folds only a window opened by the card without closing the owner's open chat, typed text
      * or a next waiting card.
      */
