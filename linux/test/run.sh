@@ -546,10 +546,12 @@ sh ./agy.sh || failed=$((failed + 1))
 n=$((n + 1))
 if command -v javac >/dev/null && command -v java >/dev/null; then bash ../../tools/limits-test.sh || failed=$((failed + 1))
 else echo "skip limits-test (no JDK)"; fi
-# Maya's OpenCode notes plugin logic (take, ack, no double hand, sub-agents skipped)
+# Maya's OpenCode notes plugin logic (take, ack, no double hand, sub-agents skipped, account guard)
 if command -v node >/dev/null; then
   n=$((n + 1))
   node ./opencode-notes.mjs || failed=$((failed + 1))
-else echo "skip opencode-notes (no node)"; fi
+  n=$((n + 1))
+  bash ./maya-share.sh || failed=$((failed + 1))
+else echo "skip opencode-notes and maya-share (no node)"; fi
 echo "$n fixtures and runs, $failed failed"
 [ "$n" -gt 0 ] && [ "$failed" -eq 0 ]

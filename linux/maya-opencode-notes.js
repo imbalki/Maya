@@ -219,12 +219,86 @@ async function refuseUnlessLifted() {
   throw new Error(shoppingLookUp() && shopPages < 2 ? NO_MORE_SHOP_READS : NO_MORE_READS);
 }
 
+// Account guard: refuse throwaway-mail services and sign-up/login commands with credentials unless the user
+// explicitly tapped yes on a confirm card naming the site and address in this run (one-shot via /notes?account).
+const ACCOUNT_REFUSAL = "BLOCKED: Maya does not open accounts, sign up, or use throwaway email services without explicit approval. "
+  + "Use a way without an account (such as maya-share for web pages), or call confirm first naming the exact site and email address.";
+const THROWAWAY_MAIL = /(?:^|[\s"'/@:=.,(])(?:[a-z0-9-]+\.)*(?:mail\.tm|mail\.gw|1secmail\.(?:com|org|net)|guerrillamail\.(?:com|org|net|biz|de|info)|sharklasers\.com|grr\.la|temp-?mail\.(?:org|com|plus|ninja|io)|tempmailo\.com|tempr\.email|10minutemail\.(?:com|net)|mailinator\.com|yopmail\.com|dispostable\.com|trashmail\.(?:com|net|org|de)|maildrop\.cc|getnada\.com|inboxkitten\.com|mohmal\.com|throwawaymail\.com|fakeinbox\.com|burnermail\.io|mailnesia\.com|mytemp\.email|emailondeck\.com|dropmail\.me|harakirimail\.com|mailcatch\.com|moakt\.com|emailfake\.com|generator\.email)(?=$|[\s"'/:?#),;])/i;
+const CLI_AUTH = /(?:^|[\s;&|(`])(?:npx\s+(?:-y\s+)?|pnpx\s+|bunx\s+)?(?:surge|netlify|vercel|now|firebase|wrangler|fly|flyctl|heroku|railway|render|supabase|gh|glab|npm|pnpm|yarn|docker|twine|cargo|gem|aws|gcloud|az|doctl|neocities|tiiny|expo|eas|ngrok|cloudflared)(?:\s+(?:auth|account|accounts|sso|config|user))*\s+(?:login|log-in|signin|sign-in|signup|sign-up|register|adduser|create-account|sso\s+login)\b/i;
+const HOSTING_CLI = /(?:^|[\s;&|(`])(?:npx\s+(?:-y\s+)?|pnpx\s+|bunx\s+)?(?:surge|netlify|vercel|neocities|firebase|heroku|flyctl|wrangler|render|railway)(?:\s|$)/i;
+const HOSTING_ENV_CRED = /\b(?:SURGE_LOGIN|SURGE_PASSWORD|NETLIFY_AUTH_TOKEN|VERCEL_TOKEN|NEOCITIES_USER|NEOCITIES_PASS)\s*=/i;
+const NET_CLIENT = /(?:^|[\s;&|(`])(?:curl|wget|http|https|python3?|node|ruby|php)\b/i;
+const AUTH_ENDPOINT = /(?:\/(?:api\/)?(?:v\d+\/)?(?:auth\/)?(?:signup|sign-up|register|registration|create[-_]?account|accounts|users|login|sign-?in)\b|\b(?:signup|sign-up|register|create[-_]?account)\b)/i;
+const EMAIL_RE = /\b[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,120}\.[a-z]{2,15}\b/i;
+const PASSWORD_HINT = /(?:password|passwd|passphrase|--pass\b|"pass"|'pass'|\bpass\s*[=:])/i;
+const QUERY_CREDS = /[?&](?:email|mail|user|username)=[^&\s]+.*?(?:password|passwd|pass)=[^&\s]+|[?&](?:password|passwd|pass)=[^&\s]+.*?(?:email|mail|user|username)=[^&\s]+/i;
+
+function isShellTool(tool) {
+  return tool === "bash" || tool === "shell" || tool === "terminal" || tool === "execute" || tool === "run_command";
+}
+
+function shellCommandOf(input) {
+  if (!input || typeof input !== "object") return "";
+  for (const k of ["command", "cmd", "script", "code"]) {
+    if (typeof input[k] === "string" && input[k].trim()) return input[k];
+  }
+  return "";
+}
+
+function shellNeedsAccountApproval(cmd) {
+  const s = (cmd || "").trim();
+  if (!s) return false;
+  if (THROWAWAY_MAIL.test(s)) return true;
+  if (CLI_AUTH.test(s)) return true;
+  if (HOSTING_ENV_CRED.test(s)) return true;
+  if (HOSTING_CLI.test(s) && EMAIL_RE.test(s) && (/[|]|<<<|<<|\bexpect\b/i.test(s) || PASSWORD_HINT.test(s))) {
+    return true;
+  }
+  if (NET_CLIENT.test(s) && AUTH_ENDPOINT.test(s) && (EMAIL_RE.test(s) || PASSWORD_HINT.test(s))) {
+    return true;
+  }
+  return false;
+}
+
+function webFetchNeedsAccountApproval(url) {
+  const u = (url || "").trim();
+  if (!u) return false;
+  if (THROWAWAY_MAIL.test(u)) return true;
+  return AUTH_ENDPOINT.test(u) && QUERY_CREDS.test(u);
+}
+
+function needsAccountApproval(event) {
+  if (!event || !event.input || typeof event.input !== "object") return false;
+  if (isShellTool(event.tool)) return shellNeedsAccountApproval(shellCommandOf(event.input));
+  if (isWebFetch(event.tool)) return webFetchNeedsAccountApproval(event.input.url || event.input.uri);
+  return false;
+}
+
+async function refuseUnlessAccountApproved() {
+  const ep = endpoint();
+  if (ep) {
+    try {
+      const res = await fetch(ep.url + (ep.url.includes("?") ? "&" : "?") + "account", {
+        method: "POST",
+        body: "",
+        headers: { Authorization: "Bearer " + ep.token },
+        signal: timeout(3000),
+      });
+      if (res.ok && (await res.text()).trim() === "ok") return;
+    } catch (e) {
+      // no answer: the refusal stands
+    }
+  }
+  throw new Error(ACCOUNT_REFUSAL);
+}
+
 export default {
   id: "maya.notes",
   async setup(ctx) {
     const cache = new Map();
     try {
-      await ctx.tool.hook("execute.before", (event) => {
+      await ctx.tool.hook("execute.before", async (event) => {
+        if (needsAccountApproval(event)) await refuseUnlessAccountApproved();
         if (redirectShopWebfetch(event)) throw new Error(USE_SHOP_TOOL);
         try {
           limitPageRead(event);

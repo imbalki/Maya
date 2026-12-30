@@ -1,0 +1,600 @@
+#!/usr/bin/env bash
+# Upload an HTML file, folder or zip to a no-account static host (ship.page) and verify with a real
+# phone-browser GET before reporting WORKS. Never prints WORKS unless status is 200, Content-Type is
+# text/html, there is no password or login page, and the page's title or opening words are present.
+#
+# Usage:
+#   maya-share <file.html|folder|zip>
+#   maya-share --check <url> [file.html|folder|zip | --expect <text>]
+set -u
+
+DEPLOY_URL="${MAYA_SHARE_URL:-https://ship.page/deploy}"
+TIMEOUT="${MAYA_SHARE_TIMEOUT:-30}"
+MAX_BYTES=$((25 * 1024 * 1024))
+BROWSER_UA="Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+fail() {
+  printf 'FAILED: %s\n' "$1" >&2
+  exit 1
+}
+
+usage() {
+  printf 'Usage:\n  maya-share <file.html|folder|zip>\n  maya-share --check <url> [file.html|folder|zip | --expect <text>]\n' >&2
+  exit 2
+}
+
+# Pack a single HTML file (as index.html) or a folder (contents at zip root) into out_zip.
+make_zip() {
+  local src=$1 out_zip=$2 mode=$3
+  if command -v node >/dev/null 2>&1; then
+    node - "$src" "$out_zip" "$mode" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const zlib = require("node:zlib");
+const [src, outZip, mode] = process.argv.slice(2);
+const crcTable = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  crcTable[i] = c >>> 0;
+}
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+const entries = [];
+if (mode === "file") {
+  entries.push({ name: "index.html", data: fs.readFileSync(src) });
+} else {
+  const skipDirs = new Set([".git", "__MACOSX", "node_modules"]);
+  const skipFiles = new Set([".DS_Store"]);
+  const topFiles = fs.readdirSync(src).filter((f) => fs.statSync(path.join(src, f)).isFile());
+  const hasIndex = topFiles.includes("index.html");
+  const htmlTop = topFiles.filter((f) => /\.(?:html|htm)$/i.test(f)).sort();
+  function walk(dir, relBase) {
+    for (const name of fs.readdirSync(dir).sort()) {
+      const full = path.join(dir, name);
+      const st = fs.statSync(full);
+      const rel = relBase ? relBase + "/" + name : name;
+      if (st.isDirectory()) {
+        if (!skipDirs.has(name)) walk(full, rel);
+      } else if (st.isFile() && !skipFiles.has(name)) {
+        entries.push({ name: rel, data: fs.readFileSync(full) });
+      }
+    }
+  }
+  walk(src, "");
+  if (!hasIndex && htmlTop.length === 1) {
+    entries.push({ name: "index.html", data: fs.readFileSync(path.join(src, htmlTop[0])) });
+  }
+}
+const locals = [];
+const centrals = [];
+let offset = 0;
+for (const e of entries) {
+  const nameBuf = Buffer.from(e.name, "utf8");
+  const crc = crc32(e.data);
+  const comp = zlib.deflateRawSync(e.data);
+  const lh = Buffer.alloc(30);
+  lh.writeUInt32LE(0x04034b50, 0);
+  lh.writeUInt16LE(20, 4);
+  lh.writeUInt16LE(0, 6);
+  lh.writeUInt16LE(8, 8);
+  lh.writeUInt16LE(0, 10);
+  lh.writeUInt16LE(0, 12);
+  lh.writeUInt32LE(crc, 14);
+  lh.writeUInt32LE(comp.length, 18);
+  lh.writeUInt32LE(e.data.length, 22);
+  lh.writeUInt16LE(nameBuf.length, 26);
+  lh.writeUInt16LE(0, 28);
+  locals.push(lh, nameBuf, comp);
+  const ch = Buffer.alloc(46);
+  ch.writeUInt32LE(0x02014b50, 0);
+  ch.writeUInt16LE(20, 4);
+  ch.writeUInt16LE(20, 6);
+  ch.writeUInt16LE(0, 8);
+  ch.writeUInt16LE(8, 10);
+  ch.writeUInt16LE(0, 12);
+  ch.writeUInt16LE(0, 14);
+  ch.writeUInt32LE(crc, 16);
+  ch.writeUInt32LE(comp.length, 20);
+  ch.writeUInt32LE(e.data.length, 24);
+  ch.writeUInt16LE(nameBuf.length, 28);
+  ch.writeUInt16LE(0, 30);
+  ch.writeUInt16LE(0, 32);
+  ch.writeUInt16LE(0, 34);
+  ch.writeUInt16LE(0, 36);
+  ch.writeUInt32LE(0, 38);
+  ch.writeUInt32LE(offset, 42);
+  centrals.push(ch, nameBuf);
+  offset += lh.length + nameBuf.length + comp.length;
+}
+const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+const eocd = Buffer.alloc(22);
+eocd.writeUInt32LE(0x06054b50, 0);
+eocd.writeUInt16LE(0, 4);
+eocd.writeUInt16LE(0, 6);
+eocd.writeUInt16LE(entries.length, 8);
+eocd.writeUInt16LE(entries.length, 10);
+eocd.writeUInt32LE(cdSize, 12);
+eocd.writeUInt32LE(offset, 16);
+eocd.writeUInt16LE(0, 20);
+fs.writeFileSync(outZip, Buffer.concat([...locals, ...centrals, eocd]));
+JS
+    return $?
+  fi
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
+    python3 - "$src" "$out_zip" "$mode" <<'PY'
+import os, sys, zipfile
+src, out_zip, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+skip_dirs = {".git", "__MACOSX", "node_modules"}
+skip_files = {".DS_Store"}
+with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    if mode == "file":
+        zf.write(src, "index.html")
+    else:
+        has_index = os.path.isfile(os.path.join(src, "index.html"))
+        html_top = [f for f in sorted(os.listdir(src))
+                    if os.path.isfile(os.path.join(src, f)) and f.lower().endswith((".html", ".htm"))]
+        for root, dirs, files in os.walk(src):
+            dirs[:] = [d for d in sorted(dirs) if d not in skip_dirs]
+            for fn in sorted(files):
+                if fn in skip_files:
+                    continue
+                full = os.path.join(root, fn)
+                rel = os.path.relpath(full, src).replace(os.sep, "/")
+                zf.write(full, rel)
+        if not has_index and len(html_top) == 1:
+            zf.write(os.path.join(src, html_top[0]), "index.html")
+PY
+    return $?
+  fi
+  if command -v zip >/dev/null 2>&1; then
+    if [ "$mode" = "file" ]; then
+      mkdir -p "$TMP/stage"
+      cp "$src" "$TMP/stage/index.html"
+      (cd "$TMP/stage" && zip -q "$out_zip" index.html)
+    else
+      (cd "$src" && zip -rq "$out_zip" . -x '.git/*' '__MACOSX/*' '*/.DS_Store' '.DS_Store')
+    fi
+    return $?
+  fi
+  return 1
+}
+
+# Extract index.html (or first .html file) from a zip into out_html.
+extract_html_from_zip() {
+  local zf=$1 out_html=$2
+  if command -v node >/dev/null 2>&1; then
+    node - "$zf" "$out_html" <<'JS'
+const fs = require("node:fs");
+const zlib = require("node:zlib");
+const buf = fs.readFileSync(process.argv[2]);
+let eocd = -1;
+for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+  if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+}
+if (eocd < 0) process.exit(1);
+const cdOff = buf.readUInt32LE(eocd + 16);
+const count = buf.readUInt16LE(eocd + 10);
+const files = [];
+let p = cdOff;
+for (let i = 0; i < count && p + 46 <= buf.length; i++) {
+  if (buf.readUInt32LE(p) !== 0x02014b50) break;
+  const method = buf.readUInt16LE(p + 10);
+  const compSize = buf.readUInt32LE(p + 20);
+  const nameLen = buf.readUInt16LE(p + 28);
+  const extraLen = buf.readUInt16LE(p + 30);
+  const commLen = buf.readUInt16LE(p + 32);
+  const lhOff = buf.readUInt32LE(p + 42);
+  const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+  files.push({ name, method, compSize, lhOff });
+  p += 46 + nameLen + extraLen + commLen;
+}
+const pick = files.find((f) => /(?:^|\/)index\.html$/i.test(f.name) && !f.name.startsWith("__MACOSX/"))
+  || files.find((f) => /\.html?$/i.test(f.name) && !f.name.startsWith("__MACOSX/"));
+if (!pick) process.exit(1);
+const ln = buf.readUInt16LE(pick.lhOff + 26);
+const le = buf.readUInt16LE(pick.lhOff + 28);
+const start = pick.lhOff + 30 + ln + le;
+const raw = buf.subarray(start, start + pick.compSize);
+const data = pick.method === 0 ? raw : pick.method === 8 ? zlib.inflateRawSync(raw) : null;
+if (!data) process.exit(1);
+fs.writeFileSync(process.argv[3], data);
+JS
+    return $?
+  fi
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
+    python3 - "$zf" "$out_html" <<'PY'
+import sys, zipfile
+zf_path, out_html = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(zf_path, "r") as zf:
+    names = [n for n in zf.namelist() if not n.endswith("/") and not n.startswith("__MACOSX/")]
+    pick = None
+    for n in names:
+        base = n.rsplit("/", 1)[-1].lower()
+        if base == "index.html":
+            pick = n
+            break
+    if pick is None:
+        for n in names:
+            if n.lower().endswith((".html", ".htm")):
+                pick = n
+                break
+    if pick is None:
+        sys.exit(1)
+    with open(out_html, "wb") as f:
+        f.write(zf.read(pick))
+PY
+    return $?
+  fi
+  if command -v unzip >/dev/null 2>&1; then
+    local pick
+    pick=$(unzip -Z1 "$zf" 2>/dev/null | grep -E '(^|/)index\.html$' | head -1)
+    [ -n "$pick" ] || pick=$(unzip -Z1 "$zf" 2>/dev/null | grep -Ei '\.html?$' | head -1)
+    [ -n "$pick" ] || return 1
+    unzip -p "$zf" "$pick" > "$out_html" 2>/dev/null
+    return $?
+  fi
+  return 1
+}
+
+# Print two lines: line 1 = <title>, line 2 = first visible words of HTML file.
+extract_signature() {
+  local html_file=$1
+  if command -v node >/dev/null 2>&1; then
+    node - "$html_file" <<'JS'
+const fs = require("node:fs");
+const raw = fs.readFileSync(process.argv[2], "utf8");
+function decode(s) {
+  return s.replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ").trim();
+}
+const tm = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
+const title = tm ? decode(tm[1]) : "";
+const bm = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
+let body = bm ? bm[1] : raw;
+body = body.replace(/<!--[\s\S]*?-->/g, " ")
+  .replace(/<(script|style|noscript|svg|template)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+  .replace(/<[^>]+>/g, " ");
+const words = decode(body).split(" ").filter(Boolean).slice(0, 7).join(" ").slice(0, 60).trim();
+process.stdout.write(title + "\n" + words + "\n");
+JS
+    return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$html_file" <<'PY'
+import html, re, sys
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+tm = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
+title = re.sub(r"\s+", " ", html.unescape(tm.group(1))).strip() if tm else ""
+bm = re.search(r"<body[^>]*>(.*?)</body>", raw, re.I | re.S)
+body = bm.group(1) if bm else raw
+body = re.sub(r"<!--.*?-->", " ", body, flags=re.S)
+body = re.sub(r"<(script|style|noscript|svg|template)[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
+body = re.sub(r"<[^>]+>", " ", body)
+words = " ".join(re.sub(r"\s+", " ", html.unescape(body)).strip().split()[:7])[:60].strip()
+print(title)
+print(words)
+PY
+    return 0
+  fi
+  local title words
+  title=$(sed -n 's/.*<[Tt][Ii][Tt][Ll][Ee][^>]*>\([^<]*\)<\/[Tt][Ii][Tt][Ll][Ee]>.*/\1/p' "$html_file" | head -1 | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')
+  words=$(sed 's/<[^>]*>/ /g' "$html_file" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //' | cut -d' ' -f1-7)
+  printf '%s\n%s\n' "$title" "$words"
+}
+
+# Verify a fetched HTML body against status, Content-Type, login/password walls, and expected title/words.
+verify_body() {
+  local status=$1 ctype=$2 body_file=$3 exp_title=$4 exp_words=$5
+  if [ "$status" != "200" ]; then
+    printf 'HTTP status %s (expected 200)' "$status"
+    return 1
+  fi
+  local low_ct
+  low_ct=$(printf '%s' "$ctype" | tr '[:upper:]' '[:lower:]' | sed 's/;.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')
+  if [ "$low_ct" != "text/html" ]; then
+    printf 'Content-Type is %s (expected text/html)' "${ctype:-missing}"
+    return 1
+  fi
+  if [ ! -s "$body_file" ]; then
+    printf 'empty response body'
+    return 1
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node - "$body_file" "$exp_title" "$exp_words" <<'JS'
+const fs = require("node:fs");
+const [bodyFile, expTitle, expWords] = process.argv.slice(2);
+const raw = fs.readFileSync(bodyFile, "utf8");
+function norm(s) {
+  return (s || "").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ").trim().toLowerCase();
+}
+const tm = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
+const fetchedTitle = tm ? norm(tm[1]) : "";
+const bm = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
+const stripped = norm((bm ? bm[1] : raw)
+  .replace(/<!--[\s\S]*?-->/g, " ")
+  .replace(/<(script|style|noscript|template)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+  .replace(/<[^>]+>/g, " "));
+const fullNorm = norm(raw.replace(/<[^>]+>/g, " "));
+if (/<input\b[^>]*\btype\s*=\s*["']?password\b/i.test(raw)) {
+  process.stdout.write("page asks for a password or login");
+  process.exit(1);
+}
+const loginTitle = /^(?:sign\s*in|log\s*in|login|password(?:\s+required|\s+protected)?|unlock|authentication\s+required|access\s+denied)\b/i;
+const loginPhrase = /(?:this\s+(?:drop|page|site)\s+is\s+password\s+protected|enter\s+(?:the\s+)?password\s+to\s+(?:view|continue|unlock)|sign\s*in\s+to\s+(?:view|continue)|log\s*in\s+to\s+(?:view|continue)|password\s+required)/i;
+const et = norm(expTitle);
+const ew = norm(expWords);
+const matchedExpected = (et && (fetchedTitle.includes(et) || fullNorm.includes(et)))
+  || (ew && (stripped.includes(ew) || fullNorm.includes(ew)));
+if (loginTitle.test(fetchedTitle) || (loginPhrase.test(stripped) && !matchedExpected)) {
+  process.stdout.write("page shows a password or login screen");
+  process.exit(1);
+}
+if (et || ew) {
+  if (!matchedExpected) {
+    process.stdout.write("page does not contain our title or opening words");
+    process.exit(1);
+  }
+} else {
+  if (!/<(?:!doctype\s+html|html|head|body|title|h[1-6]|p|div|main|section|article)\b/i.test(raw) || !stripped) {
+    process.stdout.write("response is not a rendered HTML page");
+    process.exit(1);
+  }
+}
+process.exit(0);
+JS
+    return $?
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$body_file" "$exp_title" "$exp_words" <<'PY'
+import html, re, sys
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+exp_title, exp_words = sys.argv[2], sys.argv[3]
+def norm(s):
+    return re.sub(r"\s+", " ", html.unescape(s or "")).strip().lower()
+tm = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
+fetched_title = norm(tm.group(1)) if tm else ""
+bm = re.search(r"<body[^>]*>(.*?)</body>", raw, re.I | re.S)
+body = bm.group(1) if bm else raw
+body = re.sub(r"<!--.*?-->", " ", body, flags=re.S)
+body = re.sub(r"<(script|style|noscript|template)[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
+stripped = norm(re.sub(r"<[^>]+>", " ", body))
+full_norm = norm(re.sub(r"<[^>]+>", " ", raw))
+if re.search(r"""<input\b[^>]*\btype\s*=\s*["']?password\b""", raw, re.I):
+    print("page asks for a password or login", end="")
+    sys.exit(1)
+et, ew = norm(exp_title), norm(exp_words)
+matched = (et and (et in fetched_title or et in full_norm)) or (ew and (ew in stripped or ew in full_norm))
+if re.match(r"^(?:sign\s*in|log\s*in|login|password(?:\s+required|\s+protected)?|unlock|authentication\s+required|access\s+denied)\b", fetched_title) \
+   or (re.search(r"(?:this\s+(?:drop|page|site)\s+is\s+password\s+protected|enter\s+(?:the\s+)?password\s+to\s+(?:view|continue|unlock)|sign\s*in\s+to\s+(?:view|continue)|log\s*in\s+to\s+(?:view|continue)|password\s+required)", stripped) and not matched):
+    print("page shows a password or login screen", end="")
+    sys.exit(1)
+if et or ew:
+    if not matched:
+        print("page does not contain our title or opening words", end="")
+        sys.exit(1)
+else:
+    if not re.search(r"<(?:!doctype\s+html|html|head|body|title|h[1-6]|p|div|main|section|article)\b", raw, re.I) or not stripped:
+        print("response is not a rendered HTML page", end="")
+        sys.exit(1)
+sys.exit(0)
+PY
+    return $?
+  fi
+  # Minimal POSIX fallback (no node, no python3)
+  if grep -Eiq '<input[^>]*type=["'"'"']?password' "$body_file"; then
+    printf 'page asks for a password or login'
+    return 1
+  fi
+  if [ -n "$exp_title" ] && grep -Fiq "$exp_title" "$body_file"; then
+    return 0
+  fi
+  if [ -n "$exp_words" ] && grep -Fiq "$exp_words" "$body_file"; then
+    return 0
+  fi
+  if [ -n "$exp_title" ] || [ -n "$exp_words" ]; then
+    printf 'page does not contain our title or opening words'
+    return 1
+  fi
+  grep -Eiq '<(!doctype[[:space:]]+html|html|head|body|title|h[1-6]|p|div|main)' "$body_file" && return 0
+  printf 'response is not a rendered HTML page'
+  return 1
+}
+
+# Real GET like a phone browser (never HEAD). Returns 0 on WORKS, 1 on failure (prints reason to stdout on failure).
+do_check() {
+  local url=$1 exp_title=${2:-} exp_words=${3:-}
+  local hdrs="$TMP/check.hdrs" body="$TMP/check.body" status ctype why
+  status=$(curl -sS -L --max-redirs 5 -m "$TIMEOUT" \
+    -A "$BROWSER_UA" \
+    -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
+    -D "$hdrs" -o "$body" -w '%{http_code}' "$url" 2>"$TMP/check.err") || {
+      printf 'request failed: %s' "$(tr '\r\n' ' ' < "$TMP/check.err" | sed 's/  */ /g')"
+      return 1
+    }
+  # Take the Content-Type from the final HTTP response block (after any redirects).
+  ctype=$(awk '{low=tolower($0)} /^http\//{ct=""} low ~ /^content-type:/{sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); ct=$0} END{print ct}' "$hdrs")
+  why=$(verify_body "$status" "$ctype" "$body" "$exp_title" "$exp_words") || {
+    printf '%s' "$why"
+    return 1
+  }
+  return 0
+}
+
+# Locate local HTML for expected signature from a file.html, folder, or zip.
+html_from_target() {
+  local target=$1
+  if [ -f "$target" ]; then
+    case "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" in
+      *.zip)
+        extract_html_from_zip "$target" "$TMP/local.html" || return 1
+        printf '%s' "$TMP/local.html"
+        return 0
+        ;;
+      *.html|*.htm)
+        printf '%s' "$target"
+        return 0
+        ;;
+      *)
+        return 1
+        ;;
+    esac
+  elif [ -d "$target" ]; then
+    if [ -f "$target/index.html" ]; then
+      printf '%s' "$target/index.html"
+      return 0
+    fi
+    local first="" count=0 f
+    for f in "$target"/*.html "$target"/*.htm; do
+      [ -f "$f" ] || continue
+      first=$f
+      count=$((count + 1))
+    done
+    if [ "$count" -eq 1 ]; then
+      printf '%s' "$first"
+      return 0
+    fi
+    return 1
+  fi
+  return 1
+}
+
+[ $# -ge 1 ] || usage
+
+if [ "$1" = "--check" ]; then
+  shift
+  [ $# -ge 1 ] || usage
+  url=$1
+  shift
+  case "$url" in http://*|https://*) ;; *) fail "check URL must start with http:// or https://" ;; esac
+  exp_title=""
+  exp_words=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --expect)
+        [ $# -ge 2 ] || usage
+        exp_title=$2
+        shift 2
+        ;;
+      --file)
+        [ $# -ge 2 ] || usage
+        h=$(html_from_target "$2") || fail "no HTML file found in $2"
+        sig=$(extract_signature "$h")
+        exp_title=$(printf '%s\n' "$sig" | sed -n '1p')
+        exp_words=$(printf '%s\n' "$sig" | sed -n '2p')
+        shift 2
+        ;;
+      -*)
+        usage
+        ;;
+      *)
+        if [ -e "$1" ]; then
+          h=$(html_from_target "$1") || fail "no HTML file found in $1"
+          sig=$(extract_signature "$h")
+          exp_title=$(printf '%s\n' "$sig" | sed -n '1p')
+          exp_words=$(printf '%s\n' "$sig" | sed -n '2p')
+        else
+          exp_title=$1
+        fi
+        shift
+        ;;
+    esac
+  done
+  if why=$(do_check "$url" "$exp_title" "$exp_words"); then
+    printf 'WORKS\n'
+    exit 0
+  else
+    fail "$why"
+  fi
+fi
+
+# Upload mode: maya-share <file.html|folder|zip>
+target=$1
+[ -e "$target" ] || fail "not found: $target"
+
+zip_to_send=""
+local_html=""
+if [ -f "$target" ]; then
+  case "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" in
+    *.zip)
+      zip_to_send=$target
+      local_html=$(html_from_target "$target") || fail "zip archive contains no HTML file"
+      ;;
+    *.html|*.htm)
+      local_html=$target
+      zip_to_send="$TMP/upload.zip"
+      make_zip "$target" "$zip_to_send" file || fail "could not pack HTML into zip"
+      ;;
+    *)
+      fail "give an .html file, a folder with index.html, or a .zip archive"
+      ;;
+  esac
+elif [ -d "$target" ]; then
+  local_html=$(html_from_target "$target") || fail "folder has no index.html (or single .html file)"
+  zip_to_send="$TMP/upload.zip"
+  make_zip "$target" "$zip_to_send" dir || fail "could not pack folder into zip"
+else
+  fail "unsupported input: $target"
+fi
+
+size=$(wc -c < "$zip_to_send" | tr -d '[:space:]')
+[ -n "$size" ] && [ "$size" -gt 0 ] || fail "archive is empty"
+[ "$size" -le "$MAX_BYTES" ] || fail "archive is larger than 25 MB limit"
+
+sig=$(extract_signature "$local_html")
+exp_title=$(printf '%s\n' "$sig" | sed -n '1p')
+exp_words=$(printf '%s\n' "$sig" | sed -n '2p')
+
+resp="$TMP/upload.resp"
+code=$(curl -sS -m "$TIMEOUT" -X POST \
+  -H "Content-Type: application/zip" \
+  --data-binary "@$zip_to_send" \
+  -o "$resp" -w '%{http_code}' "$DEPLOY_URL" 2>"$TMP/upload.err") || \
+  fail "upload to host failed: $(tr '\r\n' ' ' < "$TMP/upload.err" | sed 's/  */ /g')"
+
+if [ "$code" != "200" ] && [ "$code" != "201" ]; then
+  msg=$(head -c 200 "$resp" 2>/dev/null | tr '\r\n' ' ')
+  fail "host returned HTTP $code${msg:+ ($msg)}"
+fi
+
+url=$(jq -r '.url // ""' "$resp" 2>/dev/null || true)
+expires=$(jq -r '.expires_at // ""' "$resp" 2>/dev/null || true)
+pw_prot=$(jq -r '.password_protected // false' "$resp" 2>/dev/null || true)
+if [ -z "$url" ] && command -v node >/dev/null 2>&1; then
+  parsed=$(node - "$resp" <<'JS'
+const fs = require("node:fs");
+try {
+  const j = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  process.stdout.write((j.url || "") + "\n" + (j.expires_at || "") + "\n" + (j.password_protected ? "true" : "false") + "\n");
+} catch (e) { process.exit(1); }
+JS
+) || true
+  url=$(printf '%s\n' "$parsed" | sed -n '1p')
+  expires=$(printf '%s\n' "$parsed" | sed -n '2p')
+  pw_prot=$(printf '%s\n' "$parsed" | sed -n '3p')
+fi
+
+case "$url" in http://*|https://*) ;; *) fail "host returned no valid link" ;; esac
+[ "$pw_prot" != "true" ] || fail "host returned a password-protected link"
+
+if ! why=$(do_check "$url" "$exp_title" "$exp_words"); then
+  fail "uploaded to $url but browser check failed: $why"
+fi
+
+printf 'URL: %s\n' "$url"
+if [ -n "$expires" ] && [ "$expires" != "null" ]; then
+  printf 'Lives: 7 days (expires %s)\n' "$expires"
+else
+  printf 'Lives: 7 days\n'
+fi
+printf 'WORKS\n'
+exit 0

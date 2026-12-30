@@ -1,0 +1,64 @@
+#!/bin/sh
+# Claude Code's PreToolUse hook for Bash and WebFetch in Maya's chats (see maya-run's run_claude):
+# refuses throwaway-mail services and sign-up/login commands unless the user explicitly tapped yes
+# on a confirm card naming the site and address in this run (one-shot via POST $MAYA_NOTES_URL?account).
+inp=$(cat)
+[ -n "$inp" ] || exit 0
+tool=$(printf '%s' "$inp" | jq -r '.tool_name // ""' 2>/dev/null)
+case "$tool" in
+  Bash)
+    text=$(printf '%s' "$inp" | jq -r '.tool_input.command // ""' 2>/dev/null)
+    kind=shell
+    ;;
+  WebFetch)
+    text=$(printf '%s' "$inp" | jq -r '.tool_input.url // ""' 2>/dev/null)
+    kind=web
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+[ -n "$text" ] || exit 0
+
+blocked=0
+# Known throwaway / disposable email services
+throwaway='(^|[[:space:]"'"'"'/@:=.,(])([a-z0-9-]+\.)*(mail\.tm|mail\.gw|1secmail\.(com|org|net)|guerrillamail\.(com|org|net|biz|de|info)|sharklasers\.com|grr\.la|temp-?mail\.(org|com|plus|ninja|io)|tempmailo\.com|tempr\.email|10minutemail\.(com|net)|mailinator\.com|yopmail\.com|dispostable\.com|trashmail\.(com|net|org|de)|maildrop\.cc|getnada\.com|inboxkitten\.com|mohmal\.com|throwawaymail\.com|fakeinbox\.com|burnermail\.io|mailnesia\.com|mytemp\.email|emailondeck\.com|dropmail\.me|harakirimail\.com|mailcatch\.com|moakt\.com|emailfake\.com|generator\.email)($|[[:space:]"'"'"'/:?#),;])'
+
+if printf '%s' "$text" | grep -Eiq "$throwaway"; then
+  blocked=1
+elif [ "$kind" = "web" ]; then
+  if printf '%s' "$text" | grep -Eiq '/(api/)?(v[0-9]+/)?(auth/)?(signup|sign-up|register|registration|create[-_]?account|accounts|users|login|sign-?in)([^a-z0-9]|$)' \
+    && printf '%s' "$text" | grep -Eiq '[?&](email|mail|user|username)=[^&[:space:]]+' \
+    && printf '%s' "$text" | grep -Eiq '[?&](password|passwd|pass)=[^&[:space:]]+'; then
+    blocked=1
+  fi
+else
+  # Hosting/cloud CLI login/signup/register
+  if printf '%s' "$text" | grep -Eiq '(^|[[:space:];&|(`])(npx[[:space:]]+(-y[[:space:]]+)?|pnpx[[:space:]]+|bunx[[:space:]]+)?(surge|netlify|vercel|now|firebase|wrangler|fly|flyctl|heroku|railway|render|supabase|gh|glab|npm|pnpm|yarn|docker|twine|cargo|gem|aws|gcloud|az|doctl|neocities|tiiny|expo|eas|ngrok|cloudflared)([[:space:]]+(auth|account|accounts|sso|config|user))*[[:space:]]+(login|log-in|signin|sign-in|signup|sign-up|register|adduser|create-account)([^a-z0-9_-]|$)'; then
+    blocked=1
+  # Hosting CLI env credentials
+  elif printf '%s' "$text" | grep -Eiq '(^|[^a-zA-Z0-9_])(SURGE_LOGIN|SURGE_PASSWORD|NETLIFY_AUTH_TOKEN|VERCEL_TOKEN|NEOCITIES_USER|NEOCITIES_PASS)='; then
+    blocked=1
+  # Hosting CLI with piped/inline email + password
+  elif printf '%s' "$text" | grep -Eiq '(^|[[:space:];&|(`])(npx[[:space:]]+(-y[[:space:]]+)?|pnpx[[:space:]]+|bunx[[:space:]]+)?(surge|netlify|vercel|neocities|firebase|heroku|flyctl|wrangler|render|railway)([[:space:]]|$)' \
+    && printf '%s' "$text" | grep -Eiq '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,15}' \
+    && printf '%s' "$text" | grep -Eiq '(\||<<<|<<|password|passwd|passphrase|expect)'; then
+    blocked=1
+  # Network/script command posting email or password to a signup/register/login endpoint
+  elif printf '%s' "$text" | grep -Eiq '(^|[[:space:];&|(`])(curl|wget|http|https|python3?|node|ruby|php)([^a-z0-9_-]|$)' \
+    && printf '%s' "$text" | grep -Eiq '(/((api/)?(v[0-9]+/)?(auth/)?(signup|sign-up|register|registration|create[-_]?account|accounts|users|login|sign-?in))|[^a-z](signup|sign-up|register|create[-_]?account))([^a-z0-9]|$)' \
+    && printf '%s' "$text" | grep -Eiq '([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,15}|password|passwd|passphrase|--pass([^a-z]|$)|"pass"|'"'"'pass'"'"')'; then
+    blocked=1
+  fi
+fi
+
+[ "$blocked" = 1 ] || exit 0
+
+# Ask Maya if the user explicitly tapped yes on a confirm card naming the site and address (one-shot).
+if [ -n "${MAYA_NOTES_URL:-}" ] && [ -n "${MAYA_NOTES_TOKEN:-}" ]; then
+  ok=$(curl -s -f -m 4 -X POST -d "" -H "Authorization: Bearer $MAYA_NOTES_TOKEN" "$MAYA_NOTES_URL?account" 2>/dev/null || true)
+  [ "$ok" = "ok" ] && exit 0
+fi
+
+printf '%s\n' "BLOCKED: Maya does not open accounts, sign up, or use throwaway email services without explicit approval. Use a way without an account (such as maya-share for web pages), or call confirm first naming the exact site and email address." >&2
+exit 2
