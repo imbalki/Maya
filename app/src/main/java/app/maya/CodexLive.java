@@ -1175,6 +1175,7 @@ final class CodexLive {
         if (!on(s)) return;
         log("agent done: " + outcome + (said ? "" : ", said nothing"));
         lastActivity = SystemClock.elapsedRealtime();
+        progress.idle(lastActivity);
         clearAwaiting();
         if (LivePause.clearOnRunEnd(taskPaused, muted, HandBack.taken())) clearPauseForRunEnd();
         if ("stopped".equals(outcome)) tell(AGENT + "I stopped.");
@@ -1205,7 +1206,12 @@ final class CodexLive {
 
     /** One short progress line while an agent works on a long job, unless paused, a card waits or someone speaks. */
     private static void maybeProgress(long now) {
-        if (ses == null || !ses.running || held || taskPaused || HandBack.taken() || !liveSound(app)) return;
+        if (ses == null) return;
+        if (!ses.running && !awaiting) {
+            progress.idle(now);
+            return;
+        }
+        if (!ses.running || held || taskPaused || HandBack.taken() || !liveSound(app)) return;
         if (reading != null) {
             if (reading.active(now)) return;
             reading = null;
@@ -1220,8 +1226,8 @@ final class CodexLive {
         boolean card = b != null && b.pendingCardId() != null;
         List<LiveProgress.Step> steps = liveSteps(ses);
         if (!progress.due(now, ses.running, taskPaused, card, midTurn(), liveSound(app),
-                LiveProgress.latestKey(steps))) return;
-        String line = progress.next(steps);
+                LiveProgress.latestStage(steps))) return;
+        String line = progress.next(steps, now);
         if (!line.isEmpty()) tell(AGENT + line);
     }
 

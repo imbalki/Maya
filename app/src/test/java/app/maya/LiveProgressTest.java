@@ -86,19 +86,65 @@ public class LiveProgressTest {
     }
 
     @Test
-    public void dueOnlyOnANewStepWhileWorkingAndQuiet() {
+    public void dueWaitsFifteenSecondsThenThirtySecondsAndOnlyOnRealStageChange() {
         LiveProgress p = new LiveProgress();
         p.start(1_000);
-        assertFalse("no step yet", p.due(1_000, true, false, false, false, true, ""));
-        assertTrue("first result", p.due(1_000, true, false, false, false, true, "1|web"));
-        assertFalse("not while idle", p.due(1_000, false, false, false, false, true, "1|web"));
-        assertFalse("not while paused", p.due(1_000, true, true, false, false, true, "1|web"));
-        assertFalse("not while a card waits", p.due(1_000, true, false, true, false, true, "1|web"));
-        assertFalse("not while the person speaks", p.due(1_000, true, false, false, true, true, "1|web"));
-        assertFalse("not while the speaker is off", p.due(1_000, true, false, false, false, false, "1|web"));
-        p.next(Collections.singletonList(new LiveProgress.Step("1|web", "Checked Example", "looking at Example", false)));
-        assertFalse("same step stays silent", p.due(40_000, true, false, false, false, true, "1|web"));
-        assertTrue("a new step is a change for the owner",
-                p.due(40_000, true, false, false, false, true, "2|open"));
+        assertFalse("no step yet", p.due(20_000, true, false, false, false, true, ""));
+        // Short jobs (under 15 s) stay quiet before the answer.
+        assertFalse("silent at 0 s", p.due(1_000, true, false, false, false, true, "app:notes"));
+        assertFalse("silent at 14.9 s", p.due(15_999, true, false, false, false, true, "app:notes"));
+        assertTrue("first line at 15 s", p.due(16_000, true, false, false, false, true, "app:notes"));
+        assertFalse("not while idle", p.due(16_000, false, false, false, false, true, "app:notes"));
+        assertFalse("not while paused", p.due(16_000, true, true, false, false, true, "app:notes"));
+        assertFalse("not while a card waits", p.due(16_000, true, false, true, false, true, "app:notes"));
+        assertFalse("not while the person speaks", p.due(16_000, true, false, false, true, true, "app:notes"));
+        assertFalse("not while the speaker is off", p.due(16_000, true, false, false, false, false, "app:notes"));
+
+        LiveProgress.Step s1 = LiveProgress.describe("1", Work.PHONE, "open_app", "Opened Notes", "",
+                "", "", "Opened Notes (com.example.notes)", true, false);
+        assertEquals("Looking at Notes.", p.next(Collections.singletonList(s1), 16_000));
+
+        // Same stage finishing ("Checked Notes" after "Looking at Notes") never repeats, even after 30 s.
+        LiveProgress.Step s1Done = LiveProgress.describe("2", Work.PHONE, "open_app", "Opened Notes", "",
+                "", "", "Opened Notes (com.example.notes)", false, false);
+        assertFalse("same stage stays silent", p.due(60_000, true, false, false, false, true, s1Done.stage));
+        assertEquals("", p.next(Arrays.asList(s1, s1Done), 60_000));
+
+        // New stage waits at least 30 s after the previous spoken line.
+        LiveProgress.Step s2 = LiveProgress.describe("3", Work.WEB, "open_url", "", "", "",
+                "https://www.books.test/item", "", true, false);
+        assertFalse("within 30 s gap", p.due(45_999, true, false, false, false, true, s2.stage));
+        assertTrue("new stage at 30 s gap", p.due(46_000, true, false, false, false, true, s2.stage));
+        assertEquals("Looking at Books.", p.next(Arrays.asList(s1Done, s2), 46_000));
+
+        // A new job resets timers and stages.
+        p.idle(50_000);
+        assertFalse("new job quiet under 15 s", p.due(64_000, true, false, false, false, true, s1.stage));
+        assertTrue("new job speaks at 15 s", p.due(65_000, true, false, false, false, true, s1.stage));
+    }
+
+    @Test
+    public void genericPhoneAndScreenStepsAreNeverSpoken() {
+        assertNull("read_screen never spoken", LiveProgress.describe("1", Work.PHONE, "read_screen",
+                "Read the screen", "Reading the screen", "", "", "", false, false));
+        assertNull("screenshot never spoken", LiveProgress.describe("2", Work.PHONE, "screenshot",
+                "Took a screenshot", "Taking a screenshot", "", "", "", false, false));
+        assertNull("tap never spoken as Checked on the phone", LiveProgress.describe("3", Work.PHONE, "tap",
+                "Tapped Send", "Tapping Send", "", "", "", false, false));
+        assertNull("type_text never spoken", LiveProgress.describe("4", Work.PHONE, "type_text",
+                "Typed text", "Typing", "", "", "", false, false));
+        assertNull("scroll never spoken", LiveProgress.describe("5", Work.PHONE, "scroll",
+                "Scrolled down", "Scrolling", "", "", "", false, false));
+        assertNull("open_app with unknown name never spoken", LiveProgress.describe("6", Work.PHONE, "open_app",
+                "", "", "", "", "", false, false));
+
+        // Two different tools with the same meaning ("web" / "search") share a stage and never repeat.
+        LiveProgress.Step w1 = LiveProgress.describe("w1", Work.WEB, "WebFetch", "", "", "", "", "", false, false);
+        LiveProgress.Step w2 = LiveProgress.describe("w2", Work.WEB, "browser_read", "", "", "", "", "", false, false);
+        assertEquals(w1.stage, w2.stage);
+        LiveProgress p = new LiveProgress();
+        p.start(0);
+        assertEquals("Checked a web page.", p.next(Collections.singletonList(w1), 20_000));
+        assertEquals("", p.next(Arrays.asList(w1, w2), 60_000));
     }
 }

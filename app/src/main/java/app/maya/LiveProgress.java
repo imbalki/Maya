@@ -12,29 +12,55 @@ import java.util.regex.Pattern;
  * speaking.
  */
 final class LiveProgress {
-    /** One chat step reduced to safe words: its key (for change detection) and past/now phrases. */
+    /** Short jobs under 15 s stay quiet before the answer; after the first line, wait at least 30 s. */
+    static final long FIRST_MS = 15_000;
+    static final long GAP_MS = 30_000;
+
+    /** One chat step reduced to safe words: its key, canonical stage, and past/now phrases. */
     static final class Step {
-        final String key, past, now;
+        final String key, past, now, stage;
         final boolean running;
 
         Step(String key, String past, String now, boolean running) {
+            this(key, past, now, running, "");
+        }
+
+        Step(String key, String past, String now, boolean running, String stage) {
             this.key = key == null ? "" : key;
             this.past = clean(past);
             this.now = clean(now);
             this.running = running;
+            this.stage = stage == null || stage.isEmpty() ? inferStage(this.past, this.now) : stage;
         }
     }
 
     private long lastAt;
+    private long lastDue;
+    private boolean said;
     private String lastLine = "";
     private String lastStep = "";
+    private String lastStage = "";
     private boolean started;
 
     void start(long now) {
         started = true;
         lastAt = now;
+        lastDue = now;
+        said = false;
         lastLine = "";
         lastStep = "";
+        lastStage = "";
+    }
+
+    /** Between jobs: the next job starts with a fresh 15 s quiet window and empty stage history. */
+    void idle(long now) {
+        if (!started) return;
+        lastAt = now;
+        lastDue = now;
+        said = false;
+        lastLine = "";
+        lastStep = "";
+        lastStage = "";
     }
 
     /** Something was said or the person just spoke: the quiet spell starts again. */
@@ -47,11 +73,19 @@ final class LiveProgress {
         active(now);
     }
 
-    /** A line is due when the latest step changed, not on a timer. */
+    /**
+     * A progress line is due only after 15 s for the first line and 30 s between later lines,
+     * and only when the stage really changed while working and quiet.
+     */
     boolean due(long now, boolean working, boolean paused, boolean cardWaiting, boolean personSpeaking,
-                boolean soundOn, String stepKey) {
-        return started && working && !paused && !cardWaiting && !personSpeaking && soundOn
-                && stepKey != null && !stepKey.isEmpty() && !stepKey.equals(lastStep);
+                boolean soundOn, String stageOrKey) {
+        if (!started || !working || paused || cardWaiting || personSpeaking || !soundOn) return false;
+        if (stageOrKey == null || stageOrKey.isEmpty()) return false;
+        if (stageOrKey.equals(lastStep) || stageOrKey.equals(lastStage)) return false;
+        long wait = said ? GAP_MS : FIRST_MS;
+        if (now - lastAt < wait) return false;
+        lastDue = now;
+        return true;
     }
 
     static String latestKey(List<Step> steps) {
@@ -63,39 +97,59 @@ final class LiveProgress {
         return "";
     }
 
-    /** The next line for these steps (oldest first). Empty when nothing new changed for the owner. */
+    static String latestStage(List<Step> steps) {
+        if (steps == null) return "";
+        for (int i = steps.size() - 1; i >= 0; i--) {
+            Step s = steps.get(i);
+            if (s != null && s.stage != null && !s.stage.isEmpty()) return s.stage;
+        }
+        return "";
+    }
+
+    /** The next line for these steps (oldest first). Empty when the stage has not changed for the owner. */
     String next(List<Step> steps) {
+        return next(steps, lastDue > lastAt ? lastDue : lastAt);
+    }
+
+    String next(List<Step> steps, long now) {
         Step latest = null, previous = null;
         if (steps != null) {
             for (int i = steps.size() - 1; i >= 0; i--) {
                 Step s = steps.get(i);
-                if (s == null) continue;
+                if (s == null || s.stage.isEmpty()) continue;
                 if (latest == null) latest = s;
-                else {
+                else if (!s.stage.equals(latest.stage)) {
                     previous = s;
                     break;
                 }
             }
         }
         String line = "";
-        if (latest != null && !latest.key.isEmpty() && !latest.key.equals(lastStep)) {
+        if (latest != null && !latest.key.isEmpty()
+                && !latest.key.equals(lastStep) && !latest.stage.equals(lastStage)) {
             if (latest.running && !latest.now.isEmpty()) {
-                line = previous != null && !previous.past.isEmpty()
+                line = previous != null && !previous.past.isEmpty() && !previous.stage.equals(lastStage)
                         ? sentence(previous.past + ", now " + lower(latest.now))
                         : sentence(cap(latest.now));
             } else if (!latest.past.isEmpty()) {
                 line = sentence(latest.past);
             }
             lastStep = latest.key;
+            if (!line.isEmpty() && !line.equals(lastLine)) {
+                lastStage = latest.stage;
+                lastLine = line;
+                said = true;
+                if (now > lastAt) lastAt = now;
+                return line;
+            }
         }
-        if (line.isEmpty() || line.equals(lastLine)) return "";
-        lastLine = line;
-        return line;
+        return "";
     }
 
     /**
-     * A step's safe phrases from its own fields. Failed steps return null (never error text); queries, typed words,
-     * page text and file paths are never passed or spoken; a site becomes its everyday name without dots or links.
+     * A step's safe phrases from its own fields. Failed steps and generic phone/screen steps return null
+     * (never "Checked on the phone", "Checked the screen", error text, queries, typed words, page text or paths);
+     * a site becomes its everyday name without dots or links.
      */
     static Step describe(String key, int kind, String tool, String past, String now, String sub,
                          String url, String out, boolean running, boolean failed) {
@@ -103,44 +157,49 @@ final class LiveProgress {
         String t = tool == null ? "" : tool;
         String low = t.toLowerCase(Locale.ROOT);
         if ("websearch".equals(low) || "web_search".equals(low)) {
-            return new Step(key, "Checked search results", "searching the web", running);
+            return new Step(key, "Checked search results", "searching the web", running, "search");
         }
         if (kind == Work.WEB || isWebTool(low)) {
             String site = siteName(!empty(url) ? url : past);
             if (low.startsWith("browser_") && site.isEmpty()) {
-                return new Step(key, "Checked the page", "reading the page", running);
+                return new Step(key, "Checked the page", "reading the page", running, "web");
             }
             if (site.isEmpty()) {
-                return new Step(key, "Checked a web page", "looking at a web page", running);
+                return new Step(key, "Checked a web page", "looking at a web page", running, "web");
             }
-            return new Step(key, "Checked " + site, "looking at " + site, running);
+            return new Step(key, "Checked " + site, "looking at " + site, running, "web:" + site.toLowerCase(Locale.ROOT));
         }
         if (kind == Work.PHONE || isPhoneTool(t)) {
             if ("open_app".equals(t)) {
                 String app = appName(past, sub, out);
-                if (app.isEmpty()) app = "an app";
-                return new Step(key, "Checked " + app, "looking at " + app, running);
-            }
-            if ("read_screen".equals(t) || "screenshot".equals(t)) {
-                return new Step(key, "Checked the screen", "looking at the screen", running);
+                if (app.isEmpty()) return null;
+                return new Step(key, "Checked " + app, "looking at " + app, running, "app:" + app.toLowerCase(Locale.ROOT));
             }
             if ("install_apk".equals(t) || "wait_for_install".equals(t)) {
-                return new Step(key, "Checked the install", "installing the app", running);
+                return new Step(key, "Checked the install", "installing the app", running, "install");
             }
             if ("open_url".equals(t)) {
                 String site = siteName(!empty(url) ? url : past);
-                if (site.isEmpty()) site = "the page";
-                return new Step(key, "Checked " + site, "looking at " + site, running);
+                if (site.isEmpty()) return new Step(key, "Checked a web page", "looking at a web page", running, "web");
+                return new Step(key, "Checked " + site, "looking at " + site, running, "web:" + site.toLowerCase(Locale.ROOT));
             }
-            String app = appName(past, sub, out);
-            if (!app.isEmpty()) return new Step(key, "Checked " + app, "using " + app, running);
-            return new Step(key, "Checked on the phone", "using the phone", running);
+            return null;
         }
-        if (kind == Work.EDIT) return new Step(key, "Changed a file", "changing a file", running);
-        if (kind == Work.READ) return new Step(key, "Read a file", "reading a file", running);
-        if (kind == Work.RUN) return new Step(key, "Ran a command", "running a command", running);
-        if (kind == Work.SEARCH) return new Step(key, "Checked search results", "searching", running);
-        return new Step(key, "", "", running);
+        if (kind == Work.EDIT) return new Step(key, "Changed a file", "changing a file", running, "edit");
+        if (kind == Work.READ) return new Step(key, "Read a file", "reading a file", running, "read");
+        if (kind == Work.RUN) return new Step(key, "Ran a command", "running a command", running, "run");
+        if (kind == Work.SEARCH) return new Step(key, "Checked search results", "searching", running, "search");
+        return null;
+    }
+
+    private static String inferStage(String past, String now) {
+        String base = !past.isEmpty() ? past : now;
+        if (base.isEmpty()) return "";
+        String low = base.toLowerCase(Locale.ROOT);
+        if (low.startsWith("checked ")) return "target:" + low.substring(8).trim();
+        if (low.startsWith("looking at ")) return "target:" + low.substring(11).trim();
+        if (low.startsWith("using ")) return "target:" + low.substring(6).trim();
+        return low;
     }
 
     private static boolean isWebTool(String low) {
