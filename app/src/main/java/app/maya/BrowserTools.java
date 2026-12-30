@@ -137,11 +137,13 @@ final class BrowserTools {
             case "browser_scroll": step(key, svc.getString(R.string.activity_scrolling)); break;
             default: break;
         }
+        APPROVED_CARD.remove();
+        try {
         switch (name) {
             case "browser_open": return text(open(key, a.getString("url"), a.optBoolean("new_tab")));
             case "browser_read": return text((dialog == null ? "" : dialog + "\n\n") + read(key, Math.max(0, a.optInt("from", 0)), a.optBoolean("images")));
-            case "browser_click": return text(click(key, a.getInt("ref")));
-            case "browser_type": return text(type(key, a.getInt("ref"), a.optString("text", ""), a.optBoolean("append"), a.optBoolean("submit")));
+            case "browser_click": return text(Tools.withApprovedCard(click(key, a.getInt("ref")), APPROVED_CARD.get()));
+            case "browser_type": return text(Tools.withApprovedCard(type(key, a.getInt("ref"), a.optString("text", ""), a.optBoolean("append"), a.optBoolean("submit")), APPROVED_CARD.get()));
             case "browser_scroll": return text(scroll(key, "up".equals(a.optString("direction"))));
             case "browser_screenshot": return screenshot(key);
             case "browser_back": {
@@ -151,6 +153,9 @@ final class BrowserTools {
             }
             case "browser_tabs": return text(tabs(key, a));
             default: throw new IllegalArgumentException("Unknown tool " + name);
+        }
+        } finally {
+            APPROVED_CARD.remove();
         }
     }
 
@@ -537,11 +542,14 @@ final class BrowserTools {
             if (before != null && !before.same(browserSnap(draft, what))) {
                 return approve(what, card, draft, send, must);
             }
+            APPROVED_CARD.set(summary);
             return null;
         }
         if (answer.startsWith("CHANGES")) return "Not done: the user wants changes first. " + answer;
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; ask the user what they want.";
     }
+
+    private static final ThreadLocal<String> APPROVED_CARD = new ThreadLocal<>();
 
     /**
      * A JavaScript dialog the page opened (alert, confirm, leave-page): an alert is just closed, a leave-page warning keeps

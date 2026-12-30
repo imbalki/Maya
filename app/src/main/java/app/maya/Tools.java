@@ -1018,20 +1018,22 @@ final class Tools {
         if (step != null) svc.showActivity(step, mail ? null : pictureKey());
         if (ACTIONS.contains(name)) svc.runOnMain(() -> svc.marks().clear()); // the screen is about to change
         if (PhoneTools.NAMES.contains(name)) return phone.call(name, a, ruleRun());
+        APPROVED_CARD.remove();
+        try {
         switch (name) {
             case "read_screen": return text(readScreen());
-            case "tap": return text(tap(a, false) + mailHint());
-            case "long_press": return text(tap(a, true));
-            case "type_text": FIELD.remove(); return text(typeText(a));
+            case "tap": return text(withApprovedCard(tap(a, false) + mailHint(), APPROVED_CARD.get()));
+            case "long_press": return text(withApprovedCard(tap(a, true), APPROVED_CARD.get()));
+            case "type_text": FIELD.remove(); return text(withApprovedCard(typeText(a), APPROVED_CARD.get()));
             case "scroll": return text(scroll(a));
-            case "swipe": return text(swipe(a));
+            case "swipe": return text(withApprovedCard(swipe(a), APPROVED_CARD.get()));
             case "press": return text(press(a.getString("button")));
             case "open_app": return text(openApp(a.getString("app")));
             case "list_apps": return text(listApps());
             case "open_url": return text(openUrlChecked(a.getString("url")));
             case "screenshot": return screenshot(a.optBoolean("show"), a.optBoolean("keep"));
             case "wait_for": return text(waitFor(a));
-            case "do_steps": return text(doSteps(a.getJSONArray("steps")));
+            case "do_steps": return text(withApprovedCard(doSteps(a.getJSONArray("steps")), APPROVED_CARD.get()));
             case "routine": return text(routine(a));
             case "run_on_computer": return text(runOnComputer(a));
             case "collect": return text(collect(a));
@@ -1069,6 +1071,7 @@ final class Tools {
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
                 if (answer.startsWith("APPROVED")) {
                     Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
+                    return text(withApprovedCard(answer, summary));
                 }
                 return text(answer);
             }
@@ -1138,6 +1141,9 @@ final class Tools {
                 return text(replyNotification(a.getString("text")));
             default:
                 throw new IllegalArgumentException("Unknown tool " + name);
+        }
+        } finally {
+            APPROVED_CARD.remove();
         }
     }
 
@@ -5146,7 +5152,10 @@ final class Tools {
         waits();
         MayaCards.next(MayaCards.Action.PAYMENT);
         String answer = ask(summary, false, summary);
-        if (answer.startsWith("APPROVED")) return null;
+        if (answer.startsWith("APPROVED")) {
+            APPROVED_CARD.set(summary);
+            return null;
+        }
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         return "BLOCKED by Maya's safety rule: the user did not approve “" + summary + "”. Don't retry it; "
                 + "ask the user what they want.";
@@ -5368,12 +5377,25 @@ final class Tools {
                     return guardAction(what, card, nextDetail, send, byRule, otherRisk, must, match, ord);
                 }
             }
+            APPROVED_CARD.set(summary);
             return null;
         }
         releasePressHold();
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "
                 + "ask the user what they want.";
+    }
+
+    /** Exact text of the approval card the owner just approved in this tool call, appended to the tool result. */
+    private static final ThreadLocal<String> APPROVED_CARD = new ThreadLocal<>();
+
+    /** Appends the exact approval card text the owner saw to a tool result after a yes. */
+    static String withApprovedCard(String result, String cardText) {
+        String card = Guard.cleanText(cardText);
+        if (card == null) return result;
+        String base = result == null ? "" : result;
+        return base + (base.isEmpty() || base.endsWith("\n") ? "" : "\n")
+                + "Approval card shown to the user:\n" + card;
     }
 
     private String sendCard(Guard.ScreenSnap s) {

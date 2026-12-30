@@ -272,4 +272,25 @@ public class ChatSendCardTest {
         assertEquals(Tools.ApproveOutcome.REASK, check.outcome);
         assertTrue(reads.get() >= 1);
     }
+
+    @Test
+    public void toolResultIncludesExactApprovedCardTextAndPromptForbidsClaimingMore() throws Exception {
+        String card = "WhatsApp\nTo: Sam Patel\n\u201cOn my way\u201d";
+        String out = Tools.withApprovedCard("Tapped (500, 1800).", card);
+        assertEquals("Tapped (500, 1800).\nApproval card shown to the user:\n" + card, out);
+        assertEquals("Tapped (500, 1800).", Tools.withApprovedCard("Tapped (500, 1800).", null));
+        assertEquals("Tapped (500, 1800).", Tools.withApprovedCard("Tapped (500, 1800).", "   "));
+
+        String toolsSrc = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue(toolsSrc.contains("APPROVED_CARD.set(summary);"));
+        assertTrue(toolsSrc.contains("withApprovedCard(tap(a, false)"));
+        String browserSrc = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
+        assertTrue(browserSrc.contains("APPROVED_CARD.set(summary);"));
+        assertTrue(browserSrc.contains("Tools.withApprovedCard(click("));
+
+        String sysPrompt = TestFiles.read("linux/system-prompt.md");
+        String litePrompt = TestFiles.read("linux/lite-prompt.md");
+        assertTrue(sysPrompt.contains("say only what that card said"));
+        assertTrue(litePrompt.contains("say only what that card said"));
+    }
 }
