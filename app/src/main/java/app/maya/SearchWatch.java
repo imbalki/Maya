@@ -115,6 +115,8 @@ final class SearchWatch {
     private final List<ShopPage.Result> shopPages = new ArrayList<>();
     /** Structured offers returned by {@code read_shop_page}, keyed by canonical https URL. */
     private final Map<String, ShopPage.Offer> readOffers = new LinkedHashMap<>();
+    /** Canonical https URLs read in this job whose selling price could not be determined clearly. */
+    private final Set<String> unclearPriceUrls = new LinkedHashSet<>();
     /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
     private final Set<String> searchUrls = new LinkedHashSet<>();
     /** Verified clean https links read in this job (for link verification on the AI's short text). */
@@ -446,20 +448,43 @@ final class SearchWatch {
         }
         pageRead = true;
         String h = !r.site.isEmpty() ? r.site : site(r.url);
+        String selfKey = ShopPage.canonicalShopUrl(r.url);
+        boolean selfUnclear = !selfKey.isEmpty() && r.unclearPriceUrls.contains(selfKey);
         if (!h.isEmpty()) {
             found.add(h);
-            failedShops.remove(h);
+            if (!selfUnclear) failedShops.remove(h);
         }
         shopPages.add(r);
-        String selfKey = ShopPage.canonicalShopUrl(r.url);
         if (!selfKey.isEmpty()) allowedLinks.add(selfKey);
         allowedLinks.addAll(r.productLinks);
         for (Map.Entry<String, ShopPage.Offer> e : r.offers.entrySet()) {
             if (e.getKey().equals(selfKey) || !readOffers.containsKey(e.getKey())) {
                 readOffers.put(e.getKey(), e.getValue());
+                unclearPriceUrls.remove(e.getKey());
             }
         }
+        for (String u : r.unclearPriceUrls) {
+            if (u.equals(selfKey)) {
+                readOffers.remove(selfKey);
+                unclearPriceUrls.add(selfKey);
+            } else if (!readOffers.containsKey(u)) {
+                unclearPriceUrls.add(u);
+            }
+        }
+        if (selfUnclear) {
+            putUnclearChoice(r.url, h);
+        }
         cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange);
+    }
+
+    private void putUnclearChoice(String url, String host) {
+        ShopPage.ChoiceRow row = ShopPage.ChoiceRow.unclearPrice(url, host);
+        if (row == null) return;
+        for (ShopPage.ChoiceRow existing : failedShops.values()) {
+            if (row.url.equals(existing.url)) return;
+        }
+        String key = !row.site.isEmpty() && !failedShops.containsKey(row.site) ? row.site : row.url;
+        failedShops.put(key, row);
     }
 
     /** Records canonical {@code https://} shop URLs seen in web search output for this job. */
@@ -474,7 +499,10 @@ final class SearchWatch {
      */
     synchronized String showPrices(JSONArray items) {
         usedShopTools = true;
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readOffers, searchUrls);
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readOffers, searchUrls, unclearPriceUrls);
+        for (String u : res.unclearUrls) {
+            putUnclearChoice(u, site(u));
+        }
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;

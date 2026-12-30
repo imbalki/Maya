@@ -429,4 +429,189 @@ public class ShopPageTest {
         assertFalse(ShopPage.backgroundOnly("Find the Nova X10 512 GB price"));
         assertFalse(ShopPage.backgroundOnly(null));
     }
+
+    @Test
+    public void struckOutPricePercentDiscountDeliveryLimitAndProtectionPlanAreIgnoredForSellingPrice() {
+        // Indian-shop style mobile HTML: header delivery threshold, struck-out price first, percent off,
+        // protection plan, accessory add-on, and free-delivery text on the real selling price line.
+        String html1 = "<!doctype html><html><head><title>Vertex Q9 5G (256 GB, Mist Green) — BazaarOne</title></head><body>"
+                + "<header><div>Free delivery above ₹499</div></header>"
+                + "<h1>Vertex Q9 5G (256 GB, Mist Green)</h1>"
+                + "<div><s>₹54,999</s></div>"
+                + "<div>₹42,999 <span>22% off</span></div>"
+                + "<div>Add 2-year protection plan for ₹2,499</div>"
+                + "<div>Add silicone case for ₹599</div>"
+                + "<div>Sold by CloudMerch India</div>"
+                + "<div>In stock</div>"
+                + "</body></html>";
+        String url1 = "https://www.bazaarone.example/dp/B0VQ9TEST";
+        ShopPage.Result r1 = ShopPage.read(url1, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", html1, ""), null);
+        assertTrue(r1.ok);
+        ShopPage.Offer o1 = r1.offers.get(url1);
+        assertNotNull("main product offer extracted", o1);
+        assertEquals("picks real selling price, ignoring delivery limit, struck-out price, and protection plan",
+                42999L, o1.price);
+        assertEquals("₹42,999", o1.priceText);
+        assertFalse("internal strike markers never leak into AI text",
+                r1.text.indexOf('\uE001') >= 0 || r1.text.indexOf('\uE002') >= 0 || r1.text.indexOf('\uE003') >= 0);
+
+        // Plain-text phone screen (no HTML <s> tag, no literal "M.R.P."): higher list price first + percent off.
+        String screen = "Free shipping on orders over ₹499\n"
+                + "KitePad M8 Tablet (128 GB, Silver)\n"
+                + "₹34,999\n"
+                + "₹27,499\n"
+                + "21% off\n"
+                + "Add protection plan for ₹1,999\n"
+                + "Protect promise fee ₹99\n"
+                + "In stock\n";
+        String url2 = "https://www.shopkart.example/kitepad-m8/p/itm99";
+        ShopPage.Result r2 = ShopPage.read(url2, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
+                (u, ms) -> ShopPage.PhoneReply.success(u, screen));
+        assertTrue(r2.ok);
+        ShopPage.Offer o2 = r2.offers.get(url2);
+        assertNotNull("screen product offer extracted", o2);
+        assertEquals("percent-off math identifies higher price as list price", 27499L, o2.price);
+
+        // Selling price on the same line as "Free delivery tomorrow" must NOT be dropped.
+        String html3 = "<html><body><h1>Lumina 4K Monitor</h1>"
+                + "<div>₹29,999 Free delivery tomorrow</div>"
+                + "<div>In stock</div></body></html>";
+        String url3 = "https://www.bazaarone.example/dp/B0LUM4K";
+        ShopPage.Result r3 = ShopPage.read(url3, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", html3, ""), null);
+        assertTrue(r3.ok);
+        assertNotNull(r3.offers.get(url3));
+        assertEquals(29999L, r3.offers.get(url3).price);
+    }
+
+    @Test
+    public void similarItemsAndSelfBreadcrumbBeforeTitleNeverHijackProductPagePrice() {
+        String url = "https://www.bazaarone.example/dp/B0BREEZE15";
+        String html = "<!doctype html><html><head><title>BreezeAir 1.5 Ton Inverter AC — BazaarOne</title></head><body>"
+                + "<nav><a href=\"/dp/B0BREEZE15#reviews\">BreezeAir 1.5 Ton Inverter AC</a>"
+                + " <span>Free delivery above ₹499</span> <span>Add stabilizer for ₹2,199</span></nav>"
+                + "<div>Similar items</div>"
+                + "<div class=\"card\"><a href=\"/dp/B0OTHERAC\">ChillMax 1 Ton AC</a><div>₹24,490</div></div>"
+                + "<div class=\"card\"><a href=\"/dp/B0OTHERAC2\">ArcticCool 1.5 Ton AC</a><div>₹31,990</div></div>"
+                + "<h1>BreezeAir 1.5 Ton Inverter AC (White)</h1>"
+                + "<a href=\"/stores/BreezeAir/page/42\">Visit the BreezeAir Store</a>"
+                + "<div><span class=\"a-price a-text-price\"><span class=\"a-offscreen\">₹58,990</span></span></div>"
+                + "<div>-36% ₹37,990</div>"
+                + "<div>Add extended warranty for ₹3,499</div>"
+                + "<div>Sold by CoolHome Retail</div>"
+                + "<div>In stock</div>"
+                + "<div>Customers also bought</div>"
+                + "<div><a href=\"/dp/B0COVER\">AC Outdoor Cover</a> ₹899</div>"
+                + "</body></html>";
+
+        ShopPage.Result r = ShopPage.read(url, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", html, ""), null);
+        assertTrue(r.ok);
+        ShopPage.Offer self = r.offers.get(url);
+        assertNotNull("selfKey built from primary product block", self);
+        assertEquals("ignores header self-link, similar items before title, struck price, warranty, and bottom accessory",
+                37990L, self.price);
+        assertEquals("CoolHome Retail", self.seller);
+        assertEquals("White", self.colour);
+    }
+
+    @Test
+    public void jsonLdMatchingAndDisagreeingWithVisiblePrices() {
+        // 1. JSON-LD fits page by URL and agrees with one of two visible seller prices -> JSON-LD confirms the main price.
+        String urlMatch = "https://www.bazaarone.example/dp/B0LDMATCH";
+        String htmlMatch = "<html><head><title>KitePad M8 — BazaarOne</title>"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"KitePad M8 (128 GB)\","
+                + "\"url\":\"https://www.bazaarone.example/dp/B0LDMATCH\","
+                + "\"offers\":{\"price\":\"27499\",\"priceCurrency\":\"INR\"}}"
+                + "</script></head><body>"
+                + "<h1>KitePad M8 (128 GB)</h1>"
+                + "<div>₹27,499</div><div>Other seller ₹29,999</div><div>In stock</div></body></html>";
+        ShopPage.Result rMatch = ShopPage.read(urlMatch, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", htmlMatch, ""), null);
+        assertTrue(rMatch.ok);
+        assertNotNull(rMatch.offers.get(urlMatch));
+        assertEquals(27499L, rMatch.offers.get(urlMatch).price);
+
+        // 2. JSON-LD disagrees with the single clear visible price next to title -> visible price next to title counts.
+        String urlDisagreeClear = "https://www.bazaarone.example/dp/B0LDDISAGREE1";
+        String htmlDisagreeClear = "<html><head><title>KitePad M8 — BazaarOne</title>"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"KitePad M8 (128 GB)\","
+                + "\"offers\":{\"price\":\"19999\",\"priceCurrency\":\"INR\"}}"
+                + "</script></head><body>"
+                + "<h1>KitePad M8 (128 GB)</h1>"
+                + "<div>₹27,499</div><div>In stock</div></body></html>";
+        ShopPage.Result rDisagreeClear = ShopPage.read(urlDisagreeClear, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", htmlDisagreeClear, ""), null);
+        assertTrue(rDisagreeClear.ok);
+        assertNotNull(rDisagreeClear.offers.get(urlDisagreeClear));
+        assertEquals("visible price next to title wins when JSON-LD disagrees",
+                27499L, rDisagreeClear.offers.get(urlDisagreeClear).price);
+
+        // 3. JSON-LD disagrees AND two visible candidates remain near title -> refused as unclear (no Offer built).
+        String urlDisagreeUnsure = "https://www.bazaarone.example/dp/B0LDDISAGREE2";
+        String htmlDisagreeUnsure = "<html><head><title>KitePad M8 — BazaarOne</title>"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"KitePad M8 (128 GB)\","
+                + "\"offers\":{\"price\":\"19999\",\"priceCurrency\":\"INR\"}}"
+                + "</script></head><body>"
+                + "<h1>KitePad M8 (128 GB)</h1>"
+                + "<div>₹27,499</div><div>₹31,999</div><div>In stock</div></body></html>";
+        ShopPage.Result rDisagreeUnsure = ShopPage.read(urlDisagreeUnsure, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", htmlDisagreeUnsure, ""), null);
+        assertTrue(rDisagreeUnsure.ok);
+        assertNull("no guessed offer when JSON-LD disagrees and visible prices are ambiguous",
+                rDisagreeUnsure.offers.get(urlDisagreeUnsure));
+        assertTrue("marked unclear", rDisagreeUnsure.unclearPriceUrls.contains(urlDisagreeUnsure));
+
+        // 4. JSON-LD for a DIFFERENT product (wrong URL/name) is ignored even if its price is in Similar items.
+        String urlWrongLd = "https://www.bazaarone.example/dp/B0MAINITEM";
+        String htmlWrongLd = "<html><head><title>Vertex Q9 5G (256 GB)</title>"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"Silicone Back Cover\",\"url\":\"https://www.bazaarone.example/dp/B0CASE\","
+                + "\"offers\":{\"price\":\"599\",\"priceCurrency\":\"INR\"}}"
+                + "</script></head><body>"
+                + "<h1>Vertex Q9 5G (256 GB)</h1>"
+                + "<div>₹42,999</div><div>In stock</div>"
+                + "<div>Similar items</div><div><a href=\"/dp/B0CASE\">Silicone Back Cover</a> ₹599</div>"
+                + "</body></html>";
+        ShopPage.Result rWrongLd = ShopPage.read(urlWrongLd, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", htmlWrongLd, ""), null);
+        assertTrue(rWrongLd.ok);
+        assertNotNull(rWrongLd.offers.get(urlWrongLd));
+        assertEquals("other product's JSON-LD ignored", 42999L, rWrongLd.offers.get(urlWrongLd).price);
+    }
+
+    @Test
+    public void variantQueryParamsKeptWhileRealTrackingParamsStillStripped() {
+        String v1 = ShopPage.canonicalShopUrl(
+                "https://www.bazaarone.example/dp/B0VQ9TEST/ref=sr_1_1?th=1&psc=1&smid=SELLER_A&utm_source=ad&qid=12345&fbclid=xyz");
+        String v2 = ShopPage.canonicalShopUrl(
+                "https://www.bazaarone.example/dp/B0VQ9TEST/ref=sr_1_2?th=2&psc=1&smid=SELLER_B&tag=aff&crid=999&sp_csd=abc");
+        assertEquals("https://www.bazaarone.example/dp/B0VQ9TEST?th=1&psc=1&smid=SELLER_A", v1);
+        assertEquals("https://www.bazaarone.example/dp/B0VQ9TEST?th=2&psc=1&smid=SELLER_B", v2);
+        assertFalse("variants stay distinct URLs", v1.equals(v2));
+
+        String fk1 = ShopPage.canonicalShopUrl(
+                "https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_green&lid=L1&otracker=search&utm_medium=cpc");
+        String fk2 = ShopPage.canonicalShopUrl(
+                "https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_black&lid=L2&otracker1=hp&cmpid=promo");
+        assertEquals("https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_green", fk1);
+        assertEquals("https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_black", fk2);
+        assertFalse("sattr variants stay distinct URLs", fk1.equals(fk2));
+    }
+
+    @Test
+    public void checkUrlHostValidatesWithoutLiveDnsAndBlocksUnsafeTargets() {
+        assertNull("public domain allowed without live DNS",
+                ShopPage.checkUrlHost("https://www.bazaarone.example/dp/B0VQ9TEST"));
+        assertNotNull("javascript blocked", ShopPage.checkUrlHost("javascript:alert(1)"));
+        assertNotNull("file blocked", ShopPage.checkUrlHost("file:///etc/passwd"));
+        assertNotNull("localhost blocked", ShopPage.checkUrlHost("http://localhost/admin"));
+        assertNotNull("private IP literal blocked", ShopPage.checkUrlHost("http://192.168.1.1/status"));
+        assertNotNull("loopback IP literal blocked", ShopPage.checkUrlHost("http://127.0.0.1:8765/health"));
+    }
 }

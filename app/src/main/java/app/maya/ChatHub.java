@@ -4363,6 +4363,7 @@ final class ChatHub {
      */
     String sendShopChoice(Sessions.Session ses, Sessions.Msg msg, boolean checkInBrowser) {
         if (ses == null || msg == null || msg.shopChoice == null) return null;
+        if (busy(ses)) return app.getString(R.string.maya_chat_busy_change);
         ShopPage.ChoiceRow row = msg.shopChoice;
         if (checkInBrowser ? !row.claimCheck() : !row.claimOther()) return null;
         String sentence = checkInBrowser ? row.checkLabel() : ShopPage.ChoiceRow.TRY_ANOTHER;

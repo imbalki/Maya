@@ -5,8 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Paint;
 import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -68,17 +66,18 @@ final class ShopChoiceCard {
 
     private static void openLink(final Context c, final String url, final Runnable onOpenLink) {
         if (url == null || url.trim().isEmpty()) return;
-        new Thread(() -> {
-            if (ShopPage.checkUrl(url, null) != null) return;
-            new Handler(Looper.getMainLooper()).post(() -> {
-                if (onOpenLink != null) onOpenLink.run();
-                try {
-                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                    if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    c.startActivity(i);
-                } catch (Exception ignored) {
-                }
-            });
-        }).start();
+        String err = ShopPage.checkUrlHost(url);
+        if (err != null) {
+            Toast.makeText(c, err, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (onOpenLink != null) onOpenLink.run();
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(c, R.string.chat_no_app_for_action, Toast.LENGTH_SHORT).show();
+        }
     }
 }

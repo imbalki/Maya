@@ -338,4 +338,159 @@ public class ShopChoiceAndListTest {
                         && tools.contains("ShopPage.decideBrowserReturn(")
                         && tools.contains("bringAppBackAfterShopBrowser("));
     }
+
+    // ---------------------------------------------------------------- Review fixes: unclear price, search exchange, variants, busy chat, polish
+
+    @Test
+    public void unclearPriceIsRefusedWithReasonAndOfferedWithOpenThePage() throws Exception {
+        String url = "https://www.bazaarone.example/dp/B0AMBIG";
+        String html = "<html><head><title>KitePad M8 (128 GB)</title>"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"KitePad M8 (128 GB)\","
+                + "\"offers\":{\"price\":\"19999\",\"priceCurrency\":\"INR\"}}"
+                + "</script></head><body>"
+                + "<h1>KitePad M8 (128 GB)</h1>"
+                + "<div>Seller: RetailOne — ₹27,499 — In stock</div>"
+                + "<div>Seller: RetailTwo — ₹31,999 — In stock</div>"
+                + "</body></html>";
+
+        ShopPage.Result r = readHtml(url, html);
+        assertTrue(r.ok);
+        SearchWatch w = new SearchWatch("Find KitePad M8 price", T0);
+        w.recordShopPage(r);
+        // Even if the URL also appeared in web search results, a read page with unclear price must be refused.
+        w.recordSearchUrls("Hit: " + url + " ₹27,499");
+
+        String reply = w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url).put("shop", "BazaarOne").put("price", "₹27,499")));
+        assertTrue("refused with exact unclear-price reason",
+                reply.startsWith("Refused:") && reply.contains(ShopPage.UNCLEAR_PRICE_REASON));
+        assertNull("no wrong price list built", w.consumeUnattachedPriceList());
+
+        List<ShopPage.ChoiceRow> rows = w.takeFailedShops();
+        assertEquals("page offered via ChoiceRow with Open the page", 1, rows.size());
+        assertEquals(url, rows.get(0).url);
+        assertEquals(ShopPage.UNCLEAR_PRICE_REASON, rows.get(0).reason);
+        assertEquals("Open the page", ShopPage.ChoiceRow.OPEN_PAGE);
+    }
+
+    @Test
+    public void searchPageCardGetsOnlyItsOwnExchangeLine() throws Exception {
+        String searchHtml = "<html><body>"
+                + "<div class=\"card\">"
+                + "<a href=\"/Vertex-Q9-Green/dp/B0CARD1?th=1&amp;psc=1&amp;utm_source=ad\">Vertex Q9 5G (Green, 256 GB)</a>"
+                + "<div><s>₹54,999</s> ₹42,999 22% off</div>"
+                + "<div>Exchange offer Up to ₹18,000</div>"
+                + "<div>In stock</div>"
+                + "</div>"
+                + "<div class=\"card\">"
+                + "<a href=\"/Vertex-Q9-Black/dp/B0CARD2?th=2&amp;psc=1&amp;utm_source=ad\">Vertex Q9 5G (Black, 256 GB)</a>"
+                + "<div>Free delivery above ₹499</div>"
+                + "<div>₹44,499</div>"
+                + "<div>In stock</div>"
+                + "</div>"
+                + "</body></html>";
+
+        ShopPage.Result r = readHtml("https://www.bazaarone.example/s?k=vertex+q9", searchHtml);
+        assertTrue(r.ok);
+        String card1 = "https://www.bazaarone.example/Vertex-Q9-Green/dp/B0CARD1?th=1&psc=1";
+        String card2 = "https://www.bazaarone.example/Vertex-Q9-Black/dp/B0CARD2?th=2&psc=1";
+        assertNotNull(r.offers.get(card1));
+        assertNotNull(r.offers.get(card2));
+        assertEquals(42999L, r.offers.get(card1).price);
+        assertEquals(18000L, r.offers.get(card1).exchangeUpTo);
+        assertEquals(44499L, r.offers.get(card2).price);
+        assertEquals("card without exchange line must NOT inherit another card's exchange cap",
+                0L, r.offers.get(card2).exchangeUpTo);
+
+        // Showing ONLY card2 must NOT emit an exchange line.
+        SearchWatch w = new SearchWatch("Find Vertex Q9 Black price", T0);
+        w.recordShopPage(r);
+        String msg = w.showPrices(new JSONArray().put(new JSONObject().put("url", card2)));
+        assertTrue(msg.contains("Price list ready (1)"));
+        String saved = w.formatShopAnswer("Found Vertex Q9 Black.");
+        assertTrue(saved.contains("L1  ₹44,499"));
+        assertFalse("no inherited exchange line on card2", saved.contains("Exchange available"));
+    }
+
+    @Test
+    public void variantsByThPscSattrSmidStayTwoSeparateItemsInPriceList() throws Exception {
+        String url1 = "https://www.bazaarone.example/dp/B0VQ9?th=1&psc=1&smid=S1&utm_source=x";
+        String url2 = "https://www.bazaarone.example/dp/B0VQ9?th=2&psc=1&smid=S2&utm_source=y";
+        String url3 = "https://www.shopkart.example/vertex/p/itm1?pid=P1&sattr=storage_512&lid=track";
+        ShopPage.Result r1 = readHtml(url1,
+                "<html><body><h1>Vertex Q9 (256 GB, Silver)</h1><div>₹42,999</div><div>In stock</div></body></html>");
+        ShopPage.Result r2 = readHtml(url2,
+                "<html><body><h1>Vertex Q9 (512 GB, Black)</h1><div>₹48,999</div><div>In stock</div></body></html>");
+        ShopPage.Result r3 = readHtml(url3,
+                "<html><body><h1>Vertex Q9 (512 GB, Blue)</h1><div>₹46,499</div><div>In stock</div></body></html>");
+
+        SearchWatch w = new SearchWatch("Compare Vertex Q9 variants", T0);
+        w.recordShopPage(r1);
+        w.recordShopPage(r2);
+        w.recordShopPage(r3);
+
+        JSONArray items = new JSONArray()
+                .put(new JSONObject().put("url", url1))
+                .put(new JSONObject().put("url", url2))
+                .put(new JSONObject().put("url", url3));
+        String msg = w.showPrices(items);
+        assertTrue("all three variant URLs remain separate items", msg.contains("Price list ready (3)"));
+        String saved = w.formatShopAnswer("Compared three variants.");
+        assertTrue(saved.contains("L1  ₹42,999") && saved.contains("th=1&psc=1&smid=S1"));
+        assertTrue(saved.contains("L2  ₹46,499") && saved.contains("sattr=storage_512"));
+        assertTrue(saved.contains("L3  ₹48,999") && saved.contains("th=2&psc=1&smid=S2"));
+        assertFalse("tracking params stripped", saved.contains("utm_source") || saved.contains("lid=track"));
+    }
+
+    @Test
+    public void searchOnlyShopNameWithBracketsAndNewlinesIsSanitized() throws Exception {
+        SearchWatch w = new SearchWatch("Find KitePad M8 price", T0);
+        String url1 = "https://www.croma.example/kitepad-m8/p/101";
+        String url2 = "https://www.vijay.example/kitepad-m8/p/202";
+        w.recordSearchUrls("Results: " + url1 + " and " + url2);
+
+        JSONArray items = new JSONArray()
+                .put(new JSONObject().put("url", url1).put("shop", "[Croma] [Official]\nStore").put("price", "₹27,499"))
+                .put(new JSONObject().put("url", url2).put("shop", " [ ] \n").put("price", "₹28,999"));
+        String msg = w.showPrices(items);
+        assertTrue(msg.contains("Price list ready (2)"));
+        String saved = w.formatShopAnswer("Found two search results.");
+        assertTrue("brackets and newlines cleaned inside Markdown link",
+                saved.contains("L1  ₹27,499  [Croma Official Store](" + url1 + "), " + ShopPage.SEARCH_ONLY_NOTE));
+        assertTrue("empty-after-cleaning shop falls back to site display name",
+                saved.contains("L2  ₹28,999  [Vijay](" + url2 + "), " + ShopPage.SEARCH_ONLY_NOTE));
+        assertFalse("no broken double brackets", saved.contains("[[") || saved.contains("]]"));
+    }
+
+    @Test
+    public void busyChatRefusesShopChoiceWithoutConsumingButtonAndOpenLinkAvoidsLiveDns() throws Exception {
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        int methodAt = hub.indexOf("String sendShopChoice(");
+        assertTrue("sendShopChoice exists", methodAt > 0);
+        int methodEnd = hub.indexOf("\n    }", methodAt);
+        String body = hub.substring(methodAt, methodEnd);
+        int busyAt = body.indexOf("if (busy(ses)) return app.getString(R.string.maya_chat_busy_change);");
+        int claimAt = body.indexOf("row.claimCheck()");
+        int sendAt = body.indexOf("sendFromUser(");
+        assertTrue("busy check returns existing busy message before claiming button or sending",
+                busyAt > 0 && busyAt < claimAt && claimAt < sendAt);
+
+        // ChoiceRow remains usable if not claimed (mirrors busy rejection before claimCheck/claimOther).
+        ShopPage.ChoiceRow row = new ShopPage.ChoiceRow("Amazon", "amazon.example",
+                "https://www.amazon.example/dp/B0TEST", "", false, false);
+        assertFalse("button not consumed when busy refused before claim", row.usedCheck || row.usedOther);
+        assertTrue("once chat is idle, Check button still works", row.claimCheck());
+        assertTrue("once chat is idle, Try another button still works", row.claimOther());
+
+        String card = TestFiles.read("src/main/java/app/maya/ShopChoiceCard.java");
+        assertTrue("ShopChoiceCard shows busy toast and only marks button used on err == null",
+                card.contains("if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();")
+                        && card.contains("else paintUsed(b, true);"));
+        assertTrue("ShopChoiceCard.openLink checks scheme/host without live DNS and toasts on failure",
+                card.contains("ShopPage.checkUrlHost(url)")
+                        && !card.contains("ShopPage.checkUrl(url, null)")
+                        && card.contains("Toast.makeText(c, err, Toast.LENGTH_SHORT).show()")
+                        && card.contains("R.string.chat_no_app_for_action"));
+    }
 }
