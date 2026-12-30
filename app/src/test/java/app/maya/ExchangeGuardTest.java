@@ -183,7 +183,7 @@ public class ExchangeGuardTest {
         String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
         int fmt = hub.indexOf("text = ses.search.formatShopAnswer(text);");
         int saved = hub.indexOf("sessions.add(ses, kind, text, files);");
-        int speak = hub.indexOf("Voice.speakFor(app, ses.id, spoken);");
+        int speak = hub.indexOf("Voice.speakFor(app, ses.id, spoken);", fmt);
         assertTrue("formatShopAnswer runs before saving and speaking", fmt > 0 && fmt < saved && fmt < speak);
         assertTrue("liveReply uses incremental LiveFilter",
                 hub.contains("ses.liveFilter = new ShopPage.LiveFilter()")

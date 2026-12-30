@@ -30,8 +30,8 @@ public class SearchReminderTest {
         assertTrue("first shop follows the reminder on the same tool result", reminderAt >= 0 && firstAt > reminderAt);
         assertFalse("an answer is never hidden for a price nudge", hub.contains("takeNudge"));
         assertTrue("unconfirmed shop price is a line under the saved answer",
-                hub.contains("markUnconfirmed(text)") && hub.contains("ses.search.answered(text)"));
-        assertTrue(hub.indexOf("markUnconfirmed(text)") < hub.indexOf("ses.search.answered(text)"));
+                hub.contains("formatShopAnswer(text)") && hub.contains("ses.search.answered(text)"));
+        assertTrue(hub.indexOf("formatShopAnswer(text)") < hub.indexOf("ses.search.answered(text)"));
         assertTrue(hub.indexOf("ses.search.answered(text)") < hub.indexOf("sessions.add(ses, kind, text, files)"));
         assertTrue("shopping look-ups mark the page-reads argument",
                 hub.contains("shoppingLookUp(request)") && hub.contains("n + \"s\""));
@@ -39,6 +39,7 @@ public class SearchReminderTest {
         assertFalse("SearchWatch never ends a run or throws", watch.contains("throw "));
         assertFalse(watch.contains("takeNudge"));
         assertTrue(watch.contains("UNCONFIRMED"));
+        assertTrue(watch.contains("return markUnconfirmed(shortText);"));
     }
 
     @Test
