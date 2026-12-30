@@ -33,7 +33,7 @@ public class ScreenshotKeepTest {
     }
 
     @Test
-    public void passwordBankOtpAndUnknownAreNotKept() {
+    public void passwordBankOtpAndUnknownAreNotKept() throws Exception {
         Guard.clearPaySeen();
         assertEquals(Tools.KeepHow.ASK, Tools.keepHow(null, false, false, false, false));
         assertEquals(Tools.KeepHow.ASK, Tools.keepHow("", false, false, false, false));
