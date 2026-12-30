@@ -2229,13 +2229,24 @@ final class ChatHub {
 
     /** Chats where the AI asked for Linux tools before a job, until the person answers or turns them on. */
     private final java.util.Map<String, String> linuxAsked = new java.util.HashMap<>();
+    /** Message index when request_linux_tools was called, so carryOnLinux includes every pending request & promised step. */
+    private final java.util.Map<String, Integer> linuxAskedAt = new java.util.HashMap<>();
+    /** Optional promised step text passed to request_linux_tools. */
+    private final java.util.Map<String, String> linuxAskedPromised = new java.util.HashMap<>();
     /** Chats whose turn ended after the person turned Linux tools on for an asked job: one carry-on message is owed. */
     private final java.util.Set<String> linuxCarry = new java.util.HashSet<>();
 
     /** The agent asked for Linux tools before starting a job (see Tools.requestLinuxTools): show the Turn on card. */
     void linuxToolsAsked(Sessions.Session ses, String cardId) {
+        linuxToolsAsked(ses, cardId, null);
+    }
+
+    void linuxToolsAsked(Sessions.Session ses, String cardId, String promised) {
         synchronized (linuxAsked) {
             linuxAsked.put(ses.id, cardId);
+            linuxAskedAt.put(ses.id, ses.messages.size());
+            if (promised != null && !promised.trim().isEmpty()) linuxAskedPromised.put(ses.id, promised.trim());
+            else linuxAskedPromised.remove(ses.id);
         }
     }
 
@@ -2243,6 +2254,8 @@ final class ChatHub {
     void linuxToolsDeclined(Sessions.Session ses) {
         synchronized (linuxAsked) {
             linuxAsked.remove(ses.id);
+            linuxAskedAt.remove(ses.id);
+            linuxAskedPromised.remove(ses.id);
         }
         synchronized (linuxCarry) {
             linuxCarry.remove(ses.id);
@@ -2269,6 +2282,10 @@ final class ChatHub {
                 }
             }
         } else if (!on) {
+            synchronized (linuxAsked) {
+                linuxAskedAt.remove(ses.id);
+                linuxAskedPromised.remove(ses.id);
+            }
             synchronized (linuxCarry) {
                 linuxCarry.remove(ses.id);
             }
@@ -2283,7 +2300,23 @@ final class ChatHub {
     /** Maya sends the AI one message of its own so the waiting job goes on now that Linux tools are on. */
     private void carryOnLinux(Sessions.Session ses) {
         if (ses.running || !ses.dev) return;
-        carryOn(ses, app.getString(R.string.chat_linux_tools_carry), LinuxToolsAsk.PROMPT);
+        Integer askedAt;
+        String promised;
+        synchronized (linuxAsked) {
+            askedAt = linuxAskedAt.remove(ses.id);
+            promised = linuxAskedPromised.remove(ses.id);
+        }
+        java.util.List<LinuxToolsAsk.Entry> entries = new java.util.ArrayList<>(ses.messages.size());
+        for (Sessions.Msg m : ses.messages) {
+            entries.add(new LinuxToolsAsk.Entry(
+                    m.kind == Bubble.Kind.USER,
+                    m.kind == Bubble.Kind.MAYA,
+                    m.turn,
+                    m.text));
+        }
+        String prompt = LinuxToolsAsk.buildCarryOnPrompt(entries,
+                askedAt == null ? ses.messages.size() : askedAt, promised);
+        carryOn(ses, app.getString(R.string.chat_linux_tools_carry), prompt);
     }
 
     /**
@@ -5954,6 +5987,7 @@ final class ChatHub {
             case DirectPhone.CALL: return MayaApp.str(R.string.maya_tool_call_contact);
             case DirectPhone.SEARCH: return MayaApp.str(R.string.maya_tool_contacts_search);
             case DirectPhone.OPEN_CHAT: return MayaApp.str(R.string.maya_tool_open_chat);
+            case QuickNotes.NAME: return MayaApp.str(R.string.maya_tool_save_note);
             case GalleryAttach.NAME: return MayaApp.str(R.string.maya_tool_attach_picture);
             case "save_to_downloads": return MayaApp.str(R.string.hub_tool_save_downloads, said(full, in.optString("path").replaceAll(".*/", ""), 40));
             case "device_status": return MayaApp.str(R.string.hub_tool_device_status);

@@ -260,14 +260,21 @@ final class BrowserTools {
         allow &= must == null || must == Guard.Must.DELETE;
         if (!allow && (must != null || Guard.listed(svc, "ask", label, null)
                 || (Prefs.guardBuiltin(svc) && risky != null))) {
-            String name = !label.isEmpty() ? label : risky != null ? risky : ChatHub.clip(t.optString("ids"), 30);
-            String card = tapCardText(buttonName(label, risky, jsonStr(t, "ids")), host,
-                    (n, s) -> svc.getString(R.string.browser_card_tap, n, s),
-                    s -> svc.getString(R.string.tools_card_tap_this_in, s),
-                    n -> svc.getString(R.string.tools_card_tap, n),
-                    () -> svc.getString(R.string.tools_card_tap_this));
-            String blocked = approve("Tap “" + name + "”", card,
-                    t.optString("draft", ""), must == Guard.Must.SEND || must == null && Guard.sendsText(name), must);
+            String blocked;
+            if (must == Guard.Must.ACCOUNT) {
+                String email = AccountGuard.pickEmail(jsonStr(t, "accountEmail"), t.optString("draft", ""));
+                String card = AccountGuard.signUpCard(cleanSite(host), email);
+                blocked = approve(card, card, "", false, must);
+            } else {
+                String name = !label.isEmpty() ? label : risky != null ? risky : ChatHub.clip(t.optString("ids"), 30);
+                String card = tapCardText(buttonName(label, risky, jsonStr(t, "ids")), host,
+                        (n, s) -> svc.getString(R.string.browser_card_tap, n, s),
+                        s -> svc.getString(R.string.tools_card_tap_this_in, s),
+                        n -> svc.getString(R.string.tools_card_tap, n),
+                        () -> svc.getString(R.string.tools_card_tap_this));
+                blocked = approve("Tap “" + name + "”", card,
+                        t.optString("draft", ""), must == Guard.Must.SEND || must == null && Guard.sendsText(name), must);
+            }
             if (blocked != null) return blocked;
             approved = true;
         }
@@ -336,12 +343,15 @@ final class BrowserTools {
                 && (t.optBoolean("payForm") || CHECKOUT.matcher(url + " " + t.optString("form")).find());
     }
 
-    /** Does the tap delete, pay or send (see Guard.Must)? */
+    /** Does the tap delete, pay, send or open an account (see Guard.Must)? */
     private static Guard.Must must(JSONObject t, String url) {
         if (paysForm(t, url)) return Guard.Must.PAY;
         String label = t.optString("label", ""), title = t.optString("title", ""), own = t.optString("own", "");
         boolean link = "link".equals(t.optString("role")); // (a link's words are often a headline)
         Guard.Must m = link ? null : mustButton(label, title, own);
+        if (m == null && link && (AccountGuard.isSignUpLabel(label) || AccountGuard.isSignUpLabel(title))) {
+            m = Guard.Must.ACCOUNT;
+        }
         if (m == null) m = Guard.both(Guard.must(Guard.riskyText(label), false), Guard.must(Guard.riskyText(title), false));
         boolean bare = label.isEmpty() || GENERIC.matcher(label).matches();
         return m == null && !link && bare && Guard.riskyId(own) ? Guard.must(own, false) : m;
@@ -383,6 +393,16 @@ final class BrowserTools {
         Guard.Must must = f.optBoolean("search") ? null : Guard.mustLabel(sendLabel);
         if (must == null && risky && f.optBoolean("multiline")) must = Guard.Must.SEND;
         boolean ask = must != null || risky && Prefs.guardBuiltin(svc);
+        if (must == Guard.Must.ACCOUNT) {
+            String card = AccountGuard.signUpCard(cleanSite(host(key)), AccountGuard.pickEmail(text));
+            String blocked = approve(card, card, "", false, must);
+            if (blocked != null) return result + " Not sent: " + blocked;
+            Browser.key(key, "Enter");
+            Thread.sleep(500);
+            String dialog = pendingDialog(key, true);
+            if (dialog == null) Browser.settle(key, 10_000);
+            return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
+        }
         if (ask) {
             String blocked = approve("Press Enter to send", enterCardText(host(key),
                     s -> svc.getString(R.string.browser_card_enter, s),
@@ -521,7 +541,7 @@ final class BrowserTools {
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
         if (Guard.takeApproval(must, send, send ? draft : null, must == Guard.Must.PAY)) return null;
-        Guard.ScreenSnap before = send || must == Guard.Must.PAY || must == Guard.Must.DELETE
+        Guard.ScreenSnap before = send || must == Guard.Must.PAY || must == Guard.Must.DELETE || must == Guard.Must.ACCOUNT
                 ? browserSnap(draft, what) : null;
         String summary;
         String cleanDraft = Guard.cleanText(draft);

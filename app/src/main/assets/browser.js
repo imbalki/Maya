@@ -333,7 +333,21 @@
       draft: (function (a) {
         if (!a || a === document.body || a === el) return '';
         return clean(a.isContentEditable ? a.innerText : /^(INPUT|TEXTAREA)$/.test(a.tagName) && !B.sensitive(a) ? a.value : '', 300);
-      })(document.activeElement)
+      })(document.activeElement),
+      // visible email address in the form or page (for Sign up / Create account / Register approval cards)
+      accountEmail: (function () {
+        var scope = form || document;
+        var inputs = scope.querySelectorAll('input:not([type=password]):not([type=hidden])');
+        var emailRe = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,15}/i;
+        for (var i = 0; i < inputs.length; i++) {
+          var inp = inputs[i];
+          if (!shown(inp) || B.sensitive(inp)) continue;
+          var v = clean(inp.value || '', 120);
+          var m = emailRe.exec(v);
+          if (m) return m[0];
+        }
+        return '';
+      })()
     };
   };
 

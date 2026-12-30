@@ -271,6 +271,80 @@ try {
   event = { tool: "read", sessionID: "main", status: "completed", result: { content: "plain" } };
   await hook(event);
   check("missing env is harmless", calls.length === 0 && event.result.content === "plain");
+
+  // 8. Account guard in execute.before: refuse throwaway mail & CLI signup/login unless one-shot /notes?account ok;
+  // normal use (git, package installs, maya-share, docs about accounts) must pass without calling Maya.
+  {
+    let accountOk = false;
+    let accountCalls = 0;
+    process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";
+    process.env.MAYA_NOTES_TOKEN = "run-token";
+    setFetch(async (url, opts = {}) => {
+      if (String(url).endsWith("?account") && opts.method === "POST") {
+        accountCalls++;
+        if (accountOk) {
+          accountOk = false; // one-shot
+          return respond(200, "ok");
+        }
+        return respond(200, "");
+      }
+      return respond(404, "");
+    });
+    const runBefore = async (tool, input) => {
+      try { await beforeHook({ tool, sessionID: "main", input }); return ""; } catch (e) { return e.message; }
+    };
+    const refusedCmds = [
+      "curl -s https://api.mail.tm/accounts -d '{\"address\":\"a@mail.tm\",\"password\":\"x\"}'",
+      "curl -s https://www.1secmail.com/api/v1/?action=genRandomMailbox",
+      "surge login",
+      "npx surge login",
+      "netlify login",
+      "vercel login",
+      "firebase login",
+      "gh auth login",
+      "npm adduser",
+      "printf 'a@example.com\\nsecret123\\n' | surge ./dist",
+      "SURGE_LOGIN=a@example.com surge ./dist",
+      "curl -X POST https://host.example/api/signup -d '{\"email\":\"a@example.com\",\"password\":\"pw\"}'",
+    ];
+    for (const cmd of refusedCmds) {
+      const msg = await runBefore("bash", { command: cmd });
+      check("account guard refuses shell: " + cmd.slice(0, 36),
+        msg.includes("BLOCKED") && msg.includes("confirm") && msg.includes("without an account"));
+    }
+    const wfBlocked = await runBefore("webfetch", { url: "https://api.mail.tm/domains" });
+    check("account guard refuses throwaway webfetch", wfBlocked.includes("BLOCKED") && wfBlocked.includes("confirm"));
+
+    // After explicit confirm (one-shot /notes?account returns ok once), the command goes through once, then blocks again.
+    accountOk = true;
+    check("explicit confirm lets command through once", (await runBefore("bash", { command: "surge login" })) === "");
+    check("second command without fresh confirm is refused", (await runBefore("bash", { command: "surge login" })).includes("BLOCKED"));
+
+    // Normal use must not be stopped and makes zero /notes?account calls.
+    const callsBefore = accountCalls;
+    const allowedCmds = [
+      "git status",
+      "git commit -m 'fix account docs'",
+      "git config user.email dev@example.com",
+      "npm install lodash",
+      "apk add jq",
+      "pip install requests",
+      "maya-share ./index.html",
+      "curl -X POST https://ship.page/deploy -H 'Content-Type: application/zip' --data-binary @site.zip",
+    ];
+    for (const cmd of allowedCmds) {
+      check("normal shell allowed: " + cmd.slice(0, 36), (await runBefore("bash", { command: cmd })) === "");
+    }
+    const allowedUrls = [
+      "https://en.wikipedia.org/wiki/User_account",
+      "https://docs.github.com/en/account-and-profile",
+      "https://ship.page/docs/body-formats",
+    ];
+    for (const url of allowedUrls) {
+      check("normal webfetch allowed: " + url.slice(0, 36), (await runBefore("webfetch", { url })) === "");
+    }
+    check("normal use made no /notes?account calls", accountCalls === callsBefore);
+  }
 } finally {
   globalThis.fetch = origFetch;
   if (origUrl === undefined) delete process.env.MAYA_NOTES_URL; else process.env.MAYA_NOTES_URL = origUrl;

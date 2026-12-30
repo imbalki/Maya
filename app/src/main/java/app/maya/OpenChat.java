@@ -130,11 +130,15 @@ final class OpenChat {
                     + ". Check the screen below and tell the user.");
         }
         if (withPicture) {
-            boolean looksLikePicker = (low.contains("send to") || low.contains("frequently contacted")
-                    || low.contains("recent chats")) && !low.contains("caption");
-            boolean mediaScreen = !looksLikePicker && (low.contains("send") || low.contains("caption"));
+            boolean picker = isSendToListScreen(screenText);
+            boolean preview = hasPicturePreviewControls(low);
+            boolean normalChat = looksLikeNormalChat(low);
+            boolean mediaScreen = !picker && preview && !normalChat;
             if (!mediaScreen) {
-                return new Check(false, appName + " opened, but the picture send screen did not appear. Check the screen below and go the normal way.");
+                return new Check(false, appName + " opened, but the picture is not attached yet (no picture preview "
+                        + "or caption screen is visible). Do not tap a name in a \"Send to\" list, because that can "
+                        + "send right away without a Send button. Check the screen below and attach the picture from "
+                        + "inside the chat or ask the user.");
             }
             return new Check(true, "Opened " + appName + " with the picture ready for that contact. Nothing has been sent yet: check the screen below and tap Send when ready (Maya asks on a card).");
         }
@@ -149,5 +153,45 @@ final class OpenChat {
         }
         return new Check(true, "Opened the chat in " + appName + (withText ? " with the text filled in" : "")
                 + ". Nothing has been sent yet: read the screen below (to reply, read the last messages first) and tap Send when ready (Maya asks on a card).");
+    }
+
+    /** True when the screen shows real picture preview or caption controls (not a normal chat or Send-to picker). */
+    static boolean hasPicturePreviewControls(String low) {
+        if (low == null || low.isEmpty()) return false;
+        if (low.contains("add a caption") || low.contains("add caption") || low.contains("write a caption")
+                || low.matches("(?s).*\\bcaption\\b.*")) return true;
+        if (low.contains("crop and rotate") || low.contains("view once") || low.contains("set view once")
+                || low.contains("photo preview") || low.contains("image preview")
+                || low.contains("remove photo") || low.contains("remove image") || low.contains("remove picture")) {
+            return true;
+        }
+        return low.contains("crop") && (low.contains("rotate") || low.contains("draw") || low.contains("hd") || low.contains("send"));
+    }
+
+    /** True when the screen shows normal text-chat controls rather than a picture preview. */
+    private static boolean looksLikeNormalChat(String low) {
+        return low.contains("type a message") || low.contains("voice message")
+                || low.contains("video call") || low.contains("voice call") || low.contains("attach");
+    }
+
+    /** True when the screen is a recipient picker ("Send to", "Forward to", "Frequently contacted", "Recent chats"). */
+    static boolean isSendToListScreen(String screenText) {
+        if (screenText == null || screenText.trim().isEmpty()) return false;
+        String low = screenText.toLowerCase(Locale.ROOT);
+        if (hasPicturePreviewControls(low)) return false;
+        return low.contains("send to") || low.contains("forward to")
+                || low.contains("frequently contacted") || low.contains("recent chats")
+                || low.contains("contacts on whatsapp");
+    }
+
+    /**
+     * True when tapping this item on a "Send to" / "Forward to" recipient list in a chat/share app can send without
+     * a separate Send button and must therefore go through the usual send card. Harmless nav (Back/Cancel/Search)
+     * and text fields stay allowed.
+     */
+    static boolean isSendToListTap(boolean messagingApp, String screenText, String label, String viewId, boolean textBox) {
+        if (!messagingApp || textBox) return false;
+        if (!isSendToListScreen(screenText)) return false;
+        return !Guard.isHarmlessNav(label, viewId);
     }
 }

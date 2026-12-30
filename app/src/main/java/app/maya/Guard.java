@@ -143,10 +143,10 @@ final class Guard {
     private static final Pattern PAY_ID = Pattern.compile("(?i)(^|\\s)(pay|buy)(\\s|$)");
 
     /**
-     * The three things that never happen without the user's yes, whatever the app's setting (also on Trust, and with
-     * the built-in words off): deleting, paying, and sending. Only paying can't be put on the "never ask" list.
+     * The four things that never happen without the user's yes, whatever the app's setting (also on Trust, and with
+     * the built-in words off): deleting, paying, sending, and opening an account. Only deleting may be put on "never ask".
      */
-    enum Must { DELETE, PAY, SEND }
+    enum Must { DELETE, PAY, SEND, ACCOUNT }
 
     /** Reply and Reply all: they only open the editor, whose own Send asks. */
     private static final Pattern REPLY = Pattern.compile("(?iu)^[^\\p{L}]*(?:reply|répondre|antworten|responder|rispondi|beantwoorden|odpowiedz|"
@@ -159,7 +159,7 @@ final class Guard {
 
     /** What two signs of one button say together: paying wins over sending, else the first counts. */
     static Must both(Must a, Must b) {
-        return a == null || a == Must.SEND && b == Must.PAY ? b : a;
+        return a == null || a == Must.SEND && (b == Must.PAY || b == Must.ACCOUNT) ? b : a;
     }
 
     /** Which of the three a button with this risky label (see riskyLabel) does, or null. money: in a money app. */
@@ -190,7 +190,7 @@ final class Guard {
         String l = label == null ? "" : label.trim();
         if (l.length() > 60 && !PAY_AMOUNT.matcher(l).find()) return null; // a text, not a button
         return PAY.matcher(l).find() || PAY_AMOUNT.matcher(l).find() ? Must.PAY : DELETE.matcher(l).find() ? Must.DELETE
-                : sendsNow(l) ? Must.SEND : null;
+                : sendsNow(l) ? Must.SEND : AccountGuard.isSignUpLabel(l) ? Must.ACCOUNT : null;
     }
 
     private static final Pattern PAY_IN_ID = Pattern.compile("\\b(?:pay|buy|purchase|place order|send money)\\b");
@@ -204,7 +204,7 @@ final class Guard {
         String w = words(id);
         if (NOT_IN_ID.matcher(w).find() || label != null && NOT_IN_ID.matcher(words(label)).lookingAt()) return null;
         return PAY_IN_ID.matcher(w).find() ? Must.PAY : DELETE_IN_ID.matcher(w).find() ? Must.DELETE
-                : SEND_IN_ID.matcher(w).find() ? Must.SEND : null;
+                : SEND_IN_ID.matcher(w).find() ? Must.SEND : AccountGuard.isSignUpId(label, id) ? Must.ACCOUNT : null;
     }
 
     private static String words(String id) {
@@ -247,10 +247,10 @@ final class Guard {
         return b == null ? n : b;
     }
 
-    /** May the user put this button on "never ask"? Not one that pays or sends. */
+    /** May the user put this button on "never ask"? Not one that pays, sends, or opens an account. */
     static boolean skippable(String label) {
         Must m = mustLabel(label);
-        return m != Must.PAY && m != Must.SEND && !MailFlow.isSendLabel(label);
+        return m != Must.PAY && m != Must.SEND && m != Must.ACCOUNT && !MailFlow.isSendLabel(label);
     }
 
     /** Which of the three an agent's own question (confirm) is about: paying before deleting before sending. */
@@ -274,7 +274,8 @@ final class Guard {
     /** What the card is for, for the ways it may be answered (see VoiceAnswers). */
     static MayaCards.Action cardKind(Must m) {
         return m == Must.PAY ? MayaCards.Action.PAYMENT : m == Must.DELETE ? MayaCards.Action.DELETE
-                : m == Must.SEND ? MayaCards.Action.MESSAGE : MayaCards.Action.UNCLEAR;
+                : m == Must.SEND ? MayaCards.Action.MESSAGE : m == Must.ACCOUNT ? MayaCards.Action.COMMAND
+                : MayaCards.Action.UNCLEAR;
     }
 
     /** An app for messages, mail or posts, where Enter in a field can send. */
@@ -393,7 +394,7 @@ final class Guard {
     private static final CopyOnWriteArrayList<String> SESSION = new CopyOnWriteArrayList<>();
 
     static boolean ordinary(Must must, boolean send, String kind) {
-        if (must == Must.PAY || must == Must.SEND || must == Must.DELETE) return false;
+        if (must == Must.PAY || must == Must.SEND || must == Must.DELETE || must == Must.ACCOUNT) return false;
         if (send) return false;
         return kind == null || kind.isEmpty();
     }
@@ -500,10 +501,10 @@ final class Guard {
         return x.equals(y);
     }
 
-    /** Never-do is not for paying, sending or deleting: those keep asking every time. */
+    /** Never-do is not for paying, sending, deleting or opening an account: those keep asking every time. */
     private static boolean neverSkippable(String label) {
         Must m = mustLabel(label);
-        return m != Must.PAY && m != Must.SEND && m != Must.DELETE && !MailFlow.isSendLabel(label);
+        return m != Must.PAY && m != Must.SEND && m != Must.DELETE && m != Must.ACCOUNT && !MailFlow.isSendLabel(label);
     }
 
     /** "allow" (never ask), "ask" (always ask), "never" (do not do it), or "seen" (buttons the agent tapped, newest first). */
@@ -1012,11 +1013,11 @@ final class Guard {
     }
 
     /**
-     * As above, for one of the three things that always need a yes: paying, deleting and sending never use an
-     * earlier yes. The card at the press is the yes, used at once for that one press.
+     * As above, for one of the things that always need a yes: paying, deleting, sending and opening an account never
+     * use an earlier yes. The card at the press is the yes, used at once for that one press.
      */
     static synchronized boolean takeApproval(Must must, boolean send, String content, boolean otherRisk) {
-        if (must == Must.PAY || must == Must.DELETE || must == Must.SEND || send) return false;
+        if (must == Must.PAY || must == Must.DELETE || must == Must.SEND || must == Must.ACCOUNT || send) return false;
         if (must == null && otherRisk) return false;
         return takeApproval(send, content, otherRisk);
     }
@@ -1773,6 +1774,10 @@ final class Guard {
         String c = cls == null ? "" : cls.toLowerCase(Locale.ROOT);
         if (c.contains("switch") || c.contains("togglebutton") || c.contains("compoundbutton")) return false;
         return c.contains("button");
+    }
+
+    static boolean isHarmlessNav(String label, String viewId) {
+        return harmlessNav(label, viewId);
     }
 
     private static boolean harmlessNav(String label, String viewId) {

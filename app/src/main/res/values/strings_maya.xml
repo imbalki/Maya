@@ -54,10 +54,13 @@
     <string name="tool_contacts_search_info">Checks whether a name the owner said matches saved contacts, without returning numbers</string>
     <string name="tool_open_chat">Open a WhatsApp chat</string>
     <string name="tool_open_chat_info">Opens a WhatsApp or WhatsApp Business chat for a saved contact with optional text or picture, without sending</string>
+    <string name="tool_save_note">Save a note</string>
+    <string name="tool_save_note_info">Saves a quick note directly to Download/Maya/notes.txt without needing Linux tools</string>
     <string name="maya_tool_send_text">Sending a text</string>
     <string name="maya_tool_call_contact">Placing a call</string>
     <string name="maya_tool_contacts_search">Searching contacts</string>
     <string name="maya_tool_open_chat">Opening chat</string>
+    <string name="maya_tool_save_note">Saving a note</string>
     <string name="maya_open_chat_which">Which contact should Maya open in %1$s?</string>
     <string name="maya_tool_new_note">Writing a new note</string>
     <string name="maya_contact_this_time">This time</string>
