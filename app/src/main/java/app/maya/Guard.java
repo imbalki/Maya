@@ -929,12 +929,12 @@ final class Guard {
         return takeApproval(send, content, otherRisk);
     }
 
-    /** A yes for a text to A never sends the same words to B. */
+    /** A yes for a text to A never sends the same words to B. No named recipient on the press keeps the exact-text check. */
     static boolean recipientMismatch(String approved, String content) {
         String named = recipientOf(approved);
         if (named == null) return false;
         String got = recipientOf(content);
-        return got == null || !plain(named).equals(plain(got));
+        return got != null && !plain(named).equals(plain(got));
     }
 
     static String recipientOf(String s) {

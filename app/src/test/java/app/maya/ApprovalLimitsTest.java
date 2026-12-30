@@ -90,6 +90,11 @@ public class ApprovalLimitsTest {
         assertFalse("Bob is not Anna", Guard.takeApproval(Guard.Must.SEND, true, "hi to Bob", false));
         Guard.approved("Send \"hi\" to Anna");
         assertTrue(Guard.takeApproval(Guard.Must.SEND, true, "hi to Anna", false));
+        Guard.approved("Send \"hi\" to Anna");
+        assertTrue("the draft on the press has no second name", Guard.takeApproval(Guard.Must.SEND, true, "hi", false));
+        Guard.approved("Send \"hi\" to Anna");
+        assertTrue("a send yes with no named recipient still applies",
+                Guard.takeApproval(Guard.Must.SEND, true, null, false));
         Guard.approved("Pay Alice 50");
         assertFalse("Alice's pay yes is not spent on a Pay tap", Guard.takeApproval(Guard.Must.PAY, false, null, true));
         String vpn = Guard.securityCard("VPN", null);
