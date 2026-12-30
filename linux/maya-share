@@ -5,6 +5,7 @@
 #
 # Usage:
 #   maya-share <file.html|folder|zip>
+#   maya-share --list <file.html|folder|zip>
 #   maya-share --check <url> [file.html|folder|zip | --expect <text>]
 set -u
 
@@ -22,225 +23,846 @@ fail() {
 }
 
 usage() {
-  printf 'Usage:\n  maya-share <file.html|folder|zip>\n  maya-share --check <url> [file.html|folder|zip | --expect <text>]\n' >&2
+  printf 'Usage:\n  maya-share <file.html|folder|zip>\n  maya-share --list <file.html|folder|zip>\n  maya-share --check <url> [file.html|folder|zip | --expect <text>]\n' >&2
   exit 2
 }
 
-# Pack a single HTML file (as index.html) or a folder (contents at zip root) into out_zip.
-make_zip() {
-  local src=$1 out_zip=$2 mode=$3
+# Resolve a filesystem path to a canonical forward-slash path (no trailing slash unless "/").
+resolve_path() {
+  local p=$1 out=""
+  if [ -d "$p" ]; then
+    out=$(cd -P "$p" 2>/dev/null && pwd -P) || out=""
+  elif [ -e "$p" ]; then
+    local d b
+    d=$(dirname "$p")
+    b=$(basename "$p")
+    d=$(cd -P "$d" 2>/dev/null && pwd -P) || d=""
+    [ -n "$d" ] && out="${d%/}/$b"
+  fi
+  if [ -z "$out" ] && command -v realpath >/dev/null 2>&1; then
+    out=$(realpath "$p" 2>/dev/null) || out=""
+  fi
+  if [ -z "$out" ] && command -v readlink >/dev/null 2>&1; then
+    out=$(readlink -f "$p" 2>/dev/null) || out=""
+  fi
+  [ -n "$out" ] || out=$p
+  out=${out//\\//}
+  while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do
+    out=${out%/}
+  done
+  printf '%s' "$out"
+}
+
+# Refuse broad/system folders (/, home, Maya's own work root, Download itself).
+check_safe_folder() {
+  local target=$1 real home_real work_real base low_base
+  real=$(resolve_path "$target")
+  home_real=""
+  [ -n "${HOME:-}" ] && [ -e "$HOME" ] && home_real=$(resolve_path "$HOME")
+  work_real=""
+  [ -n "${MAYA_WORK:-}" ] && [ -e "$MAYA_WORK" ] && work_real=$(resolve_path "$MAYA_WORK")
+
+  if [ "$real" = "/" ] || printf '%s' "$real" | grep -Eq '^(/[a-zA-Z]|[a-zA-Z]:)$'; then
+    fail "refusing to upload $target (root folder); give the page's own folder"
+  fi
+  if [ "$real" = "/root" ] || { [ -n "$home_real" ] && [ "$real" = "$home_real" ]; }; then
+    fail "refusing to upload $target (home folder); give the page's own folder"
+  fi
+  if [ "$real" = "/root/.maya" ] || [ "$real" = "/root/.maya/work" ] || [ "$real" = "/root/.maya/work/chats" ] \
+    || { [ -n "$home_real" ] && { [ "$real" = "$home_real/.maya" ] || [ "$real" = "$home_real/.maya/work" ] || [ "$real" = "$home_real/.maya/work/chats" ]; }; } \
+    || { [ -n "$work_real" ] && [ "$real" = "$work_real" ]; }; then
+    fail "refusing to upload $target (Maya's work root); give the page's own folder"
+  fi
+  case "$real" in
+    */.maya|*/.maya/work|*/.maya/work/chats)
+      fail "refusing to upload $target (Maya's work root); give the page's own folder"
+      ;;
+    /sdcard|/storage/emulated/0)
+      fail "refusing to upload $target (storage root); give the page's own folder"
+      ;;
+  esac
+  base=${real##*/}
+  low_base=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
+  if [ "$low_base" = "download" ] || [ "$low_base" = "downloads" ]; then
+    fail "refusing to upload $target (Download folder itself); give the page's own folder"
+  fi
+}
+
+# Check a relative path (slash-separated) against the exact allowlist/denylist rules (used by bash/zip packer).
+is_allowed_relpath() {
+  local rel=$1
+  # Strip leading ./ prefixes
+  while [ "${rel#./}" != "$rel" ]; do
+    rel=${rel#./}
+  done
+  [ -n "$rel" ] || return 1
+  case "$rel" in
+    /*|*/|*\\*) return 1 ;;
+  esac
+  local IFS='/' seg low first=1
+  local parts=()
+  read -r -a parts <<< "$rel"
+  local count=${#parts[@]}
+  [ "$count" -ge 1 ] || return 1
+  local i
+  for ((i = 0; i < count; i++)); do
+    seg=${parts[$i]}
+    [ -n "$seg" ] || return 1
+    [ "$seg" != "." ] && [ "$seg" != ".." ] || return 1
+    # Never hidden files or folders (name starts with a dot)
+    case "$seg" in .*) return 1 ;; esac
+    # Reject drive letters like C: in first segment
+    if [ "$first" = 1 ]; then
+      first=0
+      case "$seg" in *:*) return 1 ;; esac
+    fi
+    low=$(printf '%s' "$seg" | tr '[:upper:]' '[:lower:]')
+    if [ "$i" -lt $((count - 1)) ]; then
+      # Forbidden folder names
+      case "$low" in
+        node_modules|__macosx|chats|logs) return 1 ;;
+      esac
+    else
+      # Forbidden file names
+      case "$low" in
+        id_*|*.pem|*.key|credentials*|secret*|token*|notes.txt) return 1 ;;
+      esac
+      # Must have an allowed extension
+      case "$low" in
+        *.*) ;;
+        *) return 1 ;;
+      esac
+      local ext=${low##*.}
+      case "$ext" in
+        html|htm|css|js|mjs|json|svg|png|jpg|jpeg|gif|webp|avif|ico|mp3|ogg|wav|m4a|mp4|webm|woff|woff2|ttf|otf|txt|webmanifest) ;;
+        *) return 1 ;;
+      esac
+    fi
+  done
+  return 0
+}
+
+# Select packing backend: MAYA_SHARE_PACKER (node|python|zip) or auto (node -> python3 -> zip).
+pick_packer() {
+  local want=${MAYA_SHARE_PACKER:-}
+  if [ -n "$want" ]; then
+    case "$want" in
+      node) command -v node >/dev/null 2>&1 && { printf 'node'; return 0; } ;;
+      python|python3) command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1 && { printf 'python'; return 0; } ;;
+      zip) printf 'zip'; return 0 ;;
+    esac
+    return 1
+  fi
   if command -v node >/dev/null 2>&1; then
-    node - "$src" "$out_zip" "$mode" <<'JS'
+    printf 'node'
+  elif command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
+    printf 'python'
+  elif command -v zip >/dev/null 2>&1; then
+    printf 'zip'
+  else
+    return 1
+  fi
+}
+
+# Bash/zip-CLI implementation of folder walk and zip repack (identical rules to node and python3).
+pack_or_list_zip_cli() {
+  local src=$1 mode=$2 out_zip=$3 out_list=$4 out_html=$5
+  local stage="$TMP/stage_cli"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  : > "$out_list"
+
+  if [ "$mode" = "file" ]; then
+    printf 'index.html\n' > "$out_list"
+    [ -n "$out_html" ] && cp "$src" "$out_html"
+    if [ -n "$out_zip" ]; then
+      command -v zip >/dev/null 2>&1 || { printf 'zip command not found\n' >&2; return 1; }
+      cp "$src" "$stage/index.html"
+      (cd "$stage" && zip -q "$out_zip" index.html) || return 1
+    fi
+    return 0
+  fi
+
+  local raw_list="$TMP/cli_raw.txt"
+  : > "$raw_list"
+
+  if [ "$mode" = "dir" ]; then
+    local root_real
+    root_real=$(resolve_path "$src")
+    local visited_file="$TMP/cli_visited.txt"
+    printf '%s\n' "$root_real" > "$visited_file"
+
+    walk_cli() {
+      local dir=$1 rel_base=$2
+      local names=() item full rel low target_real
+      while IFS= read -r item; do
+        [ -n "$item" ] && names+=("$item")
+      done < <(LC_ALL=C ls -A "$dir" 2>/dev/null | LC_ALL=C sort)
+      for item in "${names[@]}"; do
+        [ "$item" = "." ] || [ "$item" = ".." ] && continue
+        case "$item" in .*) continue ;; esac
+        full="$dir/$item"
+        rel=${rel_base:+$rel_base/}$item
+        if [ -L "$full" ]; then
+          [ -e "$full" ] || continue
+          target_real=$(resolve_path "$full")
+          case "$target_real" in
+            "$root_real"/*) ;;
+            *) continue ;;
+          esac
+          local target_rel=${target_real#"$root_real"/}
+          if [ -d "$full" ]; then
+            # Ensure target dir path has no hidden or blocked segment
+            local ok_dir=1 tseg tlow
+            local IFS='/'
+            for tseg in $target_rel; do
+              case "$tseg" in .*|"") ok_dir=0; break ;; esac
+              tlow=$(printf '%s' "$tseg" | tr '[:upper:]' '[:lower:]')
+              case "$tlow" in node_modules|__macosx|chats|logs) ok_dir=0; break ;; esac
+            done
+            [ "$ok_dir" = 1 ] || continue
+          elif [ -f "$full" ]; then
+            is_allowed_relpath "$target_rel" || continue
+          fi
+        fi
+        if [ -d "$full" ]; then
+          low=$(printf '%s' "$item" | tr '[:upper:]' '[:lower:]')
+          case "$low" in
+            node_modules|__macosx|chats|logs) continue ;;
+          esac
+          if [ -L "$full" ]; then
+            if grep -Fqx "$target_real" "$visited_file"; then
+              continue
+            fi
+            printf '%s\n' "$target_real" >> "$visited_file"
+          fi
+          walk_cli "$full" "$rel"
+        elif [ -f "$full" ]; then
+          if is_allowed_relpath "$rel"; then
+            printf '%s\n' "$rel" >> "$raw_list"
+          fi
+        fi
+      done
+    }
+    walk_cli "$src" ""
+
+    LC_ALL=C sort -u "$raw_list" > "$TMP/cli_sorted.txt"
+    local has_index=0 html_count=0 first_html="" rel
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      case "$rel" in
+        */*) continue ;;
+      esac
+      [ "$rel" = "index.html" ] && has_index=1
+      case "$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')" in
+        *.html|*.htm)
+          html_count=$((html_count + 1))
+          [ -z "$first_html" ] && first_html=$rel
+          ;;
+      esac
+    done < "$TMP/cli_sorted.txt"
+
+    if [ "$html_count" -eq 0 ]; then
+      printf "folder has no HTML file at its top; give the page's own folder\n" >&2
+      return 1
+    fi
+    if [ "$has_index" -eq 0 ] && [ "$html_count" -gt 1 ]; then
+      printf "folder has no index.html (multiple HTML files); add index.html or give the page's own folder\n" >&2
+      return 1
+    fi
+
+    if [ "$has_index" -eq 0 ] && [ "$html_count" -eq 1 ]; then
+      printf 'index.html\n' >> "$TMP/cli_sorted.txt"
+      LC_ALL=C sort -u "$TMP/cli_sorted.txt" > "$out_list"
+    else
+      cp "$TMP/cli_sorted.txt" "$out_list"
+    fi
+
+    if [ -n "$out_html" ]; then
+      if [ "$has_index" -eq 1 ]; then
+        cp "$src/index.html" "$out_html"
+      else
+        cp "$src/$first_html" "$out_html"
+      fi
+    fi
+
+    if [ -n "$out_zip" ]; then
+      command -v zip >/dev/null 2>&1 || { printf 'zip command not found\n' >&2; return 1; }
+      while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        local dest="$stage/$rel"
+        mkdir -p "$(dirname "$dest")"
+        if [ "$rel" = "index.html" ] && [ "$has_index" -eq 0 ]; then
+          cp "$src/$first_html" "$dest"
+        else
+          cp "$src/$rel" "$dest"
+        fi
+      done < "$out_list"
+      (cd "$stage" && zip -q "$out_zip" -@ < "$out_list") || return 1
+    fi
+    return 0
+  fi
+
+  if [ "$mode" = "zip" ]; then
+    command -v unzip >/dev/null 2>&1 || { printf 'unzip command not found\n' >&2; return 1; }
+    local map_file="$TMP/cli_zip_map.txt"
+    : > "$map_file"
+    # List entries with permissions via unzip -Z to skip symlinks (mode starting with 'l')
+    local line perms raw_name clean_name
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      perms=${line%% *}
+      case "$perms" in
+        l*|d*) continue ;;
+        -*) ;;
+        *) continue ;;
+      esac
+      # Extract filename after the 8 fixed fields of unzip -Z
+      raw_name=$(printf '%s' "$line" | awk '{for(i=1;i<=8;i++) sub(/^[^[:space:]]+[[:space:]]+/, ""); print}')
+      [ -n "$raw_name" ] || continue
+      clean_name=$raw_name
+      while [ "${clean_name#./}" != "$clean_name" ]; do
+        clean_name=${clean_name#./}
+      done
+      if is_allowed_relpath "$clean_name"; then
+        printf '%s\t%s\n' "$clean_name" "$raw_name" >> "$map_file"
+      fi
+    done < <(unzip -Z "$src" 2>/dev/null)
+
+    if [ ! -s "$map_file" ]; then
+      # Verify zip was actually readable
+      unzip -tq "$src" >/dev/null 2>&1 || { printf 'invalid zip archive\n' >&2; return 1; }
+    fi
+
+    # Deduplicate by clean_name (keep first), sort in C order
+    LC_ALL=C sort -t "$(printf '\t')" -k1,1 -u "$map_file" > "$TMP/cli_zip_dedup.txt"
+    cut -f1 "$TMP/cli_zip_dedup.txt" > "$TMP/cli_sorted.txt"
+
+    local has_index=0 html_count=0 first_html="" rel
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      case "$rel" in
+        */*) continue ;;
+      esac
+      [ "$rel" = "index.html" ] && has_index=1
+      case "$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')" in
+        *.html|*.htm)
+          html_count=$((html_count + 1))
+          [ -z "$first_html" ] && first_html=$rel
+          ;;
+      esac
+    done < "$TMP/cli_sorted.txt"
+
+    if [ "$html_count" -eq 0 ]; then
+      printf "zip has no HTML file at its top; give a zip with the page's own HTML file\n" >&2
+      return 1
+    fi
+    if [ "$has_index" -eq 0 ] && [ "$html_count" -gt 1 ]; then
+      printf "zip has no index.html (multiple HTML files); add index.html or pass one file\n" >&2
+      return 1
+    fi
+
+    if [ "$has_index" -eq 0 ] && [ "$html_count" -eq 1 ]; then
+      printf 'index.html\n' >> "$TMP/cli_sorted.txt"
+      LC_ALL=C sort -u "$TMP/cli_sorted.txt" > "$out_list"
+    else
+      cp "$TMP/cli_sorted.txt" "$out_list"
+    fi
+
+    if [ -n "$out_html" ] || [ -n "$out_zip" ]; then
+      while IFS=$'\t' read -r clean_name raw_name; do
+        [ -n "$clean_name" ] || continue
+        local dest="$stage/$clean_name"
+        mkdir -p "$(dirname "$dest")"
+        unzip -p "$src" "$raw_name" > "$dest" 2>/dev/null || return 1
+      done < "$TMP/cli_zip_dedup.txt"
+      if [ "$has_index" -eq 0 ] && [ "$html_count" -eq 1 ]; then
+        cp "$stage/$first_html" "$stage/index.html"
+      fi
+      if [ -n "$out_html" ]; then
+        cp "$stage/index.html" "$out_html"
+      fi
+      if [ -n "$out_zip" ]; then
+        command -v zip >/dev/null 2>&1 || { printf 'zip command not found\n' >&2; return 1; }
+        (cd "$stage" && zip -q "$out_zip" -@ < "$out_list") || return 1
+      fi
+    fi
+    return 0
+  fi
+
+  return 1
+}
+
+# Validate, filter, list and optionally pack/repack a file, folder or zip using node, python3, or zip.
+pack_or_list() {
+  local src=$1 mode=$2 out_zip=$3 out_list=$4 out_html=$5
+  local packer
+  packer=$(pick_packer) || fail "need node, python3, or zip to pack files"
+
+  if [ "$packer" = "node" ]; then
+    node - "$src" "$mode" "$out_zip" "$out_list" "$out_html" <<'JS'
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
-const [src, outZip, mode] = process.argv.slice(2);
-const crcTable = new Uint32Array(256);
-for (let i = 0; i < 256; i++) {
-  let c = i;
-  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-  crcTable[i] = c >>> 0;
+
+const [src, mode, outZip, outList, outHtml] = process.argv.slice(2);
+
+const ALLOWED_EXT = new Set([
+  "html", "htm", "css", "js", "mjs", "json", "svg",
+  "png", "jpg", "jpeg", "gif", "webp", "avif", "ico",
+  "mp3", "ogg", "wav", "m4a", "mp4", "webm",
+  "woff", "woff2", "ttf", "otf", "txt", "webmanifest",
+]);
+const BLOCKED_DIRS = new Set(["node_modules", "__macosx", "chats", "logs"]);
+
+function failMsg(msg) {
+  process.stderr.write(msg + "\n");
+  process.exit(1);
 }
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+
+function isBlockedFileName(low) {
+  if (low.startsWith("id_")) return true;
+  if (low.endsWith(".pem") || low.endsWith(".key")) return true;
+  if (low.startsWith("credentials") || low.startsWith("secret") || low.startsWith("token")) return true;
+  if (low === "notes.txt") return true;
+  return false;
 }
-const entries = [];
+
+function normalizeAndCheckRel(raw) {
+  let rel = String(raw || "");
+  while (rel.startsWith("./")) rel = rel.slice(2);
+  if (!rel || rel.startsWith("/") || rel.endsWith("/") || rel.includes("\\")) return null;
+  const parts = rel.split("/");
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (!seg || seg === "." || seg === "..") return null;
+    if (seg.startsWith(".")) return null;
+    if (i === 0 && seg.includes(":")) return null;
+    const low = seg.toLowerCase();
+    if (i < parts.length - 1) {
+      if (BLOCKED_DIRS.has(low)) return null;
+    } else {
+      if (isBlockedFileName(low)) return null;
+      const dot = low.lastIndexOf(".");
+      if (dot < 0) return null;
+      const ext = low.slice(dot + 1);
+      if (!ALLOWED_EXT.has(ext)) return null;
+    }
+  }
+  return rel;
+}
+
+function normPath(p) {
+  return p.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function isInsideRoot(targetReal, rootReal) {
+  const t = normPath(targetReal);
+  const r = normPath(rootReal);
+  return t.startsWith(r + "/");
+}
+
+function cmp(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function writeZip(zipPath, entries) {
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[i] = c >>> 0;
+  }
+  function crc32(buf) {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, "utf8");
+    const crc = crc32(e.data);
+    const comp = zlib.deflateRawSync(e.data);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0, 6);
+    lh.writeUInt16LE(8, 8);
+    lh.writeUInt16LE(0, 10);
+    lh.writeUInt16LE(0, 12);
+    lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(comp.length, 18);
+    lh.writeUInt32LE(e.data.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    lh.writeUInt16LE(0, 28);
+    locals.push(lh, nameBuf, comp);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4);
+    ch.writeUInt16LE(20, 6);
+    ch.writeUInt16LE(0, 8);
+    ch.writeUInt16LE(8, 10);
+    ch.writeUInt16LE(0, 12);
+    ch.writeUInt16LE(0, 14);
+    ch.writeUInt32LE(crc, 16);
+    ch.writeUInt32LE(comp.length, 20);
+    ch.writeUInt32LE(e.data.length, 24);
+    ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt16LE(0, 30);
+    ch.writeUInt16LE(0, 32);
+    ch.writeUInt16LE(0, 34);
+    ch.writeUInt16LE(0, 36);
+    ch.writeUInt32LE(0, 38);
+    ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, nameBuf);
+    offset += lh.length + nameBuf.length + comp.length;
+  }
+  const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  fs.writeFileSync(zipPath, Buffer.concat([...locals, ...centrals, eocd]));
+}
+
+function readZipEntries(zipPath) {
+  const buf = fs.readFileSync(zipPath);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) failMsg("invalid zip archive");
+  const cdOff = buf.readUInt32LE(eocd + 16);
+  const count = buf.readUInt16LE(eocd + 10);
+  const seen = new Set();
+  const list = [];
+  let p = cdOff;
+  for (let i = 0; i < count && p + 46 <= buf.length; i++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const versionMadeBy = buf.readUInt16LE(p + 4);
+    const method = buf.readUInt16LE(p + 10);
+    const compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commLen = buf.readUInt16LE(p + 32);
+    const extAttr = buf.readUInt32LE(p + 38);
+    const lhOff = buf.readUInt32LE(p + 42);
+    const rawName = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    p += 46 + nameLen + extraLen + commLen;
+    if (rawName.endsWith("/")) continue;
+    const madeOs = versionMadeBy >>> 8;
+    const unixMode = (extAttr >>> 16) & 0xffff;
+    if (madeOs === 3 && (unixMode & 0o170000) === 0o120000) continue; // symlink in zip
+    const clean = normalizeAndCheckRel(rawName);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    list.push({ name: clean, method, compSize, lhOff });
+  }
+  list.sort((a, b) => cmp(a.name, b.name));
+  return { buf, list };
+}
+
+function inflateZipEntry(buf, e) {
+  const ln = buf.readUInt16LE(e.lhOff + 26);
+  const le = buf.readUInt16LE(e.lhOff + 28);
+  const start = e.lhOff + 30 + ln + le;
+  const raw = buf.subarray(start, start + e.compSize);
+  if (e.method === 0) return Buffer.from(raw);
+  if (e.method === 8) return zlib.inflateRawSync(raw);
+  failMsg("unsupported zip compression method for " + e.name);
+}
+
+const needData = Boolean(outZip || outHtml);
+let entries = [];
+
 if (mode === "file") {
-  entries.push({ name: "index.html", data: fs.readFileSync(src) });
-} else {
-  const skipDirs = new Set([".git", "__MACOSX", "node_modules"]);
-  const skipFiles = new Set([".DS_Store"]);
-  const topFiles = fs.readdirSync(src).filter((f) => fs.statSync(path.join(src, f)).isFile());
-  const hasIndex = topFiles.includes("index.html");
-  const htmlTop = topFiles.filter((f) => /\.(?:html|htm)$/i.test(f)).sort();
+  entries.push({ name: "index.html", data: needData ? fs.readFileSync(src) : null });
+} else if (mode === "dir") {
+  const rootReal = fs.realpathSync(src);
+  const visited = new Set([normPath(rootReal)]);
   function walk(dir, relBase) {
-    for (const name of fs.readdirSync(dir).sort()) {
+    for (const name of fs.readdirSync(dir).sort(cmp)) {
+      if (name.startsWith(".")) continue;
       const full = path.join(dir, name);
-      const st = fs.statSync(full);
+      let lst;
+      try { lst = fs.lstatSync(full); } catch { continue; }
+      let st = lst;
+      let targetReal = null;
+      if (lst.isSymbolicLink()) {
+        try {
+          targetReal = fs.realpathSync(full);
+          st = fs.statSync(full);
+        } catch {
+          continue;
+        }
+        if (!isInsideRoot(targetReal, rootReal)) continue;
+        const targetRel = normPath(targetReal).slice(normPath(rootReal).length + 1);
+        if (st.isDirectory()) {
+          const bad = targetRel.split("/").some((s) => !s || s.startsWith(".") || BLOCKED_DIRS.has(s.toLowerCase()));
+          if (bad) continue;
+        } else if (st.isFile()) {
+          if (!normalizeAndCheckRel(targetRel)) continue;
+        }
+      }
       const rel = relBase ? relBase + "/" + name : name;
       if (st.isDirectory()) {
-        if (!skipDirs.has(name)) walk(full, rel);
-      } else if (st.isFile() && !skipFiles.has(name)) {
-        entries.push({ name: rel, data: fs.readFileSync(full) });
+        if (BLOCKED_DIRS.has(name.toLowerCase())) continue;
+        if (targetReal) {
+          const k = normPath(targetReal);
+          if (visited.has(k)) continue;
+          visited.add(k);
+        }
+        walk(full, rel);
+      } else if (st.isFile()) {
+        const clean = normalizeAndCheckRel(rel);
+        if (clean) entries.push({ name: clean, fullPath: full });
       }
     }
   }
   walk(src, "");
-  if (!hasIndex && htmlTop.length === 1) {
-    entries.push({ name: "index.html", data: fs.readFileSync(path.join(src, htmlTop[0])) });
+  entries.sort((a, b) => cmp(a.name, b.name));
+  const topFiles = entries.filter((e) => !e.name.includes("/"));
+  const hasIndex = topFiles.some((e) => e.name === "index.html");
+  const htmlTop = topFiles.filter((e) => /\.(?:html|htm)$/i.test(e.name));
+  if (htmlTop.length === 0) {
+    failMsg("folder has no HTML file at its top; give the page's own folder");
   }
-}
-const locals = [];
-const centrals = [];
-let offset = 0;
-for (const e of entries) {
-  const nameBuf = Buffer.from(e.name, "utf8");
-  const crc = crc32(e.data);
-  const comp = zlib.deflateRawSync(e.data);
-  const lh = Buffer.alloc(30);
-  lh.writeUInt32LE(0x04034b50, 0);
-  lh.writeUInt16LE(20, 4);
-  lh.writeUInt16LE(0, 6);
-  lh.writeUInt16LE(8, 8);
-  lh.writeUInt16LE(0, 10);
-  lh.writeUInt16LE(0, 12);
-  lh.writeUInt32LE(crc, 14);
-  lh.writeUInt32LE(comp.length, 18);
-  lh.writeUInt32LE(e.data.length, 22);
-  lh.writeUInt16LE(nameBuf.length, 26);
-  lh.writeUInt16LE(0, 28);
-  locals.push(lh, nameBuf, comp);
-  const ch = Buffer.alloc(46);
-  ch.writeUInt32LE(0x02014b50, 0);
-  ch.writeUInt16LE(20, 4);
-  ch.writeUInt16LE(20, 6);
-  ch.writeUInt16LE(0, 8);
-  ch.writeUInt16LE(8, 10);
-  ch.writeUInt16LE(0, 12);
-  ch.writeUInt16LE(0, 14);
-  ch.writeUInt32LE(crc, 16);
-  ch.writeUInt32LE(comp.length, 20);
-  ch.writeUInt32LE(e.data.length, 24);
-  ch.writeUInt16LE(nameBuf.length, 28);
-  ch.writeUInt16LE(0, 30);
-  ch.writeUInt16LE(0, 32);
-  ch.writeUInt16LE(0, 34);
-  ch.writeUInt16LE(0, 36);
-  ch.writeUInt32LE(0, 38);
-  ch.writeUInt32LE(offset, 42);
-  centrals.push(ch, nameBuf);
-  offset += lh.length + nameBuf.length + comp.length;
-}
-const cdSize = centrals.reduce((a, b) => a + b.length, 0);
-const eocd = Buffer.alloc(22);
-eocd.writeUInt32LE(0x06054b50, 0);
-eocd.writeUInt16LE(0, 4);
-eocd.writeUInt16LE(0, 6);
-eocd.writeUInt16LE(entries.length, 8);
-eocd.writeUInt16LE(entries.length, 10);
-eocd.writeUInt32LE(cdSize, 12);
-eocd.writeUInt32LE(offset, 16);
-eocd.writeUInt16LE(0, 20);
-fs.writeFileSync(outZip, Buffer.concat([...locals, ...centrals, eocd]));
-JS
-    return $?
-  fi
-  if command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
-    python3 - "$src" "$out_zip" "$mode" <<'PY'
-import os, sys, zipfile
-src, out_zip, mode = sys.argv[1], sys.argv[2], sys.argv[3]
-skip_dirs = {".git", "__MACOSX", "node_modules"}
-skip_files = {".DS_Store"}
-with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-    if mode == "file":
-        zf.write(src, "index.html")
-    else:
-        has_index = os.path.isfile(os.path.join(src, "index.html"))
-        html_top = [f for f in sorted(os.listdir(src))
-                    if os.path.isfile(os.path.join(src, f)) and f.lower().endswith((".html", ".htm"))]
-        for root, dirs, files in os.walk(src):
-            dirs[:] = [d for d in sorted(dirs) if d not in skip_dirs]
-            for fn in sorted(files):
-                if fn in skip_files:
-                    continue
-                full = os.path.join(root, fn)
-                rel = os.path.relpath(full, src).replace(os.sep, "/")
-                zf.write(full, rel)
-        if not has_index and len(html_top) == 1:
-            zf.write(os.path.join(src, html_top[0]), "index.html")
-PY
-    return $?
-  fi
-  if command -v zip >/dev/null 2>&1; then
-    if [ "$mode" = "file" ]; then
-      mkdir -p "$TMP/stage"
-      cp "$src" "$TMP/stage/index.html"
-      (cd "$TMP/stage" && zip -q "$out_zip" index.html)
-    else
-      (cd "$src" && zip -rq "$out_zip" . -x '.git/*' '__MACOSX/*' '*/.DS_Store' '.DS_Store')
-    fi
-    return $?
-  fi
-  return 1
+  if (!hasIndex && htmlTop.length > 1) {
+    failMsg("folder has no index.html (multiple HTML files); add index.html or give the page's own folder");
+  }
+  if (!hasIndex && htmlTop.length === 1) {
+    entries.push({ name: "index.html", fullPath: htmlTop[0].fullPath });
+    entries.sort((a, b) => cmp(a.name, b.name));
+  }
+  if (needData) {
+    entries = entries.map((e) => ({ name: e.name, data: fs.readFileSync(e.fullPath) }));
+  }
+} else if (mode === "zip") {
+  const { buf, list } = readZipEntries(src);
+  const topFiles = list.filter((e) => !e.name.includes("/"));
+  const hasIndex = topFiles.some((e) => e.name === "index.html");
+  const htmlTop = topFiles.filter((e) => /\.(?:html|htm)$/i.test(e.name));
+  if (htmlTop.length === 0) {
+    failMsg("zip has no HTML file at its top; give a zip with the page's own HTML file");
+  }
+  if (!hasIndex && htmlTop.length > 1) {
+    failMsg("zip has no index.html (multiple HTML files); add index.html or pass one file");
+  }
+  entries = list.map((e) => ({ name: e.name, data: needData ? inflateZipEntry(buf, e) : null }));
+  if (!hasIndex && htmlTop.length === 1) {
+    const pick = entries.find((e) => e.name === htmlTop[0].name);
+    entries.push({ name: "index.html", data: pick ? pick.data : null });
+    entries.sort((a, b) => cmp(a.name, b.name));
+  }
+} else {
+  failMsg("unsupported mode");
 }
 
-# Extract index.html (or first .html file) from a zip into out_html.
-extract_html_from_zip() {
-  local zf=$1 out_html=$2
-  if command -v node >/dev/null 2>&1; then
-    node - "$zf" "$out_html" <<'JS'
-const fs = require("node:fs");
-const zlib = require("node:zlib");
-const buf = fs.readFileSync(process.argv[2]);
-let eocd = -1;
-for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
-  if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+fs.writeFileSync(outList, entries.map((e) => e.name).join("\n") + "\n", "utf8");
+if (outHtml) {
+  const idx = entries.find((e) => e.name === "index.html");
+  if (!idx || !idx.data) failMsg("could not extract index.html");
+  fs.writeFileSync(outHtml, idx.data);
 }
-if (eocd < 0) process.exit(1);
-const cdOff = buf.readUInt32LE(eocd + 16);
-const count = buf.readUInt16LE(eocd + 10);
-const files = [];
-let p = cdOff;
-for (let i = 0; i < count && p + 46 <= buf.length; i++) {
-  if (buf.readUInt32LE(p) !== 0x02014b50) break;
-  const method = buf.readUInt16LE(p + 10);
-  const compSize = buf.readUInt32LE(p + 20);
-  const nameLen = buf.readUInt16LE(p + 28);
-  const extraLen = buf.readUInt16LE(p + 30);
-  const commLen = buf.readUInt16LE(p + 32);
-  const lhOff = buf.readUInt32LE(p + 42);
-  const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
-  files.push({ name, method, compSize, lhOff });
-  p += 46 + nameLen + extraLen + commLen;
+if (outZip) {
+  writeZip(outZip, entries);
 }
-const pick = files.find((f) => /(?:^|\/)index\.html$/i.test(f.name) && !f.name.startsWith("__MACOSX/"))
-  || files.find((f) => /\.html?$/i.test(f.name) && !f.name.startsWith("__MACOSX/"));
-if (!pick) process.exit(1);
-const ln = buf.readUInt16LE(pick.lhOff + 26);
-const le = buf.readUInt16LE(pick.lhOff + 28);
-const start = pick.lhOff + 30 + ln + le;
-const raw = buf.subarray(start, start + pick.compSize);
-const data = pick.method === 0 ? raw : pick.method === 8 ? zlib.inflateRawSync(raw) : null;
-if (!data) process.exit(1);
-fs.writeFileSync(process.argv[3], data);
 JS
     return $?
   fi
-  if command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
-    python3 - "$zf" "$out_html" <<'PY'
-import sys, zipfile
-zf_path, out_html = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(zf_path, "r") as zf:
-    names = [n for n in zf.namelist() if not n.endswith("/") and not n.startswith("__MACOSX/")]
-    pick = None
-    for n in names:
-        base = n.rsplit("/", 1)[-1].lower()
-        if base == "index.html":
-            pick = n
-            break
-    if pick is None:
-        for n in names:
-            if n.lower().endswith((".html", ".htm")):
-                pick = n
-                break
-    if pick is None:
-        sys.exit(1)
-    with open(out_html, "wb") as f:
-        f.write(zf.read(pick))
+
+  if [ "$packer" = "python" ]; then
+    python3 - "$src" "$mode" "$out_zip" "$out_list" "$out_html" <<'PY'
+import os, stat, sys, zipfile
+
+src, mode, out_zip, out_list, out_html = sys.argv[1:6]
+
+ALLOWED_EXT = {
+    "html", "htm", "css", "js", "mjs", "json", "svg",
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "ico",
+    "mp3", "ogg", "wav", "m4a", "mp4", "webm",
+    "woff", "woff2", "ttf", "otf", "txt", "webmanifest",
+}
+BLOCKED_DIRS = {"node_modules", "__macosx", "chats", "logs"}
+
+def fail_msg(msg):
+    sys.stderr.write(msg + "\n")
+    sys.exit(1)
+
+def is_blocked_filename(low):
+    if low.startswith("id_"):
+        return True
+    if low.endswith(".pem") or low.endswith(".key"):
+        return True
+    if low.startswith("credentials") or low.startswith("secret") or low.startswith("token"):
+        return True
+    if low == "notes.txt":
+        return True
+    return False
+
+def normalize_and_check_rel(raw):
+    rel = raw or ""
+    while rel.startswith("./"):
+        rel = rel[2:]
+    if not rel or rel.startswith("/") or rel.endswith("/") or "\\" in rel:
+        return None
+    parts = rel.split("/")
+    for i, seg in enumerate(parts):
+        if not seg or seg in (".", ".."):
+            return None
+        if seg.startswith("."):
+            return None
+        if i == 0 and ":" in seg:
+            return None
+        low = seg.lower()
+        if i < len(parts) - 1:
+            if low in BLOCKED_DIRS:
+                return None
+        else:
+            if is_blocked_filename(low):
+                return None
+            if "." not in low:
+                return None
+            ext = low.rsplit(".", 1)[1]
+            if ext not in ALLOWED_EXT:
+                return None
+    return rel
+
+def norm_path(p):
+    return p.replace("\\", "/").rstrip("/")
+
+def is_inside_root(target_real, root_real):
+    return norm_path(target_real).startswith(norm_path(root_real) + "/")
+
+need_data = bool(out_zip or out_html)
+entries = []
+
+if mode == "file":
+    data = open(src, "rb").read() if need_data else None
+    entries.append(("index.html", data))
+elif mode == "dir":
+    root_real = os.path.realpath(src)
+    visited = {norm_path(root_real)}
+    found = []
+    def walk(cur_dir, rel_base):
+        for name in sorted(os.listdir(cur_dir)):
+            if name.startswith("."):
+                continue
+            full = os.path.join(cur_dir, name)
+            try:
+                lst = os.lstat(full)
+            except OSError:
+                continue
+            st = lst
+            target_real = None
+            if stat.S_ISLNK(lst.st_mode):
+                try:
+                    target_real = os.path.realpath(full)
+                    st = os.stat(full)
+                except OSError:
+                    continue
+                if not is_inside_root(target_real, root_real):
+                    continue
+                target_rel = norm_path(target_real)[len(norm_path(root_real)) + 1:]
+                if stat.S_ISDIR(st.st_mode):
+                    if any((not s) or s.startswith(".") or s.lower() in BLOCKED_DIRS for s in target_rel.split("/")):
+                        continue
+                elif stat.S_ISREG(st.st_mode):
+                    if not normalize_and_check_rel(target_rel):
+                        continue
+            rel = f"{rel_base}/{name}" if rel_base else name
+            if stat.S_ISDIR(st.st_mode):
+                if name.lower() in BLOCKED_DIRS:
+                    continue
+                if target_real is not None:
+                    k = norm_path(target_real)
+                    if k in visited:
+                        continue
+                    visited.add(k)
+                walk(full, rel)
+            elif stat.S_ISREG(st.st_mode):
+                clean = normalize_and_check_rel(rel)
+                if clean:
+                    found.append((clean, full))
+    walk(src, "")
+    found.sort(key=lambda x: x[0])
+    top = [x for x in found if "/" not in x[0]]
+    has_index = any(x[0] == "index.html" for x in top)
+    html_top = [x for x in top if x[0].lower().endswith((".html", ".htm"))]
+    if not html_top:
+        fail_msg("folder has no HTML file at its top; give the page's own folder")
+    if not has_index and len(html_top) > 1:
+        fail_msg("folder has no index.html (multiple HTML files); add index.html or give the page's own folder")
+    if not has_index and len(html_top) == 1:
+        found.append(("index.html", html_top[0][1]))
+        found.sort(key=lambda x: x[0])
+    for rel, full in found:
+        data = open(full, "rb").read() if need_data else None
+        entries.append((rel, data))
+elif mode == "zip":
+    try:
+        zf_in = zipfile.ZipFile(src, "r")
+    except Exception:
+        fail_msg("invalid zip archive")
+    with zf_in:
+        seen = set()
+        kept = []
+        for info in zf_in.infolist():
+            if info.is_dir() or info.filename.endswith("/"):
+                continue
+            unix_mode = (info.external_attr >> 16) & 0xffff
+            if info.create_system == 3 and stat.S_ISLNK(unix_mode):
+                continue
+            clean = normalize_and_check_rel(info.filename)
+            if not clean or clean in seen:
+                continue
+            seen.add(clean)
+            kept.append((clean, info))
+        kept.sort(key=lambda x: x[0])
+        top = [x for x in kept if "/" not in x[0]]
+        has_index = any(x[0] == "index.html" for x in top)
+        html_top = [x for x in top if x[0].lower().endswith((".html", ".htm"))]
+        if not html_top:
+            fail_msg("zip has no HTML file at its top; give a zip with the page's own HTML file")
+        if not has_index and len(html_top) > 1:
+            fail_msg("zip has no index.html (multiple HTML files); add index.html or pass one file")
+        for clean, info in kept:
+            data = zf_in.read(info) if need_data else None
+            entries.append((clean, data))
+        if not has_index and len(html_top) == 1:
+            pick_data = dict(entries).get(html_top[0][0]) if need_data else None
+            entries.append(("index.html", pick_data))
+            entries.sort(key=lambda x: x[0])
+else:
+    fail_msg("unsupported mode")
+
+with open(out_list, "w", encoding="utf-8", newline="\n") as lf:
+    for name, _ in entries:
+        lf.write(name + "\n")
+
+if out_html:
+    idx = dict(entries).get("index.html")
+    if idx is None:
+        fail_msg("could not extract index.html")
+    with open(out_html, "wb") as hf:
+        hf.write(idx)
+
+if out_zip:
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf_out:
+        for name, data in entries:
+            zf_out.writestr(name, data)
 PY
     return $?
   fi
-  if command -v unzip >/dev/null 2>&1; then
-    local pick
-    pick=$(unzip -Z1 "$zf" 2>/dev/null | grep -E '(^|/)index\.html$' | head -1)
-    [ -n "$pick" ] || pick=$(unzip -Z1 "$zf" 2>/dev/null | grep -Ei '\.html?$' | head -1)
-    [ -n "$pick" ] || return 1
-    unzip -p "$zf" "$pick" > "$out_html" 2>/dev/null
-    return $?
-  fi
-  return 1
+
+  pack_or_list_zip_cli "$src" "$mode" "$out_zip" "$out_list" "$out_html"
 }
 
 # Print two lines: line 1 = <title>, line 2 = first visible words of HTML file.
@@ -430,45 +1052,68 @@ do_check() {
   return 0
 }
 
+# Determine target mode (file, dir, zip) into DETECTED_MODE and validate folder safety.
+DETECTED_MODE=""
+detect_mode() {
+  local target=$1
+  [ -e "$target" ] || fail "not found: $target"
+  if [ -d "$target" ]; then
+    check_safe_folder "$target"
+    DETECTED_MODE="dir"
+  elif [ -f "$target" ]; then
+    case "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" in
+      *.zip) DETECTED_MODE="zip" ;;
+      *.html|*.htm) DETECTED_MODE="file" ;;
+      *) fail "give an .html file, a folder with an HTML file at its top, or a .zip archive" ;;
+    esac
+  else
+    fail "unsupported input: $target"
+  fi
+}
+
+# Print the list of files to be uploaded (header with count + sorted file names).
+print_file_list() {
+  local list_file=$1 count
+  count=$(wc -l < "$list_file" | tr -d '[:space:]')
+  printf 'Files (%s):\n' "${count:-0}"
+  cat "$list_file"
+}
+
 # Locate local HTML for expected signature from a file.html, folder, or zip.
 html_from_target() {
-  local target=$1
-  if [ -f "$target" ]; then
+  local target=$1 mode err
+  if [ -d "$target" ]; then
+    mode="dir"
+  elif [ -f "$target" ]; then
     case "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" in
-      *.zip)
-        extract_html_from_zip "$target" "$TMP/local.html" || return 1
-        printf '%s' "$TMP/local.html"
-        return 0
-        ;;
-      *.html|*.htm)
-        printf '%s' "$target"
-        return 0
-        ;;
-      *)
-        return 1
-        ;;
+      *.zip) mode="zip" ;;
+      *.html|*.htm) mode="file" ;;
+      *) return 1 ;;
     esac
-  elif [ -d "$target" ]; then
-    if [ -f "$target/index.html" ]; then
-      printf '%s' "$target/index.html"
-      return 0
-    fi
-    local first="" count=0 f
-    for f in "$target"/*.html "$target"/*.htm; do
-      [ -f "$f" ] || continue
-      first=$f
-      count=$((count + 1))
-    done
-    if [ "$count" -eq 1 ]; then
-      printf '%s' "$first"
-      return 0
-    fi
+  else
     return 1
   fi
-  return 1
+  if ! err=$(pack_or_list "$target" "$mode" "" "$TMP/check_list.txt" "$TMP/local.html" 2>&1); then
+    printf '%s\n' "$err" >&2
+    return 1
+  fi
+  printf '%s' "$TMP/local.html"
 }
 
 [ $# -ge 1 ] || usage
+
+if [ "$1" = "--list" ]; then
+  shift
+  [ $# -eq 1 ] || usage
+  target=$1
+  detect_mode "$target"
+  list_file="$TMP/files.txt"
+  if ! err=$(pack_or_list "$target" "$DETECTED_MODE" "" "$list_file" "" 2>&1); then
+    fail "${err:-could not list files}"
+  fi
+  print_file_list "$list_file"
+  exit 0
+fi
 
 if [ "$1" = "--check" ]; then
   shift
@@ -513,42 +1158,28 @@ if [ "$1" = "--check" ]; then
     printf 'WORKS\n'
     exit 0
   else
+    why=${why//"$url"/the host}
     fail "$why"
   fi
 fi
 
 # Upload mode: maya-share <file.html|folder|zip>
+[ $# -eq 1 ] || usage
 target=$1
-[ -e "$target" ] || fail "not found: $target"
+detect_mode "$target"
 
-zip_to_send=""
-local_html=""
-if [ -f "$target" ]; then
-  case "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" in
-    *.zip)
-      zip_to_send=$target
-      local_html=$(html_from_target "$target") || fail "zip archive contains no HTML file"
-      ;;
-    *.html|*.htm)
-      local_html=$target
-      zip_to_send="$TMP/upload.zip"
-      make_zip "$target" "$zip_to_send" file || fail "could not pack HTML into zip"
-      ;;
-    *)
-      fail "give an .html file, a folder with index.html, or a .zip archive"
-      ;;
-  esac
-elif [ -d "$target" ]; then
-  local_html=$(html_from_target "$target") || fail "folder has no index.html (or single .html file)"
-  zip_to_send="$TMP/upload.zip"
-  make_zip "$target" "$zip_to_send" dir || fail "could not pack folder into zip"
-else
-  fail "unsupported input: $target"
+zip_to_send="$TMP/upload.zip"
+list_file="$TMP/files.txt"
+local_html="$TMP/local.html"
+if ! err=$(pack_or_list "$target" "$DETECTED_MODE" "$zip_to_send" "$list_file" "$local_html" 2>&1); then
+  fail "${err:-could not pack files into zip}"
 fi
 
 size=$(wc -c < "$zip_to_send" | tr -d '[:space:]')
 [ -n "$size" ] && [ "$size" -gt 0 ] || fail "archive is empty"
 [ "$size" -le "$MAX_BYTES" ] || fail "archive is larger than 25 MB limit"
+
+print_file_list "$list_file"
 
 sig=$(extract_signature "$local_html")
 exp_title=$(printf '%s\n' "$sig" | sed -n '1p')
@@ -581,13 +1212,29 @@ JS
   url=$(printf '%s\n' "$parsed" | sed -n '1p')
   expires=$(printf '%s\n' "$parsed" | sed -n '2p')
   pw_prot=$(printf '%s\n' "$parsed" | sed -n '3p')
+elif [ -z "$url" ] && command -v python3 >/dev/null 2>&1; then
+  parsed=$(python3 - "$resp" <<'PY'
+import json, sys
+try:
+    j = json.load(open(sys.argv[1], encoding="utf-8"))
+    print(j.get("url") or "")
+    print(j.get("expires_at") or "")
+    print("true" if j.get("password_protected") else "false")
+except Exception:
+    sys.exit(1)
+PY
+) || true
+  url=$(printf '%s\n' "$parsed" | sed -n '1p')
+  expires=$(printf '%s\n' "$parsed" | sed -n '2p')
+  pw_prot=$(printf '%s\n' "$parsed" | sed -n '3p')
 fi
 
 case "$url" in http://*|https://*) ;; *) fail "host returned no valid link" ;; esac
 [ "$pw_prot" != "true" ] || fail "host returned a password-protected link"
 
 if ! why=$(do_check "$url" "$exp_title" "$exp_words"); then
-  fail "uploaded to $url but browser check failed: $why"
+  why=${why//"$url"/the host}
+  fail "browser check failed: $why"
 fi
 
 printf 'URL: %s\n' "$url"

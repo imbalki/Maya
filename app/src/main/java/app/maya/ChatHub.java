@@ -2308,10 +2308,15 @@ final class ChatHub {
         }
         java.util.List<LinuxToolsAsk.Entry> entries = new java.util.ArrayList<>(ses.messages.size());
         for (Sessions.Msg m : ses.messages) {
+            boolean doneStep = m.kind == Bubble.Kind.STEP && !m.notDone && m.thought == null
+                    && m.work != null && !m.work.failed && !m.work.draft;
+            String tool = m.work != null ? m.work.tool : "";
             entries.add(new LinuxToolsAsk.Entry(
                     m.kind == Bubble.Kind.USER,
                     m.kind == Bubble.Kind.MAYA,
                     m.turn,
+                    doneStep,
+                    tool,
                     m.text));
         }
         String prompt = LinuxToolsAsk.buildCarryOnPrompt(entries,

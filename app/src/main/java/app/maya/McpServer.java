@@ -571,8 +571,9 @@ final class McpServer {
                     send(out, 200, "text/plain",
                             current && ChatHub.get(MayaApp.context()).wantsAllResults(chat) ? "lifted" : "");
                 } else if ("account".equals(query)) { // (one-shot explicit account confirm for this run)
+                    String target = new String(body, StandardCharsets.UTF_8);
                     send(out, 200, "text/plain",
-                            current && AccountGuard.consumeOnce(shown) ? "ok" : "");
+                            current && AccountGuard.consumeOnce(shown, target) ? "ok" : "");
                 } else
                 // (409 to any take that isn't this run's to make: the hook then says nothing)
                 if ("POST".equals(method))

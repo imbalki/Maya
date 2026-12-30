@@ -277,12 +277,14 @@ try {
   {
     let accountOk = false;
     let accountCalls = 0;
+    let lastAccountBody = "";
     process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";
     process.env.MAYA_NOTES_TOKEN = "run-token";
     setFetch(async (url, opts = {}) => {
       if (String(url).endsWith("?account") && opts.method === "POST") {
         accountCalls++;
-        if (accountOk) {
+        lastAccountBody = String(opts.body || "");
+        if (accountOk && lastAccountBody.trim().length > 0) {
           accountOk = false; // one-shot
           return respond(200, "ok");
         }
@@ -318,6 +320,7 @@ try {
     // After explicit confirm (one-shot /notes?account returns ok once), the command goes through once, then blocks again.
     accountOk = true;
     check("explicit confirm lets command through once", (await runBefore("bash", { command: "surge login" })) === "");
+    check("account check sends command in POST body", lastAccountBody === "surge login");
     check("second command without fresh confirm is refused", (await runBefore("bash", { command: "surge login" })).includes("BLOCKED"));
 
     // Normal use must not be stopped and makes zero /notes?account calls.

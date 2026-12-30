@@ -274,13 +274,20 @@ function needsAccountApproval(event) {
   return false;
 }
 
-async function refuseUnlessAccountApproved() {
+function accountTarget(event) {
+  if (!event || !event.input || typeof event.input !== "object") return "";
+  if (isShellTool(event.tool)) return shellCommandOf(event.input);
+  if (isWebFetch(event.tool)) return String(event.input.url || event.input.uri || "");
+  return "";
+}
+
+async function refuseUnlessAccountApproved(target) {
   const ep = endpoint();
   if (ep) {
     try {
       const res = await fetch(ep.url + (ep.url.includes("?") ? "&" : "?") + "account", {
         method: "POST",
-        body: "",
+        body: target || "",
         headers: { Authorization: "Bearer " + ep.token },
         signal: timeout(3000),
       });
@@ -298,7 +305,7 @@ export default {
     const cache = new Map();
     try {
       await ctx.tool.hook("execute.before", async (event) => {
-        if (needsAccountApproval(event)) await refuseUnlessAccountApproved();
+        if (needsAccountApproval(event)) await refuseUnlessAccountApproved(accountTarget(event));
         if (redirectShopWebfetch(event)) throw new Error(USE_SHOP_TOOL);
         try {
           limitPageRead(event);

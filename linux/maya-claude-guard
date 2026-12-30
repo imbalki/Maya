@@ -56,7 +56,7 @@ fi
 
 # Ask Maya if the user explicitly tapped yes on a confirm card naming the site and address (one-shot).
 if [ -n "${MAYA_NOTES_URL:-}" ] && [ -n "${MAYA_NOTES_TOKEN:-}" ]; then
-  ok=$(curl -s -f -m 4 -X POST -d "" -H "Authorization: Bearer $MAYA_NOTES_TOKEN" "$MAYA_NOTES_URL?account" 2>/dev/null || true)
+  ok=$(printf '%s' "$text" | curl -s -f -m 4 -X POST --data-binary @- -H "Content-Type: text/plain" -H "Authorization: Bearer $MAYA_NOTES_TOKEN" "$MAYA_NOTES_URL?account" 2>/dev/null || true)
   [ "$ok" = "ok" ] && exit 0
 fi
 

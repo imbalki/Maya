@@ -97,13 +97,44 @@ public class ShareAndSafetyFixTest {
                 AccountGuard.grantsAccountOnce("Open an account with alex@example.com"));
 
         String explicit = "Open an account on example.com with alex@example.com";
+        String matchingCmd = "curl -X POST https://example.com/api/signup -d '{\"email\":\"alex@example.com\",\"password\":\"pw\"}'";
         assertTrue(AccountGuard.isAccountConfirmSummary(explicit));
         assertTrue(AccountGuard.grantsAccountOnce(explicit));
 
         assertTrue(AccountGuard.approveOnce("run-1", explicit, 1000L));
-        assertFalse("different run never gets the grant", AccountGuard.consumeOnce("run-2", 2000L));
-        assertTrue("same run gets one-shot pass", AccountGuard.consumeOnce("run-1", 2000L));
-        assertFalse("second command needs fresh confirm", AccountGuard.consumeOnce("run-1", 2500L));
+        assertFalse("different run never gets the grant", AccountGuard.consumeOnce("run-2", matchingCmd, 2000L));
+        assertFalse("another site in same job is refused",
+                AccountGuard.consumeOnce("run-1",
+                        "curl -X POST https://other.com/api/signup -d '{\"email\":\"alex@example.com\",\"password\":\"pw\"}'", 2000L));
+        assertFalse("another address in same job is refused",
+                AccountGuard.consumeOnce("run-1",
+                        "curl -X POST https://example.com/api/signup -d '{\"email\":\"other@example.com\",\"password\":\"pw\"}'", 2000L));
+        assertFalse("unrelated CLI command without site name is refused",
+                AccountGuard.consumeOnce("run-1", "surge login", 2000L));
+        assertFalse("email domain alone must not satisfy another CLI site",
+                AccountGuard.consumeOnce("run-1", "SURGE_LOGIN=alex@example.com surge ./dist", 2000L));
+        assertTrue("same run with matching site and address gets one-shot pass",
+                AccountGuard.consumeOnce("run-1", matchingCmd, 2000L));
+        assertFalse("second command needs fresh confirm",
+                AccountGuard.consumeOnce("run-1", matchingCmd, 2500L));
+
+        // Command with no comparable site or address (e.g. "surge login"): allowed only if approved site name is in command.
+        String surgeCard = "Open an account on surge.sh with alex@example.com";
+        assertTrue(AccountGuard.approveOnce("run-surge", surgeCard, 1000L));
+        assertFalse("different CLI site refused", AccountGuard.consumeOnce("run-surge", "netlify login", 2000L));
+        assertFalse("different address with surge refused",
+                AccountGuard.consumeOnce("run-surge", "SURGE_LOGIN=bob@example.com surge ./dist", 2000L));
+        assertTrue("surge login matches approved surge.sh site name",
+                AccountGuard.consumeOnce("run-surge", "surge login", 2000L));
+        assertFalse("surge grant is spent after one use",
+                AccountGuard.consumeOnce("run-surge", "surge login", 2500L));
+
+        // Matching address + CLI site name
+        assertTrue(AccountGuard.approveOnce("run-surge-2", surgeCard, 1000L));
+        assertFalse("wrong site with matching address refused",
+                AccountGuard.consumeOnce("run-surge-2", "printf 'alex@example.com\\npw' | netlify deploy", 2000L));
+        assertTrue("matching address + surge site allowed once",
+                AccountGuard.consumeOnce("run-surge-2", "SURGE_LOGIN=alex@example.com surge ./dist", 2000L));
     }
 
     @Test
@@ -151,8 +182,9 @@ public class ShareAndSafetyFixTest {
         assertTrue(TestFiles.read("linux/maya-claude-guard").contains("MAYA_NOTES_URL?account"));
         assertTrue(TestFiles.read("linux/maya-run").contains("maya-claude-guard"));
         assertTrue(TestFiles.read("src/main/java/app/maya/Helper.java").contains("linux/maya-claude-guard"));
-        assertTrue(TestFiles.read("src/main/java/app/maya/McpServer.java").contains("AccountGuard.consumeOnce(shown)"));
+        assertTrue(TestFiles.read("src/main/java/app/maya/McpServer.java").contains("AccountGuard.consumeOnce(shown, target)"));
         assertTrue(TestFiles.read("src/main/java/app/maya/Tools.java").contains("AccountGuard.shellNeedsAccountApproval"));
+        assertTrue(TestFiles.read("src/main/java/app/maya/Tools.java").contains("AccountGuard.consumeOnce(accountRunKey(), cmd)"));
         assertTrue(TestFiles.read("src/main/java/app/maya/Tools.java").contains("AccountGuard.signUpCard"));
         assertTrue(TestFiles.read("src/main/java/app/maya/BrowserTools.java").contains("AccountGuard.signUpCard"));
     }
@@ -306,6 +338,52 @@ public class ShareAndSafetyFixTest {
         assertFalse("does not drag in unrelated old finished turn", prompt.contains("Old earlier request"));
 
         assertTrue(TestFiles.read("src/main/java/app/maya/ChatHub.java").contains("LinuxToolsAsk.buildCarryOnPrompt"));
+    }
+
+    @Test
+    public void linuxCarryOnCarriesOnlyUnfinishedWorkAndMarksDoneSteps() throws Exception {
+        // Same turn: user asked to text, save a note, and build a timer page; Maya already sent the text
+        // and saved the note before requesting Linux tools for the timer page.
+        List<LinuxToolsAsk.Entry> sameTurn = Arrays.asList(
+                new LinuxToolsAsk.Entry(true, false, false, "Text Mom I am late, save a note for milk, and build a timer page"),
+                new LinuxToolsAsk.Entry(false, false, false, true, "read_screen", "Reading screen"),
+                new LinuxToolsAsk.Entry(false, false, false, true, "send_text", "Sending a text"),
+                new LinuxToolsAsk.Entry(false, false, false, true, "save_note", "Saving a note"),
+                new LinuxToolsAsk.Entry(false, false, false, false, "call_contact", "Placing a call"), // not done (failed/denied)
+                new LinuxToolsAsk.Entry(false, true, false, "I texted Mom and saved the note. Turn on Linux tools and I will build the timer page.")
+        );
+        String p1 = LinuxToolsAsk.buildCarryOnPrompt(sameTurn, 5, "build the timer page");
+        assertTrue(p1.startsWith(LinuxToolsAsk.PROMPT));
+        assertTrue("tells AI to carry on only with unfinished work", p1.contains("only with what is unfinished"));
+        assertTrue("warns not to repeat done actions", p1.contains("Do not repeat or ask again"));
+        assertTrue("includes promised unfinished step", p1.contains("Promised step:\nbuild the timer page"));
+        assertTrue("marks done steps as already done, do not repeat", p1.contains("Already done, do not repeat:"));
+        assertTrue("lists sent text as already done", p1.contains("- Sending a text"));
+        assertTrue("lists saved note as already done", p1.contains("- Saving a note"));
+        assertFalse("does not list read-only screen read as done action", p1.contains("Reading screen"));
+        assertFalse("does not list failed/denied call as done", p1.contains("Placing a call"));
+        assertFalse("promised step does not echo the already-done narration when explicitPromised is set",
+                p1.contains("I texted Mom and saved the note"));
+
+        // Later completed turn in between (call, mail, order already done before turning on Linux tools):
+        // must NOT be added to Pending request or Promised step, and its done steps are marked already done.
+        List<LinuxToolsAsk.Entry> withCompletedLater = Arrays.asList(
+                new LinuxToolsAsk.Entry(true, false, false, "Build a timer page"),
+                new LinuxToolsAsk.Entry(false, true, false, "Turn on Linux tools and I will build the timer page."),
+                new LinuxToolsAsk.Entry(true, false, false, "Call Dad and order milk"),
+                new LinuxToolsAsk.Entry(false, false, false, true, "call_contact", "Placing a call"),
+                new LinuxToolsAsk.Entry(false, false, false, true, "confirm", "✓ Approved: Place order for milk"),
+                new LinuxToolsAsk.Entry(false, true, false, "Called Dad and placed the order.")
+        );
+        String p2 = LinuxToolsAsk.buildCarryOnPrompt(withCompletedLater, 1, "build the timer page");
+        assertTrue("keeps the waiting request", p2.contains("Build a timer page"));
+        assertFalse("does not re-queue completed later turn request", p2.contains("Call Dad and order milk"));
+        assertFalse("does not put completed later reply into promised step", p2.contains("Called Dad and placed the order."));
+        assertTrue("marks completed call as already done", p2.contains("- Placing a call"));
+        assertTrue("marks completed approved order as already done", p2.contains("- ✓ Approved: Place order for milk"));
+
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("ChatHub passes doneStep to LinuxToolsAsk.Entry", hub.contains("m.work != null && !m.work.failed && !m.work.draft"));
     }
 
     // ---------------------------------------------------------------- Point 5: OpenChat 3 screens & Send-to guard

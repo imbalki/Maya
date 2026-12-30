@@ -1298,7 +1298,7 @@ final class Tools {
             return "BLOCKED: phone commands don't touch the screen or Maya itself. For taps, typing and swipes use the "
                     + "phone tools, which ask the user where they should; Maya's own settings are the user's.";
         }
-        if (AccountGuard.shellNeedsAccountApproval(cmd) && !AccountGuard.consumeOnce(accountRunKey())) {
+        if (AccountGuard.shellNeedsAccountApproval(cmd) && !AccountGuard.consumeOnce(accountRunKey(), cmd)) {
             return AccountGuard.REFUSAL;
         }
         if (OtpCopy.held() && OtpCopy.shellReadsClip(cmd)) return OtpCopy.LEAVE_IT;

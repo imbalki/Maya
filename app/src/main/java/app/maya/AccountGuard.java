@@ -1,7 +1,11 @@
 package app.maya;
 
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,8 +23,23 @@ final class AccountGuard {
     /** How long an explicit account confirm stays valid within the same run (10 min). */
     static final long GRANT_MS = 600_000L;
 
-    /** Per-run one-shot grants (key = run token or caller key -> granted epoch ms). */
-    private static final Map<String, Long> ONE_SHOT = new ConcurrentHashMap<>();
+    /** Per-run one-shot grant tied to the site and address named on the approved confirm card. */
+    private static final class Grant {
+        final long grantedAt;
+        final String site;
+        final String siteName;
+        final String address;
+
+        Grant(long grantedAt, String site, String siteName, String address) {
+            this.grantedAt = grantedAt;
+            this.site = site;
+            this.siteName = siteName;
+            this.address = address;
+        }
+    }
+
+    /** Per-run one-shot grants (key = run token or caller key -> approved site/address grant). */
+    private static final Map<String, Grant> ONE_SHOT = new ConcurrentHashMap<>();
 
     /** Known throwaway / disposable email domains and APIs. */
     private static final Pattern THROWAWAY_MAIL = Pattern.compile(
@@ -73,9 +92,22 @@ final class AccountGuard {
                     + "log(?:ging)?\\s*-?\\s*in|sign(?:ing)?\\s*-?\\s*in|"
                     + "throwaway\\s+(?:e?mail|address)|temp(?:orary)?\\s+(?:e?mail|address)|"
                     + "account\\s+(?:on|at|with))\\b");
-    private static final Pattern SITE_HINT = Pattern.compile(
-            "(?i)(?:\\b[a-z0-9][a-z0-9-]{0,61}\\.(?:com|org|net|io|dev|app|sh|page|place|co|ai|me|xyz|site|cloud|gg|tv|in|uk|de|fr)\\b"
-                    + "|\\b(?:on|at)\\s+[a-z0-9][a-z0-9._-]{1,40}\\b)");
+    private static final Pattern CARD_DOMAIN_PAT = Pattern.compile(
+            "(?i)\\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:"
+                    + "com|org|net|io|dev|app|sh|page|place|co|ai|me|xyz|site|cloud|gg|tv|in|uk|de|fr|"
+                    + "tm|gw|la|cc|email|plus|ninja|info|biz|example))\\b");
+    private static final Pattern CARD_PREP_SITE = Pattern.compile(
+            "(?i)\\b(?:on|at)\\s+([a-z0-9][a-z0-9._-]{1,62})\\b");
+    private static final Pattern URL_HOST_PAT = Pattern.compile(
+            "(?i)\\bhttps?://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)(?:[:/?#]|$)");
+    private static final Pattern CMD_DOMAIN_PAT = Pattern.compile(
+            "(?i)(?:^|[\\s\"'(=])([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.(?:[a-z0-9-]+\\.)*(?:"
+                    + "com|org|net|io|dev|app|page|place|co|ai|me|xyz|site|cloud|gg|tv|in|uk|de|fr|"
+                    + "tm|gw|la|cc|email|plus|ninja|info|biz|example))(?=$|[\\s\"'/:?#),;])");
+    private static final Set<String> SITE_STOPWORDS = new HashSet<>(Arrays.asList(
+            "the", "an", "this", "that", "my", "your", "our", "its", "any", "one", "site", "web", "website"));
+    private static final Set<String> GENERIC_SUBS = new HashSet<>(Arrays.asList(
+            "www", "api", "app", "auth", "login", "accounts", "account", "my", "dashboard", "console"));
     private static final Pattern PHONE_ADDR = Pattern.compile("(?:\\+\\d[\\d\\s-]{6,15}\\d)");
 
     /** Press-guard labels for Sign up / Create account / Register buttons (and localized equivalents). */
@@ -149,33 +181,175 @@ final class AccountGuard {
      * address (email or phone). A yes to publish or to use a site returns false.
      */
     static boolean grantsAccountOnce(String summary) {
-        if (!isAccountConfirmSummary(summary)) return false;
-        boolean hasAddress = EMAIL_PAT.matcher(summary).find() || PHONE_ADDR.matcher(summary).find();
-        String withoutEmail = EMAIL_PAT.matcher(summary).replaceAll(" ");
-        boolean hasSite = SITE_HINT.matcher(withoutEmail).find();
-        return hasAddress && hasSite;
+        return isAccountConfirmSummary(summary)
+                && extractCardAddress(summary) != null
+                && extractCardSite(summary) != null;
     }
 
-    /** Records a one-shot account approval for this run after the user tapped yes on an explicit confirm card. */
+    /** Records a one-shot account approval for this run, tied to the site and address named on the confirm card. */
     static boolean approveOnce(String runKey, String summary) {
         return approveOnce(runKey, summary, System.currentTimeMillis());
     }
 
     static boolean approveOnce(String runKey, String summary, long nowMs) {
-        if (runKey == null || runKey.isEmpty() || !grantsAccountOnce(summary)) return false;
-        ONE_SHOT.put(runKey, nowMs);
+        if (runKey == null || runKey.isEmpty() || !isAccountConfirmSummary(summary)) return false;
+        String site = extractCardSite(summary);
+        String address = extractCardAddress(summary);
+        if (site == null || address == null) return false;
+        String siteName = siteNameOf(site);
+        if (siteName.length() < 2) return false;
+        ONE_SHOT.put(runKey, new Grant(nowMs, site, siteName, address));
         return true;
     }
 
-    /** Consumes the one-shot account approval for this run if present and fresh; returns true at most once. */
-    static boolean consumeOnce(String runKey) {
-        return consumeOnce(runKey, System.currentTimeMillis());
+    /**
+     * Consumes the one-shot account approval for this run if present, fresh, and matching the site and address
+     * named on the approved card. Another site or address in the same job is refused. When a command shows no
+     * comparable site or address, the grant is used only if the approved site's name (such as "surge") appears in
+     * the command.
+     */
+    static boolean consumeOnce(String runKey, String command) {
+        return consumeOnce(runKey, command, System.currentTimeMillis());
     }
 
-    static boolean consumeOnce(String runKey, long nowMs) {
-        if (runKey == null || runKey.isEmpty()) return false;
-        Long grantedAt = ONE_SHOT.remove(runKey);
-        return grantedAt != null && nowMs - grantedAt >= 0 && nowMs - grantedAt < GRANT_MS;
+    static boolean consumeOnce(String runKey, String command, long nowMs) {
+        if (runKey == null || runKey.isEmpty() || command == null || command.trim().isEmpty()) return false;
+        final boolean[] consumed = {false};
+        ONE_SHOT.computeIfPresent(runKey, (k, grant) -> {
+            if (nowMs - grant.grantedAt < 0 || nowMs - grant.grantedAt >= GRANT_MS) {
+                return null;
+            }
+            if (matchesGrant(grant, command)) {
+                consumed[0] = true;
+                return null;
+            }
+            return grant;
+        });
+        return consumed[0];
+    }
+
+    private static String extractCardAddress(String summary) {
+        if (summary == null || summary.isEmpty()) return null;
+        Matcher em = EMAIL_PAT.matcher(summary);
+        if (em.find()) return em.group(1).toLowerCase(Locale.ROOT);
+        Matcher pm = PHONE_ADDR.matcher(summary);
+        if (pm.find()) return normalizePhone(pm.group());
+        return null;
+    }
+
+    private static String extractCardSite(String summary) {
+        if (summary == null || summary.isEmpty()) return null;
+        String withoutEmail = EMAIL_PAT.matcher(summary).replaceAll(" ");
+        Matcher dm = CARD_DOMAIN_PAT.matcher(withoutEmail);
+        if (dm.find()) return normalizeHost(dm.group(1));
+        Matcher pm = CARD_PREP_SITE.matcher(withoutEmail);
+        while (pm.find()) {
+            String candidate = normalizeHost(pm.group(1));
+            if (candidate.length() >= 2 && !SITE_STOPWORDS.contains(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeHost(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        while (s.endsWith(".") || s.endsWith(",") || s.endsWith(":") || s.endsWith(";")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        if (s.startsWith("www.")) s = s.substring(4);
+        return s;
+    }
+
+    private static String stripGenericSub(String host) {
+        String s = normalizeHost(host);
+        while (true) {
+            int dot = s.indexOf('.');
+            if (dot <= 0) break;
+            String head = s.substring(0, dot);
+            String rest = s.substring(dot + 1);
+            if (rest.indexOf('.') >= 0 && GENERIC_SUBS.contains(head)) {
+                s = rest;
+            } else {
+                break;
+            }
+        }
+        return s;
+    }
+
+    private static String siteNameOf(String site) {
+        String s = stripGenericSub(site);
+        int dot = s.indexOf('.');
+        return dot > 0 ? s.substring(0, dot) : s;
+    }
+
+    private static String normalizePhone(String raw) {
+        return raw == null ? "" : raw.replaceAll("[\\s-]+", "");
+    }
+
+    private static Set<String> extractCommandAddresses(String cmd) {
+        Set<String> out = new LinkedHashSet<>();
+        Matcher em = EMAIL_PAT.matcher(cmd);
+        while (em.find()) out.add(em.group(1).toLowerCase(Locale.ROOT));
+        Matcher pm = PHONE_ADDR.matcher(cmd);
+        while (pm.find()) out.add(normalizePhone(pm.group()));
+        return out;
+    }
+
+    private static Set<String> extractCommandSites(String cmd) {
+        Set<String> out = new LinkedHashSet<>();
+        Matcher um = URL_HOST_PAT.matcher(cmd);
+        while (um.find()) {
+            String h = normalizeHost(um.group(1));
+            if (!h.isEmpty()) out.add(h);
+        }
+        String withoutEmails = EMAIL_PAT.matcher(cmd).replaceAll(" ");
+        Matcher dm = CMD_DOMAIN_PAT.matcher(withoutEmails);
+        while (dm.find()) {
+            String h = normalizeHost(dm.group(1));
+            if (!h.isEmpty()) out.add(h);
+        }
+        return out;
+    }
+
+    private static boolean siteMatches(Grant grant, String cmdHost) {
+        String g = normalizeHost(grant.site);
+        String h = normalizeHost(cmdHost);
+        if (g.isEmpty() || h.isEmpty()) return false;
+        if (h.equals(g)) return true;
+        if (g.contains(".")) {
+            if (h.endsWith("." + g) || g.endsWith("." + h)) return true;
+            String gb = stripGenericSub(g);
+            String hb = stripGenericSub(h);
+            return !gb.isEmpty() && gb.equals(hb);
+        }
+        return siteNameOf(h).equals(g);
+    }
+
+    private static boolean containsSiteName(String text, String siteName) {
+        if (text == null || siteName == null || siteName.length() < 2) return false;
+        Pattern p = Pattern.compile("(?i)(?:^|[^a-z0-9])" + Pattern.quote(siteName) + "(?:$|[^a-z0-9])");
+        return p.matcher(text).find();
+    }
+
+    private static boolean matchesGrant(Grant grant, String command) {
+        if (grant == null || command == null) return false;
+        String cmd = command.trim();
+        if (cmd.isEmpty()) return false;
+        Set<String> cmdAddrs = extractCommandAddresses(cmd);
+        for (String addr : cmdAddrs) {
+            if (!addr.equals(grant.address)) return false;
+        }
+        Set<String> cmdSites = extractCommandSites(cmd);
+        if (!cmdSites.isEmpty()) {
+            for (String site : cmdSites) {
+                if (!siteMatches(grant, site)) return false;
+            }
+            return true;
+        }
+        String withoutEmails = EMAIL_PAT.matcher(cmd).replaceAll(" ");
+        return containsSiteName(withoutEmails, grant.siteName);
     }
 
     static void forgetRun(String runKey) {
