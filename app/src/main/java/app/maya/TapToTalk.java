@@ -113,6 +113,9 @@ final class TapToTalk {
     /** Safety bound while Maya stays in WORKING and waits for the final result after Stop, end of speech or the 60 s cap. */
     static final long FINISHING_TIMEOUT_MS = 6_000L;
 
+    /** Extra wait in WORKING when a plain session heard speech after its last final part and has not answered yet. */
+    static final long FINISHING_EXTRA_MS = 1_500L;
+
     /**
      * After a pre-launch busy refusal, a second tap inside this window tries anyway so a phone whose
      * wake word is always recording can still be used.
@@ -2087,14 +2090,23 @@ final class TapToTalk {
         }
 
         private void armFinishTimer(final long id) {
+            armFinishTimer(id, FINISHING_TIMEOUT_MS, true);
+        }
+
+        private void armFinishTimer(final long id, long waitMs, final boolean canExtend) {
             if (finishTimer != null) scheduler.cancel(finishTimer);
             finishTimer = scheduler.postDelayed(() -> {
-                if (machine.isCurrent(id) && machine.state() == State.WORKING) doubt.failed(true);
+                if (!machine.isCurrent(id) || machine.state() != State.WORKING) return;
+                if (canExtend && doubt.openSessionLoud()) {
+                    armFinishTimer(id, FINISHING_EXTRA_MS, false);
+                    return;
+                }
+                doubt.failed(true);
                 if (machine.onFinishTimeout(id)) {
                     teardownSession(true);
                     emit();
                 }
-            }, FINISHING_TIMEOUT_MS);
+            }, waitMs);
         }
 
         private void cancelSilentTimer() {

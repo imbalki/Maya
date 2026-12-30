@@ -1,7 +1,9 @@
 package app.maya;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -92,5 +94,76 @@ public class SpeechDoubtTest {
         assertEquals(SpeechDoubt.MANY_RUNS, two.reason());
         two.reappeared();
         assertEquals(SpeechDoubt.MANY_RUNS, two.reason());
+    }
+
+    @Test
+    public void plainSessionLoudAfterPartDoubtsOnTimeoutAndEmptyAnswer() {
+        // Timeout after loud part 2 with no began() or partials -> NO_FINAL.
+        SpeechDoubt timedOut = run(SpeechDoubt.SESSION);
+        timedOut.began(2000);
+        timedOut.partial("first half");
+        timedOut.ended(3000);
+        timedOut.result("first half");
+        assertFalse(timedOut.openSessionLoud());
+        timedOut.loud();
+        assertTrue(timedOut.openSessionLoud());
+        timedOut.failed(true);
+        assertEquals(SpeechDoubt.NO_FINAL, timedOut.reason());
+        assertFalse(timedOut.openSessionLoud());
+
+        // Empty segment after loud part 2 with no began() -> NO_WORDS.
+        SpeechDoubt empty = run(SpeechDoubt.SESSION);
+        empty.result("first half");
+        empty.loud();
+        empty.result("");
+        assertEquals(SpeechDoubt.NO_WORDS, empty.reason());
+
+        // Session closing after loud part 2 with no result -> NO_WORDS.
+        SpeechDoubt closed = run(SpeechDoubt.SESSION);
+        closed.result("first half");
+        closed.loud();
+        closed.closed();
+        assertEquals(SpeechDoubt.NO_WORDS, closed.reason());
+
+        // Silence after part 1 -> no extra wait and no doubt on timeout.
+        SpeechDoubt quiet = run(SpeechDoubt.SESSION);
+        quiet.result("first half");
+        assertFalse(quiet.openSessionLoud());
+        quiet.failed(true);
+        assertNull(quiet.reason());
+
+        // Answer with words after loud part 2 -> cleared and no doubt.
+        SpeechDoubt complete = run(SpeechDoubt.SESSION);
+        complete.result("first half");
+        complete.loud();
+        complete.result("second half");
+        assertFalse(complete.openSessionLoud());
+        complete.closed();
+        assertNull(complete.reason());
+    }
+
+    @Test
+    public void fedWaysAndPlainRunsKeepExistingLoudRules() {
+        for (String way : new String[]{SpeechDoubt.FED, SpeechDoubt.FED_SESSION}) {
+            SpeechDoubt d = run(way);
+            d.result("first half");
+            d.loud();
+            assertFalse(d.openSessionLoud());
+            d.failed(true);
+            assertEquals(SpeechDoubt.NO_WORDS, d.reason());
+
+            SpeechDoubt empty = run(way);
+            empty.result("first half");
+            empty.loud();
+            empty.result("");
+            assertNull(empty.reason());
+        }
+
+        SpeechDoubt plainRun = run(SpeechDoubt.RUNS);
+        plainRun.result("first half");
+        plainRun.loud();
+        assertFalse(plainRun.openSessionLoud());
+        plainRun.failed(true);
+        assertNull(plainRun.reason());
     }
 }

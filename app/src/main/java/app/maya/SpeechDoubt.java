@@ -90,6 +90,11 @@ final class SpeechDoubt {
         loud = true;
     }
 
+    /** A plain session heard something loud after the last final part and has not answered it yet. */
+    boolean openSessionLoud() {
+        return SESSION.equals(way) && loud;
+    }
+
     /** A segment's or a run's final words. */
     void result(String text) {
         if (words || !blank(text)) {
@@ -98,7 +103,8 @@ final class SpeechDoubt {
                 runsWithWords++;
             }
             if (runsWithWords > 1 && !fed(way)) mark(MANY_RUNS);
-        } else if (beganAt > 0 && (endedAt == 0 || endedAt - beganAt > SAME_MOMENT_MS)) {
+        } else if (beganAt > 0 ? (endedAt == 0 || endedAt - beganAt > SAME_MOMENT_MS)
+                : SESSION.equals(way) && loud) {
             mark(NO_WORDS);
         }
         clearPart();
@@ -106,7 +112,7 @@ final class SpeechDoubt {
 
     /** A run ended by an error or a timeout. real: not just "no words" or "nothing said". */
     void failed(boolean real) {
-        if ((beganAt > 0 && endedAt == 0) || (real && words)) mark(NO_FINAL);
+        if ((beganAt > 0 && endedAt == 0) || (real && (words || openSessionLoud()))) mark(NO_FINAL);
         else if (fed(way) && loud && !words) mark(NO_WORDS);
         result("");
     }
