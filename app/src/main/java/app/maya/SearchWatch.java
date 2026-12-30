@@ -44,7 +44,7 @@ final class SearchWatch {
     /** Search snippets are not a shop page. */
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
             + "shop's own page (sorted search pages first) before giving a price. Any price only seen in search "
-            + "results must be called \"seen in search results, not checked\", never \"cheapest\".";
+            + "results must be called 'seen in search results, not checked', never 'cheapest'.";
     /** One line under a shop or travel answer whose price was only seen in search results, not checked on a live page. */
     static final String UNCONFIRMED = "Seen in search results, not checked on the live page.";
     private static final Pattern CHEAPEST = Pattern.compile("(?iu)\\bcheapest\\b");
