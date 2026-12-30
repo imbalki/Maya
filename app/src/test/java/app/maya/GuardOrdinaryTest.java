@@ -67,6 +67,12 @@ public class GuardOrdinaryTest {
         assertFalse(Guard.namedOrdinary("Wi-Fi", ""));
         assertFalse("Wi-Fi calling is not Wi-Fi", Guard.namedOrdinary("Wi-Fi calling", SETTINGS));
         assertFalse("Wi-Fi scanning is not Wi-Fi", Guard.namedOrdinary("Wi-Fi scanning", SETTINGS));
+        assertEquals("Volume", Guard.ordinaryName("Media volume"));
+        assertEquals("Volume", Guard.ordinaryName("Volume"));
+        assertTrue("Settings' media-volume slider is Volume", Guard.namedOrdinary("Media volume", SETTINGS));
+        Guard.Choice media = new Guard.Choice("Media volume", SETTINGS, "Settings", "", "set volume", null);
+        assertEquals("Volume", media.label);
+        assertTrue(media.named);
     }
 
     @Test
@@ -92,6 +98,10 @@ public class GuardOrdinaryTest {
         String named = method(src("Guard.java"), "static boolean namedOrdinary(String label, String pkg) {");
         assertTrue("Always/Never only for the known ordinary list", named.contains("ORDINARY.matcher"));
         assertTrue("exact name after trimming, not a prefix", named.contains(".matches()"));
+        assertTrue("a Settings media-volume slider stores as Volume",
+                src("Tools.java").contains("Guard.ordinaryName(label)"));
+        String nameFn = method(src("Guard.java"), "static String ordinaryName(String label) {");
+        assertTrue(nameFn.contains("media volume") && nameFn.contains("Volume"));
     }
 
     @Test
@@ -144,6 +154,16 @@ public class GuardOrdinaryTest {
         Guard.Rule bt = new Guard.Rule("Bluetooth", SETTINGS, "Settings", "on");
         assertFalse("Always on Bluetooth does not match Bluetooth scanning",
                 Guard.ruleMatches(bt, "Bluetooth scanning", SETTINGS, "on"));
+        Guard.Rule volume = new Guard.Rule("Volume", SETTINGS, "Settings", "");
+        assertTrue("Always Volume covers the media tool",
+                Guard.ruleMatches(volume, "Volume", SETTINGS, ""));
+        assertTrue("Always Volume covers the Settings slider",
+                Guard.ruleMatches(volume, "Volume", SETTINGS, "on"));
+        assertTrue("Settings' Media volume slider is the same Always",
+                Guard.ruleMatches(volume, "Media volume", SETTINGS, ""));
+        assertFalse(Guard.ruleMatches(volume, "Volume", SYSUI, ""));
+        assertFalse("ring volume stays its own name",
+                Guard.ruleMatches(volume, "Ring volume", SETTINGS, ""));
     }
 
     @Test

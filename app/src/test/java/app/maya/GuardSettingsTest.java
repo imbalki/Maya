@@ -198,14 +198,27 @@ public class GuardSettingsTest {
     public void mediaVolumeAsksBeforeItChanges() throws Exception {
         String phone = TestFiles.read("src/main/java/app/maya/PhoneTools.java");
         String media = phone.substring(phone.indexOf("private String media("),
-                phone.indexOf("private String nowPlaying("));
-        int ask = media.indexOf("askConfirm");
+                phone.indexOf("private String volumeCard("));
+        int ask = media.indexOf("volumeCard");
         int set = media.indexOf("setStreamVolume");
         assertTrue("volume shows a card", ask >= 0 && set > ask);
-        assertTrue(media.contains("tools_card_volume"));
         assertTrue("play skip has no card", media.contains("KEYCODE_MEDIA_PLAY"));
-        assertFalse("play does not ask",
-                media.substring(media.indexOf("if (!\"status\".equals(action))")).contains("askConfirm"));
+        String play = media.substring(media.indexOf("if (!\"status\".equals(action))"));
+        assertFalse("play does not ask", play.contains("askConfirm") || play.contains("volumeCard")
+                || play.contains("askQuestion"));
+        String card = phone.substring(phone.indexOf("private static final String VOLUME"),
+                phone.indexOf("private String nowPlaying("));
+        assertTrue(card.contains("tools_card_volume"));
+        assertTrue("four choices like Wi-Fi", card.contains("card_just_this_time")
+                && card.contains("card_while_using") && card.contains("card_always")
+                && card.contains("card_never"));
+        assertTrue("stored as Volume on Settings", card.contains("VOLUME = \"Volume\"")
+                && card.contains("com.android.settings"));
+        assertTrue("Always is stored only from a tap", card.contains("ord.named && tap")
+                && card.contains("keepAlways"));
+        assertTrue(card.contains("keepWhileUsing") && card.contains("keepNever"));
+        assertTrue("an earlier Always skips the card", card.contains("listed") && card.contains("sessionAllows"));
+        assertTrue(card.indexOf("sessionAllows") < card.indexOf("askQuestionWithOrigin"));
         String xml = TestFiles.read("src/main/res/values/strings.xml");
         assertTrue(xml.contains("name=\"tools_card_volume\""));
         assertTrue(xml.contains("Set media volume to %1$d%%?"));

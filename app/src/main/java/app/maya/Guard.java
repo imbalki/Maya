@@ -364,13 +364,13 @@ final class Guard {
         final boolean named;
 
         Choice(String label, String pkg, String app, String dir, String request, Boolean checked) {
-            this.label = label;
+            this.label = ordinaryName(label);
             this.pkg = pkg;
             this.app = app;
             this.dir = dir == null ? "" : dir;
             this.request = request;
             this.checked = checked;
-            this.named = namedOrdinary(label, pkg);
+            this.named = namedOrdinary(this.label, pkg);
         }
 
         String key() {
@@ -396,7 +396,17 @@ final class Guard {
         if (label == null || label.trim().isEmpty()) return false;
         if ("this".equalsIgnoreCase(label.trim())) return false;
         if (pkg == null || pkg.trim().isEmpty()) return false;
-        return ORDINARY.matcher(label.trim()).matches();
+        return ORDINARY.matcher(ordinaryName(label).trim()).matches();
+    }
+
+    /**
+     * The name stored for Always / Never / Only-while. Settings' media-volume slider is Volume, so one
+     * Always covers the media tool and that slider.
+     */
+    static String ordinaryName(String label) {
+        if (label == null) return null;
+        String t = label.trim();
+        return t.equalsIgnoreCase("media volume") ? "Volume" : t;
     }
 
     /** The way this press would take a switch: on, off, or unknown. */
@@ -430,7 +440,7 @@ final class Guard {
     static boolean ruleMatches(Rule r, String label, String pkg, String dir) {
         if (r == null || label == null) return false;
         if (r.pkg != null && !r.pkg.equals(pkg)) return false;
-        String x = norm(r.label), l = norm(label);
+        String x = norm(r.label), l = norm(ordinaryName(label));
         if (x.isEmpty() || !l.equals(x)) return false;
         return dirMatch(r.dir, dir);
     }
@@ -458,13 +468,15 @@ final class Guard {
     }
 
     static void keepAlways(android.content.Context c, String label, String pkg, String app, String dir) {
-        if (!namedOrdinary(label, pkg)) return;
-        addRule(c, "allow", new Rule(label, pkg, app, dir));
+        String name = ordinaryName(label);
+        if (!namedOrdinary(name, pkg)) return;
+        addRule(c, "allow", new Rule(name, pkg, app, dir));
     }
 
     static void keepNever(android.content.Context c, String label, String pkg, String app, String dir) {
-        if (!namedOrdinary(label, pkg)) return;
-        addRule(c, "never", new Rule(label, pkg, app, dir));
+        String name = ordinaryName(label);
+        if (!namedOrdinary(name, pkg)) return;
+        addRule(c, "never", new Rule(name, pkg, app, dir));
     }
 
     private static boolean sameThing(Rule a, Rule b) {

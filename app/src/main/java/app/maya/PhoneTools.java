@@ -551,12 +551,15 @@ final class PhoneTools {
 
     // ------------------------------------------------------------- media
 
+    private static final String VOLUME = "Volume";
+    private static final String VOLUME_PKG = "com.android.settings";
+
     private String media(String action, int volume) throws Exception {
         AudioManager am = (AudioManager) svc.getSystemService(Context.AUDIO_SERVICE);
         if ("volume".equals(action)) {
             if (volume < 0 || volume > 100) return "Give volume as 0 to 100.";
-            String answer = svc.askConfirm(svc.getString(R.string.tools_card_volume, volume), false);
-            if (!answer.startsWith("APPROVED")) return "Not changed. " + answer;
+            String no = volumeCard(volume);
+            if (no != null) return no;
             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(volume / 100f * max), 0);
             return "Media volume set to " + volume + "%.";
@@ -576,6 +579,55 @@ final class PhoneTools {
                 / Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)));
         return ("status".equals(action) ? "" : "Sent " + action + ". ") + (now != null ? now
                 : am.isMusicActive() ? "Something is playing." : "Nothing is playing.") + " Media volume " + vol + "%.";
+    }
+
+    /**
+     * Four choices, stored as Volume on Settings so one Always covers this tool and the Settings slider.
+     * Null means go.
+     */
+    private String volumeCard(int volume) throws InterruptedException {
+        String request = ChatHub.get(svc).currentRequest();
+        String app = "Settings";
+        String dir = "";
+        Guard.Choice ord = new Guard.Choice(VOLUME, VOLUME_PKG, app, dir, request, null);
+        if (Guard.sessionAllows(ord.key())) return null;
+        if (Guard.listed(svc, "allow", VOLUME, VOLUME_PKG, dir)) return null;
+        if (Guard.neverApplies(svc, request, VOLUME, null, VOLUME_PKG, dir)) {
+            return "Not changed. BLOCKED by Maya's safety rule: the user chose Never for “" + VOLUME
+                    + "”. Don't retry it; ask the user what they want.";
+        }
+        MayaCards.next(Guard.cardKind(null));
+        java.util.List<String> options = new java.util.ArrayList<>();
+        options.add(svc.getString(R.string.card_just_this_time));
+        options.add(svc.getString(R.string.card_while_using));
+        options.add(svc.getString(R.string.card_always));
+        options.add(svc.getString(R.string.card_never));
+        options.add(svc.getString(R.string.card_change));
+        MayaService.QuestionAnswer qa = svc.askQuestionWithOrigin(
+                svc.getString(R.string.tools_card_volume, volume), options, false, null);
+        String t = qa == null || qa.text == null ? "" : qa.text;
+        int from = t.indexOf('\u201c'), to = t.lastIndexOf('\u201d');
+        String said = t.startsWith("ANSWER") && from >= 0 && to > from ? t.substring(from + 1, to) : "";
+        boolean tap = Guard.ownerTap(qa == null ? null : qa.origin);
+        if (said.equals(svc.getString(R.string.card_just_this_time))) return null;
+        if (said.equals(svc.getString(R.string.card_while_using))) {
+            if (ord.named && tap) Guard.keepWhileUsing(ord.key());
+            return null;
+        }
+        if (said.equals(svc.getString(R.string.card_always))) {
+            if (ord.named && tap) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir);
+            return null;
+        }
+        if (said.equals(svc.getString(R.string.card_never))) {
+            if (ord.named && tap) Guard.keepNever(svc, ord.label, ord.pkg, ord.app, ord.dir);
+            return "Not changed. BLOCKED by Maya's safety rule: the user chose Never for “" + VOLUME
+                    + "”. Don't retry it; ask the user what they want.";
+        }
+        if (said.equals(svc.getString(R.string.card_change)) || t.startsWith("ANSWER (typed")) {
+            return "Not changed. Not tapped: the user wants changes first. " + t;
+        }
+        return "Not changed. BLOCKED by Maya's safety rule: the user did not approve “" + VOLUME
+                + "”. Don't retry it; ask the user what they want.";
     }
 
     /** "Playing: Song · Artist (Spotify)", from the apps' media sessions (needs notification access), or null. */

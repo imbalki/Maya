@@ -3863,20 +3863,21 @@ final class Tools {
                     || (reach != null && Guard.otherRisk(reach)) || settingsAsk);
             Boolean checked = Guard.switchChecked(pressed);
             String dir = Guard.pressDir(checked);
+            String store = Guard.ordinaryName(label);
             Guard.Choice ord = Guard.ordinary(must, send, kind)
-                    ? new Guard.Choice(label, pkg, app, dir, request, checked) : null;
+                    ? new Guard.Choice(store, pkg, app, dir, request, checked) : null;
             if (ord != null && ord.named) {
                 if (Guard.sessionAllows(ord.key())) {
                     if (note != null) note.session = true;
                     Guard.log("session_allow", "go");
                     return null;
                 }
-                if (Guard.listed(svc, "allow", label, pkg, dir)) {
+                if (Guard.listed(svc, "allow", store, pkg, dir)) {
                     if (note != null) note.listedAllow = true;
                     Guard.log("listed_allow", "go");
                     return null;
                 }
-                if (Guard.neverApplies(svc, request, label, checked, pkg, dir)) {
+                if (Guard.neverApplies(svc, request, store, checked, pkg, dir)) {
                     Guard.log("never", "block");
                     return "BLOCKED by Maya's safety rule: the user chose Never for “" + what
                             + "”. Don't retry it; ask the user what they want.";
