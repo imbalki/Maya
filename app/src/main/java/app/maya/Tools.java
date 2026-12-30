@@ -3850,7 +3850,7 @@ final class Tools {
             Guard.log("trust", "go");
             return null;
         }
-        String app = Guard.cleanText(frontName());
+        String app = frontName();
         Guard.remember(svc, label, pkg, app);
         AccessibilityNodeInfo pressed = hit != null ? hit : target; // (not what was aimed at, when something else gets the tap)
         if ((must == null || must == Guard.Must.DELETE) && !settingsAsk && !ruleRun()
@@ -3861,10 +3861,9 @@ final class Tools {
         }
         String grant = Guard.grantName(named, Guard.appLabels(svc));
         if (grant == null) grant = Guard.grantName(target, Guard.appLabels(svc));
-        String cleanLabel = Guard.cleanText(label);
-        String who = grant != null ? grant : cleanLabel;
+        String who = grant != null ? grant : label;
         String match = settingsAsk ? Guard.securityCard(who, kind) : null;
-        String what = match != null ? match : "Tap “" + (cleanLabel == null ? "this" : cleanLabel) + "”"; // for the agent and the reviewer
+        String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
         java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
         boolean ask = must != null || userAsks || settingsAsk
@@ -4153,7 +4152,7 @@ final class Tools {
             Guard.log("takeApproval", "go");
             return null;
         }
-        String app = Guard.cleanText(frontName());
+        String app = frontName();
         if (byRule) {
             if (h != null) h.runRule = true;
             Guard.log("run_rule", "go");
@@ -4265,14 +4264,14 @@ final class Tools {
     }
 
     private String frontName() {
-        if (!ownDisplay()) return Guard.cleanText(svc.foregroundAppName());
+        if (!ownDisplay()) return svc.foregroundAppName();
         String pkg = frontPkg();
         if (pkg == null) return null;
         try {
             android.content.pm.PackageManager pm = svc.getPackageManager();
-            return Guard.cleanText(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString());
+            return MayaService.appNameOrPkg(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)), pkg);
         } catch (Exception e) {
-            return Guard.cleanText(pkg);
+            return pkg;
         }
     }
 

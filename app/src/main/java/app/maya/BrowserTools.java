@@ -240,7 +240,7 @@ final class BrowserTools {
         Object o = Browser.eval(key, "__maya.target(" + ref + ")");
         if (!(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) return stale(ref);
         JSONObject t = (JSONObject) o;
-        String label = jsonStr(t, "label");
+        String label = t.optString("label", "").trim();
         if (OtpCopy.held() && OtpCopy.pasteMenu(label)) return OtpCopy.LEAVE_IT;
         if (!t.isNull("covered") && !t.optString("covered").isEmpty()) {
             return "Not tapped: [" + ref + "] is covered by " + t.optString("covered") + ". Close or tap that first (a cookie "
@@ -255,14 +255,14 @@ final class BrowserTools {
         allow &= must == null || must == Guard.Must.DELETE;
         if (!allow && (must != null || Guard.listed(svc, "ask", label, null)
                 || (Prefs.guardBuiltin(svc) && risky != null))) {
-            String name = buttonName(label, risky, jsonStr(t, "ids"));
-            String card = tapCardText(name, host,
+            String name = !label.isEmpty() ? label : risky != null ? risky : ChatHub.clip(t.optString("ids"), 30);
+            String card = tapCardText(buttonName(label, risky, jsonStr(t, "ids")), host,
                     (n, s) -> svc.getString(R.string.browser_card_tap, n, s),
                     s -> svc.getString(R.string.tools_card_tap_this_in, s),
                     n -> svc.getString(R.string.tools_card_tap, n),
                     () -> svc.getString(R.string.tools_card_tap_this));
-            String blocked = approve("Tap “" + (name == null ? "this" : name) + "”", card,
-                    jsonRaw(t, "draft"), must == Guard.Must.SEND || must == null && name != null && Guard.sendsText(name), must);
+            String blocked = approve("Tap “" + name + "”", card,
+                    t.optString("draft", ""), must == Guard.Must.SEND || must == null && Guard.sendsText(name), must);
             if (blocked != null) return blocked;
             approved = true;
         }

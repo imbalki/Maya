@@ -1,7 +1,10 @@
 package app.maya;
 
+import android.view.accessibility.AccessibilityNodeInfo;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONObject;
@@ -215,5 +218,69 @@ public class CardTextTest {
                         new OtpCopy.Hit(2000L, null, null, "111111"),
                         new OtpCopy.Hit(1000L, "", null, "222222"))));
         assertEquals(Collections.emptyList(), OtpCopy.optionLabels(Collections.emptyList()));
+    }
+
+    @Test
+    public void underscoreOnlyButtonIdMatches41b08133AndCardCleansIt() {
+        AccessibilityNodeInfo sibling = new AccessibilityNodeInfo() {
+            @Override
+            public CharSequence getText() {
+                return "Send";
+            }
+
+            @Override
+            public boolean isClickable() {
+                return false;
+            }
+        };
+        AccessibilityNodeInfo[] holder = new AccessibilityNodeInfo[1];
+        AccessibilityNodeInfo parent = new AccessibilityNodeInfo() {
+            @Override
+            public int getChildCount() {
+                return 2;
+            }
+
+            @Override
+            public AccessibilityNodeInfo getChild(int index) {
+                return index == 0 ? holder[0] : sibling;
+            }
+
+            @Override
+            public String getViewIdResourceName() {
+                return "com.example:id/send";
+            }
+        };
+        AccessibilityNodeInfo btn = new AccessibilityNodeInfo() {
+            @Override
+            public boolean isClickable() {
+                return true;
+            }
+
+            @Override
+            public String getViewIdResourceName() {
+                return "com.example:id/___";
+            }
+
+            @Override
+            public AccessibilityNodeInfo getParent() {
+                return parent;
+            }
+        };
+        holder[0] = btn;
+        String label = Guard.buttonLabel(btn);
+        assertEquals("   ", label);
+        assertEquals("Tap \u201cthis\u201d in Shop", tap(label, "Shop"));
+        assertEquals("Give an app, I could not read its name screen access",
+                Guard.securityCard(label, "screen access"));
+    }
+
+    @Test
+    public void blankAppLabelFallsBackToPackageName() {
+        assertNull(MayaService.appNameOrPkg("Chrome", null));
+        assertNull(MayaService.appNameOrPkg(null, null));
+        assertEquals("com.example.app", MayaService.appNameOrPkg("", "com.example.app"));
+        assertEquals("com.example.app", MayaService.appNameOrPkg("   ", "com.example.app"));
+        assertEquals("com.example.app", MayaService.appNameOrPkg(null, "com.example.app"));
+        assertEquals("Chrome", MayaService.appNameOrPkg("Chrome", "com.android.chrome"));
     }
 }

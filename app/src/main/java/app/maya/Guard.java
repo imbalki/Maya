@@ -628,10 +628,7 @@ final class Guard {
                     if (h != null) return h;
                 }
                 String id = cur.getViewIdResourceName();
-                if (id != null) {
-                    String tail = cleanText(id.substring(id.lastIndexOf('/') + 1).replace('_', ' '));
-                    if (tail != null) return tail;
-                }
+                if (id != null) return id.substring(id.lastIndexOf('/') + 1).replace('_', ' ');
                 break;
             }
             cur = cur.getParent();
