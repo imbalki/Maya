@@ -87,6 +87,16 @@ const freshRun = async (tag) => {
   globalThis.fetch = async () => { throw new Error("network"); };
   check("no answer from Maya keeps the limit", (await run("webfetch")) === REFUSED);
 
+  process.env.MAYA_SHOPPING = "1";
+  run = await freshRun("shop-cap");
+  for (let i = 0; i < 3; i++) await run("webfetch");
+  const oneShop = await run("webfetch");
+  check("cap with fewer than two shops tells to open on the phone",
+    oneShop.startsWith("No more page reads for this look-up. ")
+      && oneShop.includes("phone_open_url")
+      && oneShop.includes("If that fails too, say in one line which shop could not be read."));
+  delete process.env.MAYA_SHOPPING;
+
   globalThis.fetch = realFetch;
   for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 }
@@ -95,7 +105,10 @@ const freshRun = async (tag) => {
   const SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
     + "giving a price. If webfetch fails, open it on the phone.";
   const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
-    + "or say which could not be read and why.";
+    + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'. "
+    + "Do not work out a price with it.";
+  const OPEN_ONCE = "Open this shop's search page once with phone_open_url and read the price there. "
+    + "If that fails too, say in one line which shop could not be read.";
   const env = ["MAYA_PAGE_READS", "MAYA_SHOPPING", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
   delete process.env.MAYA_NOTES_URL;
   delete process.env.MAYA_NOTES_TOKEN;
@@ -148,7 +161,14 @@ const freshRun = async (tag) => {
   ev = { tool: "webfetch", sessionID: "main", status: "error",
     input: { url: "https://www.flipkart.com/item" }, result: { content: "₹1,41,999" } };
   await afterFn(ev);
-  check("a failed page read is not a shop result", ev.result.content === "₹1,41,999");
+  check("a failed page read is not a shop result", !ev.result.content.endsWith(FIRST_LINE)
+    && ev.result.content.endsWith(OPEN_ONCE));
+
+  ev = { tool: "webfetch", sessionID: "main", status: "error",
+    input: { url: "https://www.amazon.in/item" },
+    error: "StatusCode: non 2xx status code (503 GET https://www.amazon.in/item)" };
+  await afterFn(ev);
+  check("a 503 shop page tells to open on the phone", ev.result && ev.result.content.endsWith(OPEN_ONCE));
 
   for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 }
