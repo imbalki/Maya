@@ -65,6 +65,43 @@ public class GuardOrdinaryTest {
         assertFalse(Guard.namedOrdinary("this", SETTINGS));
         assertFalse(Guard.namedOrdinary("Wi-Fi", null));
         assertFalse(Guard.namedOrdinary("Wi-Fi", ""));
+        assertFalse("Wi-Fi calling is not Wi-Fi", Guard.namedOrdinary("Wi-Fi calling", SETTINGS));
+        assertFalse("Wi-Fi scanning is not Wi-Fi", Guard.namedOrdinary("Wi-Fi scanning", SETTINGS));
+        assertEquals("Volume", Guard.ordinaryName("Media volume"));
+        assertEquals("Volume", Guard.ordinaryName("Volume"));
+        assertTrue("Settings' media-volume slider is Volume", Guard.namedOrdinary("Media volume", SETTINGS));
+        Guard.Choice media = new Guard.Choice("Media volume", SETTINGS, "Settings", "", "set volume", null);
+        assertEquals("Volume", media.label);
+        assertTrue(media.named);
+    }
+
+    @Test
+    public void namedOrdinaryIsOnlyTheKnownList() throws Exception {
+        for (String ok : new String[]{"Wi-Fi", "Bluetooth", "Brightness", "Volume", "Sound mode",
+                "Do Not Disturb", "Torch", "Flashlight", "Auto-rotate", "Rotation", "Dark mode",
+                "Battery saver", "Internet"}) {
+            assertTrue(ok, Guard.namedOrdinary(ok, SETTINGS));
+        }
+        assertFalse("location is not ordinary", Guard.namedOrdinary("Location", SETTINGS));
+        assertFalse(Guard.namedOrdinary("VPN", SETTINGS));
+        assertFalse(Guard.namedOrdinary("Always-on VPN", SETTINGS));
+        assertFalse(Guard.namedOrdinary("Airplane mode", SETTINGS));
+        assertTrue("ordinary() still offers Just this time / No", Guard.ordinary(null, false, null));
+        assertFalse("VPN is not a stored Always", Guard.namedOrdinary("VPN", SETTINGS));
+        List<Guard.Rule> vpnNever = Collections.singletonList(
+                new Guard.Rule("VPN", SETTINGS, "Settings", "on"));
+        assertFalse("an earlier Never for VPN no longer counts",
+                Guard.neverApplies("take a screenshot", "VPN", false, vpnNever, SETTINGS, "on"));
+        List<Guard.Rule> wifiNever = Collections.singletonList(
+                new Guard.Rule("Wi-Fi", SETTINGS, "Settings", "on"));
+        assertTrue(Guard.neverApplies("take a screenshot", "Wi-Fi", false, wifiNever, SETTINGS, "on"));
+        String named = method(src("Guard.java"), "static boolean namedOrdinary(String label, String pkg) {");
+        assertTrue("Always/Never only for the known ordinary list", named.contains("ORDINARY.matcher"));
+        assertTrue("exact name after trimming, not a prefix", named.contains(".matches()"));
+        assertTrue("a Settings media-volume slider stores as Volume",
+                src("Tools.java").contains("Guard.ordinaryName(label)"));
+        String nameFn = method(src("Guard.java"), "static String ordinaryName(String label) {");
+        assertTrue(nameFn.contains("media volume") && nameFn.contains("Volume"));
     }
 
     @Test
@@ -110,6 +147,23 @@ public class GuardOrdinaryTest {
         assertFalse("unknown direction does not use Always-on",
                 Guard.ruleMatches(on, "Wi-Fi", SETTINGS, ""));
         assertFalse(Guard.ruleMatches(on, "Wi-Fi", SETTINGS, null));
+        assertFalse("Always on Wi-Fi does not match Wi-Fi calling",
+                Guard.ruleMatches(on, "Wi-Fi calling", SETTINGS, "on"));
+        assertFalse("Always on Wi-Fi does not match Wi-Fi scanning",
+                Guard.ruleMatches(on, "Wi-Fi scanning", SETTINGS, "on"));
+        Guard.Rule bt = new Guard.Rule("Bluetooth", SETTINGS, "Settings", "on");
+        assertFalse("Always on Bluetooth does not match Bluetooth scanning",
+                Guard.ruleMatches(bt, "Bluetooth scanning", SETTINGS, "on"));
+        Guard.Rule volume = new Guard.Rule("Volume", SETTINGS, "Settings", "");
+        assertTrue("Always Volume covers the media tool",
+                Guard.ruleMatches(volume, "Volume", SETTINGS, ""));
+        assertTrue("Always Volume covers the Settings slider",
+                Guard.ruleMatches(volume, "Volume", SETTINGS, "on"));
+        assertTrue("Settings' Media volume slider is the same Always",
+                Guard.ruleMatches(volume, "Media volume", SETTINGS, ""));
+        assertFalse(Guard.ruleMatches(volume, "Volume", SYSUI, ""));
+        assertFalse("ring volume stays its own name",
+                Guard.ruleMatches(volume, "Ring volume", SETTINGS, ""));
     }
 
     @Test
@@ -208,7 +262,7 @@ public class GuardOrdinaryTest {
 
     @Test
     public void sendingStaysEveryMessageAsks() throws Exception {
-        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        assertFalse("shipped: Always for one contact in one app", DirectRules.ASK_EVERY_MESSAGE);
         String phone = src("DirectPhone.java");
         String card = phone.substring(phone.indexOf("public DirectRules.Answer card("),
                 phone.indexOf("static boolean asksNewWords"));

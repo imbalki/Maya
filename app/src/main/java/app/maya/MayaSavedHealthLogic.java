@@ -63,7 +63,7 @@ final class MayaSavedHealthLogic {
         for (SendRules.Store.Rule r : store.all()) {
             if (r == null) continue;
             String name = r.name == null || r.name.trim().isEmpty() ? r.key : r.name.trim();
-            out.add(new SendRules.Store.Rule(r.channel, r.choice, r.key, name));
+            out.add(new SendRules.Store.Rule(r.channel, r.choice, r.key, name, r.app));
         }
         Collections.sort(out, (a, b) -> {
             int c = a.name.toLowerCase(Locale.ROOT).compareTo(b.name.toLowerCase(Locale.ROOT));
@@ -93,11 +93,9 @@ final class MayaSavedHealthLogic {
     }
 
     /**
-     * The channel words on a saved row. An Always answer allows both calls and texts to that contact
-     * (DirectRules checks rules.always for both), so say so; Never stays the channel it was saved for.
+     * The channel words on a saved row. Always is one channel or app, the same as Never.
      */
     static int savedRowLabelRes(SendRules.Store.Rule item) {
-        if (item != null && item.choice == SendRules.Choice.ALWAYS) return R.string.maya_saved_calls_texts;
         return channelLabelRes(item == null ? null : item.channel);
     }
 

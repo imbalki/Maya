@@ -22,8 +22,22 @@ public class SearchReminderTest {
         assertTrue("a screen read after open counts as a shop result", hub.contains("screenRead()"));
         assertTrue(hub.contains("screenReadTool"));
         assertTrue("phone tool answers carry it too", TestFiles.read("src/main/java/app/maya/Tools.java").contains("takeSearchReminder"));
-        assertFalse("SearchWatch never ends a run or throws",
-                TestFiles.read("src/main/java/app/maya/SearchWatch.java").contains("throw "));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("first priced shop screen is said at once", tools.contains("takeFirstShop"));
+        int reminderAt = tools.indexOf("takeSearchReminder");
+        int firstAt = tools.indexOf("takeFirstShop");
+        assertTrue("first shop follows the reminder on the same tool result", reminderAt >= 0 && firstAt > reminderAt);
+        assertFalse("an answer is never hidden for a price nudge", hub.contains("takeNudge"));
+        assertTrue("unconfirmed shop price is a line under the saved answer",
+                hub.contains("markUnconfirmed(text)") && hub.contains("ses.search.answered(text)"));
+        assertTrue(hub.indexOf("markUnconfirmed(text)") < hub.indexOf("ses.search.answered(text)"));
+        assertTrue(hub.indexOf("ses.search.answered(text)") < hub.indexOf("sessions.add(ses, kind, text, files)"));
+        assertTrue("shopping look-ups mark the page-reads argument",
+                hub.contains("shoppingLookUp(request)") && hub.contains("n + \"s\""));
+        String watch = TestFiles.read("src/main/java/app/maya/SearchWatch.java");
+        assertFalse("SearchWatch never ends a run or throws", watch.contains("throw "));
+        assertFalse(watch.contains("takeNudge"));
+        assertTrue(watch.contains("UNCONFIRMED"));
     }
 
     @Test

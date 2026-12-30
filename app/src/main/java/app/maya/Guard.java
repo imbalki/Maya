@@ -208,6 +208,7 @@ final class Guard {
     }
 
     private static String words(String id) {
+        if (id == null) return "";
         return id.toLowerCase(Locale.ROOT).replaceAll("[-_./:\\s]+", " ").trim();
     }
 
@@ -305,6 +306,16 @@ final class Guard {
     private static String approvedRun;
     /** What the pending approval's confirm said: a message whose text is known must be that one (see takeApproval). */
     private static String approvedText;
+    /** After confirm for a send: this job's next press in this package gets a send card. Map by job id. */
+    private static final class SendMark {
+        final String pkg, who, run;
+        SendMark(String pkg, String who, String run) {
+            this.pkg = pkg;
+            this.who = who;
+            this.run = run;
+        }
+    }
+    private static final java.util.Map<String, SendMark> pendingSend = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Apps that start on "hard limit": messaging, email, social, calls, shopping, payments, banking. */
     private static final java.util.Set<String> HARD_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -362,13 +373,13 @@ final class Guard {
         final boolean named;
 
         Choice(String label, String pkg, String app, String dir, String request, Boolean checked) {
-            this.label = label;
+            this.label = ordinaryName(label);
             this.pkg = pkg;
             this.app = app;
             this.dir = dir == null ? "" : dir;
             this.request = request;
             this.checked = checked;
-            this.named = namedOrdinary(label, pkg);
+            this.named = namedOrdinary(this.label, pkg);
         }
 
         String key() {
@@ -393,7 +404,18 @@ final class Guard {
     static boolean namedOrdinary(String label, String pkg) {
         if (label == null || label.trim().isEmpty()) return false;
         if ("this".equalsIgnoreCase(label.trim())) return false;
-        return pkg != null && !pkg.trim().isEmpty();
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        return ORDINARY.matcher(ordinaryName(label).trim()).matches();
+    }
+
+    /**
+     * The name stored for Always / Never / Only-while. Settings' media-volume slider is Volume, so one
+     * Always covers the media tool and that slider.
+     */
+    static String ordinaryName(String label) {
+        if (label == null) return null;
+        String t = label.trim();
+        return t.equalsIgnoreCase("media volume") ? "Volume" : t;
     }
 
     /** The way this press would take a switch: on, off, or unknown. */
@@ -427,8 +449,8 @@ final class Guard {
     static boolean ruleMatches(Rule r, String label, String pkg, String dir) {
         if (r == null || label == null) return false;
         if (r.pkg != null && !r.pkg.equals(pkg)) return false;
-        String x = norm(r.label), l = norm(label);
-        if (x.isEmpty() || !(l.equals(x) || l.startsWith(x + " "))) return false;
+        String x = norm(r.label), l = norm(ordinaryName(label));
+        if (x.isEmpty() || !l.equals(x)) return false;
         return dirMatch(r.dir, dir);
     }
 
@@ -443,6 +465,7 @@ final class Guard {
     static boolean neverApplies(String request, String label, Boolean checked, java.util.List<Rule> never,
                                 String pkg, String dir) {
         if (never == null || never.isEmpty()) return false;
+        if (!namedOrdinary(label, pkg)) return false;
         if (askedOrdinary(request, label, checked)) return false;
         for (Rule r : never) if (ruleMatches(r, label, pkg, dir)) return true;
         return false;
@@ -454,13 +477,15 @@ final class Guard {
     }
 
     static void keepAlways(android.content.Context c, String label, String pkg, String app, String dir) {
-        if (!namedOrdinary(label, pkg)) return;
-        addRule(c, "allow", new Rule(label, pkg, app, dir));
+        String name = ordinaryName(label);
+        if (!namedOrdinary(name, pkg)) return;
+        addRule(c, "allow", new Rule(name, pkg, app, dir));
     }
 
     static void keepNever(android.content.Context c, String label, String pkg, String app, String dir) {
-        if (!namedOrdinary(label, pkg)) return;
-        addRule(c, "never", new Rule(label, pkg, app, dir));
+        String name = ordinaryName(label);
+        if (!namedOrdinary(name, pkg)) return;
+        addRule(c, "never", new Rule(name, pkg, app, dir));
     }
 
     private static boolean sameThing(Rule a, Rule b) {
@@ -548,6 +573,7 @@ final class Guard {
 
     static boolean listed(android.content.Context c, String list, String label, String pkg, String dir) {
         if (label == null) return false;
+        if (dir != null && !namedOrdinary(label, pkg)) return false;
         for (Rule r : rules(c, list)) {
             if (ruleMatches(r, label, pkg, dir)) return true;
         }
@@ -874,12 +900,76 @@ final class Guard {
     /** The person took the phone, or gave it back: an OK from before isn't for the screen there is now. */
     static synchronized void screenTaken() {
         approvedAt = 0;
+        clearSendMark();
     }
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */
     static synchronized void forget(String chat) {
         if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
+        pendingSend.entrySet().removeIf(e -> e.getValue().who == null || java.util.Objects.equals(e.getValue().who, chat));
+    }
+
+    private static String jobId() {
+        String run = McpServer.CALLER_RUN.get();
+        if (run != null && !run.isEmpty()) return "run:" + run;
+        String w = who();
+        if (w != null && !w.isEmpty()) return "who:" + w;
+        return "none";
+    }
+
+    /**
+     * Confirm for a send: a later press in this app that is not Back, Up, Close, Cancel, Search, a text box or a
+     * scroll gets a send card, even if the button is not recognised as Send. Back/Close/Cancel keep the mark.
+     * Attach, Add attachment and Emoji get no card. A contact-list row gets the card. The mark ends when the app is
+     * left, the job ends, or an approved press emptied a text box that had text.
+     */
+    static synchronized void markSendConfirm(String pkg) {
+        pendingSend.put(jobId(), new SendMark(pkg == null || pkg.isEmpty() ? null : pkg, who(),
+                McpServer.CALLER_RUN.get()));
+    }
+
+    /**
+     * True when this press should get a send card because of the confirm mark. Harmless nav, a text box, Attach,
+     * Add attachment and Emoji do not; an icon with no label does. Leaving the app ends this job's mark.
+     */
+    static synchronized boolean forceSendCard(String pkg, String label, String viewId, boolean textBox) {
+        SendMark m = pendingSend.get(jobId());
+        if (m == null || m.pkg == null) return false;
+        if (m.who != null && !java.util.Objects.equals(m.who, who())) return false;
+        if (pkg == null) return false;
+        if (!m.pkg.equals(pkg)) {
+            pendingSend.remove(jobId());
+            return false;
+        }
+        if (textBox) return false;
+        if (harmlessNav(label, viewId)) return false;
+        if (namedAttachOrEmoji(label)) return false;
+        return true;
+    }
+
+    private static boolean namedAttachOrEmoji(String label) {
+        if (label == null) return false;
+        String l = label.trim();
+        return eqWord(l, "attach") || eqWord(l, "add attachment") || eqWord(l, "emoji");
+    }
+
+    /**
+     * After an approved press: end this job's mark only if a text box that had text is empty now.
+     * An empty or unreadable box at any other time ends nothing.
+     */
+    static synchronized void endSendMarkIfCleared(String before, String after) {
+        if (before == null || before.trim().isEmpty()) return;
+        if (after == null || !after.trim().isEmpty()) return;
+        pendingSend.remove(jobId());
+    }
+
+    private static void clearSendMark() {
+        pendingSend.clear();
+    }
+
+    static synchronized void sendCardShown() {
+        // the mark stays through the card; leaving the app, the job ending, or a cleared box end it
     }
 
     /** Use the pending approval, if any (one approval, one action). */
@@ -908,22 +998,65 @@ final class Guard {
      * An approval whose text was only about sending doesn't cover it, and stays for the send it was given for.
      */
     static synchronized boolean takeApproval(boolean send, String content, boolean otherRisk) {
+        if (send) return false;
+        if (otherRisk && !send) return false;
         if (otherRisk && approvedSendOnly && approvedAt != 0) return false;
         if (approvedAt == 0 || !java.util.Objects.equals(approvedFor, who())
                 || !java.util.Objects.equals(approvedRun, McpServer.CALLER_RUN.get())) return false;
-        boolean ok = System.currentTimeMillis() - approvedAt < APPROVAL_USE_MS && (send || !approvedAuto)
-                && (content == null || approvedText != null && plain(approvedText).contains(plain(content)));
+        boolean textOk = content == null || approvedText != null && plain(approvedText).contains(plain(content));
+        boolean ok = System.currentTimeMillis() - approvedAt < APPROVAL_USE_MS && !approvedAuto && textOk;
         approvedAt = 0;
         return ok;
     }
 
     /**
-     * As above, for one of the three things that always need a yes: an approval covers paying or deleting only when
-     * its own text said so ("Send" in a money app: the send it was given for).
+     * As above, for one of the three things that always need a yes: paying, deleting and sending never use an
+     * earlier yes. The card at the press is the yes, used at once for that one press.
      */
     static synchronized boolean takeApproval(Must must, boolean send, String content, boolean otherRisk) {
-        if (must == Must.DELETE && !says(approvedText, DELETE) || must == Must.PAY && otherRisk && !says(approvedText, PAY)) return false;
+        if (must == Must.PAY || must == Must.DELETE || must == Must.SEND || send) return false;
+        if (must == null && otherRisk) return false;
         return takeApproval(send, content, otherRisk);
+    }
+
+    /**
+     * App, window title, text box and button as they stood when the send/pay/delete card was shown, or as the
+     * screen shows them just before the press. A missing field does not match a value.
+     */
+    static final class ScreenSnap {
+        final String app, title, text, button, attachName;
+        /** null: Maya can't tell; true: an attachment is there; false: none. */
+        final Boolean attach;
+
+        ScreenSnap(String app, String title, String text, String button, boolean attach) {
+            this(app, title, text, button, attach, null);
+        }
+
+        ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName) {
+            this.app = blankToNull(app);
+            this.title = blankToNull(title);
+            this.text = blankToNull(text);
+            this.button = blankToNull(button);
+            this.attach = attach;
+            this.attachName = blankToNull(attachName);
+        }
+
+        boolean same(ScreenSnap o) {
+            if (o == null) return false;
+            return fieldEq(app, o.app) && fieldEq(title, o.title) && fieldEq(text, o.text) && fieldEq(button, o.button)
+                    && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName);
+        }
+
+        private static String blankToNull(String s) {
+            return s == null || s.trim().isEmpty() ? null : s.trim();
+        }
+
+        /** A missing field does not match a value; two missing fields are the same screen. */
+        private static boolean fieldEq(String a, String b) {
+            if (a == null && b == null) return true;
+            if (a == null || b == null) return false;
+            return a.equals(b);
+        }
     }
 
     /** For comparing what was approved with what's sent: case, spacing and quote styles don't matter. */
@@ -1168,7 +1301,8 @@ final class Guard {
 
     /**
      * On a settings surface, ask is the default. A press passes without a card only when it is Back, search,
-     * opening or closing the panel, or opening a page; or an ordinary switch the owner asked for exactly.
+     * opening or closing the panel, or opening a page. An ordinary switch or slider still asks when the
+     * owner asked for that change.
      */
     static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,
             String request) {
@@ -1184,13 +1318,13 @@ final class Guard {
         if (settingsButton(cls, label, viewId)) return true;
         boolean control = checkable || sliderClass(cls);
         if (!control) return false; // opening a page, Back, search, the panel
-        return !askedOrdinary(request, label, checked);
+        return true;
     }
 
     static String settingsKind(AccessibilityNodeInfo n, String activity) {
         for (int i = 0; n != null && i < 8; i++, n = n.getParent()) {
             String cls = str(n.getClassName());
-            if (activity != null && !activity.isEmpty()) cls = cls + " " + activity;
+            if (activity != null && !activity.isEmpty()) cls = (cls == null ? "" : cls) + " " + activity;
             String k = securityKind(str(n.getPackageName()), n.getViewIdResourceName(), buttonLabel(n), cls,
                     n.isCheckable());
             if (k != null) return k;
@@ -1204,12 +1338,12 @@ final class Guard {
         if (settingsKind(n, activity) != null) return true;
         String pkg = str(n.getPackageName());
         String cls = str(n.getClassName());
-        if (activity != null && !activity.isEmpty()) cls = cls + " " + activity;
+        if (activity != null && !activity.isEmpty()) cls = (cls == null ? "" : cls) + " " + activity;
         AccessibilityNodeInfo sw = switchNode(n);
         boolean checkable = sw != null;
         Boolean checked = sw == null ? null : sw.isChecked();
         if (mustAskSettings(pkg, n.getViewIdResourceName(), buttonLabel(n), cls, checkable, request, checked)) return true;
-        return floor(pkg, n) && !askedOrdinary(request, buttonLabel(n), checked);
+        return floor(pkg, n);
     }
 
     /**
@@ -1452,9 +1586,8 @@ final class Guard {
     }
 
     private static final Pattern ORDINARY = Pattern.compile(
-            "(?i)(wi-?fi|wlan|wifi|bluetooth|brightness|volume|flashlight|torch|aeroplane|airplane|"
-                    + "do not disturb|dnd|auto-?rotate|rotation|battery saver|dark (?:theme|mode)|hotspot|"
-                    + "nfc|night light|extra dim|internet)");
+            "(?i)(wi-?fi|wlan|wifi|bluetooth|brightness|volume|sound mode|ringer|flashlight|torch|"
+                    + "do not disturb|dnd|auto-?rotate|rotation|battery saver|dark (?:theme|mode)|internet)");
     private static final Pattern ACTION = Pattern.compile(
             "(?i)\\b(?:turn|switch|set|change|enable|disable|toggle|lower|raise|increase|decrease|dim|brighten)\\b");
     private static final Pattern NEGATED = Pattern.compile("(?i)\\b(?:do not|don't|dont|never|stop|without)\\b");
@@ -1512,11 +1645,11 @@ final class Guard {
         String id = idTail(viewId);
         if (id.equals("up") || id.equals("home") || id.equals("search") || id.equals("search_src_text")
                 || id.equals("search_button") || id.equals("collapse") || id.equals("expand")
-                || id.equals("close") || id.equals("dismiss") || id.equals("qs_footer")
+                || id.equals("close") || id.equals("dismiss") || id.equals("cancel") || id.equals("qs_footer")
                 || id.equals("quick_settings_panel")) return true;
         String l = label == null ? "" : label.trim();
         return eqWord(l, "back") || eqWord(l, "up") || eqWord(l, "search") || eqWord(l, "close")
-                || eqWord(l, "dismiss") || eqWord(l, "navigate up");
+                || eqWord(l, "dismiss") || eqWord(l, "navigate up") || eqWord(l, "cancel");
     }
 
     private static boolean eqWord(String label, String word) {

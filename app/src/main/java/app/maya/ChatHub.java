@@ -4124,6 +4124,14 @@ final class ChatHub {
         }
     }
 
+    /** First shop page with a price: the agent says that result now. Null when this screen is not that page. */
+    String takeFirstShop(String chat, String screen) {
+        Sessions.Session s = byId(chat);
+        if (s == null || !s.running || s.search == null || screen == null) return null;
+        s.search.screenRead();
+        return s.search.firstShopLine(screen);
+    }
+
     /**
      * The user's notes (and, when due, the one search reminder) for Claude Code's or OpenCode's step hook:
      * "id\ntext", or "" when there are none, the run was stopped, or some are on their way already. They stay Maya's
@@ -4941,10 +4949,11 @@ final class ChatHub {
     }
 
     /** The person's last message in this chat, for a retry when the failed run has no saved prompt. */
-    /** maya-run's page reads argument: the limit of a watched look-up, else "". */
+    /** maya-run's page reads argument: the limit of a watched look-up, with s when it is shopping, else "". */
     private static String pageReads(Sessions.Session ses, String request) {
         int n = ses.parent.isEmpty() && ses.member.isEmpty() ? SearchWatch.pageReads(request) : 0;
-        return n > 0 ? String.valueOf(n) : "";
+        if (n <= 0) return "";
+        return SearchWatch.shoppingLookUp(request) ? n + "s" : String.valueOf(n);
     }
 
     private static String lastUserPrompt(Sessions.Session ses) {
@@ -5014,7 +5023,10 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
-            if (ses.search != null) ses.search.answered(text);
+            if (ses.search != null) {
+                text = ses.search.markUnconfirmed(text);
+                ses.search.answered(text);
+            }
         }
         sessions.add(ses, kind, text, files);
         if (ses.team != null && ses.parent.isEmpty() && (kind == Bubble.Kind.USER || kind == Bubble.Kind.MAYA)) {
@@ -5355,6 +5367,7 @@ final class ChatHub {
             case "calendar_events": return MayaApp.str(R.string.hub_tool_calendar_events);
             case "call_log": return MayaApp.str(R.string.hub_tool_call_log);
             case "sms_list": return MayaApp.str(R.string.hub_tool_sms_list);
+            case OtpCopy.NAME: return MayaApp.str(R.string.hub_tool_copy_code);
             case "add_calendar_event": return MayaApp.str(R.string.hub_tool_add_event, said(full, in.optString("title"), 40));
             case "wait_for": return MayaApp.str(R.string.hub_tool_wait_for);
             case "do_steps": {

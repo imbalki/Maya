@@ -270,6 +270,7 @@ oc_check() { # oc_check <case> <got> <want>
 }
 q='[.resumed, .title, (.config | if type == "object" then (.compaction | tojson) + " " + (.mcp.servers | keys | join(",")) else . end)] | join(" ")'
 oc_check opencode-page-reads "$(oc_reads runreads 3)" "3"
+oc_check opencode-page-reads-shop "$(oc_reads runreads 5s)" "5"
 oc_check opencode-page-reads-none "$(oc_reads runreads)" ""
 rm -rf "$H/.maya/sessions/runreads"
 rm -f "$H/oc-calls"

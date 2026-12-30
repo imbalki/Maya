@@ -2721,7 +2721,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             SendRules.Store.Rule r = rules.get(i);
             boolean always = r.choice == SendRules.Choice.ALWAYS;
             items[i] = getString(always ? R.string.maya_contact_always : R.string.maya_contact_never) + " \u00b7 "
-                    + getString(always ? R.string.maya_contact_both : r.channel == SendRules.Channel.CALL ? R.string.maya_contact_calls
+                    + getString(r.channel == SendRules.Channel.CALL ? R.string.maya_contact_calls
                     : R.string.maya_contact_texts) + " \u00b7 " + r.name + (always ? " \u00b7 " + r.key.substring(1) : "");
         }
         new android.app.AlertDialog.Builder(this).setTitle(R.string.maya_contact_rules_title)

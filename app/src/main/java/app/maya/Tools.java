@@ -149,15 +149,15 @@ final class Tools {
                         + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
                         + "with your reply (don't look for screenshot files). The reply says how to convert image "
                         + "coordinates to screen pixels. keep=true saves a copy in Pictures/Maya and this chat's files "
-                        + "(default off); private, OTP, bank and password screens are never kept. Sharing or sending that "
-                        + "picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
+                        + "(default off). A private or unknown screen is not kept unless the user asked for a picture; then "
+                        + "one warning first. Sharing or sending that picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
                 props().put("screen", strProp("Only in background mode, where you work on a hidden screen of your own: "
                         + "\"own\" (the default) reads that screen; \"user\" reads the user's real screen instead, read only, "
                         + "e.g. when they ask about what they're looking at. Taps and typing always go to your own screen."))
                         .put("show", boolProp("Put the screenshot in the chat with your reply (true when the user asks "
                                 + "for a screenshot or picture)"))
-                        .put("keep", boolProp("Save a copy in Pictures/Maya and this chat's files (default off). Private, OTP, "
-                                + "bank and password screens are never kept. The reply names the path for share and attach_picture."))));
+                        .put("keep", boolProp("Save a copy in Pictures/Maya and this chat's files (default off). A private or unknown "
+                                + "screen is not kept unless the user asked for a picture. The reply names the path for share and attach_picture."))));
         t.put(tool("wait", "Wait for the UI to settle, up to 10000 ms. To wait for something to happen, wait_for is "
                         + "quicker and surer.",
                 props().put("ms", intProp("Milliseconds")), "ms"));
@@ -261,11 +261,13 @@ final class Tools {
                 "text"));
         t.put(tool("confirm",
                 "Ask the user to approve an action in the Maya bubble and wait for the answer. "
-                        + "REQUIRED before sending messages, posting, buying, deleting, or changing settings. "
+                        + "REQUIRED before posting, sending, buying, deleting, or changing settings. "
                         + "Not for putting something the user asked for in a basket or cart: that is not buying. "
-                        + "One approval covers one named place (site or app) and action: name the site and what is "
-                        + "uploaded, sent or run there (commands like curl too). Another site, or a second try "
-                        + "somewhere else, needs a new confirm first; never upload full content as a test. "
+                        + "Call confirm before a send: it does not show a card; Maya asks at the Send press, and the "
+                        + "card shows who, which app and the text. Call it last, when the receiver, the text and any attachment are in place, directly before pressing Send. "
+                        + "One approval covers one named place (site or app) and action: name "
+                        + "the site and what is uploaded, sent or run there (commands like curl too). Another site, or "
+                        + "a second try somewhere else, needs a new confirm first; never upload full content as a test. "
                         + "Show the exact text or action. Returns APPROVED, DENIED, or CHANGES REQUESTED with "
                         + "what the user wants changed: then make those changes and call confirm again.",
                 props().put("summary", strProp("Exactly what you are about to do, including any text to be sent"))
@@ -710,6 +712,8 @@ final class Tools {
         String reminder = hub.takeSearchReminder(caller);
         if (reminder == null && fresh != null && !hub.wantsAllResults(caller)) reminder = resultsHint(caller, fresh);
         if (reminder != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + reminder));
+        String first = hub.takeFirstShop(caller, fresh);
+        if (first != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + first));
         return r;
     }
 
@@ -1022,6 +1026,10 @@ final class Tools {
                             + "your own there without calling confirm. Apps on Hard or Smart still ask the user.");
                 }
                 String summary = a.getString("summary");
+                if (Guard.mustIn(summary) == Guard.Must.SEND) {
+                    Guard.markSendConfirm(front);
+                    return text("go on, Maya asks at the Send button");
+                }
                 if (!ruleRun() && front != null && Guard.routineText(summary) && Guard.mustIn(summary) == null && Guard.runRule(svc, front)) {
                     // the user allowed this app until the run ends: no card for the agent's question. Nothing is kept
                     // as an approval: the action itself is judged when it comes (see guard: is it a send, in an app
@@ -1036,7 +1044,9 @@ final class Tools {
                 MayaCards.next(about == null ? MayaCards.Action.QUESTION : Guard.cardKind(about));
                 String answer = ask(summary, true, summary, a.optString("say", "").trim());
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
-                if (answer.startsWith("APPROVED")) Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
+                if (answer.startsWith("APPROVED")) {
+                    Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
+                }
                 return text(answer);
             }
             case "ask": {
@@ -1240,6 +1250,7 @@ final class Tools {
             return "BLOCKED: phone commands don't touch the screen or Maya itself. For taps, typing and swipes use the "
                     + "phone tools, which ask the user where they should; Maya's own settings are the user's.";
         }
+        if (OtpCopy.held() && OtpCopy.shellReadsClip(cmd)) return OtpCopy.LEAVE_IT;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
@@ -1447,14 +1458,15 @@ final class Tools {
             "team", "team_change", "team_start", "schedule_message", "add_notification_rule", "cancel_scheduled", "update_maya",
             // (what opens on the user's own screen or reaches the user: the installer, the camera, the share sheet)
             "install_apk", "wait_for_install", "take_photo", "share", "notify", "point_out", "reply_notification",
-            DirectPhone.TEXT, DirectPhone.CALL));
+            DirectPhone.TEXT, DirectPhone.CALL, OtpCopy.NAME));
 
     /** Not for a helper (see Helpers): what reaches the user, the phone's own settings or a later time. */
     private static final java.util.Set<String> HELPER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
             "team", "team_change", "team_start", "phone_shell", "run_on_computer", "install_apk", "update_maya", "wait_for_install", "schedule_message",
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
-            "set_timer", "take_photo", "clipboard_write", "save_to_downloads", DirectPhone.TEXT, DirectPhone.CALL));
+            "set_timer", "take_photo", "clipboard_write", "save_to_downloads", DirectPhone.TEXT, DirectPhone.CALL,
+            OtpCopy.NAME));
 
     /** Tools that act on the screen: the point_out marks go first, as the screen is about to change. */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -1558,7 +1570,7 @@ final class Tools {
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
         // like a tap on Send (in a rule's run, where Trust doesn't apply): the confirm just before covers it, or a card
         // asks now; if the user doesn't answer in time, the reply waits in their list and the run ends
-        if (!Guard.takeApproval(true, text)) { // an approval covers this reply only if it was for this very text
+        if (!Guard.takeApproval(Guard.Must.SEND, true, text, false)) {
             final String forChat = chat;
             MayaCards.next(MayaCards.Action.MESSAGE);
             String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
@@ -3271,6 +3283,7 @@ final class Tools {
             return tapElement(hit, false, false);
         }
         final String press = button(hit); // (read before anyone is asked)
+        if (OtpCopy.held() && OtpCopy.pasteMenu(press)) return OtpCopy.LEAVE_IT;
         String blocked = guard(null, hit, owner);
         if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what's under the finger
@@ -3278,7 +3291,9 @@ final class Tools {
             if (!TapPlan.same(press, button(Guard.nodeAt(windows(), x, y)), true)) return TAP_CHANGED;
         }
         tapping(hit);
+        String beforeDraft = sendDraft();
         boolean ok = gesture(at(x, y), longPress ? 700 : 60);
+        Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
         return tapped(ok, longPress, x, y, was, key, cx, cy, screen);
     }
 
@@ -3372,6 +3387,7 @@ final class Tools {
         if (way == TapPlan.Way.CLICK) note.tool = longPress ? "long_press_click" : "tap_click";
         else note.reach = Guard.reachAt(windows(), aim.x, aim.y);
         final String was = button(n), press = press(way, aim); // (read before anyone is asked: a button's text can be a part of it, read live)
+        if (OtpCopy.held() && (OtpCopy.pasteMenu(press) || OtpCopy.pasteMenu(was))) return OtpCopy.LEAVE_IT;
         String blocked = guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit);
         if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what gets pressed; it may have moved (the keyboard closed)
@@ -3387,12 +3403,14 @@ final class Tools {
         if (way == TapPlan.Way.CLICK) {
             if (!background() && svc.paused()) return "Not tapped: the user has the phone now.";
             HandBack.act();
+            String beforeDraft = sendDraft();
             long from = android.os.SystemClock.elapsedRealtime();
             boolean ok = aim.own.performAction(longPress ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
             pace(PRESS, from);
             if (!ok) return "Not tapped: this element doesn't take a direct click" + (aim.cover == null ? "" : ", and something lies over it")
                     + ". Scroll it to the middle of the screen, or try another route.";
             passThrough(false);
+            Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
             String after = afterAction(print, 1200);
             String done = tapDone(after, longPress);
             if (done != null) after = done;
@@ -3402,7 +3420,9 @@ final class Tools {
                     + (after.isEmpty() ? " Call read_screen to see the result." : after)
                     + (aim.over == TapPlan.Over.MAYBE && after.contains(NOTHING_CHANGED) ? " If it really did nothing, tap it once more: Maya then uses a finger." : "");
         }
+        String beforeDraft = sendDraft();
         boolean ok = gesture(at(aim.x, aim.y), longPress ? 700 : 60);
+        Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
         return tapped(ok, longPress, aim.x, aim.y, print, key, aim.x, aim.y, screen);
     }
 
@@ -3760,6 +3780,7 @@ final class Tools {
             Guard.log("off_limits", "block");
             return ownScreen("taps");
         }
+        try {
         AccessibilityNodeInfo reach = note != null ? note.reach : null;
         AccessibilityNodeInfo picked = element != null ? element : hit;
         if (picked == null) picked = reach;
@@ -3820,6 +3841,14 @@ final class Tools {
             note.mode = mode == null ? "" : mode;
             note.runRule = ruleRun();
         }
+        String viewId = named != null ? named.getViewIdResourceName()
+                : target != null ? target.getViewIdResourceName() : null;
+        boolean textBox = target != null && target.isEditable()
+                || hit != null && hit.isEditable()
+                || named != null && named.isEditable();
+        if (must == null) {
+            if (Guard.forceSendCard(pkg, label, viewId, textBox)) must = Guard.Must.SEND;
+        }
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
             return null;
@@ -3856,20 +3885,21 @@ final class Tools {
                     || (reach != null && Guard.otherRisk(reach)) || settingsAsk);
             Boolean checked = Guard.switchChecked(pressed);
             String dir = Guard.pressDir(checked);
+            String store = Guard.ordinaryName(label);
             Guard.Choice ord = Guard.ordinary(must, send, kind)
-                    ? new Guard.Choice(label, pkg, app, dir, request, checked) : null;
+                    ? new Guard.Choice(store, pkg, app, dir, request, checked) : null;
             if (ord != null && ord.named) {
                 if (Guard.sessionAllows(ord.key())) {
                     if (note != null) note.session = true;
                     Guard.log("session_allow", "go");
                     return null;
                 }
-                if (Guard.listed(svc, "allow", label, pkg, dir)) {
+                if (Guard.listed(svc, "allow", store, pkg, dir)) {
                     if (note != null) note.listedAllow = true;
                     Guard.log("listed_allow", "go");
                     return null;
                 }
-                if (Guard.neverApplies(svc, request, label, checked, pkg, dir)) {
+                if (Guard.neverApplies(svc, request, store, checked, pkg, dir)) {
                     Guard.log("never", "block");
                     return "BLOCKED by Maya's safety rule: the user chose Never for “" + what
                             + "”. Don't retry it; ask the user what they want.";
@@ -3887,6 +3917,12 @@ final class Tools {
         Guard.log("review", "ask");
         return review(what, card, target, draft(),
                 () -> Guard.runRule(svc, str(target.getPackageName())));
+        } catch (InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            Guard.log("safety_error", "ask");
+            return guardAction("Tap “this”", in -> tapCard(null, in), sendDraft(), true, false, false, Guard.Must.SEND);
+        }
     }
 
     /** The text about to be sent, from the field being typed in (it can take a walk of the screen), or null. */
@@ -3894,6 +3930,79 @@ final class Tools {
         AccessibilityNodeInfo field = findFocusedInput();
         CharSequence text = field == null || field.isShowingHintText() ? null : field.getText();
         return text == null ? null : text.toString();
+    }
+
+    /** Draft for the send-mark compare: null if the box can't be read. */
+    private String sendDraft() {
+        try {
+            return draft();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** App, window title, draft and button as this screen shows them now. */
+    private Guard.ScreenSnap screenSnap(String button) {
+        String title = null;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+            CharSequence wt = w.getTitle();
+            if (wt != null && (title == null || w.isActive())) title = wt.toString();
+        }
+        AttachSeen att = composeAttach();
+        return new Guard.ScreenSnap(frontPkg(), title, draft(), button, att.present, att.name);
+    }
+
+    /** What the compose area shows: an attached file, none, or Maya can't tell. */
+    private static final class AttachSeen {
+        Boolean present;
+        String name;
+        static AttachSeen unsure() {
+            AttachSeen a = new AttachSeen();
+            return a;
+        }
+        static AttachSeen none() {
+            AttachSeen a = new AttachSeen();
+            a.present = false;
+            return a;
+        }
+    }
+
+    private AttachSeen composeAttach() {
+        try {
+            AccessibilityNodeInfo field = findFocusedInput();
+            if (field == null) return AttachSeen.unsure();
+            AccessibilityNodeInfo area = field;
+            for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
+            AttachSeen seen = AttachSeen.none();
+            walkComposeAttach(area, seen);
+            return seen;
+        } catch (Exception e) {
+            return AttachSeen.unsure();
+        }
+    }
+
+    private static void walkComposeAttach(AccessibilityNodeInfo n, AttachSeen seen) {
+        if (n == null) return;
+        String id = low(n.getViewIdResourceName());
+        String desc = str(n.getContentDescription());
+        String text = str(n.getText());
+        String joined = (desc + " " + text + " " + id).toLowerCase(Locale.ROOT);
+        boolean namedBtn = n.isClickable() && (eqAttachBtn(desc) || eqAttachBtn(text));
+        if (!namedBtn && (joined.contains("attached") || joined.contains("attachment") || joined.contains("remove attachment"))) {
+            seen.present = true;
+            String label = text == null || text.trim().isEmpty() ? desc : text;
+            if (label != null && !label.trim().isEmpty() && !eqAttachBtn(label)) seen.name = label.trim();
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkComposeAttach(c, seen);
+    }
+
+    private static boolean eqAttachBtn(String label) {
+        if (label == null) return false;
+        String l = label.trim();
+        return l.equalsIgnoreCase("attach") || l.equalsIgnoreCase("add attachment")
+                || l.equalsIgnoreCase("attach file") || l.equalsIgnoreCase("paperclip");
     }
 
     /**
@@ -4004,7 +4113,6 @@ final class Tools {
             if (no != null) Guard.log("pay_refusal", "block");
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
-        // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
         if (Guard.takeApproval(must, send, send ? detail : match, otherRisk || match != null)) {
             if (h != null) h.took = true;
             Guard.log("takeApproval", "go");
@@ -4018,9 +4126,16 @@ final class Tools {
             return null;
         }
         Guard.log(h != null && h.why != null && !h.why.isEmpty() ? h.why : "card", "ask");
-        String summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
-                : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
-                ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
+        boolean snap = must == Guard.Must.SEND || send || must == Guard.Must.PAY || must == Guard.Must.DELETE;
+        Guard.ScreenSnap before = snap ? screenSnap(what) : null;
+        String summary;
+        if (must == Guard.Must.SEND || send) {
+            summary = sendCard(before);
+        } else {
+            summary = detail == null || detail.trim().isEmpty() ? card.apply(app)
+                    : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
+                    ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
+        }
         CARD_SHOWN.set(true);
         waits();
         MayaCards.next(must == null && send ? MayaCards.Action.MESSAGE : Guard.cardKind(must));
@@ -4061,10 +4176,31 @@ final class Tools {
                     + "ask the user what they want.";
         }
         String answer = ask(summary, send, what);
-        if (answer.startsWith("APPROVED")) return null;
+        if (must == Guard.Must.SEND || send) Guard.sendCardShown();
+        if (answer.startsWith("APPROVED")) {
+            if (before != null && !before.same(screenSnap(what))) {
+                Guard.log("screen_changed", "ask");
+                return guardAction(what, card, detail, send, byRule, otherRisk, must, match, ord);
+            }
+            return null;
+        }
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "
                 + "ask the user what they want.";
+    }
+
+    private String sendCard(Guard.ScreenSnap s) {
+        String who = s == null || s.title == null ? "Maya can't see who this goes to" : s.title;
+        String app = frontName();
+        StringBuilder b = new StringBuilder();
+        b.append(app).append('\n').append(who);
+        if (s != null && s.text != null) b.append('\n').append(svc.getString(R.string.tools_card_quote, s.text));
+        if (s != null && Boolean.TRUE.equals(s.attach)) {
+            b.append('\n').append(s.attachName != null ? "with " + s.attachName : "with an attachment");
+        } else if (s == null || s.attach == null) {
+            b.append('\n').append("Maya can't tell if something is attached");
+        }
+        return b.toString();
     }
 
     /**
@@ -4113,6 +4249,11 @@ final class Tools {
         return s == null ? null : s.toString();
     }
 
+    /** Lowercase, never null: a missing class, id, text or description is "". */
+    static String low(CharSequence s) {
+        return s == null ? "" : s.toString().toLowerCase(Locale.ROOT);
+    }
+
     private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo n, boolean longPress) {
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 8; i++) {
@@ -4140,6 +4281,8 @@ final class Tools {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
+        String leave = OtpCopy.refuseText(text);
+        if (leave != null) return leave;
         REC_NODE.set(target);
         if (!memory().empty()) memory().used(TapMemory.lines(screenPrint()));
         REST.remove(); // (the tap into the field was before this)
@@ -4216,6 +4359,7 @@ final class Tools {
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
+            String beforeDraft = sendDraft();
             Thread.sleep(150);
             HandBack.act();
             CharSequence sendsIn = target.getPackageName();
@@ -4225,6 +4369,7 @@ final class Tools {
                 used(sendsIn);
                 settle(before, false, Settle.APPEAR_MS); // the screen given with the answer is the one it led to
             }
+            Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
             result += sent ? " Pressed enter: submitted." : " Enter action not supported here; tap the send button instead.";
         }
         return result;
@@ -4288,6 +4433,7 @@ final class Tools {
      * False when the field won't paste; the caller then sets the text.
      */
     private boolean paste(AccessibilityNodeInfo target, CharSequence cur, String text, boolean append) {
+        if (OtpCopy.held()) return false;
         ClipboardManager cm = svc.getSystemService(ClipboardManager.class);
         if (cm == null) return false;
         int len = cur == null ? 0 : cur.length();
@@ -4535,6 +4681,7 @@ final class Tools {
     }
 
     private String press(String button) {
+        if (OtpCopy.held() && OtpCopy.pasteMenu(button)) return OtpCopy.LEAVE_IT;
         if (background()) {
             if (!"back".equals(button)) return "In background mode there's only Back: Home, Recents and the notification "
                     + "shade belong to the user's real screen. Use open_app to switch apps.";
@@ -5178,7 +5325,7 @@ final class Tools {
         return null;
     }
 
-    private JSONObject picture(Bitmap full, boolean show, boolean keep) throws JSONException {
+    private JSONObject picture(Bitmap full, boolean show, boolean keep) throws Exception {
         float scale = Math.min(1f, (float) SCREENSHOT_SHORT_SIDE / Math.min(full.getWidth(), full.getHeight()));
         Bitmap small = scale < 1f
                 ? Bitmap.createScaledBitmap(full, Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true)
@@ -5199,50 +5346,135 @@ final class Tools {
                 .put(new JSONObject().put("type", "text").put("text", note)));
     }
 
+    /** How a keep=true screenshot is stored: never, after one card, or without a question. */
+    enum KeepHow { NEVER, ASK, AUTO }
+
     /**
-     * Private, OTP, bank and password screens stay out of the gallery. Unknown owner is private.
-     * moneyApp/buyingUnread cover bank, pay and wallet names even without a context.
+     * Kept without a question only in a look-up, on a browser or shop page with no private content.
+     * Bank, payment, authenticator and password apps and the notification panel, a password field and
+     * OTP words are NEVER: not kept when the user did not ask for a picture; a warning card when they
+     * did. Unknown apps and a capped or unreadable page are ASK: the same. Shop pages that only name
+     * UPI or a PIN code stay ordinary.
      */
+    static KeepHow keepHow(String pkg, boolean password, boolean otpOrCard, boolean capped, boolean unreadable) {
+        if (keepNeverApp(pkg) || password || otpOrCard) return KeepHow.NEVER;
+        if (pkg == null || pkg.isEmpty() || capped || unreadable) return KeepHow.ASK;
+        return keepAutoApp(pkg) ? KeepHow.AUTO : KeepHow.ASK;
+    }
+
     static boolean keepForbidden(String pkg, boolean passwordField) {
-        if (pkg == null || pkg.isEmpty() || passwordField) return true;
+        return keepHow(pkg, passwordField, false, false, false) == KeepHow.NEVER;
+    }
+
+    static boolean keepAutoApp(String pkg) {
+        return Guard.shopOrBrowser(pkg);
+    }
+
+    static boolean keepNeverApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
         String p = pkg.toLowerCase(Locale.ROOT);
         if (p.contains("password") || p.contains("keepass") || p.contains("bitwarden")
                 || p.contains("lastpass") || p.contains("1password") || p.contains("authenticator")
-                || p.contains("otp")) return true;
+                || p.contains("otp") || p.contains("systemui")) return true;
         return Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg);
     }
 
-    private boolean passwordOnScreen() {
+    private static final java.util.regex.Pattern KEEP_SECRET = java.util.regex.Pattern.compile(
+            "(?i)otp|one[ -]?time|verification code|sms code|cvv|cvc|card number"
+                    + "|expir(?:y|ation) date|mm\\s*/\\s*yy|ifsc|iban|account number"
+                    + "|available balance|net banking|seed phrase|recovery phrase|backup codes");
+    /** Shown password, PIN, passcode, recovery code, UPI ID, Aadhaar, PAN: only with a value next to the word. */
+    private static final java.util.regex.Pattern KEEP_SECRET_VALUE = java.util.regex.Pattern.compile(
+            "(?i)(?:shown\\s+)?(?:password|passcode|recovery code|upi\\s*id|aadhaar|aadhar|"
+                    + "(?<![a-z])pan(?![a-z])|(?<![a-z])(?:m?pin)(?![a-z])(?!\\s*code))"
+                    + "[\\s:=#\\-]*"
+                    + "(?:\\d{3,}|\\S+@\\S+|[A-Z]{5}\\d{4}[A-Z]|[A-Za-z]{4,}|\\S{2,}\\d)"
+                    + "|(?i)\\bupi\\b[\\s:=#\\-]*\\S+@\\S+");
+    private static final java.util.regex.Pattern KEEP_ASKED = java.util.regex.Pattern.compile(
+            "(?i)\\b(?:screen\\s*shots?|pictures?|photos?|photographs?)\\b");
+
+    static boolean keepSecretWords(String s) {
+        return s != null && !s.isEmpty() && (KEEP_SECRET.matcher(s).find() || KEEP_SECRET_VALUE.matcher(s).find());
+    }
+
+    /** The owner asked for a picture in their own message in this job. */
+    static boolean keepAsked(String request) {
+        return request != null && KEEP_ASKED.matcher(request).find();
+    }
+
+    /** One walk of the screen for keep: password, OTP/card words, node cap, nothing readable. */
+    static final class KeepPage {
+        boolean password, otpOrCard, capped, unreadable;
+    }
+
+    private KeepPage lookKeepPage() {
+        KeepPage page = new KeepPage();
         try {
             int[] left = {400};
+            boolean any = false;
             for (AccessibilityWindowInfo w : windows()) {
-                if (passwordIn(FreshTree.root(w), left)) return true;
+                AccessibilityNodeInfo root = FreshTree.root(w);
+                if (root != null) any = true;
+                walkKeep(root, left, page);
+                if (page.password || page.otpOrCard) return page;
             }
+            if (!any) page.unreadable = true;
+            if (left[0] <= 0) page.capped = true;
         } catch (Exception e) {
-            return true;
+            page.unreadable = true;
         }
-        return false;
+        return page;
     }
 
-    private static boolean passwordIn(AccessibilityNodeInfo n, int[] left) {
-        if (n == null || left[0] <= 0) return false;
+    private static void walkKeep(AccessibilityNodeInfo n, int[] left, KeepPage page) {
+        if (n == null) return;
+        if (left[0] <= 0) {
+            page.capped = true;
+            return;
+        }
         left[0]--;
-        if (n.isPassword()) return true;
-        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
-            if (passwordIn(c, left)) return true;
-        }
-        return false;
+        if (n.isPassword()) page.password = true;
+        if (keepSecretWords(str(n.getText())) || keepSecretWords(str(n.getHintText()))
+                || keepSecretWords(str(n.getContentDescription()))) page.otpOrCard = true;
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkKeep(c, left, page);
     }
 
-    private String keepNote(byte[] jpg) {
-        if (keepForbidden(frontPkg(), passwordOnScreen())) {
-            return " Not kept: that screen is private, a password, a bank, or an OTP.";
+    private String keepNote(byte[] jpg) throws InterruptedException {
+        KeepPage page = lookKeepPage();
+        String pkg = frontPkg();
+        KeepHow how = keepHow(pkg, page.password, page.otpOrCard, page.capped, page.unreadable);
+        boolean asked = keepAsked(ChatHub.get(svc).currentRequest());
+        boolean lookUp = SearchWatch.isLookUp(ChatHub.get(svc).currentRequest());
+        if (how == KeepHow.AUTO && !asked && !lookUp) {
+            return " Not kept: the user did not ask for a picture.";
+        }
+        if (how != KeepHow.AUTO) {
+            if (!asked) return " Not kept: the user did not ask for a picture.";
+            String answer = svc.askConfirm(svc.getString(keepWarn(page, pkg)), false);
+            if (!answer.startsWith("APPROVED")) return " Not kept.";
         }
         String name = keepToGallery(jpg);
-        if (name == null) return " Could not keep it in the gallery.";
+        if (name == null) return " Could not keep it: Android would not save the picture.";
         String path = keepToChat(jpg, name);
         if (path == null) return " Kept as Pictures/Maya/" + name + ".";
         return " Kept as Pictures/Maya/" + name + ". Path for share or attach_picture: " + path + ".";
+    }
+
+    /** The one warning line on the keep card for a private, OTP, bank or password screen. */
+    static int keepWarn(KeepPage page, String pkg) {
+        boolean password = page != null && page.password;
+        boolean otpOrCard = page != null && page.otpOrCard;
+        if (password) return R.string.card_keep_password;
+        if (otpOrCard) {
+            if (Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg)) return R.string.card_keep_bank;
+            return R.string.card_keep_otp;
+        }
+        if (Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg)) return R.string.card_keep_bank;
+        String p = pkg == null ? "" : pkg.toLowerCase(Locale.ROOT);
+        if (p.contains("password") || p.contains("keepass") || p.contains("bitwarden")
+                || p.contains("lastpass") || p.contains("1password")) return R.string.card_keep_password;
+        if (p.contains("authenticator") || p.contains("otp")) return R.string.card_keep_otp;
+        return R.string.card_keep_private;
     }
 
     /** Linux path share and attach_picture accept for a picture this chat kept. Null when the chat or name is not theirs. */

@@ -93,11 +93,88 @@ async function isSubagent(ctx, sessionID, cache) {
 }
 
 async function after(ctx, event, cache) {
-  if (!event || event.status !== "completed" || !event.result) return;
+  if (!event) return;
+  hintAfter(event);
+  if (event.status !== "completed" || !event.result) return;
   const sub = await isSubagent(ctx, event.sessionID, cache);
   if (sub !== false) return; // sub-agent, or the lookup failed this time: take nothing
   const text = await takeNotes();
   if (text) append(event.result, text);
+}
+
+// Watched look-ups (MAYA_PAGE_READS): search snippets are not a shop page; the first priced shop page is said now.
+const SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before giving a price. If webfetch fails, open it on the phone.";
+const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, or say which could not be read and why. Exchange: say only 'exchange available, up to X'. Do not work out a price with it.";
+const OPEN_ONCE = "Open this shop's search page once with phone_open_url and read the price there. If that fails too, say in one line which shop could not be read.";
+const PRICE = /(?:₹|\brs\.?|\binr\b|[$€£])\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+\b|\b\d{1,2}(?:,\d{2}){2,}\b/iu;
+const SEARCH_HOST = /^(?:www\.|m\.)?(?:google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|yandex\.[a-z.]+|search\.brave\.com|brave\.com|ecosia\.org|startpage\.com|baidu\.com|qwant\.com)$/i;
+let saidFirst = false;
+let shopPages = 0;
+
+function watchedLookUp() {
+  const limit = parseInt((typeof process !== "undefined" && process.env && process.env.MAYA_PAGE_READS) || "", 10);
+  return limit > 0;
+}
+
+function shoppingLookUp() {
+  const shop = typeof process !== "undefined" && process.env && process.env.MAYA_SHOPPING;
+  return watchedLookUp() && !!shop;
+}
+
+function resultText(result) {
+  if (!result || typeof result !== "object") return "";
+  if (typeof result.content === "string") return result.content;
+  if (Array.isArray(result.content)) {
+    return result.content.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("\n");
+  }
+  if (typeof result.output === "string") return result.output;
+  return "";
+}
+
+function hostOf(url) {
+  if (!url || typeof url !== "string") return "";
+  let u = url.trim().toLowerCase();
+  const scheme = u.indexOf("://");
+  if (scheme >= 0) u = u.slice(scheme + 3);
+  const cut = u.search(/[/?#]/);
+  if (cut >= 0) u = u.slice(0, cut);
+  const colon = u.indexOf(":");
+  if (colon >= 0) u = u.slice(0, colon);
+  return u;
+}
+
+function shopFetchFailed(event) {
+  const tool = event.tool;
+  if (tool !== "webfetch" && tool !== "web_fetch") return false;
+  if (SEARCH_HOST.test(hostOf(event.input && (event.input.url || event.input.uri)))) return false;
+  if (event.status === "error") return true;
+  const t = (resultText(event.result) + " " + (event.error || "")).toLowerCase();
+  if (!t.trim()) return true;
+  return /\b503\b/.test(t) || t.includes("blocked") || t.includes("non 2xx");
+}
+
+function hintAfter(event) {
+  if (!event || !shoppingLookUp()) return;
+  const tool = event.tool;
+  if ((tool === "websearch" || tool === "web_search") && event.status === "completed" && event.result) {
+    append(event.result, SEARCH_TEXT);
+    return;
+  }
+  if (tool !== "webfetch" && tool !== "web_fetch") return;
+  if (SEARCH_HOST.test(hostOf(event.input && (event.input.url || event.input.uri)))) return;
+  if (shopFetchFailed(event)) {
+    if (!event.result) event.result = { content: event.error || "" };
+    append(event.result, OPEN_ONCE);
+    return;
+  }
+  if (event.status !== "completed" || !event.result) return;
+  if (PRICE.test(resultText(event.result))) {
+    shopPages++;
+    if (!saidFirst) {
+      saidFirst = true;
+      append(event.result, FIRST_LINE);
+    }
+  }
 }
 
 // One page read waits 8 s at most (OpenCode's webfetch waits 30 by default; its timeout argument is in seconds).
@@ -136,7 +213,9 @@ async function refuseUnlessLifted() {
       // no answer: the limit stands
     }
   }
-  throw new Error(NO_MORE_READS);
+  throw new Error(shoppingLookUp() && shopPages < 2
+    ? "No more page reads for this look-up. " + OPEN_ONCE
+    : NO_MORE_READS);
 }
 
 export default {

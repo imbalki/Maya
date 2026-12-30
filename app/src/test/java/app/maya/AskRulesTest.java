@@ -33,11 +33,11 @@ public class AskRulesTest {
 
     @Test
     public void goingOnByItselfUsesUpAnEarlierYes() throws Exception {
-        Guard.approved("Send \"hi\" to Anna");
+        Guard.approved("Turn on Bluetooth");
         Guard.screenTaken();
-        assertFalse(Guard.takeApproval(Guard.Must.SEND, true, null, false));
-        Guard.approved("Send \"hi\" to Anna");
-        assertTrue("it was there to use", Guard.takeApproval(Guard.Must.SEND, true, null, false));
+        assertFalse(Guard.takeApproval(false));
+        Guard.approved("Turn on Bluetooth");
+        assertTrue("it was there to use", Guard.takeApproval(false));
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
         String ask = svc.substring(svc.indexOf("String askWithFallback("), svc.indexOf("return \"NO ANSWER in \""));
         assertTrue(ask.contains("Guard.screenTaken();"));

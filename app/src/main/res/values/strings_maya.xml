@@ -54,7 +54,11 @@
     <string name="maya_tool_new_note">Writing a new note</string>
     <string name="maya_contact_this_time">This time</string>
     <string name="maya_contact_always">Always</string>
-    <string name="maya_contact_always_this">Always for this contact (texts and calls)</string>
+    <string name="maya_contact_always_this">Always for this contact here</string>
+    <!-- Chat line when Always sent a text without a card. %1$s contact, %2$s app, %3$s the words. -->
+    <string name="maya_direct_always_sent">Sent to %1$s by %2$s without a card: %3$s</string>
+    <!-- Chat line when Always placed a call without a card. %1$s contact, %2$s app. -->
+    <string name="maya_direct_always_called">Called %1$s by %2$s without a card.</string>
     <string name="maya_contact_both">Texts and calls</string>
     <string name="maya_contact_texts">Texts</string>
     <string name="maya_contact_calls">Calls</string>

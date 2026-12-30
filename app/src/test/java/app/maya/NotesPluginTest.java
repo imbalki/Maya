@@ -20,6 +20,15 @@ public class NotesPluginTest {
         assertTrue("sub-agent sessions have a parent", js.contains("info.parentID"));
         assertTrue("a failed lookup is unknown and not cached", js.contains("return null;") && js.contains("if (sub !== false) return;"));
         assertTrue("adds to the result the model sees", js.contains("result.content"));
+        assertTrue("search snippets are not a shop page", js.contains(SearchWatch.SEARCH_TEXT));
+        assertTrue("first priced shop page is said at once", js.contains(SearchWatch.FIRST_LINE));
+        assertTrue("exchange is on the shop-page line", js.contains("Exchange: say only 'exchange available, up to X'"));
+        assertTrue("failed shop page or one-shop cap opens the phone once", js.contains(SearchWatch.OPEN_ONCE));
+        assertTrue("a 503 or blocked fetch still gets the phone line", js.contains("function shopFetchFailed")
+                && js.contains("event.status === \"error\""));
+        assertTrue("the page-read cap with one shop still allows the phone try", js.contains("shopPages < 2"));
+        assertTrue("shop-page hints are only for shopping look-ups", js.contains("MAYA_SHOPPING")
+                && js.contains("function shoppingLookUp()"));
         assertFalse("never writes the run's token to a file", js.contains("writeFile") || js.contains("appendFile"));
         assertFalse("silent in OpenCode's logs", js.contains("console."));
     }
@@ -34,6 +43,7 @@ public class NotesPluginTest {
         assertFalse("does not touch the person's plugins folder", run.contains(".config/opencode/plugins"));
         assertTrue("same notes address and run token as Claude's hook",
                 run.contains("MAYA_NOTES_URL=\"$URL/notes\" MAYA_NOTES_TOKEN=\"$TOKEN\""));
+        assertTrue("shopping look-ups pass MAYA_SHOPPING", run.contains("MAYA_SHOPPING="));
         assertTrue(run.contains("{plugins:[$notes]}"));
         assertTrue(run.contains("[\"-opencode.tools\"] + (if $notes != \"\" then [$notes] else [] end)"));
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");

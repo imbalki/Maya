@@ -311,7 +311,7 @@ final class DirectPhone implements DirectRules.Phone {
         List<String> options = new ArrayList<>();
         List<DirectRules.Pick> picks = new ArrayList<>();
         add(options, picks, R.string.maya_contact_this_time, DirectRules.Pick.THIS_TIME);
-        if (!DirectRules.ASK_EVERY_MESSAGE && !call && t.name != null) {
+        if (DirectRules.offersAlways(DirectRules.ASK_EVERY_MESSAGE, ch, t)) {
             add(options, picks, R.string.maya_contact_always_this, DirectRules.Pick.ALWAYS);
         }
         if (!call) add(options, picks, R.string.maya_direct_change, DirectRules.Pick.CHANGE);
@@ -350,6 +350,21 @@ final class DirectPhone implements DirectRules.Phone {
         }, START_MS, this::over);
         return start == NewNote.Start.TOO_LATE ? DirectRules.Went.FAILED // (it doesn't start any more)
                 : start == NewNote.Start.UNSURE ? DirectRules.Went.UNSURE : how[0];
+    }
+
+    @Override
+    public void notedAlways(SendRules.Channel ch, DirectRules.Target t, String text) {
+        if (chat == null) return;
+        String who = DirectRules.alwaysWho(t);
+        String app = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_saved_calls : R.string.maya_saved_texts);
+        final String line = ch == SendRules.Channel.CALL
+                ? svc.getString(R.string.maya_direct_always_called, who, app)
+                : svc.getString(R.string.maya_direct_always_sent, who, app, text == null ? "" : text);
+        svc.runOnMain(() -> {
+            ChatHub hub = ChatHub.get(svc);
+            Sessions.Session s = hub.sessions.find(chat);
+            if (s != null) hub.note(s, Bubble.Kind.STEP, line);
+        });
     }
 
     @Override

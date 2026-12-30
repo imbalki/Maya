@@ -421,6 +421,7 @@
     <string name="card_label_queue">%1$s · 1 OF %2$d</string>
     <!-- Buttons side by side at the bottom of the card: keep them short. -->
     <string name="card_deny">Deny</string>
+    <string name="card_no">No</string>
     <!-- Verb: the user says what the agent should change instead of approving. -->
     <string name="card_change">Change</string>
     <string name="card_approve">Approve</string>
@@ -434,6 +435,16 @@
     <string name="card_never">Never</string>
     <!-- One-time card when a buying screen cannot be read. %1$s: the app's name. -->
     <string name="card_unread_buy">I can\'t read this screen. Tap here in %1$s?</string>
+    <!-- One-time card: keep this screenshot in Pictures/Maya and this chat. -->
+    <string name="card_keep_picture">Keep a picture of this screen?</string>
+    <!-- Warning on the keep card when the screen shows a one-time code. -->
+    <string name="card_keep_otp">This picture shows a one-time code. Anyone who can see your photos can see it.</string>
+    <!-- Warning on the keep card when the screen shows a bank or payment page. -->
+    <string name="card_keep_bank">This picture shows a bank or payment screen. Anyone who can see your photos can see it.</string>
+    <!-- Warning on the keep card when the screen shows a password. -->
+    <string name="card_keep_password">This picture shows a password. Anyone who can see your photos can see it.</string>
+    <!-- Warning on the keep card when the screen is otherwise private (notification panel, password app). -->
+    <string name="card_keep_private">This picture shows a private screen. Anyone who can see your photos can see it.</string>
     <!-- Hint in the text field after tapping Change. -->
     <string name="card_change_hint">What should change?</string>
     <!-- Hint in the text field when typing an answer to a question. -->
@@ -1848,6 +1859,8 @@
     <string name="tools_card_open_url">Open %1$s</string>
     <string name="tools_card_clipboard">Let the agent read what you last copied?</string>
     <string name="tools_card_location">Share this phone\'s location with the agent?</string>
+    <!-- Ordinary media-volume change from the media tool. %1$d: 0 to 100. -->
+    <string name="tools_card_volume">Set media volume to %1$d%%?</string>
     <string name="tools_photo_why">Take a photo: %1$s</string>
     <!-- %1$s = the action (e.g. Tap “Send” in WhatsApp); on the next line, %2$s = what it would send, or why Maya asks. -->
     <string name="tools_card_detail">%1$s:\n%2$s</string>
@@ -2779,10 +2792,13 @@
     <string name="tool_call_log_info">Recent calls: who, when, how long; needs background mode</string>
     <string name="tool_sms_list">Read SMS</string>
     <string name="tool_sms_list_info">Recent text messages; needs background mode</string>
+    <string name="tool_copy_code">Copy a one-time code</string>
+    <string name="tool_copy_code_info">Copies the newest SMS code to the clipboard; Maya asks first</string>
     <string name="tools_sms_codes">Show codes in SMS</string>
     <string name="tools_sms_codes_info">One-time codes and PINs in messages show as [code hidden] unless this is on</string>
     <string name="hub_tool_call_log">Reading the call log</string>
     <string name="hub_tool_sms_list">Reading SMS</string>
+    <string name="hub_tool_copy_code">Copying a one-time code</string>
     <string name="setup_face_too_big">That animation is over 16 MB, so the bubble shows it as a still picture.</string>
     <string name="background_older">The helper from before the update still runs, so background chats may still work. Maya needs Wireless debugging once to start the new one: tap Start now.</string>
 
