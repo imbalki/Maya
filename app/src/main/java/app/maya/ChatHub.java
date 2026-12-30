@@ -4573,6 +4573,12 @@ final class ChatHub {
         if (w != null && res != null) w.recordShopPage(res);
     }
 
+    /** Enforces at most one pre-search question card in a shopping look-up before any search begins. */
+    String claimPreSearchAsk(String chat, boolean handsOn) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        return w == null ? null : w.claimPreSearchAsk(handsOn);
+    }
+
     /** Handles {@code show_prices(items)} on this chat's search watch (any thread). */
     String showPrices(String chat, JSONArray items) {
         return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items);
@@ -5947,6 +5953,7 @@ final class ChatHub {
             case DirectPhone.TEXT: return MayaApp.str(R.string.maya_tool_send_text); // (who and what: on the card only)
             case DirectPhone.CALL: return MayaApp.str(R.string.maya_tool_call_contact);
             case DirectPhone.SEARCH: return MayaApp.str(R.string.maya_tool_contacts_search);
+            case DirectPhone.OPEN_CHAT: return MayaApp.str(R.string.maya_tool_open_chat);
             case GalleryAttach.NAME: return MayaApp.str(R.string.maya_tool_attach_picture);
             case "save_to_downloads": return MayaApp.str(R.string.hub_tool_save_downloads, said(full, in.optString("path").replaceAll(".*/", ""), 40));
             case "device_status": return MayaApp.str(R.string.hub_tool_device_status);

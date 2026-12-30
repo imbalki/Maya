@@ -104,7 +104,8 @@ const freshRun = async (tag) => {
 
 {
   const SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
-    + "shop's own page (sorted search pages first) before giving a price.";
+    + "shop's own page (sorted search pages first) before giving a price. Any price only seen in search "
+    + "results must be called 'seen in search results, not checked', never 'cheapest'.";
   const FIRST_LINE = "Read the page and take the current price of the exact asked version — not a "
     + "struck-out (was) price, add-on, or similar product; if the page shows another version, say so. "
     + "Say this shop's result in one line before your next step. Then a second shop, "

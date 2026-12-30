@@ -39,7 +39,7 @@ final class ShopPage {
     static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 20_000, MAX_REDIRECTS = 5;
     static final int MAX_HTML_BYTES = 2 * 1024 * 1024, MAX_CHARS = 6_000, MAX_PRICE_ITEMS = 3;
     static final long ROUND_TOLERANCE = 100L;
-    static final String SEARCH_ONLY_NOTE = "from search results, not confirmed on the shop's page";
+    static final String SEARCH_ONLY_NOTE = "seen in search results, not checked";
     static final String NO_PRICE_EXCHANGE_LINE = "The shop shows the exchange value only after your phone is named.";
     static final String MOBILE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
@@ -77,20 +77,28 @@ final class ShopPage {
     static final class ChoiceRow {
         static final String TRY_ANOTHER = "Try another shop", OPEN_PAGE = "Open the page";
         final String shop, site, url, reason;
+        final boolean backgroundOnly;
         volatile boolean usedCheck, usedOther;
         ChoiceRow(String shop, String site, String url, String reason, boolean usedCheck, boolean usedOther) {
+            this(shop, site, url, reason, usedCheck, usedOther, false);
+        }
+        ChoiceRow(String shop, String site, String url, String reason, boolean usedCheck, boolean usedOther, boolean backgroundOnly) {
             this.shop = shop == null ? "This shop" : shop; this.site = nn(site); this.url = nn(url);
             this.reason = nn(reason); this.usedCheck = usedCheck; this.usedOther = usedOther;
+            this.backgroundOnly = backgroundOnly;
         }
         static ChoiceRow of(Result r) {
+            return of(r, false);
+        }
+        static ChoiceRow of(Result r, boolean backgroundOnly) {
             if (r == null || r.ok || r.failureKind == FailureKind.NONE || r.failureKind == FailureKind.SAFETY_BLOCKED) return null;
             boolean browserFailed = r.failureKind == FailureKind.BROWSER_FAILED;
             return new ChoiceRow(shopDisplayName(r.url, r.site), r.site, r.url,
-                    browserFailed ? shortFailureReason(r.reason) : "", browserFailed, false);
+                    browserFailed ? shortFailureReason(r.reason) : "", browserFailed, false, !browserFailed && backgroundOnly);
         }
         boolean offersBrowserCheck() { return reason.isEmpty(); }
         String label() { return reason.isEmpty() ? shop + " could not be read automatically." : shop + " could not be read (" + reason + ")."; }
-        String checkLabel() { return "Check " + shop + " in the browser"; }
+        String checkLabel() { return backgroundOnly ? "Open " + shop + " on the phone" : "Check " + shop + " in the browser"; }
         synchronized boolean claimCheck() { if (usedCheck) return false; usedCheck = true; return true; }
         synchronized void unclaimCheck() { usedCheck = false; }
         synchronized boolean claimOther() { if (usedOther) return false; usedOther = true; return true; }
@@ -100,12 +108,13 @@ final class ShopPage {
             if (!reason.isEmpty()) o.put("r", reason);
             if (usedCheck) o.put("uc", true);
             if (usedOther) o.put("uo", true);
+            if (backgroundOnly) o.put("bg", true);
             return o;
         }
         static ChoiceRow fromJson(JSONObject o) {
             if (o == null || o.optString("s", "").isEmpty()) return null;
             return new ChoiceRow(o.optString("s", ""), o.optString("h", ""), o.optString("u", ""),
-                    o.optString("r", ""), o.optBoolean("uc"), o.optBoolean("uo"));
+                    o.optString("r", ""), o.optBoolean("uc"), o.optBoolean("uo"), o.optBoolean("bg"));
         }
     }
 
@@ -222,9 +231,61 @@ final class ShopPage {
 
     private static final Pattern SIGN_IN_PATH = Pattern.compile(
             "(?i)(?:^|/)(?:ap/signin|signin|sign-in|login|log-in|account/login|auth/login|oauth|accounts\\.google)(?:[/?#]|$)");
-    private static final Pattern BACKGROUND_ONLY = Pattern.compile("(?iu)\\b(?:in\\s+the\\s+background|without\\s+apps?|no\\s+apps?)\\b");
+    private static final Pattern BACKGROUND_ONLY = Pattern.compile(
+            "(?iu)(?:\\b(?:in\\s+(?:the\\s+)?background|from\\s+(?:the\\s+)?background|background\\s+(?:only|mode)|"
+                    + "just\\s+tell\\s+me|without\\s+(?:opening\\s+)?(?:any\\s+)?apps?|no\\s+apps?|"
+                    + "(?:do\\s+not|don['\u2019]?t|never)\\s+open\\s+(?:any\\s+)?(?:apps?|pages?|shops?|sites?|websites?|links?|anything|the\\s+(?:app|phone|browser|screen|shop|site)|it\\s+on\\s+(?:the\\s+)?phone)|"
+                    + "(?:stay|keep)\\s+off\\s+(?:the\\s+|my\\s+)?screen|"
+                    + "without\\s+(?:using|touching|opening)\\s+(?:the\\s+|my\\s+)?(?:phone(?:'s)?\\s+)?screen)\\b"
+                    + "|^\\s*background\\b"
+                    + "|\\b(?:check(?:ing)?|work(?:ing)?|run(?:ning)?|search(?:ing)?|look(?:ing)?(?:\\s+it)?\\s+up|browse|browsing|find(?:ing)?(?:\\s+it)?|stay(?:ing)?|do(?:ing)?\\s+(?:it|this))\\s+(?:in\\s+)?(?:the\\s+)?background\\b)");
+
+    private static final int ALLOW_MAX = 32;
+    private static final Map<String, Boolean> PHONE_SCREEN_ALLOWED = new LinkedHashMap<String, Boolean>(ALLOW_MAX, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Boolean> e) {
+            return size() > ALLOW_MAX;
+        }
+    };
+
+    static void allowPhoneScreenForRun(String runKey) {
+        if (runKey == null || runKey.isEmpty()) return;
+        synchronized (PHONE_SCREEN_ALLOWED) {
+            PHONE_SCREEN_ALLOWED.put(runKey, Boolean.TRUE);
+        }
+    }
+
+    static boolean phoneScreenAllowedForRun(String runKey) {
+        if (runKey == null || runKey.isEmpty()) return false;
+        synchronized (PHONE_SCREEN_ALLOWED) {
+            return Boolean.TRUE.equals(PHONE_SCREEN_ALLOWED.get(runKey));
+        }
+    }
+
+    static void clearPhoneScreenAllowsForTests() {
+        synchronized (PHONE_SCREEN_ALLOWED) {
+            PHONE_SCREEN_ALLOWED.clear();
+        }
+    }
 
     static boolean backgroundOnly(String request) { return request != null && BACKGROUND_ONLY.matcher(request).find(); }
+
+    /** True when this job must not open an app, page, or the shop browser on the phone's screen. */
+    static boolean backgroundScreenBlocked(String request, boolean onHiddenDisplay,
+                                           boolean runAllowed, boolean shopOnceAllowed) {
+        if (onHiddenDisplay || runAllowed || shopOnceAllowed) return false;
+        return backgroundOnly(request);
+    }
+
+    /** Plain refusal returned by screen-opening tools when the owner asked to stay in the background / not open apps. */
+    static String backgroundScreenRefusal(String shopOrApp) {
+        String who = shopOrApp != null && !shopOrApp.trim().isEmpty() ? shopOrApp.trim() : "the shop";
+        return "BLOCKED by Maya: the owner asked to check in the background or not open apps, so Maya will not open "
+                + "apps, pages or the shop browser on the phone's screen in this job unless the owner taps an answer "
+                + "that clearly says so. Answer now with what you found, name any shop that could not be read, and "
+                + "offer the tap \"Open " + who + " on the phone\".";
+    }
+
     static boolean isSignInUrl(String url) { return url != null && SIGN_IN_PATH.matcher(url).find(); }
 
     private static String escapeUriQueryPath(String s) {
@@ -1167,12 +1228,16 @@ final class ShopPage {
                 .replaceAll("(?i)https?://\\S+", "").replace("**", "").replace("__", "").replace("`", "").replaceAll("[ \\t]{2,}", " ").trim();
         if (list == null || list.l1() == null) return clean;
         Offer l1 = list.l1();
-        if (clean.isEmpty()) return "Lowest price: " + l1.priceText + " at " + l1.shop + ".";
+        if (l1.fromSearch) clean = SearchWatch.softenCheapest(clean);
+        String tail = l1.fromSearch
+                ? "Seen in search results, not checked: " + l1.priceText + " at " + l1.shop + "."
+                : "Lowest price: " + l1.priceText + " at " + l1.shop + ".";
+        if (clean.isEmpty()) return tail;
         boolean hasPrice = currencyAmounts(clean).contains(l1.price);
         boolean hasShop = !l1.shop.isEmpty() && clean.toLowerCase(Locale.ROOT).contains(l1.shop.toLowerCase(Locale.ROOT));
-        if (hasPrice && hasShop) return clean;
+        if (hasPrice && hasShop && (!l1.fromSearch || clean.toLowerCase(Locale.ROOT).contains("not checked"))) return clean;
         char last = clean.charAt(clean.length() - 1);
-        return ((last == '.' || last == '!' || last == '?') ? clean : clean + ".") + " Lowest price: " + l1.priceText + " at " + l1.shop + ".";
+        return ((last == '.' || last == '!' || last == '?') ? clean : clean + ".") + " " + tail;
     }
 
     private static String formatPriceLabel(long val, String rawLabel) {

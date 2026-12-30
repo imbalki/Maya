@@ -409,7 +409,8 @@ public class SearchWatchTest {
         SearchWatch train = new SearchWatch("Find a train to Beta", T0);
         train.sawSearch();
         String fare = "The 10:00 train is ₹905.";
-        assertEquals("train fare is not a shop price", fare, train.markUnconfirmed(fare));
+        assertEquals("train fare only from search results is marked unconfirmed",
+                fare + "\n" + SearchWatch.UNCONFIRMED, train.markUnconfirmed(fare));
         train.answered(train.markUnconfirmed(fare));
         assertFalse("train answer is saved", train.due(T0 + SearchWatch.LIMIT_MS));
 

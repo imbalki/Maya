@@ -1126,6 +1126,35 @@
     }
   },
   {
+    "name": "open_chat",
+    "description": "Open a WhatsApp or WhatsApp Business chat directly for a named contact or number, with optional pre-filled text or picture. Use this first for any reply, text or picture to a named contact in WhatsApp. Finds the contact with the saved contacts (several matches ask the user; no match says so). NEVER sends: read the fresh screen and tap Send when ready (Maya asks on a card).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "description": "App: \"whatsapp\" (default) or \"whatsapp_business\""
+        },
+        "to": {
+          "type": "string",
+          "description": "The contact's name as the user said it, or the number they gave"
+        },
+        "text": {
+          "type": "string",
+          "description": "Optional: message text to pre-fill (or caption with a picture)"
+        },
+        "picture": {
+          "type": "string",
+          "description": "Optional: path of a picture kept or shown in this chat, or in /root/.maya/work"
+        }
+      },
+      "required": [
+        "app",
+        "to"
+      ]
+    }
+  },
+  {
     "name": "share",
     "description": "Open Android's share sheet with a text or a file, so the user picks the app to send it with (a chat, an email, a cloud drive). The user chooses; nothing is sent by opening it. The file must be in your work folder (/root/.maya/work) or this chat's files.",
     "inputSchema": {

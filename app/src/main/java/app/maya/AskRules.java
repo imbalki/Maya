@@ -28,10 +28,31 @@ final class AskRules {
     private AskRules() {
     }
 
+    /** Options that clearly ask to open an app, page or shop browser on the phone's screen. */
+    private static final Pattern SCREEN_OPEN_YES = Pattern.compile(
+            "(?iu)\\b(?:open\\s+(?:on\\s+(?:the\\s+)?phone|in\\s+(?:the\\s+)?browser|the\\s+(?:app|page|browser|shop)|"
+                    + "(?!the\\s+door\\b)[\\p{L}0-9._-]+(?:\\s+[\\p{L}0-9._-]+){0,3}\\s+(?:on\\s+(?:the\\s+)?phone|in\\s+(?:the\\s+)?browser|app))|"
+                    + "check\\s+[\\p{L}0-9._-]+(?:\\s+[\\p{L}0-9._-]+){0,3}\\s+(?:in\\s+(?:the\\s+)?browser|on\\s+(?:the\\s+)?phone)|"
+                    + "use\\s+(?:the\\s+)?phone(?:\\s+instead)?|"
+                    + "show\\s+(?:it\\s+)?on\\s+(?:the\\s+)?phone)\\b");
+    private static final Pattern SCREEN_OPEN_NO = Pattern.compile(
+            "(?iu)(?:^|\\b)(?:no|don['\u2019]?t|do\\s+not|never|not\\s+now|skip|cancel|stay|keep\\s+in\\s+background|background\\s+only)\\b");
+
+    /**
+     * True ONLY when the owner tapped a card button whose wording clearly says to open an app, page or browser
+     * on the phone's screen. Unclear answers, typed/spoken text, timeouts and refusals never return true.
+     */
+    static boolean allowsPhoneScreen(String option, boolean tapped) {
+        if (!tapped || option == null) return false;
+        String s = option.trim();
+        if (s.isEmpty() || VoiceAnswers.refuses(s) || SCREEN_OPEN_NO.matcher(s).find()) return false;
+        return SCREEN_OPEN_YES.matcher(s).find();
+    }
+
     /** May this question go on by itself with fallback? If not, it is shown all the same, and waits for the person. */
     static boolean mayGoOn(String question, List<String> options, String fallback, boolean step) {
         if (step || options == null || !options.contains(fallback) || acts(question)) return false;
-        for (String o : options) if (acts(o)) return false;
+        for (String o : options) if (acts(o) || allowsPhoneScreen(o, true)) return false;
         return true;
     }
 

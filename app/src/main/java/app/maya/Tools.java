@@ -172,7 +172,8 @@ final class Tools {
         t.put(tool("screenshot",
                 "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs), or "
                         + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
-                        + "with your reply (don't look for screenshot files). The reply says how to convert image "
+                        + "with your reply (and returns its path if the user later asks to send it — reuse that path instead "
+                        + "of taking new screenshots). The reply says how to convert image "
                         + "coordinates to screen pixels. keep=true saves a copy in Pictures/Maya and this chat's files "
                         + "(default off). A private or unknown screen is not kept unless the user asked for a picture; then "
                         + "one warning first. Sharing or sending that picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
@@ -315,7 +316,10 @@ final class Tools {
                         + "memory comes storage) and ask at once, with the prices shown; never select dearer options to try them. "
                         + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
                         + "When a name sounds misheard, offer the 2 or 3 likely meanings. Before a long shopping or "
-                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm.",
+                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm. "
+                        + "For a broad product request (like \"2 TB SSD\" or \"a fridge\"), before searching ask ONE question "
+                        + "card with 2 to 4 tappable kinds that change the result (e.g. Inside the computer / Portable / Any), "
+                        + "only when the kinds really differ and the user did not say it; never a second question. An exact model is not asked about.",
                 props().put("question", strProp("The question, short and clear"))
                         .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
                                 + "how to answer is added."))
@@ -575,7 +579,7 @@ final class Tools {
             "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect",
             "find", "take_photo", "set_alarm", "set_timer", "share", "save_to_downloads", "add_calendar_event", "media",
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "routine",
-            "run_on_computer", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL));
+            "run_on_computer", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.OPEN_CHAT));
     /** Of those, the ones that don't change the screen: listed without a picture. */
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer",
@@ -1031,6 +1035,7 @@ final class Tools {
             case "open_app": return text(openApp(a.getString("app")));
             case "list_apps": return text(listApps());
             case "open_url": return text(openUrlChecked(a.getString("url")));
+            case OpenChat.NAME: return text(openChat(a));
             case "screenshot": return screenshot(a.optBoolean("show"), a.optBoolean("keep"));
             case "wait_for": return text(waitFor(a));
             case "do_steps": return text(withApprovedCard(doSteps(a.getJSONArray("steps")), APPROVED_CARD.get()));
@@ -1090,6 +1095,8 @@ final class Tools {
                 }
                 String fallback = a.optString("if_no_answer", "").trim();
                 boolean handsOn = a.optJSONArray("highlight") != null || a.optJSONArray("browser_highlight") != null;
+                String alreadyAsked = ChatHub.get(svc).claimPreSearchAsk(McpServer.CALLER_CHAT.get(), handsOn);
+                if (alreadyAsked != null) return text(alreadyAsked);
                 if (!fallback.isEmpty() && AskRules.mayGoOn(a.getString("question"), options, fallback, handsOn)) {
                     String said = svc.askWithFallback(a.getString("question"), options, fallback, say);
                     return text(said.startsWith("NO ANSWER") ? said : DirectPhone.heard(svc, said, options));
@@ -1112,7 +1119,9 @@ final class Tools {
                     if (auto && r.startsWith("DONE")) stepDone.set(r);
                 }));
                 try {
-                    return text(DirectPhone.heard(svc, svc.askQuestion(a.getString("question"), options, !marks.isEmpty(), stepDone::get, say), options));
+                    MayaService.QuestionAnswer qa = svc.askQuestionWithOrigin(a.getString("question"), options, !marks.isEmpty(), stepDone::get, say);
+                    recordPhoneScreenTap(qa, options);
+                    return text(DirectPhone.heard(svc, qa.text, options));
                 } finally {
                     if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().clear());
                 }
@@ -1187,6 +1196,8 @@ final class Tools {
      * next to the bubble, and the browser closes again once the user answers.
      */
     private String askInBrowser(String question, List<String> options, JSONArray items, String say) throws Exception {
+        String bgBlocked = backgroundScreenBlockMessage(false, "the browser");
+        if (bgBlocked != null) return bgBlocked;
         String key = Browser.key(McpServer.CALLER_CHAT.get());
         if (!Browser.available(svc) || !Browser.running() || !Browser.hasTab(key)) {
             return "The background browser has no page open for you: use browser_open first, or highlight instead.";
@@ -1207,14 +1218,16 @@ final class Tools {
         }
         svc.runOnMain(() -> svc.startActivity(new Intent(svc, BrowserActivity.class).putExtra("key", key)
                 .putExtra("guided", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
-        String answer;
+        MayaService.QuestionAnswer qa;
         try {
-            answer = svc.askQuestion(question, options, true, null, say);
+            qa = svc.askQuestionWithOrigin(question, options, true, null, say);
         } finally {
             Browser.setMarks(key, null); // closes the browser Maya opened for it
         }
         Browser.touched(key);
-        return answer.replace("call read_screen before going on", "call browser_read before going on");
+        recordPhoneScreenTap(qa, options);
+        return DirectPhone.heard(svc, qa.text, options)
+                .replace("call read_screen before going on", "call browser_read before going on");
     }
 
     /**
@@ -1304,6 +1317,10 @@ final class Tools {
 
     /** update_maya, install_apk and wait_for_install. */
     private String installs(String name, JSONObject a) throws Exception {
+        if ("install_apk".equals(name) || ("update_maya".equals(name) && a.optBoolean("install", false))) {
+            String blocked = backgroundScreenBlockMessage(false, null);
+            if (blocked != null) return blocked;
+        }
         switch (name) {
             case "update_maya":
                 if (Flavor.FDROID) return fdroidUpdates();
@@ -1480,14 +1497,14 @@ final class Tools {
 
     private static final java.util.Set<String> SCREEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "read_screen", "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url",
-            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine"));
+            OpenChat.NAME, "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine"));
 
     /** What a working helper (which works like its chat, see Helpers) still may not: what belongs to the chat itself. */
     private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
             "team", "team_change", "team_start", "schedule_message", "add_notification_rule", "cancel_scheduled", "update_maya",
             // (what opens on the user's own screen or reaches the user: the installer, the camera, the share sheet)
             "install_apk", "wait_for_install", "take_photo", "share", "notify", "point_out", "reply_notification",
-            DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, OtpCopy.NAME));
+            DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, DirectPhone.OPEN_CHAT, OtpCopy.NAME));
 
     /** Not for a helper (see Helpers): what reaches the user, the phone's own settings or a later time. */
     private static final java.util.Set<String> HELPER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -1495,12 +1512,12 @@ final class Tools {
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
             "set_timer", "take_photo", "clipboard_write", "save_to_downloads", DirectPhone.TEXT, DirectPhone.CALL,
-            DirectPhone.SEARCH, OtpCopy.NAME));
+            DirectPhone.SEARCH, DirectPhone.OPEN_CHAT, OtpCopy.NAME));
 
     /** Tools that act on the screen: the point_out marks go first, as the screen is about to change. */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect", "find",
-            "routine"));
+            "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", OpenChat.NAME,
+            "do_steps", "collect", "find", "routine"));
 
     /** point_out's marks or ask's highlight: elements from the last read_screen, or points on the screen. */
     private List<Marks.Mark> marks(JSONArray a) throws JSONException {
@@ -1722,6 +1739,8 @@ final class Tools {
      * screen and the chat works there from now on. What the agent is told to do next.
      */
     private String toScreen(String why) {
+        String bgBlocked = backgroundScreenBlockMessage(false, null);
+        if (bgBlocked != null) return bgBlocked;
         if (Background.outside(screenKey())) {
             String app = Background.bringOutsideToScreen(svc, screenKey());
             DISPLAY.remove();
@@ -1821,7 +1840,8 @@ final class Tools {
     /** page: a web address was opened, so in a browser there is a web page to come. */
     private void settle(String before, boolean open, long appear, boolean page) throws InterruptedException {
         long start = android.os.SystemClock.elapsedRealtime();
-        Settle s = new Settle(before, open, appear);
+        boolean fast = !open && !page && Boolean.TRUE.equals(FAST_TAP.get()) && !WAITED.get() && !CARD_SHOWN.get();
+        Settle s = new Settle(before, open, appear, fast);
         // do_steps: the next step's target, once it newly shows, is all there is to wait for
         final String next = before == null || Settle.says(before, NEXT.get()) ? null : NEXT.get();
         while (true) {
@@ -1844,7 +1864,7 @@ final class Tools {
                 pace(SETTLE, start);
                 return;
             }
-            Thread.sleep(Settle.POLL_MS);
+            Thread.sleep(s.pollMs());
         }
     }
 
@@ -2270,6 +2290,10 @@ final class Tools {
 
     /** What a step's text or find found, for the tap that follows (its "found"): aimed at like an element id. */
     private static final ThreadLocal<AccessibilityNodeInfo> AIM = new ThreadLocal<>();
+    /** Bounds just read by target() for AIM, to skip redundant steady sleep when the screen has not moved. */
+    private static final ThreadLocal<Rect> AIM_RECT = new ThreadLocal<>();
+    /** Plain tap inside a multi-tap do_steps batch in the same steady non-browser app. */
+    private static final ThreadLocal<Boolean> FAST_TAP = new ThreadLocal<>();
 
     /**
      * A step's target as tap and type take it: its element id, its x and y, or the node with its text (which the step
@@ -2288,6 +2312,7 @@ final class Tools {
         Rect r = new Rect();
         n.getBoundsInScreen(r);
         AIM.set(n);
+        AIM_RECT.set(r);
         return a.put("x", r.centerX()).put("y", r.centerY()).put("found", q);
     }
 
@@ -2308,14 +2333,19 @@ final class Tools {
             String before = frontPkg();
             boolean went;
             JSONObject then = i + 1 < Math.min(steps.length(), 12) ? steps.optJSONObject(i + 1) : null;
+            String prevAction = i > 0 ? steps.optJSONObject(i - 1).optString("action") : null;
+            String nextAction = then == null ? null : then.optString("action");
             NEXT.set(nextTarget(st, then));
             // a scroll with another scroll after it needn't come to rest: only the last one is looked at
             QUICK.set("scroll".equals(action) && then != null && "scroll".equals(then.optString("action")) && !st.has("until"));
+            FAST_TAP.set(Settle.fastTapStep(action, prevAction, nextAction, st.has("until"),
+                    before != null && Guard.browser(svc, before)));
             try {
                 went = step(i, st, false, out);
             } finally {
                 NEXT.remove();
                 QUICK.remove();
+                FAST_TAP.remove();
             }
             if (!went) break;
             done++;
@@ -2391,6 +2421,7 @@ final class Tools {
         REC_NODE.remove();
         REST.remove();
         AIM.remove();
+        AIM_RECT.remove();
         CARD_SHOWN.set(false);
         if (!"type".equals(action)) FIELD.remove();
         try {
@@ -2539,6 +2570,10 @@ final class Tools {
 
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
+        boolean mail = MailFlow.isMailto(url);
+        String bgBlocked = backgroundScreenBlockMessage(background() && !mail,
+                mail ? "the mail app" : ShopPage.shopDisplayName(url, SearchWatch.site(url)));
+        if (bgBlocked != null) return bgBlocked;
         // a rule's run works for someone else's message: a link could carry the user's data away
         boolean writes = Guard.urlWritesSettings(url);
         if ((ruleRun() || writes) && !Guard.takeApproval(false, url, writes)) {
@@ -3199,6 +3234,10 @@ final class Tools {
                 String h = Uri.parse(a.optString("url")).getHost();
                 return svc.getString(R.string.hub_tool_web_fetch, h == null ? a.optString("url") : h);
             }
+            case OpenChat.NAME: {
+                String pkg = OpenChat.resolvePackage(a.optString("app", "whatsapp"));
+                return svc.getString(R.string.activity_opening, pkg == null ? a.optString("app", "WhatsApp") : OpenChat.appLabel(pkg));
+            }
             case "open_url": {
                 String mail = MailFlow.stepLabel(a.optString("url"));
                 if (mail != null) return mail;
@@ -3565,7 +3604,8 @@ final class Tools {
     private Aim keptAim(AccessibilityNodeInfo n, boolean longPress) throws InterruptedException {
         KEPT.set(true);
         try {
-            return aim(n, longPress, null);
+            Rect recent = !longPress && Boolean.TRUE.equals(FAST_TAP.get()) && AIM.get() == n ? AIM_RECT.get() : null;
+            return aim(n, longPress, recent);
         } finally {
             KEPT.remove();
         }
@@ -6068,6 +6108,8 @@ final class Tools {
     }
 
     private String openApp(String query) throws InterruptedException {
+        String bgBlocked = backgroundScreenBlockMessage(query);
+        if (bgBlocked != null) return bgBlocked;
         PackageManager pm = svc.getPackageManager();
         String q = query.trim().toLowerCase(Locale.ROOT);
         // Score every app: package name > exact label > label starts with query > label contains it.
@@ -6493,6 +6535,46 @@ final class Tools {
         return res.text;
     }
 
+    /** Key identifying the active job for per-job background phone-screen permission. */
+    static String screenAllowKey() {
+        String run = McpServer.CALLER_RUN.get();
+        if (run != null && !run.isEmpty()) return "r:" + run;
+        String chat = McpServer.CALLER_CHAT.get();
+        return chat == null || chat.isEmpty() ? null : "c:" + chat;
+    }
+
+    /** Records a tapped card button that clearly allows opening an app, page or shop browser on the phone in this job. */
+    static void recordPhoneScreenTap(MayaService.QuestionAnswer qa, List<String> options) {
+        if (qa == null || qa.origin != CardAnswer.Origin.TAP || qa.text == null || options == null) return;
+        String t = qa.text;
+        int from = t.indexOf('\u201c'), to = t.lastIndexOf('\u201d');
+        if (!t.startsWith("ANSWER: ") || from < 0 || to <= from) return;
+        String picked = t.substring(from + 1, to);
+        if (options.contains(picked) && AskRules.allowsPhoneScreen(picked, true)) {
+            ShopPage.allowPhoneScreenForRun(screenAllowKey());
+        }
+    }
+
+    /** Refusal when a background-only job tries to open something on the phone's screen, else null. */
+    private String backgroundScreenBlockMessage(String shopOrApp) {
+        return backgroundScreenBlockMessage(svc, background(), shopOrApp);
+    }
+
+    private String backgroundScreenBlockMessage(boolean onHiddenDisplay, String shopOrApp) {
+        return backgroundScreenBlockMessage(svc, onHiddenDisplay, shopOrApp);
+    }
+
+    static String backgroundScreenBlockMessage(MayaService svc, String shopOrApp) {
+        return backgroundScreenBlockMessage(svc, false, shopOrApp);
+    }
+
+    private static String backgroundScreenBlockMessage(MayaService svc, boolean onHiddenDisplay, String shopOrApp) {
+        String req = ChatHub.get(svc).currentRequest();
+        if (!ShopPage.backgroundScreenBlocked(req, onHiddenDisplay,
+                ShopPage.phoneScreenAllowedForRun(screenAllowKey()), false)) return null;
+        return ShopPage.backgroundScreenRefusal(shopOrApp);
+    }
+
     /** One helper for every shop-browser open, read and press: true after Stop, owner takeover, or run over/replaced. */
     private boolean shopBrowserStopped(String caller) {
         return shopBrowserStopped(stoppedNow() != null,
@@ -6529,7 +6611,8 @@ final class Tools {
             return ShopPage.PhoneReply.skipped("skipped because a helper has no phone screen");
         }
         String req = ChatHub.get(svc).currentRequest();
-        if (!browserAllowedOnce && (ShopPage.backgroundOnly(req) || Background.onFor(svc, caller))) {
+        if (!browserAllowedOnce && (Background.onFor(svc, caller)
+                || ShopPage.backgroundScreenBlocked(req, false, ShopPage.phoneScreenAllowedForRun(screenAllowKey()), false))) {
             return ShopPage.PhoneReply.skipped("skipped because you asked to work in the background or without apps");
         }
         if (HandBack.taken() || svc.paused() || TakeOver.active(caller)) {
@@ -6840,6 +6923,102 @@ final class Tools {
         return "Opened " + url + ". Call read_screen to see it.";
     }
 
+    /** Opens a WhatsApp / WhatsApp Business chat directly by intent with optional text or picture; never sends. */
+    private String openChat(JSONObject a) throws Exception {
+        if (ruleRun()) return "Not opened: open_chat is not available in a notification rule's run.";
+        String rawApp = a.optString("app", "whatsapp");
+        String pkg = OpenChat.resolvePackage(rawApp);
+        if (pkg == null) {
+            return "Not opened: open_chat supports WhatsApp and WhatsApp Business. Open " + rawApp + " the normal way with open_app.";
+        }
+        String appName = OpenChat.appLabel(pkg);
+        String to = a.optString("to", "").trim();
+        String text = a.optString("text", "");
+        String picture = a.optString("picture", "").trim();
+        String bgBlocked = backgroundScreenBlockMessage(background() && picture.isEmpty(), appName);
+        if (bgBlocked != null) return bgBlocked;
+        if (!appInstalled(pkg)) {
+            boolean alt = OpenChat.WHATSAPP.equals(pkg) && appInstalled(OpenChat.WHATSAPP_BUSINESS);
+            return "Not opened: " + appName + " is not installed on this phone"
+                    + (alt ? " (WhatsApp Business is installed — pass app=\"whatsapp_business\" if the user wants it)" : "")
+                    + ". Go the normal way or ask the user.";
+        }
+        DirectPhone.ChatTarget resolved = DirectPhone.resolveForChat(svc, to, appName);
+        if (resolved.error != null) return resolved.error;
+        OpenChat.Plan plan = OpenChat.buildPlan(pkg, resolved.target.number, text, picture);
+        if (plan == null) {
+            return "Not opened: Maya couldn't format that contact's number for " + appName + ". Go the normal way or ask the user.";
+        }
+        Intent intent;
+        if (plan.withPicture) {
+            File src;
+            try {
+                src = phone.resolveChatFile(plan.picture);
+            } catch (Exception e) {
+                return "Not opened: could not use picture (" + e.getMessage() + "). Go the normal way or ask the user.";
+            }
+            String chat = McpServer.CALLER_CHAT.get();
+            File copy = FilesProvider.shareFile(svc, chat, src.getName());
+            if (copy == null) return "Not opened: could not prepare picture for " + appName + ".";
+            try (java.io.FileInputStream in = new java.io.FileInputStream(src);
+                 java.io.FileOutputStream out = new java.io.FileOutputStream(copy)) {
+                copy(in, out);
+            }
+            Uri u = FilesProvider.shareUri(chat, copy.getName());
+            if (u == null) return "Not opened: could not prepare picture for " + appName + ".";
+            String mime = FilesProvider.type(copy.getName());
+            if (mime == null || !mime.startsWith("image/")) mime = "image/jpeg";
+            intent = new Intent(Intent.ACTION_SEND)
+                    .setType(mime)
+                    .putExtra(Intent.EXTRA_STREAM, u)
+                    .putExtra("jid", plan.jid)
+                    .setPackage(plan.pkg)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (!plan.text.isEmpty()) intent.putExtra(Intent.EXTRA_TEXT, plan.text);
+            intent.setClipData(ClipData.newRawUri(copy.getName(), u));
+            try {
+                svc.grantUriPermission(plan.pkg, u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+        } else {
+            intent = new Intent(Intent.ACTION_VIEW, Uri.parse(plan.waUrl))
+                    .setPackage(plan.pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        String before = beforeAction();
+        if (background() && !plan.withPicture) {
+            try {
+                Background.call(svc, "view\t" + screenKey() + "\t" + plan.waUrl + "\t" + plan.pkg + "\t");
+            } catch (java.io.IOException e) {
+                return "Not opened: could not open " + appName + " in the background (" + e.getMessage() + "). Go the normal way.";
+            }
+        } else {
+            CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+            HandBack.act();
+            try {
+                if (background()) Background.startOnUserScreen(svc, intent);
+                else svc.startActivity(intent);
+            } catch (Exception e) {
+                return "Not opened: " + appName + " could not open that chat (" + e.getMessage() + "). Use open_app to go the normal way.";
+            }
+        }
+        settle(before, true, Settle.APPEAR_MS);
+        String front = frontPkg();
+        Rest rest = REST.get();
+        String screen = rest != null && rest.print != null ? rest.print : screenPrint();
+        OpenChat.Check chk = OpenChat.verifyOpened(front, plan.pkg, screen, plan.withPicture, !plan.text.isEmpty());
+        return chk.message;
+    }
+
+    private boolean appInstalled(String pkg) {
+        try {
+            svc.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
     /** How long a web page has to show anything that can be read. */
     private static final long PAGE_MS = 10_000;
 
@@ -6959,7 +7138,15 @@ final class Tools {
                 small.getWidth(), small.getHeight(), full.getWidth(), full.getHeight(), 1f / scale);
         if (small != full) small.recycle();
         full.recycle();
-        if (show && showInChat(jpgBytes)) note += " It is shown in the chat with your reply; don't look for a screenshot file.";
+        String shownPath = show ? showInChat(jpgBytes) : null;
+        if (shownPath != null) {
+            if (!shownPath.isEmpty() && !keep) {
+                note += " It is shown in the chat with your reply. Path to send or share it later (no new screenshot needed): "
+                        + shownPath + ".";
+            } else {
+                note += " It is shown in the chat with your reply; don't look for a screenshot file.";
+            }
+        }
         if (keep) note += keepNote(jpgBytes);
         return new JSONObject().put("content", new JSONArray()
                 .put(new JSONObject().put("type", "image").put("mimeType", "image/jpeg")
@@ -7023,6 +7210,23 @@ final class Tools {
         return request != null && KEEP_ASKED.matcher(request).find();
     }
 
+    /** The owner asked for a picture in their own message or their own answer on a question card in this job. */
+    static boolean keepAsked(String request, String cardAnswers) {
+        return keepAsked(request) || keepAsked(cardAnswers);
+    }
+
+    /** Whether a picture shown in this chat may also be given a reusable chat-files path (never private/OTP/bank/password screens). */
+    static boolean shownPictureAllowed(KeepHow how) {
+        return how != KeepHow.NEVER;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger SHOWN_SEQ = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** File name inside this chat's files for a shown screenshot (matches keepChatPath / keepBelongsToChat). */
+    static String shownFileName(long nowMs, int seq) {
+        return "Maya_shown_" + nowMs + "_" + seq + ".jpg";
+    }
+
     /** One walk of the screen for keep: password, OTP/card words, node cap, nothing readable. */
     static final class KeepPage {
         boolean password, otpOrCard, capped, unreadable;
@@ -7065,8 +7269,9 @@ final class Tools {
         String pkg = frontPkg();
         KeepHow how = keepHow(pkg, page.password, page.otpOrCard, page.capped, page.unreadable);
         ChatHub hub = ChatHub.get(svc);
-        boolean asked = keepAsked(hub.currentRequest());
-        boolean lookUp = hub.currentShopLookUp() || SearchWatch.isLookUp(hub.currentRequest());
+        String req = hub.currentRequest();
+        boolean asked = keepAsked(req, DirectPhone.cardWords(svc, McpServer.CALLER_CHAT.get()));
+        boolean lookUp = hub.currentShopLookUp() || SearchWatch.isLookUp(req);
         if (how == KeepHow.AUTO && !asked && !lookUp) {
             return " Not kept: the user did not ask for a picture.";
         }
@@ -7171,16 +7376,25 @@ final class Tools {
         return name;
     }
 
-    /** Puts the screenshot in this chat under the agent's next reply (C6), if it is a Maya chat. */
-    private boolean showInChat(byte[] jpg) {
+    /**
+     * Puts the screenshot in this chat under the agent's next reply (C6), if it is a Maya chat.
+     * Also keeps a copy in this chat's files (unless the screen is private/OTP/bank/password) and returns its path
+     * so the AI can reuse it for open_chat/share/attach_picture without taking a new screenshot.
+     * Returns the chat-files path, "" if shown without a reusable path, or null if it could not be shown.
+     */
+    private String showInChat(byte[] jpg) {
         String chat = McpServer.CALLER_CHAT.get();
-        if (chat == null) return false;
+        if (chat == null) return null;
         try {
             String id = Attachments.importBytes(svc, jpg, "screenshot-" + System.nanoTime() + ".jpg");
             ChatHub.get(svc).fileSaved(chat, id);
-            return true;
+            KeepPage page = lookKeepPage();
+            KeepHow how = keepHow(frontPkg(), page.password, page.otpOrCard, page.capped, page.unreadable);
+            if (!shownPictureAllowed(how)) return "";
+            String path = keepToChat(jpg, shownFileName(System.currentTimeMillis(), SHOWN_SEQ.incrementAndGet()));
+            return path == null ? "" : path;
         } catch (Exception e) {
-            return false;
+            return null;
         }
     }
 
