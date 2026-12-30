@@ -101,6 +101,8 @@ public class MailCcBccTest {
         String body = tools.substring(at, tools.indexOf("\n    }", at));
         assertTrue(body.contains("if (d.ccBccSeen) return d;"));
         assertTrue(body.indexOf("ACTION_CLICK") > body.indexOf("ccBccToggle("));
+        assertTrue("the tap waits while the person has the phone", body.indexOf("HandBack.act()") > body.indexOf("ccBccToggle(")
+                && body.indexOf("HandBack.act()") < body.indexOf("ACTION_CLICK"));
         assertTrue(body.indexOf("readMail(root)", body.indexOf("ACTION_CLICK")) > 0);
         assertTrue(tools.contains("return MailFlow.extractDraft(nodes, left[0] < 0);"));
     }

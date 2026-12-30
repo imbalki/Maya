@@ -3984,7 +3984,9 @@ final class Tools {
             MailFlow.Draft d = readMail(root);
             if (d.ccBccSeen) return d;
             AccessibilityNodeInfo toggle = ccBccToggle(root, new int[]{500});
-            if (toggle == null || !toggle.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return d;
+            if (toggle == null) return d;
+            HandBack.act(); // (a tap on the phone: not while the person has it)
+            if (!toggle.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return d;
             Thread.sleep(600); // (the fields unfold)
             root = mailRoot(pkg);
             return root == null ? d : readMail(root);
