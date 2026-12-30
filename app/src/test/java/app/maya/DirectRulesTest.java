@@ -678,7 +678,9 @@ public class DirectRulesTest {
         assertTrue(text("Anna Example", "hi").startsWith("Sent."));
         assertEquals(0, phone.cards.size());
         phone.says(DirectRules.Pick.NEVER);
-        assertEquals(DirectRules.no(SMS), text("Anna Example", "hi"));
+        String told = text("Anna Example", "hi");
+        assertTrue(told, told.startsWith(DirectRules.no(SMS)));
+        assertTrue("the earlier Always send is named", told.contains("it was sent."));
         assertEquals(1, phone.cards.size());
         assertEquals(1, phone.out.size());
         assertFalse(rules.always(SMS, "Anna Example", ANNA));
