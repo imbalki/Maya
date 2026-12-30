@@ -528,8 +528,6 @@ public class ApproveOneCardTest {
                 "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
         Guard.ScreenSnap launcher = new Guard.ScreenSnap("com.android.launcher", "Home", null,
                 "Tap \u201cSend\u201d", null, null, true, false, false);
-        Guard.ScreenSnap settling = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello",
-                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
 
         AtomicInteger moves = new AtomicInteger();
         AtomicReference<String> resumed = new AtomicReference<>();
@@ -540,8 +538,8 @@ public class ApproveOneCardTest {
             @Override public boolean resumeApp(String targetPkg) { resumed.set(targetPkg); return true; }
         };
 
-        // t=0: Maya Home/Saved in front; t=100: Launcher revealed; t=900: Chrome returns;
-        // t=900..1300: Chrome finishes settling; t=1400..1500: two matching readings -> PRESS!
+        // t=0: Maya Home/Saved in front; t=100..800: Launcher revealed; t=900: Chrome returns;
+        // t=900..1300: Chrome still rendering (text changes each 100 ms); t=1400..1500: two matching readings -> PRESS!
         // Total elapsed (1500 ms) exceeds 1200 ms, proving the 1.2 s settle timer started at t=900 when Chrome arrived.
         Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
                 before,
@@ -549,7 +547,11 @@ public class ApproveOneCardTest {
                     long t = now.get();
                     if (t < 100) return new Tools.SnapRead(false, true, false, false, Guard.ScreenSnap.unreadable(before.button));
                     if (t < 900) return new Tools.SnapRead(false, false, true, false, launcher);
-                    if (t < 1400) return new Tools.SnapRead(false, false, true, false, settling);
+                    if (t < 1400) {
+                        Guard.ScreenSnap changing = new Guard.ScreenSnap("com.android.chrome", "Alice",
+                                "loading-" + t, "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+                        return new Tools.SnapRead(false, false, true, false, changing);
+                    }
                     return new Tools.SnapRead(false, false, true, false, before);
                 },
                 returner,
