@@ -1638,8 +1638,8 @@ final class ShopPage {
                 md.appendReplacement(sb, Matcher.quoteReplacement("[" + label + "](" + verified + ")"));
             } else if (GENERIC_LINK_LABEL.matcher(label.trim()).matches() || label.trim().equals(rawUrl.trim())) {
                 // Remove generic link label and clean any dangling separator right before it.
-                trimTrailingSeparator(sb);
                 md.appendReplacement(sb, "");
+                trimTrailingSeparator(sb);
             } else {
                 // Keep the descriptive label (e.g. shop or product name) without a clickable link.
                 md.appendReplacement(sb, Matcher.quoteReplacement(label));
@@ -1665,8 +1665,9 @@ final class ShopPage {
             if (verified != null) {
                 bare.appendReplacement(sb2, Matcher.quoteReplacement(verified + trail));
             } else {
+                bare.appendReplacement(sb2, "");
                 trimTrailingSeparator(sb2);
-                bare.appendReplacement(sb2, Matcher.quoteReplacement(trail));
+                sb2.append(trail);
             }
         }
         bare.appendTail(sb2);
@@ -1712,8 +1713,8 @@ final class ShopPage {
         while (ml.find()) {
             String lbl = ml.group(1).trim();
             if (GENERIC_LINK_LABEL.matcher(lbl).matches()) {
-                trimTrailingSeparator(sb);
                 ml.appendReplacement(sb, "");
+                trimTrailingSeparator(sb);
             } else {
                 ml.appendReplacement(sb, Matcher.quoteReplacement(lbl));
             }
