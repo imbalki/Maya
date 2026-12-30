@@ -98,6 +98,13 @@ final class CardViews {
                         h = MeasureSpec.makeMeasureSpec(Math.max(1, size), MeasureSpec.AT_MOST);
                     }
                     super.onMeasure(w, h);
+                    syncMeasured();
+                }
+
+                @Override
+                protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                    super.onLayout(changed, left, top, right, bottom);
+                    sync();
                 }
             };
             view.addView(scroll, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -118,7 +125,17 @@ final class CardViews {
         /** Shows the sign exactly while more can be scrolled (INVISIBLE otherwise: no new layout for it). */
         void sync() {
             int window = scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom();
-            boolean show = window > 0 && CardLayout.moreBelow(body.getHeight(), window, scroll.getScrollY());
+            updateMore(body.getHeight(), window);
+        }
+
+        /** Updates the sign from measured sizes right after measure (never GONE, so no new layout pass). */
+        void syncMeasured() {
+            int window = scroll.getMeasuredHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom();
+            updateMore(body.getMeasuredHeight(), window);
+        }
+
+        private void updateMore(int content, int window) {
+            boolean show = window > 0 && CardLayout.moreBelow(content, window, scroll.getScrollY());
             int want = show ? View.VISIBLE : View.INVISIBLE;
             if (more.getVisibility() != want) more.setVisibility(want);
         }

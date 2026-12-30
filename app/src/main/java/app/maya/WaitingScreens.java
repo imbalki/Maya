@@ -23,4 +23,12 @@ final class WaitingScreens {
                                  boolean activityShowsWaiting, boolean taskShowsWaiting) {
         return mainShown || chatOnScreen || setupShown || activityShowsWaiting || taskShowsWaiting;
     }
+
+    /**
+     * Whether an open card in the full chat hides the collapsed penguin: only when this chat itself shows the
+     * waiting/pending card, never when another chat has a pending card.
+     */
+    static boolean fullChatCardHidesBubble(boolean fullChatHasOpenCard, boolean cardUp, boolean cardForThisChat) {
+        return fullChatHasOpenCard && (!cardUp || cardForThisChat);
+    }
 }

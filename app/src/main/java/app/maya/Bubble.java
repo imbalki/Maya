@@ -130,8 +130,8 @@ final class Bubble implements ChatHub.Listener {
     private LinearLayout confirmRow, countdownRow, heardRow;
     private android.widget.ProgressBar countdownBar;
     private TextView countdownText;
-    /** A card's countdown (a notification rule's): when it ends and how long it is (elapsedRealtime ms), or 0. */
-    private long countdownEnd, countdownLength;
+    /** A card's countdown (a notification rule's): runs while visible (or started on a locked screen) and pauses when hidden. */
+    private final Countdown countdown = new Countdown();
     private Button confirmDeny, confirmChange, confirmApprove, confirmOwn;
     private ImageButton sendButton;
     /** The header's Open in the app and Close, and the chat heads' buttons below the panel (see placePanel). */
@@ -1626,6 +1626,7 @@ final class Bubble implements ChatHub.Listener {
         followEnd(); // opened again while reading further up: it stays there (issue #146)
         root.post(this::registerBack);
         updateViewing();
+        syncCountdown();
         if (keyboard) {
             input.requestFocus();
             input.postDelayed(() -> {
@@ -1753,7 +1754,9 @@ final class Bubble implements ChatHub.Listener {
         // Settings' waiting bar, Activity's waiting rows, or the task screen's own waiting banner): it's there, so no
         // bubble over it (issue #73). A card from outside Maya has no chat to show it in: the bubble does
         boolean fullChat = Screen.current() instanceof ChatActivity;
-        boolean fullChatCardOpen = fullChat && ((ChatActivity) Screen.current()).hasOpenCard();
+        boolean fullChatCardOpen = fullChat
+                && WaitingScreens.fullChatCardHidesBubble(((ChatActivity) Screen.current()).hasOpenCard(),
+                        pendingConfirm != null, ((ChatActivity) Screen.current()).showsChat(cardChat));
         boolean cardListed = pendingConfirm != null && (inMaya || fullChat) && waitingVisibleOnTop(cardChat);
         // (the assistant asked on the lock screen: it stays up there till that listening is done, issue #160)
         boolean show = talkLocked || (!locked && !(fullChatCardOpen && !expanded)
@@ -1772,6 +1775,7 @@ final class Bubble implements ChatHub.Listener {
         }
         updateThumb();
         refreshControlStrip();
+        syncCountdown();
     }
 
     private boolean locked, controlling;
@@ -2959,6 +2963,7 @@ final class Bubble implements ChatHub.Listener {
             confirmCard.setVisibility(want);
             if (show && cardShell != null) cardShell.sync();
         }
+        syncCountdown();
     }
 
     /** The chats list or the new-chat picker is showing: no composer, like the app's Chats tab. */
@@ -3650,6 +3655,7 @@ final class Bubble implements ChatHub.Listener {
         syncTurns();
         if (showingList) renderSessionList();
         else if (expanded && renderedFor != null) restoreUnsent(renderedFor);
+        syncCountdown();
     }
 
     /** Notes the user added before pressing Stop go back into the message box, to send or delete. */
@@ -3951,25 +3957,135 @@ final class Bubble implements ChatHub.Listener {
 
     // ------------------------------------------------------------ countdown
 
+    /**
+     * A notification rule's approval countdown: counts down while the card is visible in the bubble or the full chat
+     * (or started on a locked screen for its lock-screen notification), pauses with the remaining time while hidden
+     * (another chat, New chat, collapsed bubble), and resumes from that time when shown again.
+     */
+    static final class Countdown {
+        private long lengthMs;
+        private long endMs;
+        private long pausedLeftMs;
+        private boolean allowOnLock;
+
+        void start(int seconds, long nowMs, boolean locked) {
+            lengthMs = Math.max(1L, seconds * 1000L);
+            pausedLeftMs = lengthMs;
+            endMs = 0;
+            allowOnLock = locked;
+        }
+
+        void stop() {
+            lengthMs = 0;
+            endMs = 0;
+            pausedLeftMs = 0;
+            allowOnLock = false;
+        }
+
+        boolean active() {
+            return lengthMs > 0 && (endMs > 0 || pausedLeftMs > 0);
+        }
+
+        boolean running() {
+            return endMs > 0;
+        }
+
+        long lengthMs() {
+            return lengthMs;
+        }
+
+        void sync(boolean visible, boolean locked, long nowMs) {
+            if (!active()) return;
+            if (!locked) allowOnLock = false;
+            boolean shouldRun = visible || (locked && allowOnLock);
+            if (shouldRun) {
+                if (endMs == 0) {
+                    endMs = nowMs + Math.max(1L, pausedLeftMs);
+                    pausedLeftMs = 0;
+                }
+            } else if (endMs > 0) {
+                pausedLeftMs = Math.max(1L, endMs - nowMs);
+                endMs = 0;
+            }
+        }
+
+        long remainingMs(long nowMs) {
+            if (!active()) return 0;
+            return endMs > 0 ? Math.max(0L, endMs - nowMs) : pausedLeftMs;
+        }
+
+        long endMs(long nowMs) {
+            if (!active()) return 0;
+            return endMs > 0 ? endMs : nowMs + pausedLeftMs;
+        }
+
+        boolean expired(long nowMs) {
+            return endMs > 0 && endMs - nowMs <= 0;
+        }
+    }
+
+    private boolean countdownVisible() {
+        if (pendingConfirm == null) return false;
+        boolean inBubble = expanded && root != null && root.getVisibility() == View.VISIBLE
+                && confirmCard != null && confirmCard.getVisibility() == View.VISIBLE && cardShownHere();
+        boolean inFullChat = cardChat != null && hub != null && hub.onScreen(cardChat);
+        return inBubble || inFullChat;
+    }
+
+    private void paintCountdown(long leftMs) {
+        if (countdownBar == null || countdownText == null || !countdown.active()) return;
+        countdownBar.setProgress((int) (1000 * leftMs / countdown.lengthMs()));
+        countdownText.setText(svc.getString(R.string.card_countdown, (int) ((leftMs + 999) / 1000)));
+    }
+
+    private void syncCountdown() {
+        if (root == null) return;
+        if (pendingConfirm == null || !countdown.active()) {
+            root.removeCallbacks(countdownTick);
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        boolean wasRunning = countdown.running();
+        countdown.sync(countdownVisible(), locked, now);
+        if (!countdown.running()) {
+            root.removeCallbacks(countdownTick);
+            paintCountdown(countdown.remainingMs(now));
+            return;
+        }
+        if (countdown.expired(now)) {
+            autoApprove();
+            return;
+        }
+        paintCountdown(countdown.remainingMs(now));
+        if (!wasRunning) {
+            root.removeCallbacks(countdownTick);
+            // a handler, not an animator: animations turned off in the phone's settings would end it at once
+            root.postDelayed(countdownTick, 50);
+        }
+    }
+
     private final Runnable countdownTick = new Runnable() {
         @Override
         public void run() {
-            if (pendingConfirm == null || countdownEnd == 0) return;
-            long left = countdownEnd - SystemClock.elapsedRealtime();
-            if (left <= 0) {
+            if (pendingConfirm == null || !countdown.active()) return;
+            long now = SystemClock.elapsedRealtime();
+            countdown.sync(countdownVisible(), locked, now);
+            if (!countdown.running()) {
+                paintCountdown(countdown.remainingMs(now));
+                return;
+            }
+            if (countdown.expired(now)) {
                 autoApprove();
                 return;
             }
-            countdownBar.setProgress((int) (1000 * left / countdownLength));
-            countdownText.setText(svc.getString(R.string.card_countdown, (int) ((left + 999) / 1000)));
+            paintCountdown(countdown.remainingMs(now));
             // a handler, not an animator: animations turned off in the phone's settings would end it at once
             root.postDelayed(this, 50);
         }
     };
 
     private void startCountdown(int seconds) {
-        countdownLength = seconds * 1000L;
-        countdownEnd = SystemClock.elapsedRealtime() + countdownLength;
+        countdown.start(seconds, SystemClock.elapsedRealtime(), locked);
         setCardLabel(svc.getString(R.string.card_label_countdown));
         countdownRow.setVisibility(View.VISIBLE);
         root.removeCallbacks(countdownTick);
@@ -3979,7 +4095,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The user stopped the countdown (a tap on it, or Change): the card now waits for them like any other. */
     void stopCountdown() {
-        if (countdownEnd == 0) return;
+        if (!countdown.active()) return;
         CodexLive.stopSpeech();
         endCountdown();
         setCardLabel(cardChat == null ? otherLabel(svc.getString(R.string.card_label_approval))
@@ -3989,14 +4105,15 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void endCountdown() {
-        countdownEnd = 0;
+        countdown.stop();
         root.removeCallbacks(countdownTick);
         countdownRow.setVisibility(View.GONE);
     }
 
     /** When the card's countdown ends (elapsedRealtime ms) and its length, or {0, 0} without one (for the chat screen). */
     long[] countdown() {
-        return pendingConfirm == null || countdownEnd == 0 ? new long[]{0, 0} : new long[]{countdownEnd, countdownLength};
+        if (pendingConfirm == null || !countdown.active()) return new long[]{0, 0};
+        return new long[]{countdown.endMs(SystemClock.elapsedRealtime()), countdown.lengthMs()};
     }
 
     private void autoApprove() {
@@ -4161,7 +4278,8 @@ final class Bubble implements ChatHub.Listener {
         if (asking) confirmRow.setPaddingRelative(0, dp(8), 0, 0);
         else confirmRow.setPaddingRelative(0, 0, 0, 0);
         confirmText.setText(card.text);
-        countdownRow.setVisibility(countdownEnd > 0 ? View.VISIBLE : View.GONE);
+        countdownRow.setVisibility(countdown.active() ? View.VISIBLE : View.GONE);
+        if (countdown.active()) paintCountdown(countdown.remainingMs(SystemClock.elapsedRealtime()));
         if (keepChanging && cardOnly && composer != null) composer.setVisibility(View.VISIBLE);
         paintHeard();
         syncCardVisibility();
@@ -4353,7 +4471,7 @@ final class Bubble implements ChatHub.Listener {
      * with a countdown running or a change being typed: that stays).
      */
     void bringForward(String chat, String text) {
-        if (pendingConfirm == null || shownCard == null || countdownEnd != 0 || changing) return;
+        if (pendingConfirm == null || shownCard == null || countdown.active() || changing) return;
         if (java.util.Objects.equals(chat, shownCard.chat) && text.equals(shownCard.text)) return;
         Card next = null;
         for (Card c : queued) if (java.util.Objects.equals(chat, c.chat) && text.equals(c.text)) {

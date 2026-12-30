@@ -282,6 +282,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private Button recheck;
     private CardViews.Panel rootPanel;
     private CardViews.Shell approvalShell;
+    private EditText cardInput;
+    private String cardInputId;
+    private CardAnswer.Draft savedCardDraft;
     private boolean resumed;
 
     boolean showsChat(Sessions.Session s) {
@@ -901,6 +904,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (state == null) {
             attachSharedFiles(getIntent().getStringArrayListExtra("files"));
             applyOpenExtras(getIntent());
+        } else {
+            String savedId = state.getString("card_input_id");
+            if (savedId != null && !savedId.isEmpty()) {
+                savedCardDraft = new CardAnswer.Draft(savedId, state.getString("card_input"),
+                        state.getInt("card_input_at", -1));
+            }
         }
         getIntent().removeExtra("files"); // each share's files attach once; rotation keeps them in saved state
     }
@@ -1315,6 +1324,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putStringArrayList("attached", new java.util.ArrayList<>(pending));
+        CardAnswer.Draft draft = cardInput != null && cardInputId != null && !cardInputId.isEmpty()
+                ? new CardAnswer.Draft(cardInputId, cardInput.getText().toString(), cardInput.getSelectionEnd())
+                : savedCardDraft;
+        if (draft != null) {
+            out.putString("card_input_id", draft.cardId);
+            out.putString("card_input", draft.text);
+            out.putInt("card_input_at", draft.selection);
+        }
         if (input == null) return;
         out.putString("typed", input.getText().toString());
         out.putInt("typed_at", input.getSelectionEnd());
@@ -4623,8 +4640,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         shownApproval = key;
         approval.removeAllViews();
         approvalShell = null;
+        cardInput = null;
+        cardInputId = null;
         if (waiting != null) approval.addView(WaitingActivity.card(this, waiting, true), full());
         if (ask == null) {
+            savedCardDraft = null;
             if (svc != null && svc.bubble() != null) svc.bubble().applyEnabled();
             return;
         }
@@ -4676,6 +4696,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             body.addView(btns, full());
             deny.setOnClickListener(v -> answer(cardId, false));
             change.setOnClickListener(v -> askChange(card, btns, cardId));
+            if (savedCardDraft != null && savedCardDraft.matches(cardId)) askChange(card, btns, cardId);
+            else savedCardDraft = null;
         }
         shell.toTop();
         approval.addView(card, full());
@@ -4770,6 +4792,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (heardBox != null) heardBox.setVisibility(View.GONE);
             askChange(card, btns, true, words, cardId);
         });
+        if (savedCardDraft != null && savedCardDraft.matches(cardId)) {
+            choices.view.setVisibility(View.GONE);
+            if (heardBox != null) heardBox.setVisibility(View.GONE);
+            askChange(card, btns, true, words, cardId);
+        } else {
+            savedCardDraft = null;
+        }
     }
 
     /** Change: the user writes what to adjust, and the agent gets it back instead of a yes/no. */
@@ -4779,12 +4808,16 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** answering: the same box types an answer to a question instead; words: a text's new words (nothing is sent yet). */
     private void askChange(LinearLayout card, LinearLayout btns, boolean answering, boolean words, String cardId) {
-        CodexLive.stopSpeech();
+        CardAnswer.Draft restore = savedCardDraft != null && savedCardDraft.matches(cardId) ? savedCardDraft : null;
+        savedCardDraft = null;
+        if (restore == null) CodexLive.stopSpeech();
         MayaService bs = MayaService.get();
         if (bs != null && bs.bubble() != null) bs.bubble().stopCountdown(); // no approving itself while the user writes
         final LinearLayout host = btns.getParent() instanceof LinearLayout ? (LinearLayout) btns.getParent() : card;
         btns.setVisibility(View.GONE);
         EditText what = new EditText(this);
+        cardInput = what;
+        cardInputId = cardId;
         chatStyle.caret(what);
         what.setHint(words ? R.string.maya_direct_write : answering ? R.string.chat_answer_hint : R.string.chat_change_hint);
         chatStyle.field(what, this, 17f, 400, chatStyle.text, chatStyle.text2);
@@ -4794,6 +4827,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         what.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         what.setBackground(rounded(this, chatStyle.card2, 16));
+        if (restore != null) {
+            what.setText(restore.text);
+            what.setSelection(restore.selection);
+        }
         what.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
             return false;
@@ -4830,6 +4867,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             what.post(() -> s.scroll.scrollTo(0, s.body.getHeight()));
         }
         back.setOnClickListener(v -> {
+            cardInput = null;
+            cardInputId = null;
+            savedCardDraft = null;
             host.removeView(what);
             host.removeView(row);
             btns.setVisibility(View.VISIBLE);
@@ -4845,6 +4885,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 what.requestFocus();
                 return;
             }
+            cardInput = null;
+            cardInputId = null;
+            savedCardDraft = null;
             MayaService svc = MayaService.get();
             if (svc != null && svc.bubble() != null) svc.bubble().changeFromApp(cardId, text);
             renderApproval();

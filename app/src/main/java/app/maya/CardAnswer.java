@@ -105,6 +105,23 @@ final class CardAnswer {
         return currentCard(shownId, answeredId) && (origin != Origin.TAP || tapAllowed(shownAt, now));
     }
 
+    /** Draft typed into a card's Change or Type my own answer box across a rotation, tied to that card's ID only. */
+    static final class Draft {
+        final String cardId;
+        final String text;
+        final int selection;
+
+        Draft(String cardId, String text, int selection) {
+            this.cardId = cardId;
+            this.text = text == null ? "" : text;
+            this.selection = Math.max(0, Math.min(selection < 0 ? this.text.length() : selection, this.text.length()));
+        }
+
+        boolean matches(String activeCardId) {
+            return cardId != null && !cardId.isEmpty() && cardId.equals(activeCardId);
+        }
+    }
+
     private static String enc(String s) {
         try {
             return URLEncoder.encode(s, StandardCharsets.UTF_8.name());

@@ -131,4 +131,33 @@ public class CardAnswerTest {
         // Matching card ID and matching text -> accepted
         assertTrue(CardAnswer.matchesWebAnswer(card2, card2, sameText, sameText));
     }
+
+    @Test
+    public void cardChangeDraftSurvivesRotationForSameCardOnly() throws Exception {
+        String card1 = CardAnswer.newCardId();
+        String card2 = CardAnswer.newCardId();
+
+        CardAnswer.Draft draft = new CardAnswer.Draft(card1, "Say I am running late", 7);
+        assertTrue("restores on same card after rotation", draft.matches(card1));
+        assertFalse("refuses different card after rotation", draft.matches(card2));
+        assertFalse("refuses null or empty card id", draft.matches(null) || draft.matches(""));
+        assertEquals("Say I am running late", draft.text);
+        assertEquals(7, draft.selection);
+
+        CardAnswer.Draft emptyOrNullId = new CardAnswer.Draft("", "ignored", 2);
+        assertFalse(emptyOrNullId.matches(""));
+        assertFalse(new CardAnswer.Draft(null, "ignored", 0).matches(null));
+
+        CardAnswer.Draft clamped = new CardAnswer.Draft(card1, "hi", 99);
+        assertEquals(2, clamped.selection);
+        assertEquals(2, new CardAnswer.Draft(card1, "hi", -1).selection);
+        assertEquals("", new CardAnswer.Draft(card1, null, 5).text);
+
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("ChatActivity saves and restores card Change / Type my own answer draft for the same card",
+                chat.contains("out.putString(\"card_input_id\",")
+                        && chat.contains("out.putString(\"card_input\",")
+                        && chat.contains("out.putInt(\"card_input_at\",")
+                        && chat.contains("savedCardDraft.matches(cardId)"));
+    }
 }

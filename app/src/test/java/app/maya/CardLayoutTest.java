@@ -321,4 +321,79 @@ public class CardLayoutTest {
                 !svc.contains("if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {\n            bubble.onKeyboardTop(")
                         && !svc.contains("if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {\r\n            bubble.onKeyboardTop("));
     }
+
+    @Test
+    public void countdownPausesWhileHiddenAndResumesWithRemainingTime() throws Exception {
+        // 1. Visible card in bubble (or full chat) counts down normally and expires at 30 s.
+        Bubble.Countdown visibleOnly = new Bubble.Countdown();
+        visibleOnly.start(30, 1000L, false);
+        visibleOnly.sync(true, false, 1000L);
+        assertTrue(visibleOnly.active());
+        assertTrue(visibleOnly.running());
+        assertEquals(30_000L, visibleOnly.remainingMs(1000L));
+        assertFalse(visibleOnly.expired(30_999L));
+        assertTrue(visibleOnly.expired(31_000L));
+
+        // 2. Hidden because another chat or New chat is shown -> pauses with exact remaining time (20 s),
+        //    never auto-approves while hidden even past the original deadline, then resumes for the remaining 20 s.
+        Bubble.Countdown cd = new Bubble.Countdown();
+        cd.start(30, 1000L, false);
+        cd.sync(true, false, 1000L);
+        assertEquals(20_000L, cd.remainingMs(11_000L));
+
+        // Switch to New chat or another chat at t = 11_000 ms.
+        cd.sync(false, false, 11_000L);
+        assertTrue(cd.active());
+        assertFalse("countdown pauses while hidden", cd.running());
+        assertEquals(20_000L, cd.remainingMs(11_000L));
+        assertEquals("remaining time stays frozen even long past original 31_000 ms deadline",
+                20_000L, cd.remainingMs(90_000L));
+        assertFalse("hidden countdown never expires", cd.expired(90_000L));
+        assertEquals("reported endMs stays 20 s ahead while paused", 110_000L, cd.endMs(90_000L));
+
+        // Return to the card's chat in the bubble or full chat at t = 90_000 ms -> resumes with 20 s left.
+        cd.sync(true, false, 90_000L);
+        assertTrue(cd.running());
+        assertEquals(20_000L, cd.remainingMs(90_000L));
+        assertFalse(cd.expired(109_999L));
+        assertTrue(cd.expired(110_000L));
+
+        // 3. Arriving while hidden on an unlocked screen starts paused until visible in bubble or full chat.
+        Bubble.Countdown hiddenAtStart = new Bubble.Countdown();
+        hiddenAtStart.start(15, 5000L, false);
+        hiddenAtStart.sync(false, false, 5000L);
+        assertFalse(hiddenAtStart.running());
+        assertEquals(15_000L, hiddenAtStart.remainingMs(60_000L));
+        assertFalse(hiddenAtStart.expired(60_000L));
+        hiddenAtStart.sync(true, false, 60_000L);
+        assertTrue(hiddenAtStart.running());
+        assertFalse(hiddenAtStart.expired(74_999L));
+        assertTrue(hiddenAtStart.expired(75_000L));
+
+        // 4. Started while locked keeps running for the lock-screen notification; once unlocked, hides/pauses if unseen.
+        Bubble.Countdown lockCard = new Bubble.Countdown();
+        lockCard.start(20, 1000L, true);
+        lockCard.sync(false, true, 1000L);
+        assertTrue(lockCard.running());
+        lockCard.sync(false, false, 6000L); // unlocked while collapsed/hidden -> pauses with 15 s left
+        assertFalse(lockCard.running());
+        assertEquals(15_000L, lockCard.remainingMs(50_000L));
+        lockCard.stop();
+        assertFalse(lockCard.active());
+        assertEquals(0L, lockCard.endMs(50_000L));
+
+        // Wiring in Bubble.java and CardViews.java:
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("Bubble syncs countdown across card visibility, expand, enable, and hub updates",
+                bubble.contains("private boolean countdownVisible()")
+                        && bubble.contains("private void syncCountdown()")
+                        && bubble.contains("hub.onScreen(cardChat)")
+                        && bubble.contains("if (!countdown.running())"));
+
+        String views = TestFiles.read("src/main/java/app/maya/CardViews.java");
+        assertTrue("CardViews.Shell updates More below after measuring and on layout without using View.GONE",
+                views.contains("syncMeasured();")
+                        && views.contains("protected void onLayout(")
+                        && views.contains("private void updateMore("));
+    }
 }
