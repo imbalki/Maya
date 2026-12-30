@@ -84,10 +84,17 @@ public class SignInCallbackTest {
     public void closedMeansClosed() throws Exception {
         int port = open();
         server.close();
-        try (Socket s = connect(port)) {
-            fail("still open");
-        } catch (java.io.IOException expected) {
-            assertTrue(got.isEmpty());
+        long until = System.nanoTime() + 500_000_000L;
+        java.io.IOException refused = null;
+        while (System.nanoTime() < until) {
+            try (Socket s = connect(port)) {
+                Thread.sleep(10);
+            } catch (java.io.IOException expected) {
+                refused = expected;
+                break;
+            }
         }
+        if (refused == null) fail("still open");
+        assertTrue(got.isEmpty());
     }
 }

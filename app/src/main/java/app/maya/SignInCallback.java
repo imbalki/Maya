@@ -23,6 +23,7 @@ final class SignInCallback {
     private final String path;
     private final Handler handler;
     private final ServerSocket socket;
+    private volatile boolean closed;
 
     SignInCallback(String path, Handler handler) throws java.io.IOException {
         this.path = path;
@@ -44,6 +45,7 @@ final class SignInCallback {
     }
 
     void close() {
+        closed = true;
         try {
             socket.close();
         } catch (java.io.IOException ignored) {
@@ -51,12 +53,16 @@ final class SignInCallback {
     }
 
     private void run() {
-        while (!socket.isClosed()) {
+        while (!closed && !socket.isClosed()) {
             final Socket s;
             try {
                 s = socket.accept();
             } catch (java.io.IOException e) {
                 return; // closed: the sign-in is over
+            }
+            if (closed) {
+                try { s.close(); } catch (java.io.IOException ignored) {}
+                return;
             }
             // each on its own: browsers open a spare connection that says nothing, and it mustn't hold up the real one
             Thread t = new Thread(() -> serve(s), "sign-in-page");
