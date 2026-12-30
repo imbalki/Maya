@@ -287,7 +287,8 @@ final class Tools {
                         + "Looking up a price counts: once what the user named is picked, look at the next choice on that page (after "
                         + "memory comes storage) and ask at once, with the prices shown; never select dearer options to try them. "
                         + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
-                        + "When a name sounds misheard, offer the 2 or 3 likely meanings.",
+                        + "When a name sounds misheard, offer the 2 or 3 likely meanings. Before a long shopping or "
+                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm.",
                 props().put("question", strProp("The question, short and clear"))
                         .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
                                 + "how to answer is added."))

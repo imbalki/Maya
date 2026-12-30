@@ -30,6 +30,11 @@ final class SpeechHints {
     static final String[] FIXED = {
             "Maya", "OpenCode", "OpenRouter", "Claude", "Gemini", "ChatGPT", "YouTube"
     };
+    /** General shop and product words for the recogniser. None of the owner's. */
+    static final String[] SHOP = {
+            "Amazon", "Flipkart", "Walmart", "eBay", "Target", "Costco", "Tesco",
+            "grocery", "supermarket", "pharmacy"
+    };
     static final int MAX = 100;
     private static final long APP_NAMES_MS = 10 * 60_000L;
     private static final Object APPS_LOCK = new Object();
@@ -101,6 +106,7 @@ final class SpeechHints {
         Set<String> seen = new HashSet<>();
         int cap = Math.max(0, Math.min(max, MAX));
         for (String f : FIXED) add(out, seen, f, cap, 40);
+        for (String s : SHOP) add(out, seen, s, cap, 40);
         if (appLabels != null) {
             for (String a : appLabels) {
                 if (out.size() >= cap) break;
