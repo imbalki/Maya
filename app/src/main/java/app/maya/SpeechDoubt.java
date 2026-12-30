@@ -26,10 +26,23 @@ final class SpeechDoubt {
     static final long SAME_MOMENT_MS = 100;
     /** Real speech in an open part of a plain session: loud against the room this long in total. */
     static final long REAL_SPEECH_MS = 300;
+    /** Shortest contiguous loud stretch that counts toward {@link #REAL_SPEECH_MS}. */
+    static final long MIN_STRETCH_MS = 100;
+    /** Quiet gap between two parts: words arriving while a newer part is open clear only what was before this pause. */
+    static final long PAUSE_GAP_MS = 350;
     /** Loudness this close before the tap that ends listening does not count (the finger's click). */
     static final long TAP_CLICK_MS = 250;
     /** Longest gap between two loud callbacks still treated as one continuous loud stretch. */
     static final long MAX_LEVEL_STEP_MS = 100;
+    /** Speech is at least this far above the learned room level, in dB. */
+    static final float SPEECH_ABOVE_DB = 6.0f;
+    /** Time constants (ms) for learning the room level in dB from raw onRmsChanged values. */
+    private static final float TAU_FALL_MS = 130f;
+    private static final float TAU_RISE_QUIET_MS = 300f;
+    private static final float TAU_RISE_LOUD_SHORT_MS = 4000f;
+    private static final float TAU_RISE_LOUD_LONG_MS = 700f;
+    /** How long continuous loudness stays mostly out of the room level before steady noise (fan/car) pulls it up. */
+    private static final long LOUD_HOLD_MS = 600;
 
     /** A session's failure this soon after its start, with nothing heard, is tried again. */
     static final long SESSION_QUICK_MS = 3_000;
@@ -44,9 +57,10 @@ final class SpeechDoubt {
     private boolean restarted, counted, words, loud;
     private boolean plainSession, hadFinalWords;
     private long readyAt, beganAt, endedAt, stoppedAt;
-    private float floor = -1f;
-    private long lastLevelAt;
-    private boolean lastLoud;
+    private boolean hasFloor;
+    private float floorDb, prev1, prev2;
+    private long lastLevelAt, loudRunMs, lastOpenMs;
+    private boolean lastLoud, ignoreTail;
     /** Loud stretches [start, end] in the open part of a plain session. */
     private final java.util.ArrayList<long[]> loudParts = new java.util.ArrayList<>();
 
@@ -62,8 +76,7 @@ final class SpeechDoubt {
         plainSession = false;
         hadFinalWords = false;
         stoppedAt = 0;
-        floor = -1f;
-        lastLevelAt = 0;
+        clearLevels();
         clearPart();
         clearOpenSpeech();
     }
@@ -76,8 +89,7 @@ final class SpeechDoubt {
         counted = false;
         readyAt = 0;
         stoppedAt = 0;
-        floor = -1f;
-        lastLevelAt = 0;
+        clearLevels();
         clearPart();
         clearOpenSpeech();
     }
@@ -116,19 +128,42 @@ final class SpeechDoubt {
         loud = true;
     }
 
-    /** Microphone loudness (0..1) at {@code now} ms; tracks room floor and loud time in the open part. */
-    void level(float v, long now) {
+    /** Raw microphone loudness in dB (from onRmsChanged, no fixed range) at {@code now} ms. */
+    void level(float db, long now) {
+        if (!Float.isFinite(db)) return;
         long dt = lastLevelAt > 0 && now > lastLevelAt ? Math.min(now - lastLevelAt, MAX_LEVEL_STEP_MS) : 0;
         lastLevelAt = now;
-        // Same room-noise floor rule as EndOfSpeech, scaled by time so 10 ms and 40 ms callbacks match.
-        if (floor < 0 || v < floor) floor = v;
-        else if (dt > 0) floor += (v - floor) * (0.003f * dt / 40f);
-        if (v > floor + 0.18f) {
+        if (!hasFloor) {
+            hasFloor = true;
+            floorDb = db;
+            prev1 = prev2 = db;
+        } else {
+            // 3-sample median keeps a single low dropout from resetting the room level.
+            float med = median3(prev2, prev1, db);
+            prev2 = prev1;
+            prev1 = db;
+            boolean medLoud = med > floorDb + SPEECH_ABOVE_DB;
+            if (medLoud) loudRunMs += dt;
+            else loudRunMs = 0;
+            if (dt > 0) {
+                float tau = med < floorDb ? TAU_FALL_MS
+                        : !medLoud ? TAU_RISE_QUIET_MS
+                        : loudRunMs <= LOUD_HOLD_MS ? TAU_RISE_LOUD_SHORT_MS : TAU_RISE_LOUD_LONG_MS;
+                float alpha = 1f - (float) Math.exp(-dt / tau);
+                floorDb += (med - floorDb) * alpha;
+            }
+        }
+        if (db > floorDb + SPEECH_ABOVE_DB) {
+            if (ignoreTail) {
+                lastLoud = false;
+                return;
+            }
             if (lastLoud && !loudParts.isEmpty()) {
                 long[] cur = loudParts.get(loudParts.size() - 1);
                 if (now >= cur[1] && now - cur[1] <= MAX_LEVEL_STEP_MS) {
                     cur[1] = now;
                 } else if (now > cur[1]) {
+                    finishLastIfShort();
                     loudParts.add(new long[]{now, now});
                 }
             } else {
@@ -136,11 +171,13 @@ final class SpeechDoubt {
             }
             lastLoud = true;
         } else {
+            ignoreTail = false;
             if (lastLoud && !loudParts.isEmpty()) {
                 long[] cur = loudParts.get(loudParts.size() - 1);
                 if (cur[1] > cur[0] && now > cur[1] && now - cur[1] <= MAX_LEVEL_STEP_MS) {
                     cur[1] = now;
                 }
+                finishLastIfShort();
             }
             lastLoud = false;
         }
@@ -151,24 +188,43 @@ final class SpeechDoubt {
         if (stoppedAt == 0 || now < stoppedAt) stoppedAt = now;
     }
 
+    /** Counted open speech in ms (stretches >= {@link #MIN_STRETCH_MS} before stop cutoff) in a plain session. */
+    long openSpeechMs() {
+        if (!plainSession) return 0;
+        long cutoff = stoppedAt > 0 ? stoppedAt - TAP_CLICK_MS : Long.MAX_VALUE;
+        return loudMsBefore(cutoff);
+    }
+
+    /** Learned room level in dB, or {@link Float#NaN} when no loudness values came. */
+    float roomDb() {
+        return hasFloor ? floorDb : Float.NaN;
+    }
+
     /**
      * In a plain recogniser session ({@link #SESSION}), real speech was heard after the last part with final words,
      * and no words came for it yet.
      */
     boolean openSpeech() {
-        if (!plainSession) return false;
-        long cutoff = stoppedAt > 0 ? stoppedAt - TAP_CLICK_MS : Long.MAX_VALUE;
-        return loudMsBefore(cutoff) >= REAL_SPEECH_MS;
+        return openSpeechMs() >= REAL_SPEECH_MS;
     }
 
     /** A segment's or a run's final words. */
     void result(String text) {
+        result(text, lastLevelAt);
+    }
+
+    /** A segment's or a run's final words at {@code now} ms. */
+    void result(String text, long now) {
         if (!blank(text)) {
             hadFinalWords = true;
-        } else if (openSpeech()) {
-            mark(NO_WORDS);
+            if (!NO_WORDS.equals(reason)) lastOpenMs = 0;
+            clearAnsweredSpeech(now);
+        } else {
+            long open = openSpeechMs();
+            if (open >= REAL_SPEECH_MS) mark(NO_WORDS);
+            if (open > lastOpenMs || !NO_WORDS.equals(reason)) lastOpenMs = open;
+            clearOpenSpeech();
         }
-        clearOpenSpeech();
         if (words || !blank(text)) {
             if (!counted) {
                 counted = true;
@@ -209,10 +265,16 @@ final class SpeechDoubt {
         if (GONE.equals(reason)) reason = null;
     }
 
-    /** For the log: how it listened and whether it doubts; empty when no run was made. */
+    /** For the log: how it listened, whether it doubts, open speech in ms, and learned room level in dB; never words. */
     String summary() {
+        if (runs == 0) return "";
+        long openMs = Math.max(openSpeechMs(), lastOpenMs);
         String why = reason != null ? reason : openSpeech() ? NO_WORDS : null;
-        return runs == 0 ? "" : ", way " + way + ", doubt " + (why == null ? "no" : "yes: " + why);
+        String room = hasFloor
+                ? String.format(java.util.Locale.US, ", room %.1f dB", Math.abs(floorDb) < 0.05f ? 0f : floorDb)
+                : ", room none";
+        return ", way " + way + ", doubt " + (why == null ? "no" : "yes: " + why)
+                + ", open speech " + openMs + " ms" + room;
     }
 
     /** Why the words may be incomplete; null: no reason to doubt. */
@@ -233,13 +295,55 @@ final class SpeechDoubt {
         long total = 0;
         for (long[] p : loudParts) {
             long end = Math.min(p[1], cutoff);
-            if (end > p[0]) total += end - p[0];
+            long dur = end - p[0];
+            if (dur >= MIN_STRETCH_MS) total += dur;
         }
         return total;
     }
 
+    private void clearAnsweredSpeech(long now) {
+        if (loudParts.isEmpty()) {
+            if (lastLoud) {
+                ignoreTail = true;
+                lastLoud = false;
+            }
+            return;
+        }
+        long ref = now > 0 ? Math.max(now, lastLevelAt) : lastLevelAt;
+        long[] last = loudParts.get(loudParts.size() - 1);
+        if (ref - last[1] < PAUSE_GAP_MS) {
+            for (int i = loudParts.size() - 1; i >= 1; i--) {
+                if (loudParts.get(i)[0] - loudParts.get(i - 1)[1] >= PAUSE_GAP_MS) {
+                    loudParts.subList(0, i).clear();
+                    ignoreTail = false;
+                    return;
+                }
+            }
+        }
+        boolean stillLoud = lastLoud && ref - lastLevelAt < PAUSE_GAP_MS;
+        loudParts.clear();
+        lastLoud = false;
+        ignoreTail = stillLoud;
+    }
+
+    private void finishLastIfShort() {
+        if (loudParts.isEmpty()) return;
+        long[] cur = loudParts.get(loudParts.size() - 1);
+        if (cur[1] - cur[0] < MIN_STRETCH_MS) {
+            loudParts.remove(loudParts.size() - 1);
+        }
+    }
+
     private void mark(String why) {
         if (reason == null) reason = why;
+    }
+
+    private void clearLevels() {
+        hasFloor = false;
+        floorDb = prev1 = prev2 = 0f;
+        lastLevelAt = 0;
+        loudRunMs = 0;
+        lastOpenMs = 0;
     }
 
     private void clearPart() {
@@ -250,6 +354,11 @@ final class SpeechDoubt {
     private void clearOpenSpeech() {
         loudParts.clear();
         lastLoud = false;
+        ignoreTail = false;
+    }
+
+    private static float median3(float a, float b, float c) {
+        return Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
     }
 
     private static boolean blank(String s) {
