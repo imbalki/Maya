@@ -133,6 +133,69 @@ public class ShopHardeningTest {
         assertTrue("Check button claimable", row.claimCheck());
     }
 
+    @Test
+    public void appOpenedAfterRequestSkipsBrowserWhileMayaHomeMayaAppAndBubbleStartAppFollowRules() {
+        String maya = "app.maya";
+        String launcher = "com.example.launcher";
+        String clock = "com.example.clock";
+        String notes = "com.example.notes";
+        String browser = "com.example.browser";
+        long reqStart = 10_000L;
+        long now = 50_000L;
+        long staleTouch = now - AskRules.TOUCHING_MS - 5_000L;
+        long freshTouch = now - 500L;
+
+        // Asked in Maya, user switched to Clock and left screen untouched >3 s -> must skip.
+        assertTrue("switching to Clock after request skips even with stale touch",
+                Tools.ownerBusyInOtherApp(false, false, clock, maya,
+                        false, maya, false, reqStart, reqStart + 1_500L, now, staleTouch));
+        // Even if the user briefly returned to launcher after opening Clock -> still skips.
+        assertTrue("opening another app after request skips even back on launcher",
+                Tools.ownerBusyInOtherApp(false, false, launcher, maya,
+                        true, maya, false, reqStart, reqStart + 1_500L, now, staleTouch));
+        // Even if the event raced, another app in front when started in Maya -> skips.
+        assertTrue("another app in front when started in Maya skips",
+                Tools.ownerBusyInOtherApp(false, false, clock, maya,
+                        false, maya, false, reqStart, reqStart - 100L, now, staleTouch));
+
+        // Still in Maya or on the home screen (no other app opened after asking) -> allowed.
+        assertFalse("still in Maya with no other app opened allows browser",
+                Tools.ownerBusyInOtherApp(false, false, maya, maya,
+                        false, maya, false, reqStart, reqStart - 100L, now, freshTouch));
+        assertFalse("on home screen with no other app opened allows browser",
+                Tools.ownerBusyInOtherApp(false, false, launcher, maya,
+                        true, maya, false, reqStart, reqStart - 100L, now, staleTouch));
+
+        // App Maya itself opened in this job does not count as the user's app -> allowed.
+        assertFalse("app Maya itself opened in this job allows browser",
+                Tools.ownerBusyInOtherApp(false, false, browser, maya,
+                        false, maya, true, reqStart, reqStart - 100L, now, staleTouch));
+        // Unless the user themselves later opened another app.
+        assertTrue("user switching to another app still skips even if Maya opened browser earlier",
+                Tools.ownerBusyInOtherApp(false, false, browser, maya,
+                        false, maya, true, reqStart, reqStart + 2_000L, now, staleTouch));
+
+        // Request from floating bubble over Notes: Notes was in front at request start, so it
+        // does not count as opened after asking; today's touch check stays as is.
+        assertFalse("bubble over Notes stays allowed when untouched",
+                Tools.ownerBusyInOtherApp(false, false, notes, maya,
+                        false, notes, false, reqStart, reqStart - 100L, now, staleTouch));
+        assertTrue("bubble over Notes still skips while actively touching Notes",
+                Tools.ownerBusyInOtherApp(false, false, notes, maya,
+                        false, notes, false, reqStart, reqStart - 100L, now, freshTouch));
+        assertTrue("bubble over Notes skips if user switches to Clock after asking",
+                Tools.ownerBusyInOtherApp(false, false, clock, maya,
+                        false, notes, false, reqStart, reqStart + 1_000L, now, staleTouch));
+
+        // Tapped "Check <shop> in the browser" button allows it once, unless on a call.
+        assertFalse("tapped Check button allows once even after user opened Clock",
+                Tools.ownerBusyInOtherApp(true, false, clock, maya,
+                        false, maya, false, reqStart, reqStart + 1_500L, now, freshTouch));
+        assertTrue("on a call always skips even with tapped Check button",
+                Tools.ownerBusyInOtherApp(true, true, maya, maya,
+                        false, maya, false, reqStart, reqStart - 100L, now, 0L));
+    }
+
     // ---------------------------------------------------------------- Blocker 2: Exchange-line figure never the price
 
     @Test

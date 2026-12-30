@@ -331,6 +331,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             if (other == null) {
                 marks.clear("LEFT: the user switched to another app before doing it.");
                 frontApp = front;
+                lastRealApp = front;
                 return;
             }
             front = other;
@@ -340,14 +341,25 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (!front.equals(frontApp)) { // what they pointed at was in the app that's gone
             marks.clear("LEFT: the user switched to another app before doing it.");
             boolean acting = LeaveSpeech.mayaActingNow();
-            if (!acting && !LeaveSpeech.mayaNavNow() && !getPackageName().equals(front)
-                    && !LeaveSpeech.systemBox(front)
+            boolean ownLeave = acting || LeaveSpeech.mayaNavNow();
+            boolean system = LeaveSpeech.systemBox(front);
+            boolean otherApp = !getPackageName().equals(front) && !isLauncher(front) && !system;
+            if (otherApp) {
+                if (ownLeave) {
+                    ChatHub.get(this).noteMayaOpenedAppOnScreen(front);
+                } else if (lastRealApp != null && !front.equals(lastRealApp)) {
+                    lastOtherAppElapsed = android.os.SystemClock.elapsedRealtime();
+                }
+            }
+            if (!ownLeave && !getPackageName().equals(front)
+                    && !system
                     && LeaveSpeech.hush(LeaveSpeech.Why.OWNER_SWITCH_APP, CodexLive.on())) {
                 CodexLive.stopSpeech();
             }
             LeaveSpeech.openedAppFront(getPackageName().equals(front), front);
         }
         frontApp = front;
+        if (!LeaveSpeech.systemBox(front)) lastRealApp = front;
     }
 
     /** Package of the active application window when it is not Maya itself, else null. */
@@ -392,11 +404,24 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     /** The app in front (the home screen and Recents count as apps). */
     private String frontApp;
+    /** Last non-system-dialog app in front, so closing a system dialog never looks like switching apps. */
+    private String lastRealApp;
+    /** Elapsed time (elapsedRealtime) when the user last switched to a non-Maya, non-launcher app. */
+    private volatile long lastOtherAppElapsed;
     /** Activity or window class last reported in front, for settings-page ids. */
     private String frontClass;
 
     String foregroundClass() {
         return frontClass;
+    }
+
+    String frontAppPkg() {
+        String fg = foregroundPkg();
+        return fg != null ? fg : frontApp;
+    }
+
+    long lastOtherAppElapsed() {
+        return lastOtherAppElapsed;
     }
 
     private java.util.Set<String> launchers;
@@ -405,7 +430,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * Every installed home app. Recents is often shown by the phone's built-in launcher even when
      * another one (e.g. Nova) handles Home, so all of them count.
      */
-    private boolean isLauncher(String pkg) {
+    boolean isLauncher(String pkg) {
         if (launchers == null) {
             launchers = new java.util.HashSet<>();
             try {

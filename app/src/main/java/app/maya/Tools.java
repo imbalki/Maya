@@ -6229,7 +6229,9 @@ final class Tools {
             return "Opened " + bestLabel + " (" + best + ") on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it." + MailFlow.openedHint(best);
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        String callerChat = McpServer.CALLER_CHAT.get();
+        CodexLive.taskOpens(callerChat);
+        ChatHub.get(svc).noteMayaOpenedApp(callerChat, best);
         String before = beforeAction();
         HandBack.act();
         svc.startActivity(launch);
@@ -6657,10 +6659,35 @@ final class Tools {
     static boolean ownerBusyInOtherApp(boolean browserAllowedOnce, boolean onCall,
                                        String prevPkg, String mayaPkg,
                                        long nowUptimeMs, long lastTouchMs) {
+        return ownerBusyInOtherApp(browserAllowedOnce, onCall, prevPkg, mayaPkg,
+                false, prevPkg, false, 0L, 0L, nowUptimeMs, lastTouchMs);
+    }
+
+    /**
+     * True when Maya must not open the phone browser over the user's screen:
+     * - always true on a phone call;
+     * - false once when the user tapped "Check <shop> in the browser" (unless on a call);
+     * - true if the user opened another app since the request started;
+     * - false when the user is still in Maya, on the home screen, or in an app Maya itself opened in this job;
+     * - if the request came from the bubble over another app and that same app is still in front, keeps today's
+     *   active-touch check; otherwise true (another app is in front).
+     */
+    static boolean ownerBusyInOtherApp(boolean browserAllowedOnce, boolean onCall,
+                                       String prevPkg, String mayaPkg,
+                                       boolean inLauncher, String startPkg, boolean mayaOpened,
+                                       long reqStartElapsed, long lastOtherAppElapsed,
+                                       long nowUptimeMs, long lastTouchMs) {
         if (onCall) return true;
         if (browserAllowedOnce) return false;
-        if (mayaPkg != null && mayaPkg.equals(prevPkg)) return false;
-        return lastTouchMs > 0 && nowUptimeMs - lastTouchMs < AskRules.TOUCHING_MS;
+        boolean openedOtherApp = reqStartElapsed > 0 && lastOtherAppElapsed >= reqStartElapsed;
+        if (openedOtherApp) return true;
+        boolean inMayaOrHome = (mayaPkg != null && mayaPkg.equals(prevPkg)) || inLauncher;
+        if (inMayaOrHome || mayaOpened) return false;
+        boolean sameAsStartApp = prevPkg != null && !prevPkg.isEmpty() && prevPkg.equals(startPkg);
+        if (sameAsStartApp) {
+            return lastTouchMs > 0 && nowUptimeMs - lastTouchMs < AskRules.TOUCHING_MS;
+        }
+        return true;
     }
 
     /** Phone-browser fallback for {@link ShopPage}: skipped if background/without-apps, user active, card open, or locked. */
@@ -6689,11 +6716,17 @@ final class Tools {
         if (browserPkg == null) return ShopPage.PhoneReply.fail("no phone browser available");
 
         String prevPkg = frontPkg();
+        if (prevPkg == null && !ownDisplay()) prevPkg = svc.frontAppPkg();
         String prevClass = svc.foregroundClass();
         AutoPause ap = svc.autoPauser();
         long touchBefore = ap != null ? ap.lastTouch() : 0L;
+        ChatHub hub = ChatHub.get(svc);
+        boolean inLauncher = prevPkg != null && svc.isLauncher(prevPkg);
         if (ownerBusyInOtherApp(browserAllowedOnce, ap != null && ap.personOnCall(),
-                prevPkg, svc.getPackageName(), android.os.SystemClock.uptimeMillis(), touchBefore)) {
+                prevPkg, svc.getPackageName(),
+                inLauncher, hub.requestStartApp(caller), hub.mayaOpenedApp(caller, prevPkg),
+                hub.requestStartElapsed(caller), svc.lastOtherAppElapsed(),
+                android.os.SystemClock.uptimeMillis(), touchBefore)) {
             return ShopPage.PhoneReply.skipped("skipped because you are using the phone");
         }
         long takeoversBefore = HandBack.takeovers();
@@ -6711,6 +6744,7 @@ final class Tools {
             if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
             CodexLive.taskOpens(caller);
             LeaveSpeech.mayaNav();
+            hub.noteMayaOpenedApp(caller, browserPkg);
             svc.collapseBubble();
             svc.onToolActivity("open_url", false);
             try {
@@ -6978,7 +7012,9 @@ final class Tools {
                 return "Not opened: no browser is available to open " + fileName + ".";
             }
         }
-        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        String callerChat = McpServer.CALLER_CHAT.get();
+        CodexLive.taskOpens(callerChat);
+        if (browserPkg != null) ChatHub.get(svc).noteMayaOpenedApp(callerChat, browserPkg);
         HandBack.act();
         try {
             if (inBackground) Background.startOnUserScreen(svc, i);
@@ -7061,7 +7097,11 @@ final class Tools {
             if (web && notOpened(opened)) return notOpened(url);
             return "Opened " + label + " on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
-        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        String callerChat = McpServer.CALLER_CHAT.get();
+        CodexLive.taskOpens(callerChat);
+        if (to != null && to.activityInfo != null) {
+            ChatHub.get(svc).noteMayaOpenedApp(callerChat, to.activityInfo.packageName);
+        }
         String before = beforeAction();
         HandBack.act();
         try {
@@ -7147,7 +7187,9 @@ final class Tools {
                 return "Not opened: could not open " + appName + " in the background (" + e.getMessage() + "). Go the normal way.";
             }
         } else {
-            CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+            String callerChat = McpServer.CALLER_CHAT.get();
+            CodexLive.taskOpens(callerChat);
+            ChatHub.get(svc).noteMayaOpenedApp(callerChat, plan.pkg);
             HandBack.act();
             try {
                 if (background()) Background.startOnUserScreen(svc, intent);

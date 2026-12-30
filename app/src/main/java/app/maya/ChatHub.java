@@ -4632,6 +4632,40 @@ final class ChatHub {
         return true;
     }
 
+    /** Elapsed time (elapsedRealtime) when the current request started in this chat, or 0 if not running. */
+    long requestStartElapsed(String chat) {
+        Sessions.Session s = byId(chat);
+        return s != null && s.running ? s.runFrom : 0L;
+    }
+
+    /** App package in front when the current request started in this chat, or null. */
+    String requestStartApp(String chat) {
+        Sessions.Session s = byId(chat);
+        return s != null && s.running ? s.runStartApp : null;
+    }
+
+    /** Marks {@code pkg} as an app Maya itself opened during this job so it never counts as the user's app. */
+    void noteMayaOpenedApp(String chat, String pkg) {
+        if (pkg == null || pkg.isEmpty() || app.getPackageName().equals(pkg)) return;
+        Sessions.Session s = byId(chat);
+        if (s != null && s.running) s.mayaOpenedApps.add(pkg);
+    }
+
+    /** Marks {@code pkg} on running real-screen chats when Maya's own leave brings another app to front. */
+    void noteMayaOpenedAppOnScreen(String pkg) {
+        if (pkg == null || pkg.isEmpty() || app.getPackageName().equals(pkg)) return;
+        for (Sessions.Session s : sessions.all) {
+            if (s.running && !s.background && !Background.on(app, s.id)) s.mayaOpenedApps.add(pkg);
+        }
+    }
+
+    /** True when Maya itself opened {@code pkg} during this job. */
+    boolean mayaOpenedApp(String chat, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        Sessions.Session s = byId(chat);
+        return s != null && s.running && s.mayaOpenedApps.contains(pkg);
+    }
+
     /**
      * Sends a persistent shop-choice row's sentence as the user's own new message in {@code ses}, marked by kind as a
      * shopping look-up. Each button is one-shot (cannot be pressed twice); "Check <shop> in the browser" grants browser
@@ -4852,6 +4886,13 @@ final class ChatHub {
         ses.phoneToolAt = 0; // (what its earlier run did says nothing about this one)
         ses.cmd = null;
         ses.streamAt = ses.runFrom = SystemClock.elapsedRealtime();
+        if (keepSearch == null) {
+            ses.mayaOpenedApps.clear();
+            MayaService svc = MayaService.get();
+            String front = svc != null ? svc.frontAppPkg() : null;
+            if (front == null && onScreen(ses)) front = app.getPackageName();
+            ses.runStartApp = front;
+        }
         ses.open.clear();
         ses.seenSoon.clear();
         ses.phoneStep = false;
@@ -5058,8 +5099,12 @@ final class ChatHub {
             }, BACKGROUND_RELEASE_MS);
         }
         if (ses.schedule == null && !handed) ses.allowed.clear(); // a scheduled chat keeps them for its next scheduled run
-        if (!handed) ses.shopBrowserOnceSite = null;
-        if (!handed) ses.shopLookUpRun = false;
+        if (!handed) {
+            ses.shopBrowserOnceSite = null;
+            ses.shopLookUpRun = false;
+            ses.runStartApp = null;
+            ses.mayaOpenedApps.clear();
+        }
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
         SearchWatch w = ses.search;
