@@ -567,4 +567,66 @@ public class ShopChoiceAndListTest {
         assertTrue("consumeShopBrowserAllow is synchronized",
                 hub.contains("synchronized boolean consumeShopBrowserAllow("));
     }
+
+    @Test
+    public void threeLineExchangeOfferKeepsExchangeUpToNeverSubtractsAndDeduplicatesBankOffer() throws Exception {
+        String url = "https://www.flipkart.example/nova-x10/p/itm3line";
+        String pageText = "Nova X10 (512 GB, Slate Gray)\n"
+                + "₹1,41,999\n"
+                + "₹1,37,999\n"
+                + "with Bank offer\n"
+                + "Upto\n"
+                + "₹70,150\n"
+                + "Off on Exchange";
+        ShopPage.Result r = ShopPage.read(url, PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(403, "", "", "HTTP 403"),
+                (u, ms) -> ShopPage.PhoneReply.success(u, pageText));
+        assertTrue("page read via browser fallback", r.ok);
+
+        SearchWatch w = new SearchWatch("Find Nova X10 512 GB price", T0);
+        w.recordShopPage(r);
+
+        // Exchange amount is never subtracted (neither from ₹1,41,999 nor from ₹1,37,999) and never used as price.
+        assertTrue("subtracts exchange from price refused", w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url).put("price", "₹71,849"))).startsWith("Refused:"));
+        assertTrue("subtracts exchange from bank price refused", w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url).put("price", "₹67,849"))).startsWith("Refused:"));
+        assertTrue("exchange-up-to figure as price refused", w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url).put("price", "₹70,150"))).startsWith("Refused:"));
+        assertTrue("ExchangeGuard active from 3-line exchange block", w.exchangeGuard().active());
+        assertFalse("subtracted figure scrubbed from reply",
+                w.formatShopAnswer("Nova X10 is ₹1,41,999. Effective price is ₹71,849.").contains("71,849"));
+
+        // Valid show_prices keeps "Exchange available, up to ₹70,150" and prints "with bank offer" only once.
+        String ok = w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url)
+                .put("price", "₹1,41,999")
+                .put("bank_price", "₹1,37,999")
+                .put("bank_note", "with Bank offer")
+                .put("exchange_up_to", "₹70,150")));
+        assertTrue("valid price accepted: " + ok, ok.contains("Price list ready (1)"));
+        String rendered = w.formatShopAnswer("Flipkart has it in stock.");
+        assertTrue("renders bank offer once without redundant parenthetical: " + rendered,
+                rendered.contains("₹1,37,999 with bank offer")
+                        && !rendered.contains("(with Bank offer)")
+                        && !rendered.toLowerCase(java.util.Locale.ROOT).contains("with bank offer (with bank offer)"));
+        assertTrue("keeps 3-line exchange up-to line: " + rendered,
+                rendered.contains("\nExchange available, up to ₹70,150"));
+        assertFalse("never includes subtracted exchange amounts: " + rendered,
+                rendered.contains("71,849") || rendered.contains("67,849"));
+
+        // A bank note carrying a card name after "with Bank offer:" keeps the card name without repeating the phrase.
+        ShopPage.ShowPricesResult withCard = ShopPage.buildPriceList(
+                new JSONArray().put(new JSONObject()
+                        .put("url", url)
+                        .put("price", "₹1,41,999")
+                        .put("bank_price", "₹1,37,999")
+                        .put("bank_note", "with Bank offer: SampleBank card")
+                        .put("exchange_up_to", "₹70,150")),
+                java.util.Collections.singletonMap(r.url, r),
+                java.util.Collections.emptySet());
+        assertNotNull(withCard.list);
+        assertTrue("keeps card detail without repeating bank offer: " + withCard.list.text,
+                withCard.list.text.contains("₹1,37,999 with bank offer (SampleBank card)"));
+    }
 }

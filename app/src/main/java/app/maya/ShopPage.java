@@ -889,6 +889,8 @@ final class ShopPage {
             "(?iu)\\b(?:up\\s*to|upto|save\\s+up\\s*to|save\\s+upto|max(?:imum)?)\\s*"
                     + "((?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s*\\d[\\d,]*(?:\\.\\d{1,2})?|(?:\\d{1,2}(?:,\\d{2})*,\\d{3}|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d{1,2})?|\\d+\\.\\d{2})");
     private static final Pattern UP_TO_PREFIX = Pattern.compile("(?iu)\\b(?:up\\s*to|upto|max(?:imum)?(?:\\s+exchange(?:\\s+value|\\s+bonus|\\s+offer)?)?(?:\\s+of)?)\\s*$");
+    private static final Pattern BANK_OFFER_PREFIX = Pattern.compile("(?iu)^(?:with\\s+)?bank\\s+offers?\\b[:\\s,\\-\\u2013\\u2014]*");
+    private static final Pattern BANK_OFFER_SUFFIX = Pattern.compile("(?iu)[,\\s\\-\\u2013\\u2014]*\\b(?:with\\s+)?bank\\s+offers?\\s*$");
 
     private static final class PageIndex {
         final Set<Long> allAmounts = new LinkedHashSet<>(), nonStruckAmounts = new LinkedHashSet<>(), nonExchangeAmounts = new LinkedHashSet<>();
@@ -907,17 +909,54 @@ final class ShopPage {
 
     static boolean hasPageAmount(String plainText) { return plainText != null && PAGE_AMOUNT.matcher(plainText).find(); }
 
+    private static int[] nearbyLines(String[] lines, int from, int dir, int maxCount) {
+        int[] tmp = new int[maxCount];
+        int n = 0;
+        for (int j = from + dir; j >= 0 && j < lines.length && Math.abs(j - from) <= maxCount + 2 && n < maxCount; j += dir) {
+            if (lines[j].trim().isEmpty()) continue;
+            tmp[n++] = j;
+        }
+        return n == maxCount ? tmp : java.util.Arrays.copyOf(tmp, n);
+    }
+
     private static PageIndex scanPageText(String plainText) {
         String text = nn(plainText);
         PageIndex idx = new PageIndex(text.toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
         String[] lines = text.split("\\r?\\n");
         boolean[] exLine = new boolean[lines.length];
+        boolean[] exUpToLine = new boolean[lines.length];
         for (int i = 0; i < lines.length; i++) {
             if (!EXCHANGE_WORD.matcher(lines[i]).find()) continue;
             exLine[i] = true;
-            if (!UP_TO_AMOUNT.matcher(lines[i]).find()) {
-                for (int j = i + 1; j <= Math.min(lines.length - 1, i + 2) && lines[j].length() <= 80; j++) {
-                    if (!BANK_OR_CARD_LINE.matcher(lines[j]).find() && UP_TO_AMOUNT.matcher(lines[j]).find()) { exLine[j] = true; break; }
+            if (UP_TO_AMOUNT.matcher(lines[i]).find()) continue;
+            boolean found = false;
+            int[] fwd = nearbyLines(lines, i, 1, 2);
+            for (int k = 0; k < fwd.length; k++) {
+                int j = fwd[k];
+                if (lines[j].length() > 80 || BANK_OR_CARD_LINE.matcher(lines[j]).find()) break;
+                if (UP_TO_AMOUNT.matcher(lines[j]).find()) { exLine[j] = true; found = true; break; }
+                int prev = k == 0 ? i : fwd[k - 1];
+                if (UP_TO_PREFIX.matcher(lines[prev].trim()).find() && PAGE_AMOUNT.matcher(lines[j]).find()) {
+                    exLine[j] = true;
+                    exUpToLine[j] = true;
+                    found = true;
+                    break;
+                }
+            }
+            if (found) continue;
+            int[] bwd = nearbyLines(lines, i, -1, 2);
+            for (int k = 0; k < bwd.length; k++) {
+                int j = bwd[k];
+                if (lines[j].length() > 80 || BANK_OR_CARD_LINE.matcher(lines[j]).find()) break;
+                if (UP_TO_AMOUNT.matcher(lines[j]).find()) { exLine[j] = true; found = true; break; }
+                if (k == 0 && bwd.length >= 2 && lines[bwd[1]].length() <= 80
+                        && !BANK_OR_CARD_LINE.matcher(lines[bwd[1]]).find()
+                        && UP_TO_PREFIX.matcher(lines[bwd[1]].trim()).find()
+                        && PAGE_AMOUNT.matcher(lines[j]).find()) {
+                    exLine[j] = true;
+                    exUpToLine[j] = true;
+                    found = true;
+                    break;
                 }
             }
         }
@@ -939,6 +978,16 @@ final class ShopPage {
                 }
             }
             if (isEx) {
+                if (exUpToLine[i]) {
+                    Matcher pm = PAGE_AMOUNT.matcher(line);
+                    while (pm.find()) {
+                        long val = parseMoney(pm.group(1) != null ? pm.group(1) : pm.group(2));
+                        if (val > 0 && !insideAny(pm.start(), pm.end(), was)) {
+                            idx.upToAmounts.add(val);
+                            break;
+                        }
+                    }
+                }
                 Matcher up = UP_TO_AMOUNT.matcher(line);
                 while (up.find()) {
                     if (isBank) {
@@ -1115,6 +1164,13 @@ final class ShopPage {
         return s.length() <= maxLen ? s : s.substring(0, maxLen - 3) + "...";
     }
 
+    private static String cleanBankNote(String raw) {
+        String note = cleanLabel(raw, 60);
+        note = BANK_OFFER_PREFIX.matcher(note).replaceFirst("").trim();
+        note = BANK_OFFER_SUFFIX.matcher(note).replaceFirst("").trim();
+        return note;
+    }
+
     // ---------------------------------------------------------------- show_prices verification & list building
 
     static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls) {
@@ -1157,7 +1213,7 @@ final class ShopPage {
                 if (bankPrice > 0 && bankPrice < price && ((bankOnPage && matchingExchangeX(bankPrice, idx, itemUpTo, approved, 0) == 0)
                         || idx.bankLineAmounts.contains(price - bankPrice))) {
                     bankText = amountLabel(bankPrice, rawBank, idx);
-                    String note = cleanLabel(obj.optString("bank_note", ""), 60);
+                    String note = cleanBankNote(obj.optString("bank_note", ""));
                     if (!note.isEmpty() && !EXCHANGE_WORD.matcher(note).find() && !hasForbiddenCurrency(note, idx, itemUpTo, approved)) bankNote = note;
                 } else bankPrice = 0;
 

@@ -308,7 +308,11 @@ final class Sessions {
         /** What the model writes now for a step, by the step's id (see ChatHub.typing). */
         final java.util.Map<String, StringBuilder> typing = new java.util.HashMap<>();
         /** When the run began (elapsedRealtime). */
-        long runFrom;
+        volatile long runFrom;
+        /** Package of the app in front when this request started (null if unknown). Not saved. */
+        transient volatile String runStartApp;
+        /** Packages of apps Maya itself opened in this job (do not count as the user's app). Not saved. */
+        final java.util.Set<String> mayaOpenedApps = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
         /** When a piece of the reply last came in (0: none this run); this run only answers, with no tools. */
         long textAt;
         boolean answerTurn;
