@@ -3947,11 +3947,11 @@ final class Tools {
         AccessibilityNodeInfo area = field;
         for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
         AttachSeen seen = AttachSeen.none();
-        walkAttach(area, seen);
+        walkComposeAttach(area, seen);
         return seen;
     }
 
-    private static void walkAttach(AccessibilityNodeInfo n, AttachSeen seen) {
+    private static void walkComposeAttach(AccessibilityNodeInfo n, AttachSeen seen) {
         if (n == null) return;
         String id = str(n.getViewIdResourceName()).toLowerCase(Locale.ROOT);
         String desc = str(n.getContentDescription());
@@ -3963,7 +3963,7 @@ final class Tools {
             String label = text == null || text.trim().isEmpty() ? desc : text;
             if (label != null && !label.trim().isEmpty() && !eqAttachBtn(label)) seen.name = label.trim();
         }
-        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkAttach(c, seen);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkComposeAttach(c, seen);
     }
 
     private static boolean eqAttachBtn(String label) {

@@ -130,7 +130,8 @@ public class ApprovalLimitsTest {
         assertTrue(web.contains("!before.same(browserSnap"));
         assertTrue(tools.contains("Maya can't tell if something is attached"));
         assertTrue(web.contains("Maya can't tell if something is attached"));
-        assertTrue("the compose area is walked, not 12 nodes", tools.contains("composeAttach") && tools.contains("walkAttach"));
+        assertTrue("the compose area is walked, not 12 nodes",
+                tools.contains("composeAttach") && tools.contains("walkComposeAttach"));
         assertFalse("the empty paperclip is not an attachment", tools.contains("rowHasAttach"));
         assertTrue("the send mark is per job", guard.contains("pendingSendFor") && guard.contains("pendingSendRun"));
         assertTrue(tools.contains("endSendMarkIfEmpty"));
