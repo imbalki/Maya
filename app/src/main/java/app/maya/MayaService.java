@@ -978,21 +978,34 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     // ------------------------------------------- called from tool threads
 
+    /** Whether this phone tool operates the user's visible screen (shows "Using your phone" and arms AutoPause). */
+    static boolean usesPhoneScreen(String tool, boolean background) {
+        if (tool == null || background) return false;
+        // asking for approval, asking a question, posting a note, pointing something out or answering in a
+        // notification isn't operating the phone; nor is waiting, listing apps, plain shop fetch, or show_prices
+        return !"confirm".equals(tool) && !"ask".equals(tool) && !"notify".equals(tool) && !"reply_notification".equals(tool)
+                && !"point_out".equals(tool) && !"wait".equals(tool) && !"list_apps".equals(tool)
+                && !Tools.SCHEDULING.contains(tool)
+                // installing: Android's installer asks the user, the agent doesn't touch the screen
+                && !"update_maya".equals(tool) && !"install_apk".equals(tool) && !"wait_for_install".equals(tool)
+                && !ShopPage.TOOL.equals(tool) && !ShopPage.SHOW_PRICES_TOOL.equals(tool)
+                && !tool.startsWith("browser_");
+    }
+
     /** background: the call works on a background chat's own display, not on the phone's screen. */
     void onToolActivity(final String tool, final boolean background) {
         main.post(() -> {
             bubble.onToolActivity(tool);
-            // asking for approval, asking a question, posting a note, pointing something out or answering in a
-            // notification isn't operating the phone
-            // nor is waiting or listing apps
-            if (!"confirm".equals(tool) && !"ask".equals(tool) && !"notify".equals(tool) && !"reply_notification".equals(tool)
-                    && !"point_out".equals(tool) && !"wait".equals(tool) && !"list_apps".equals(tool)
-                    && !Tools.SCHEDULING.contains(tool)
-                    // installing: Android's installer asks the user, the agent doesn't touch the screen
-                    && !"update_maya".equals(tool) && !"install_apk".equals(tool) && !"wait_for_install".equals(tool)
-                    && !tool.startsWith("browser_") && !background) { // neither of those is the phone's screen
+            if (usesPhoneScreen(tool, background)) {
                 control.onActivity();
             }
+        });
+    }
+
+    /** Folds the expanded Bubble overlay panel before Maya opens and reads the phone browser. */
+    void collapseBubble() {
+        main.post(() -> {
+            if (bubble != null) bubble.onLauncherShown();
         });
     }
 

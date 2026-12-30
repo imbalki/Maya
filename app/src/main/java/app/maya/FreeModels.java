@@ -1453,24 +1453,36 @@ final class FreeModels {
         final String reason;
         /** Full STOP_AFTER_ACTION continuation record carried by a saved Continue (null otherwise). */
         final ContinuationRecord continuation;
+        /** True when sent from a shop-choice button (marks the job as a shopping look-up by kind). */
+        final boolean shopLookUp;
+        /** One-shop browser allow site carried across SendGate for "Check <shop> in the browser". */
+        final String shopBrowserSite;
 
         SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
                   List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
                   boolean sendingToLeader, boolean notSent, String reason) {
             this(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso, sendingToLeader,
-                    notSent ? SendState.NOT_SENT : SendState.WAITING, reason, null);
+                    notSent ? SendState.NOT_SENT : SendState.WAITING, reason, null, false, "");
         }
 
         SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
                   List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
                   boolean sendingToLeader, SendState state, String reason) {
             this(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso, sendingToLeader,
-                    state, reason, null);
+                    state, reason, null, false, "");
         }
 
         SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
                   List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
                   boolean sendingToLeader, SendState state, String reason, ContinuationRecord continuation) {
+            this(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso, sendingToLeader,
+                    state, reason, continuation, false, "");
+        }
+
+        SavedSend(String id, SendGate.SenderKind kind, String text, String prompt, List<String> files,
+                  List<String> linux, boolean resuming, String sendingTo, String sendingAlso,
+                  boolean sendingToLeader, SendState state, String reason, ContinuationRecord continuation,
+                  boolean shopLookUp, String shopBrowserSite) {
             this.id = id == null || id.isEmpty() ? newSendId() : id;
             this.kind = kind == null ? SendGate.SenderKind.USER : kind;
             this.text = safe(text);
@@ -1485,6 +1497,8 @@ final class FreeModels {
             this.notSent = this.state == SendState.NOT_SENT;
             this.reason = safe(reason);
             this.continuation = (continuation != null && continuation.present()) ? continuation : null;
+            this.shopLookUp = shopLookUp;
+            this.shopBrowserSite = safe(shopBrowserSite);
         }
 
         static SavedSend of(SendGate.QueuedSend q, boolean notSent, String reason) {
@@ -1493,25 +1507,26 @@ final class FreeModels {
 
         static SavedSend of(SendGate.QueuedSend q, SendState state, String reason) {
             return new SavedSend(q.id, q.kind, q.text, q.prompt, q.files, q.linux, q.resuming,
-                    q.sendingTo, q.sendingAlso, q.sendingToLeader, state, reason, q.continuation);
+                    q.sendingTo, q.sendingAlso, q.sendingToLeader, state, reason, q.continuation,
+                    q.shopLookUp, q.shopBrowserSite);
         }
 
         /** The same send, now not sent, with why. */
         SavedSend notSentWith(String why) {
             return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
-                    sendingToLeader, SendState.NOT_SENT, why, continuation);
+                    sendingToLeader, SendState.NOT_SENT, why, continuation, shopLookUp, shopBrowserSite);
         }
 
         /** The same send, saved on disk right before launching. */
         SavedSend starting() {
             return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
-                    sendingToLeader, SendState.STARTING, "", continuation);
+                    sendingToLeader, SendState.STARTING, "", continuation, shopLookUp, shopBrowserSite);
         }
 
         /** The same send after a restart while it was still STARTING: never called "not sent", never auto-resent. */
         SavedSend uncertain() {
             return new SavedSend(id, kind, text, prompt, files, linux, resuming, sendingTo, sendingAlso,
-                    sendingToLeader, SendState.UNCERTAIN, MSG_CHECK_UNCERTAIN, continuation);
+                    sendingToLeader, SendState.UNCERTAIN, MSG_CHECK_UNCERTAIN, continuation, shopLookUp, shopBrowserSite);
         }
 
         boolean needsRetry() {
@@ -1611,7 +1626,8 @@ final class FreeModels {
         /** The send to replay: its bubble is already in the chat, so no second one is made. */
         SendGate.QueuedSend toQueued() {
             return new SendGate.QueuedSend(id, kind, text, prompt, files, linux, false, false, false,
-                    resuming, false, sendingTo, sendingAlso, sendingToLeader, true, continuation);
+                    resuming, false, sendingTo, sendingAlso, sendingToLeader, true, continuation,
+                    shopLookUp, shopBrowserSite);
         }
 
         boolean hasAnything() {
@@ -1670,6 +1686,8 @@ final class FreeModels {
                         .append(",\"p\":").append(json(s.continuation.originalPrompt))
                         .append('}');
             }
+            if (s.shopLookUp) b.append(",\"sl\":true");
+            if (!s.shopBrowserSite.isEmpty()) b.append(",\"sb\":").append(json(s.shopBrowserSite));
             b.append('}');
         }
         return b.append(']').toString();
@@ -1698,7 +1716,8 @@ final class FreeModels {
                         text(m.get("t")), m.get("p") instanceof String ? (String) m.get("p") : null,
                         texts(m.get("f")), texts(m.get("l")), Boolean.TRUE.equals(m.get("r")),
                         text(m.get("to")), text(m.get("also")), Boolean.TRUE.equals(m.get("tl")),
-                        st, text(m.get("why")), cont);
+                        st, text(m.get("why")), cont,
+                        Boolean.TRUE.equals(m.get("sl")), text(m.get("sb")));
                 if (s.hasAnything()) out.add(s);
             }
         } catch (RuntimeException ignored) {
@@ -2313,6 +2332,10 @@ final class FreeModels {
             final boolean bubbleAlreadyShown;
             /** Full STOP_AFTER_ACTION continuation record carried by this send (null otherwise). */
             final ContinuationRecord continuation;
+            /** True when sent from a shop-choice button (marks the job as a shopping look-up by kind). */
+            final boolean shopLookUp;
+            /** One-shop browser allow site carried across SendGate for "Check <shop> in the browser". */
+            final String shopBrowserSite;
 
             QueuedSend(SenderKind kind, String text, String prompt,
                        List<String> files, List<String> linux,
@@ -2321,7 +2344,7 @@ final class FreeModels {
                        String sendingTo, String sendingAlso, boolean sendingToLeader,
                        boolean bubbleAlreadyShown) {
                 this(newSendId(), kind, text, prompt, files, linux, scheduled, rule, sendingOwn, resuming,
-                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown, null);
+                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown, null, false, "");
             }
 
             QueuedSend(String id, SenderKind kind, String text, String prompt,
@@ -2331,7 +2354,7 @@ final class FreeModels {
                        String sendingTo, String sendingAlso, boolean sendingToLeader,
                        boolean bubbleAlreadyShown) {
                 this(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn, resuming,
-                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown, null);
+                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown, null, false, "");
             }
 
             QueuedSend(String id, SenderKind kind, String text, String prompt,
@@ -2340,6 +2363,17 @@ final class FreeModels {
                        boolean resuming, boolean quiet,
                        String sendingTo, String sendingAlso, boolean sendingToLeader,
                        boolean bubbleAlreadyShown, ContinuationRecord continuation) {
+                this(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn, resuming,
+                        quiet, sendingTo, sendingAlso, sendingToLeader, bubbleAlreadyShown, continuation, false, "");
+            }
+
+            QueuedSend(String id, SenderKind kind, String text, String prompt,
+                       List<String> files, List<String> linux,
+                       boolean scheduled, boolean rule, boolean sendingOwn,
+                       boolean resuming, boolean quiet,
+                       String sendingTo, String sendingAlso, boolean sendingToLeader,
+                       boolean bubbleAlreadyShown, ContinuationRecord continuation,
+                       boolean shopLookUp, String shopBrowserSite) {
                 this.id = id == null || id.isEmpty() ? newSendId() : id;
                 this.kind = kind == null ? SenderKind.USER : kind;
                 this.text = safe(text);
@@ -2356,6 +2390,8 @@ final class FreeModels {
                 this.sendingToLeader = sendingToLeader;
                 this.bubbleAlreadyShown = bubbleAlreadyShown;
                 this.continuation = (continuation != null && continuation.present()) ? continuation : null;
+                this.shopLookUp = shopLookUp;
+                this.shopBrowserSite = safe(shopBrowserSite);
             }
 
             /** What a person sent: their own message, or Continue. The chat saves these whole. */
@@ -2371,7 +2407,8 @@ final class FreeModels {
             /** The same send, its bubble already in the chat: the replay never shows it a second time. */
             QueuedSend shown() {
                 return new QueuedSend(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn,
-                        resuming, quiet, sendingTo, sendingAlso, sendingToLeader, true, continuation);
+                        resuming, quiet, sendingTo, sendingAlso, sendingToLeader, true, continuation,
+                        shopLookUp, shopBrowserSite);
             }
         }
 

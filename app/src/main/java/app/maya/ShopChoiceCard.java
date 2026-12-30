@@ -30,8 +30,8 @@ final class ShopChoiceCard {
         }
         String heading = msg.text != null && !msg.text.isEmpty() ? msg.text : row.label();
         card.addView(st != null ? st.text(c, heading, 15f, 400, st.text) : text(c, heading, 14, TEXT), full());
-        addActionButton(card, c, hub, ses, msg, st, row.checkLabel(), row.usedCheck, true, 8);
-        addActionButton(card, c, hub, ses, msg, st, ShopPage.ChoiceRow.TRY_ANOTHER, row.usedOther, false, 6);
+        addActionButton(card, c, hub, ses, msg, st, row.checkLabel(), row.usedCheck, true, 8, onOpenLink);
+        addActionButton(card, c, hub, ses, msg, st, ShopPage.ChoiceRow.TRY_ANOTHER, row.usedOther, false, 6, onOpenLink);
         if (!row.url.isEmpty()) {
             TextView link = st != null ? st.text(c, ShopPage.ChoiceRow.OPEN_PAGE, 15f, 500, st.accentText)
                     : text(c, ShopPage.ChoiceRow.OPEN_PAGE, 14, ACCENT_TEXT);
@@ -45,7 +45,7 @@ final class ShopChoiceCard {
 
     private static void addActionButton(LinearLayout card, Context c, ChatHub hub, Sessions.Session ses,
                                         Sessions.Msg msg, MayaChatStyle st, String label, boolean used,
-                                        boolean checkInBrowser, int topDp) {
+                                        boolean checkInBrowser, int topDp, Runnable onOpenLink) {
         Button b = st != null ? st.outlinedButton(c, label) : button(c, label, false);
         paintUsed(b, used);
         b.setOnClickListener(v -> {
@@ -53,6 +53,7 @@ final class ShopChoiceCard {
             String err = hub.sendShopChoice(ses, msg, checkInBrowser);
             if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
             else paintUsed(b, true);
+            if (err == null && onOpenLink != null) onOpenLink.run();
         });
         LinearLayout.LayoutParams lp = full();
         lp.topMargin = dp(c, topDp);

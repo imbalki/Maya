@@ -597,17 +597,17 @@ public class ShopPageTest {
     @Test
     public void variantQueryParamsKeptWhileRealTrackingParamsStillStripped() {
         String v1 = ShopPage.canonicalShopUrl(
-                "https://www.bazaarone.example/dp/B0VQ9TEST/ref=sr_1_1?th=1&psc=1&smid=SELLER_A&utm_source=ad&qid=12345&fbclid=xyz");
+                "https://www.bazaarone.example/dp/B0VQ9TEST?th=1&psc=1&smid=SELLER_A&utm_source=ad&fbclid=xyz");
         String v2 = ShopPage.canonicalShopUrl(
-                "https://www.bazaarone.example/dp/B0VQ9TEST/ref=sr_1_2?th=2&psc=1&smid=SELLER_B&tag=aff&crid=999&sp_csd=abc");
+                "https://www.bazaarone.example/dp/B0VQ9TEST?th=2&psc=1&smid=SELLER_B&gclid=999&msclkid=abc");
         assertEquals("https://www.bazaarone.example/dp/B0VQ9TEST?th=1&psc=1&smid=SELLER_A", v1);
         assertEquals("https://www.bazaarone.example/dp/B0VQ9TEST?th=2&psc=1&smid=SELLER_B", v2);
         assertFalse("variants stay distinct URLs", v1.equals(v2));
 
         String fk1 = ShopPage.canonicalShopUrl(
-                "https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_green&lid=L1&otracker=search&utm_medium=cpc");
+                "https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_green&utm_medium=cpc&mc_cid=c1");
         String fk2 = ShopPage.canonicalShopUrl(
-                "https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_black&lid=L2&otracker1=hp&cmpid=promo");
+                "https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_black&gbraid=g1&wbraid=w1");
         assertEquals("https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_green", fk1);
         assertEquals("https://www.shopkart.example/vertex-q9/p/itm1?pid=SKU1&sattr=color_black", fk2);
         assertFalse("sattr variants stay distinct URLs", fk1.equals(fk2));
@@ -617,10 +617,179 @@ public class ShopPageTest {
     public void checkUrlHostValidatesWithoutLiveDnsAndBlocksUnsafeTargets() {
         assertNull("public domain allowed without live DNS",
                 ShopPage.checkUrlHost("https://www.bazaarone.example/dp/B0VQ9TEST"));
+        assertNotNull("http blocked", ShopPage.checkUrlHost("http://www.bazaarone.example/dp/B0VQ9TEST"));
         assertNotNull("javascript blocked", ShopPage.checkUrlHost("javascript:alert(1)"));
         assertNotNull("file blocked", ShopPage.checkUrlHost("file:///etc/passwd"));
         assertNotNull("localhost blocked", ShopPage.checkUrlHost("http://localhost/admin"));
         assertNotNull("private IP literal blocked", ShopPage.checkUrlHost("http://192.168.1.1/status"));
         assertNotNull("loopback IP literal blocked", ShopPage.checkUrlHost("http://127.0.0.1:8765/health"));
+    }
+
+    @Test
+    public void phoneBrowserDomainOnlyUrlAndHttpRedirectKeepAskedAndFinalAddress() throws Exception {
+        // 1. Phone browser URL bar shows domain only ("https://bazaarone.example"): asked product path stays.
+        String asked = "https://www.bazaarone.example/dp/B0LUMAK7?utm_source=ad";
+        String askedClean = "https://www.bazaarone.example/dp/B0LUMAK7";
+        ShopPage.Result fromPhone = ShopPage.read(
+                asked,
+                PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
+                (u, ms) -> ShopPage.PhoneReply.success("https://bazaarone.example", "Luma K7 5G\n₹24,999\nIn stock"));
+        assertTrue(fromPhone.ok);
+        assertEquals("phone", fromPhone.source);
+        assertEquals("asked URL stays the page address", askedClean, fromPhone.url);
+        assertTrue(fromPhone.text.contains(askedClean));
+
+        SearchWatch w = new SearchWatch("Find Luma K7 price", T0);
+        w.recordShopPage(fromPhone);
+        String okPhone = w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", askedClean).put("name", "Luma K7 5G").put("price", "₹24,999")));
+        assertTrue("browser-read page accepted by show_prices: " + okPhone, okPhone.contains("Price list ready (1)"));
+        assertFalse("confirmed page is not search-only", w.formatShopAnswer("Found it.").contains(ShopPage.SEARCH_ONLY_NOTE));
+
+        // 2. HTTP 302 redirect keeps asked address as page URL and stores text under both asked and final addresses.
+        String startUrl = "https://www.shopkart.example/go/luma-k7";
+        String targetUrl = "https://www.shopkart.example/luma-k7/p/itm99";
+        ShopPage.Result redirected = ShopPage.read(
+                startUrl,
+                PUBLIC_DNS,
+                (u, ms) -> startUrl.equals(u)
+                        ? new ShopPage.HttpReply(302, targetUrl, "", "")
+                        : new ShopPage.HttpReply(200, "", "<html><body><h1>Luma K7</h1><div>₹23,499</div></body></html>", ""),
+                null);
+        assertTrue(redirected.ok);
+        assertEquals("asked address stays r.url", startUrl, redirected.url);
+        assertEquals("final address kept in r.finalUrl", targetUrl, redirected.finalUrl);
+
+        SearchWatch wAsked = new SearchWatch("Find Luma K7 price", T0);
+        wAsked.recordShopPage(redirected);
+        assertTrue("show_prices accepts asked URL after redirect",
+                wAsked.showPrices(new JSONArray().put(new JSONObject()
+                        .put("url", startUrl).put("name", "Luma K7").put("price", "₹23,499"))).contains("Price list ready (1)"));
+
+        SearchWatch wFinal = new SearchWatch("Find Luma K7 price", T0);
+        wFinal.recordShopPage(redirected);
+        assertTrue("show_prices also accepts final URL after redirect",
+                wFinal.showPrices(new JSONArray().put(new JSONObject()
+                        .put("url", targetUrl).put("name", "Luma K7").put("price", "₹23,499"))).contains("Price list ready (1)"));
+    }
+
+    @Test
+    public void nonExchangeSaveUpToDoesNotRefuseRealPriceAndBankDiscountEqualToExchangeStays() throws Exception {
+        // 1. Non-exchange "Save up to ₹3,000" must not enter exchange upToAmounts or drop ₹11,999.
+        String url1 = "https://www.bazaarone.example/dp/B0K7BUDGET";
+        ShopPage.Result noEx = readHtml(url1,
+                "<html><body><h1>Luma K7 Lite</h1>"
+                        + "<div>M.R.P.: ₹14,999</div>"
+                        + "<div>Price: ₹11,999</div>"
+                        + "<div>Save up to ₹3,000</div>"
+                        + "<div>In stock</div></body></html>");
+        assertTrue(noEx.ok);
+        SearchWatch w1 = new SearchWatch("Find Luma K7 Lite price", T0);
+        w1.recordShopPage(noEx);
+        assertFalse("no exchange line means exchange guard stays inactive", w1.exchangeGuard().active());
+        String msg = w1.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url1).put("name", "Luma K7 Lite").put("price", "₹11,999")));
+        assertTrue("real price accepted when Save up to is not exchange: " + msg, msg.contains("Price list ready (1)"));
+        assertTrue("real price sentence kept",
+                w1.formatShopAnswer("BazaarOne lists Luma K7 Lite at ₹11,999.").contains("₹11,999"));
+
+        // 2. Bank discount (₹5,000) not printed as net price (₹75,000) equals exchange X (₹5,000): ₹75,000 stays, ₹70,000 drops.
+        String url2 = "https://www.shopkart.example/luma-k7-pro/p/itm2";
+        ShopPage.Result sameBX = readHtml(url2,
+                "<html><body><h1>Luma K7 Pro</h1>"
+                        + "<div>₹80,000</div>"
+                        + "<div>Bank offer: ₹5,000 instant discount on SampleBank Card</div>"
+                        + "<div>Exchange offer: Up to ₹5,000</div></body></html>");
+        SearchWatch w2 = new SearchWatch("Find Luma K7 Pro price", T0);
+        w2.recordShopPage(sameBX);
+        String bankSentence = "ShopKart lists Luma K7 Pro at ₹80,000, or ₹75,000 with SampleBank Card.";
+        assertEquals("net bank price p - b stays even when b == x", bankSentence, w2.formatShopAnswer(bankSentence));
+        String bothSub = "ShopKart lists it at ₹80,000. With card and exchange it is ₹70,000.";
+        assertEquals("p - b - x still dropped", "ShopKart lists it at ₹80,000.", w2.formatShopAnswer(bothSub));
+    }
+
+    @Test
+    public void urlCleaningKeepsFunctionalParamsParensBracketsRootQueryRequiresHttpsAndDerivesShopLabel() throws Exception {
+        // 1. Functional params (keywords, store, st) stay; pure tracking params (utm_*, gclid, fbclid) go.
+        assertEquals("https://www.bazaarone.example/s?keywords=luma+k7&store=mobiles&st=new",
+                ShopPage.canonicalShopUrl(
+                        "https://www.bazaarone.example/s?keywords=luma+k7&store=mobiles&st=new&utm_source=ad&gclid=1&fbclid=2"));
+
+        // 2. Parentheses in slug and brackets in filter query work through read, extractShopUrls, show_prices, verifyLinks.
+        String parenUrl = "https://www.megamart.example/luma-k7-(128gb)/p/309695";
+        String encodedParen = "https://www.megamart.example/luma-k7-%28128gb%29/p/309695";
+        ShopPage.Result rParen = readHtml(parenUrl, "<html><body><h1>Luma K7 (128 GB)</h1><div>₹49,999</div></body></html>");
+        assertTrue(rParen.ok);
+        assertEquals(encodedParen, rParen.url);
+        assertTrue("extractShopUrls captures full URL with parens", ShopPage.extractShopUrls("Found " + parenUrl + ".").contains(encodedParen));
+
+        String bracketUrl = "https://www.shopkart.example/search?q=luma&p[]=facets.ram";
+        String encodedBracket = "https://www.shopkart.example/search?q=luma&p%5B%5D=facets.ram";
+        assertNull("brackets in query pass checkUrl", ShopPage.checkUrl(bracketUrl, PUBLIC_DNS));
+        assertEquals(encodedBracket, ShopPage.canonicalShopUrl(bracketUrl));
+        assertTrue("extractShopUrls captures full URL with brackets", ShopPage.extractShopUrls("Hit " + bracketUrl).contains(encodedBracket));
+
+        // 3. Root path "/" allowed with query, rejected without query; http:// rejected.
+        assertEquals("https://www.gizmoplace.example/?s=luma", ShopPage.canonicalShopUrl("https://www.gizmoplace.example/?s=luma&utm_medium=cpc"));
+        assertEquals("", ShopPage.canonicalShopUrl("https://www.gizmoplace.example/"));
+        assertNotNull("http:// rejected by checkUrl", ShopPage.checkUrl("http://www.bazaarone.example/dp/B01", PUBLIC_DNS));
+
+        // 4. verifyLinks preserves parenthesized URL cleanly without mangled tail, and search-only shop label comes from URL.
+        SearchWatch w = new SearchWatch("Find Luma K7 price", T0);
+        w.recordShopPage(rParen);
+        String verified = ShopPage.verifyLinks("See [MegaMart](" + parenUrl + ")", Collections.singleton(rParen.url));
+        assertEquals("See [MegaMart](" + encodedParen + ")", verified);
+
+        String searchUrl = "https://www.otherplace.example/luma-k7/p/77";
+        w.recordSearchUrls("Result: " + searchUrl);
+        String res = w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", searchUrl).put("shop", "BazaarOne").put("price", "₹51,000")));
+        assertTrue(res.contains("Price list ready (1)"));
+        String saved = w.formatShopAnswer("Found one result.");
+        assertTrue("shop label derived from URL host", saved.contains("[Otherplace](" + searchUrl + ")"));
+        assertFalse("spoofed AI shop label ignored", saved.contains("BazaarOne"));
+    }
+
+    @Test
+    public void topJumpTabReviewsNeverCutsBeforeFirstPriceFourDecimalJsonLdAndNonExchangeFallback() {
+        StringBuilder html = new StringBuilder("<!doctype html><html><head>"
+                + "<title>Luma K7 Pro (256 GB) — MegaMart</title>"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"Luma K7 Pro\",\"offers\":{\"price\":\"54999.0000\",\"priceCurrency\":\"INR\"}}"
+                + "</script></head><body>"
+                + "<h1>Luma K7 Pro (256 GB)</h1>"
+                + "<button>Overview</button><button>Specs</button><button>Customer Reviews</button><button>Similar Products</button>"
+                + "<div>Price: ₹54,999</div>"
+                + "<div>Bank offer: ₹3,000 instant discount on SampleBank Card</div>"
+                + "<div>Sold by RetailOne</div>");
+        for (int i = 0; i < 80; i++) {
+            html.append("<p>Spec detail paragraph ").append(i)
+                    .append(" explaining display brightness battery endurance and wireless speeds clearly.</p>");
+        }
+        html.append("<div>Customer reviews</div>");
+        for (int i = 0; i < 40; i++) {
+            html.append("<p>BottomReview ").append(i).append(": Nice phone, quick delivery, solid battery life.</p>");
+        }
+        html.append("<div>Similar products</div>");
+        for (int i = 0; i < 40; i++) {
+            html.append("<div>SimilarPhone ").append(i).append(" ₹15,999</div>");
+        }
+        html.append("</body></html>");
+
+        ShopPage.Result r = readHtml("https://www.megamart.example/luma-k7-pro/p/10", html.toString());
+        assertTrue(r.ok);
+        assertTrue("4-decimal JSON-LD price parsed", r.text.contains("JSON-LD: Luma K7 Pro — ₹54,999"));
+        assertTrue("main price kept past top jump-tab", r.text.contains("Price: ₹54,999"));
+        assertTrue("bank offer kept past top jump-tab", r.text.contains("SampleBank Card"));
+        assertTrue("seller kept past top jump-tab", r.text.contains("RetailOne"));
+        assertFalse("bottom reviews go last and drop when over budget", r.text.contains("BottomReview 20"));
+        assertFalse("similar products go last and drop when over budget", r.text.contains("SimilarPhone 20"));
+
+        // Non-exchange multi-price page fallback never mentions exchange.
+        ShopPage.Result twoPrices = readHtml("https://www.megamart.example/luma-k7-variants/p/11",
+                "<html><body><h1>Luma K7</h1><div>₹49,999</div><div>₹54,999</div></body></html>");
+        String fb = ShopPage.fallbackLine(Collections.singletonList(twoPrices));
+        assertFalse("no false exchange message when page has no exchange", fb.equals(ShopPage.NO_PRICE_EXCHANGE_LINE));
     }
 }

@@ -333,9 +333,11 @@ final class Sessions {
         /** The hand-over in progress also carries the current request's one shop/look-up search reminder. */
         transient boolean handHadReminder;
         /** This request's shop/look-up search watch (SearchWatch; not saved). */
-        transient SearchWatch search;
+        transient volatile SearchWatch search;
         /** One-shop, one-job browser allow granted when the user taps "Check <shop> in the browser". */
-        transient String shopBrowserOnceSite;
+        transient volatile String shopBrowserOnceSite;
+        /** True while the current run was started from a shop-choice button (marks it a shopping look-up by kind). */
+        transient volatile boolean shopLookUpRun;
         /** Incremental live sentence filter and in-flight draft message (not saved). */
         transient ShopPage.LiveFilter liveFilter;
         transient ShopPage.LiveFilter thoughtFilter;

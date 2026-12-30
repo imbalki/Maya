@@ -33,7 +33,7 @@ public class ShopChoiceAndListTest {
 
     @Test
     public void showPricesVerifiesAgainstPageSortsLowestFirstAndDropsWrongExtras() throws Exception {
-        ShopPage.Result r1 = readHtml("https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1&lid=track",
+        ShopPage.Result r1 = readHtml("https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1&gclid=track",
                 "<html><head><title>Nova X10 (512 GB, Slate Gray)</title></head><body>"
                         + "<h1>Nova X10 5G (Slate Gray, 512 GB)</h1>"
                         + "<div>Price: ₹1,41,999</div>"
@@ -142,7 +142,7 @@ public class ShopChoiceAndListTest {
 
     @Test
     public void oneResultOnlyWorksWithCleanLink() throws Exception {
-        String rawUrl = "https://shop1.example/Nova-X10-512GB/dp/B0TEST1234/ref=sr_1_1?dib=abc&utm_source=ad";
+        String rawUrl = "https://shop1.example/Nova-X10-512GB/dp/B0TEST1234?gclid=abc&utm_source=ad";
         String cleanUrl = "https://shop1.example/Nova-X10-512GB/dp/B0TEST1234";
         ShopPage.Result r = readHtml(rawUrl,
                 "<html><body><h1>Nova X10 Pro 5G (512 GB, Slate Gray)</h1><div>₹1,24,999</div><div>In stock</div></body></html>");
@@ -290,7 +290,7 @@ public class ShopChoiceAndListTest {
         String shop2Clean = "https://shop2.example/Nova-X10/dp/B0TEST1234";
         Set<String> allowed = new LinkedHashSet<>(Arrays.asList(shop1Clean, shop2Clean));
 
-        String answer = "Check [ShopTwo](https://shop2.example/Nova-X10/dp/B0TEST1234/ref=sr_1_1?utm_medium=x) "
+        String answer = "Check [ShopTwo](https://shop2.example/Nova-X10/dp/B0TEST1234?utm_medium=x&fbclid=y) "
                 + "or [FakeShop](https://madeup.example/nova-x10) — [Open](https://madeup.example/buy)";
         String checked = ShopPage.verifyLinks(answer, allowed);
         assertTrue("read link kept and cleaned", checked.contains("[ShopTwo](" + shop2Clean + ")"));
@@ -311,6 +311,8 @@ public class ShopChoiceAndListTest {
         assertTrue(ShopPage.isOwnOpenedPage(chrome, chrome, "https://shop2.example/item", "amazon.example", "shop2.example"));
         assertFalse(ShopPage.isOwnOpenedPage(notes, chrome, "", "amazon.example", ""));
         assertFalse(ShopPage.isOwnOpenedPage(chrome, chrome, "https://news.example/article", "amazon.example", ""));
+        assertFalse("Google tab is not Maya's opened shop page",
+                ShopPage.isOwnOpenedPage(chrome, chrome, "https://www.google.com/search?q=nova", "amazon.example", ""));
 
         assertEquals(ShopPage.ReturnAction.BACK_ONCE,
                 ShopPage.decideBrowserReturn(false, true, false, notes, chrome, maya));
@@ -349,7 +351,7 @@ public class ShopChoiceAndListTest {
     public void variantsByThPscSattrSmidStayTwoSeparateItemsInPriceList() throws Exception {
         String url1 = "https://www.bazaarone.example/dp/B0VQ9?th=1&psc=1&smid=S1&utm_source=x";
         String url2 = "https://www.bazaarone.example/dp/B0VQ9?th=2&psc=1&smid=S2&utm_source=y";
-        String url3 = "https://www.shopkart.example/vertex/p/itm1?pid=P1&sattr=storage_512&lid=track";
+        String url3 = "https://www.shopkart.example/vertex/p/itm1?pid=P1&sattr=storage_512&fbclid=track";
         ShopPage.Result r1 = readHtml(url1,
                 "<html><body><h1>Vertex Q9 (256 GB, Silver)</h1><div>₹42,999</div><div>In stock</div></body></html>");
         ShopPage.Result r2 = readHtml(url2,
@@ -372,26 +374,27 @@ public class ShopChoiceAndListTest {
         assertTrue(saved.contains("L1  ₹42,999") && saved.contains("th=1&psc=1&smid=S1") && saved.contains("256 GB, Silver"));
         assertTrue(saved.contains("L2  ₹46,499") && saved.contains("sattr=storage_512") && saved.contains("512 GB, Blue"));
         assertTrue(saved.contains("L3  ₹48,999") && saved.contains("th=2&psc=1&smid=S2") && saved.contains("512 GB, Black"));
-        assertFalse("tracking params stripped", saved.contains("utm_source") || saved.contains("lid=track"));
+        assertFalse("tracking params stripped", saved.contains("utm_source") || saved.contains("fbclid=track"));
     }
 
     @Test
-    public void searchOnlyShopNameWithBracketsAndNewlinesIsSanitized() throws Exception {
+    public void searchOnlyShopLabelAlwaysDerivedFromUrlAddress() throws Exception {
         SearchWatch w = new SearchWatch("Find KitePad M8 price", T0);
         String url1 = "https://www.croma.example/kitepad-m8/p/101";
         String url2 = "https://www.vijay.example/kitepad-m8/p/202";
         w.recordSearchUrls("Results: " + url1 + " and " + url2);
 
         JSONArray items = new JSONArray()
-                .put(new JSONObject().put("url", url1).put("shop", "[Croma] [Official]\nStore").put("price", "₹27,499"))
+                .put(new JSONObject().put("url", url1).put("shop", "[Spoofed] [Official]\nStore").put("price", "₹27,499"))
                 .put(new JSONObject().put("url", url2).put("shop", " [ ] \n").put("price", "₹28,999"));
         String msg = w.showPrices(items);
         assertTrue(msg.contains("Price list ready (2)"));
         String saved = w.formatShopAnswer("Found two search results.");
-        assertTrue("brackets and newlines cleaned inside Markdown link",
-                saved.contains("L1  ₹27,499  [Croma Official Store](" + url1 + "), " + ShopPage.SEARCH_ONLY_NOTE));
-        assertTrue("empty-after-cleaning shop falls back to site display name",
+        assertTrue("shop label always derived from URL host",
+                saved.contains("L1  ₹27,499  [Croma](" + url1 + "), " + ShopPage.SEARCH_ONLY_NOTE));
+        assertTrue("second shop label derived from URL host",
                 saved.contains("L2  ₹28,999  [Vijay](" + url2 + "), " + ShopPage.SEARCH_ONLY_NOTE));
+        assertFalse("spoofed shop field ignored", saved.contains("Spoofed"));
         assertFalse("no broken double brackets", saved.contains("[[") || saved.contains("]]"));
     }
 
@@ -424,5 +427,145 @@ public class ShopChoiceAndListTest {
                         && !card.contains("ShopPage.checkUrl(url, null)")
                         && card.contains("Toast.makeText(c, err, Toast.LENGTH_SHORT).show()")
                         && card.contains("R.string.chat_no_app_for_action"));
+    }
+
+    @Test
+    public void shopChoiceKindMarksJobAsShoppingLookUpSurvivesSendGateAndFoldsBubble() throws Exception {
+        String sentence = "Check BazaarOne in the browser";
+        // Plain sentence without shopLookUp kind is not matched by wording regex.
+        assertFalse(SearchWatch.isLookUp(sentence));
+        assertFalse(SearchWatch.shoppingLookUp(sentence));
+        assertNull(SearchWatch.payRefusal(sentence));
+
+        // Marked by kind: watched shopping look-up and pay-refusal active, unless owner later asks to buy.
+        SearchWatch byKind = new SearchWatch(sentence, T0, true);
+        assertTrue(byKind.shopping());
+        assertTrue(byKind.shopLookUpKind());
+        byKind.sawSearch();
+        assertTrue(byKind.due(T0 + SearchWatch.LIMIT_MS));
+        assertEquals(SearchWatch.LOOK_UP_PAY, SearchWatch.payRefusal(sentence, true));
+        assertNull("later buy note still asks",
+                SearchWatch.payRefusal(SearchWatch.withNotes(sentence, "ok, buy it"), true));
+
+        // QueuedSend / SavedSend preserve shopLookUp and shopBrowserSite across SendGate & restart round-trip.
+        FreeModels.SendGate.QueuedSend q = new FreeModels.SendGate.QueuedSend(
+                "s-shop", FreeModels.SendGate.SenderKind.USER, sentence, null, null, null,
+                false, false, false, false, false, null, null, false, false, null, true, "bazaarone.example");
+        assertTrue(q.shown().shopLookUp);
+        assertEquals("bazaarone.example", q.shown().shopBrowserSite);
+        FreeModels.SavedSend saved = FreeModels.SavedSend.of(q, FreeModels.SendState.WAITING, "");
+        List<FreeModels.SavedSend> decoded = FreeModels.decodeSavedSends(
+                FreeModels.encodeSavedSends(java.util.Collections.singletonList(saved)));
+        assertEquals(1, decoded.size());
+        FreeModels.SendGate.QueuedSend replayed = decoded.get(0).toQueued();
+        assertTrue("shopLookUp survives SendGate serialization", replayed.shopLookUp);
+        assertEquals("shopBrowserSite survives SendGate serialization", "bazaarone.example", replayed.shopBrowserSite);
+
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("ChatHub passes shopLookUp kind and browser site across SendGate",
+                hub.contains("replayingShopLookUp = item.shopLookUp;")
+                        && hub.contains("replayingShopBrowserSite = item.shopBrowserSite;")
+                        && hub.contains("ses.shopLookUpRun = finalShopLookUp;")
+                        && hub.contains("boolean currentShopLookUp()"));
+        String card = TestFiles.read("src/main/java/app/maya/ShopChoiceCard.java");
+        assertTrue("ShopChoiceCard folds bubble on button success",
+                card.contains("if (err == null && onOpenLink != null) onOpenLink.run();"));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("Tools folds bubble before opening browser and passes shopLookUp kind to payRefusal",
+                tools.contains("svc.collapseBubble();")
+                        && tools.contains("SearchWatch.payRefusal(hub.currentRequest(), hub.currentShopLookUp())")
+                        && tools.contains("isHomeLauncher(prevPkg)")
+                        && tools.contains("GLOBAL_ACTION_HOME"));
+    }
+
+    @Test
+    public void searchSnippetPriceWithoutShopToolsGetsUnconfirmedWarningWhileNonSearchStaysUntouched() {
+        SearchWatch searched = new SearchWatch("Find Luma K7 price", T0);
+        searched.sawSearch();
+        String snippet = "Search snippets list Luma K7 at ₹24,999 on BazaarOne.";
+        assertEquals(snippet + "\n" + SearchWatch.UNCONFIRMED, searched.formatShopAnswer(snippet));
+
+        SearchWatch math = new SearchWatch("How much does a 15% tip cost on ₹1,000?", T0);
+        String tip = "A 15% tip on ₹1,000 is ₹150.";
+        assertEquals("non-search tip answer untouched", tip, math.formatShopAnswer(tip));
+
+        SearchWatch news = new SearchWatch("Search for news about the $1 billion fine", T0);
+        news.sawSearch();
+        String newsAns = "The fine is $1 billion.";
+        assertEquals("non-shopping search untouched", newsAns, news.formatShopAnswer(newsAns));
+    }
+
+    @Test
+    public void plainShopFetchAndShowPricesNeverTriggerPhoneControlAndBackgroundModeSkipsBrowserFallback() throws Exception {
+        assertFalse("read_shop_page does not trigger Using your phone",
+                MayaService.usesPhoneScreen(ShopPage.TOOL, false));
+        assertFalse("show_prices does not trigger Using your phone",
+                MayaService.usesPhoneScreen(ShopPage.SHOW_PRICES_TOOL, false));
+        assertTrue("opening the phone browser does trigger Using your phone",
+                MayaService.usesPhoneScreen("open_url", false));
+        assertFalse("background display never triggers Using your phone",
+                MayaService.usesPhoneScreen("open_url", true));
+
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        assertTrue("onToolActivity gates control.onActivity on usesPhoneScreen",
+                svc.contains("if (usesPhoneScreen(tool, background))"));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("readShopPageInBrowser skips when Background mode is on and only activates control before opening Chrome",
+                tools.contains("Background.onFor(svc, caller)")
+                        && tools.contains("svc.onToolActivity(\"open_url\", false);"));
+    }
+
+    @Test
+    public void searchWatchConcurrentMcpAndMainThreadAccessDoesNotThrowOrCorrupt() throws Exception {
+        final SearchWatch w = new SearchWatch("Compare Luma K7 prices", T0);
+        final ShopPage.Result p1 = readHtml("https://www.bazaarone.example/dp/B0K7",
+                "<html><body><h1>Luma K7</h1><div>₹24,999</div></body></html>");
+        final ShopPage.Result p2 = readHtml("https://www.shopkart.example/luma-k7/p/itm1",
+                "<html><body><h1>Luma K7</h1><div>₹25,499</div></body></html>");
+        final java.util.concurrent.atomic.AtomicReference<Throwable> err = new java.util.concurrent.atomic.AtomicReference<>();
+
+        Thread mcp = new Thread(() -> {
+            try {
+                for (int i = 0; i < 200; i++) {
+                    w.recordShopPage((i & 1) == 0 ? p1 : p2);
+                    w.recordSearchUrls("https://www.megamart.example/luma-k7/p/" + i);
+                    w.exchangeGuard();
+                }
+            } catch (Throwable t) {
+                err.compareAndSet(null, t);
+            }
+        });
+        Thread main = new Thread(() -> {
+            try {
+                for (int i = 0; i < 200; i++) {
+                    String id = "step-" + i;
+                    w.pageReading(id, "https://www.bazaarone.example/dp/B0K7");
+                    w.pageResult(id, false);
+                    w.sawUrl("https://www.megamart.example/luma-k7");
+                    w.screenRead();
+                    w.due(T0 + i * 1_000L);
+                    w.reminder(T0 + SearchWatch.LIMIT_MS);
+                    w.sites();
+                    w.twoShops();
+                }
+            } catch (Throwable t) {
+                err.compareAndSet(null, t);
+            }
+        });
+        mcp.start();
+        main.start();
+        mcp.join(5_000);
+        main.join(5_000);
+        assertNull("no concurrent exception on SearchWatch", err.get());
+        assertTrue(w.twoShops());
+        assertTrue(w.sites() >= 1);
+
+        String sessions = TestFiles.read("src/main/java/app/maya/Sessions.java");
+        assertTrue("Session.search and shopBrowserOnceSite are volatile",
+                sessions.contains("transient volatile SearchWatch search;")
+                        && sessions.contains("transient volatile String shopBrowserOnceSite;"));
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("consumeShopBrowserAllow is synchronized",
+                hub.contains("synchronized boolean consumeShopBrowserAllow("));
     }
 }

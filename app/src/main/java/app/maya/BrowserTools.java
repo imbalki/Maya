@@ -511,7 +511,8 @@ final class BrowserTools {
      */
     private String approve(String what, String card, String draft, boolean send, Guard.Must must) throws InterruptedException {
         if (must == Guard.Must.PAY) {
-            String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
+            ChatHub hub = ChatHub.get(svc);
+            String no = SearchWatch.payRefusal(hub.currentRequest(), hub.currentShopLookUp());
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
         if (Guard.takeApproval(must, send, send ? draft : null, must == Guard.Must.PAY)) return null;

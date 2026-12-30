@@ -150,8 +150,7 @@ final class Tools {
                         .put("bank_price", strProp("Optional lower price with a bank or card offer (shown on the page or price minus a bank/card discount on the page)"))
                         .put("bank_note", strProp("Optional short bank or card offer note"))
                         .put("exchange_up_to", strProp("Optional exchange 'up to' amount from an exchange line on the page (never subtracted)"))
-                        .put("seller", strProp("Optional seller name as shown on the page"))
-                        .put("shop", strProp("Shop name (used only for a search-only result not read with read_shop_page)")))
+                        .put("seller", strProp("Optional seller name as shown on the page")))
                 .put("required", new JSONArray().put("url").put("price"));
         t.put(tool(ShopPage.SHOW_PRICES_TOOL,
                 "Show up to 3 matching price results under your answer (lowest price first, with verified links and exchange lines). "
@@ -3841,7 +3840,8 @@ final class Tools {
                 return unread;
             }
             if (Guard.buyingUnread(svc, windowPkg)) {
-                String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
+                ChatHub hub = ChatHub.get(svc);
+                String no = SearchWatch.payRefusal(hub.currentRequest(), hub.currentShopLookUp());
                 if (no != null) {
                     Guard.log("pay_refusal", "block");
                     return no;
@@ -4248,7 +4248,8 @@ final class Tools {
                                boolean byRule, boolean otherRisk, Guard.Must must, String match, Guard.Choice ord) throws InterruptedException {
         Guard.Hit h = Guard.current();
         if (must == Guard.Must.PAY) {
-            String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
+            ChatHub hub = ChatHub.get(svc);
+            String no = SearchWatch.payRefusal(hub.currentRequest(), hub.currentShopLookUp());
             if (no != null) Guard.log("pay_refusal", "block");
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
@@ -5357,7 +5358,7 @@ final class Tools {
     private ShopPage.PhoneReply readShopPageInBrowser(String url, int timeoutMs, boolean browserAllowedOnce) {
         String caller = McpServer.CALLER_CHAT.get();
         String req = ChatHub.get(svc).currentRequest();
-        if (!browserAllowedOnce && ShopPage.backgroundOnly(req)) {
+        if (!browserAllowedOnce && (ShopPage.backgroundOnly(req) || Background.onFor(svc, caller))) {
             return ShopPage.PhoneReply.skipped("skipped because you asked to work in the background or without apps");
         }
         if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
@@ -5388,6 +5389,8 @@ final class Tools {
         CodexLive.taskOpens(caller);
         HandBack.act();
         LeaveSpeech.mayaNav();
+        svc.collapseBubble();
+        svc.onToolActivity("open_url", false);
         try {
             svc.startActivity(i);
         } catch (Exception e) {
@@ -5489,6 +5492,12 @@ final class Tools {
         if (action == ShopPage.ReturnAction.NONE) return;
         Intent back = null;
         if (action == ShopPage.ReturnAction.BRING_PREV_APP && prevPkg != null && !prevPkg.isEmpty()) {
+            if (isHomeLauncher(prevPkg)) {
+                HandBack.act();
+                LeaveSpeech.mayaNav();
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+                return;
+            }
             try {
                 back = svc.getPackageManager().getLaunchIntentForPackage(prevPkg);
             } catch (Exception ignored) {
@@ -5513,6 +5522,18 @@ final class Tools {
             svc.startActivity(back);
         } catch (Exception ignored) {
         }
+    }
+
+    private boolean isHomeLauncher(String pkg) {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            List<ResolveInfo> homes = svc.getPackageManager().queryIntentActivities(home, 0);
+            if (homes != null) for (ResolveInfo ri : homes) {
+                if (ri.activityInfo != null && pkg.equals(ri.activityInfo.packageName)) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     /** Finds the phone's browser package (never a shop app and never Maya itself). */
@@ -5835,8 +5856,9 @@ final class Tools {
         KeepPage page = lookKeepPage();
         String pkg = frontPkg();
         KeepHow how = keepHow(pkg, page.password, page.otpOrCard, page.capped, page.unreadable);
-        boolean asked = keepAsked(ChatHub.get(svc).currentRequest());
-        boolean lookUp = SearchWatch.isLookUp(ChatHub.get(svc).currentRequest());
+        ChatHub hub = ChatHub.get(svc);
+        boolean asked = keepAsked(hub.currentRequest());
+        boolean lookUp = hub.currentShopLookUp() || SearchWatch.isLookUp(hub.currentRequest());
         if (how == KeepHow.AUTO && !asked && !lookUp) {
             return " Not kept: the user did not ask for a picture.";
         }

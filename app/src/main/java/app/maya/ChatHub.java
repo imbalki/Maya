@@ -577,9 +577,13 @@ final class ChatHub {
     private List<String> sendingLinux;
     private FreeModels.SendGate.SenderKind sendingKind;
     private boolean sendingQuiet;
+    private boolean sendingShopLookUp;
+    private String sendingShopBrowserSite;
     private boolean replayingFromGate;
     private boolean replayingBubbleShown;
     private FreeModels.SendGate.SenderKind replayingKind;
+    private boolean replayingShopLookUp;
+    private String replayingShopBrowserSite;
     private FreeModels.ContinuationRecord sendingContinuation;
     private FreeModels.ContinuationRecord replayingContinuation;
     /** Non-null only while {@link SendGate.Replay#prepareLaunch} is validating a saved send before persisting STARTING. */
@@ -924,8 +928,11 @@ final class ChatHub {
         if (TroubleRetry.clearsOnNewMessage(kindNow)) clearRetryOnNewMessage(ses);
         boolean isUserReq = (userSend || kindNow == FreeModels.SendGate.SenderKind.USER)
                 && !scheduled && !rule && !sendingOwn;
-        if (isUserReq && !sendingBrowserAllow) {
-            ses.shopBrowserOnceSite = null;
+        boolean shopLookUpNow = replayingFromGate ? replayingShopLookUp : sendingShopLookUp;
+        String shopBrowserSiteNow = replayingFromGate ? replayingShopBrowserSite : sendingShopBrowserSite;
+        if (isUserReq) {
+            ses.shopBrowserOnceSite = shopBrowserSiteNow != null && !shopBrowserSiteNow.isEmpty()
+                    ? shopBrowserSiteNow : null;
         }
         // an edit's copy the user writes in again is a chat like any: its folder counts as its from now on
         if (ses.editCopy) {
@@ -1137,6 +1144,7 @@ final class ChatHub {
         final List<String> finalSendingLinux = sendingLinux == null ? null : new ArrayList<>(sendingLinux);
         final boolean finalSendingOwn = sendingOwn;
         final boolean finalResuming = resuming;
+        final boolean finalShopLookUp = shopLookUpNow;
         final String finalSendingTo = sendingTo;
         final boolean finalBubbleShown = replayingBubbleShown;
         final List<Sessions.Msg> heardSnapshot = new ArrayList<>(heardNow);
@@ -1150,7 +1158,7 @@ final class ChatHub {
                         finalRunModel, filesArg, ses.effort, fresh ? "fresh" : "",
                         lite ? "lite" : "", ses.folder, ses.incognito ? "incognito" : "", "",
                         rule ? "" : pageReads(ses, !finalBubbleShown && !finalSendingOwn && !finalText.isEmpty()
-                                ? finalText : lastUserPrompt(ses)));
+                                ? finalText : lastUserPrompt(ses), finalShopLookUp));
             } catch (Exception e) {
                 autoRestore(ses, rollback); // (refused: the chat stays on the agent it was on, unless changed since)
                 return e.getMessage();
@@ -1224,6 +1232,7 @@ final class ChatHub {
                     sessions.save(ses);
                 }
             }
+            ses.shopLookUpRun = finalShopLookUp;
             startRun(ses);
             if (rule) ruleRuns.add(ses.id);
             else ruleRuns.remove(ses.id);
@@ -2668,7 +2677,9 @@ final class ChatHub {
     void stopAll() {
         for (Sessions.Session s : new java.util.ArrayList<>(sessions.all)) {
             s.shopBrowserOnceSite = null;
-            if (s.search != null) s.search.clearFailedShops();
+            s.shopLookUpRun = false;
+            SearchWatch sw = s.search;
+            if (sw != null) sw.clearFailedShops();
             if (!s.running) continue;
             if (!s.member.isEmpty()) { // (its team's leader doesn't carry on by itself after it: until the user writes)
                 Sessions.Session lead = sessions.find(s.parent);
@@ -2693,7 +2704,9 @@ final class ChatHub {
     /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
         ses.shopBrowserOnceSite = null;
-        if (ses.search != null) ses.search.userStopped(); // (no answer turn after the person's Stop)
+        ses.shopLookUpRun = false;
+        SearchWatch sw = ses.search;
+        if (sw != null) sw.userStopped(); // (no answer turn after the person's Stop)
         synchronized (ses.jobQueue) { // Stop always pauses the waiting list, even if a run just ended
             if (JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = true;
         }
@@ -3199,6 +3212,18 @@ final class ChatHub {
         return SearchWatch.withNotes(prompt, notes);
     }
 
+    /** True when the calling chat's active run was started from a shop-choice button (marks it a look-up by kind). */
+    boolean currentShopLookUp() {
+        String chat = McpServer.CALLER_CHAT.get();
+        Sessions.Session s = byId(chat);
+        if (s != null && !s.parent.isEmpty() && s.member.isEmpty()) {
+            Sessions.Session p = byId(s.parent);
+            if (p != null) s = p;
+        }
+        SearchWatch w = s == null ? null : s.search;
+        return w != null && w.shopLookUpKind();
+    }
+
     /**
      * {the words of this task the user wrote themselves, which of theirs was the last}: none that the agent scheduled
      * for itself or that came with someone else's message. Nulls when there is no such chat.
@@ -3695,6 +3720,8 @@ final class ChatHub {
                     String prevAlso = sendingAlso;
                     boolean prevToLeader = sendingToLeader;
                     FreeModels.ContinuationRecord prevRepCont = replayingContinuation;
+                    boolean prevRepShopLookUp = replayingShopLookUp;
+                    String prevRepShopBrowser = replayingShopBrowserSite;
                     FreeModels.SendGate.PreparedSend[] prevOut = preparingOut;
                     FreeModels.SendGate.PreparedSend[] out = {null};
                     replayingFromGate = true;
@@ -3709,6 +3736,8 @@ final class ChatHub {
                     sendingAlso = item.sendingAlso;
                     sendingToLeader = item.sendingToLeader;
                     replayingContinuation = item.continuation;
+                    replayingShopLookUp = item.shopLookUp;
+                    replayingShopBrowserSite = item.shopBrowserSite;
                     preparingOut = out;
                     try {
                         String err;
@@ -3738,6 +3767,8 @@ final class ChatHub {
                         sendingAlso = prevAlso;
                         sendingToLeader = prevToLeader;
                         replayingContinuation = prevRepCont;
+                        replayingShopLookUp = prevRepShopLookUp;
+                        replayingShopBrowserSite = prevRepShopBrowser;
                         preparingOut = prevOut;
                     }
                 }
@@ -3757,6 +3788,8 @@ final class ChatHub {
                     String prevTo = sendingTo;
                     String prevAlso = sendingAlso;
                     boolean prevToLeader = sendingToLeader;
+                    boolean prevRepShopLookUp = replayingShopLookUp;
+                    String prevRepShopBrowser = replayingShopBrowserSite;
                     replayingFromGate = true;
                     replayingBubbleShown = item.bubbleAlreadyShown;
                     replayingKind = item.kind;
@@ -3768,6 +3801,8 @@ final class ChatHub {
                     sendingTo = item.sendingTo;
                     sendingAlso = item.sendingAlso;
                     sendingToLeader = item.sendingToLeader;
+                    replayingShopLookUp = item.shopLookUp;
+                    replayingShopBrowserSite = item.shopBrowserSite;
                     try {
                         if (item.kind == FreeModels.SendGate.SenderKind.LATE_NOTE) {
                             sendNoteAsMessage(s, item.text);
@@ -3795,6 +3830,8 @@ final class ChatHub {
                         sendingTo = prevTo;
                         sendingAlso = prevAlso;
                         sendingToLeader = prevToLeader;
+                        replayingShopLookUp = prevRepShopLookUp;
+                        replayingShopBrowserSite = prevRepShopBrowser;
                     }
                 }
 
@@ -3857,7 +3894,8 @@ final class ChatHub {
         }
         return new FreeModels.SendGate.QueuedSend(FreeModels.newSendId(), kind, text, prompt, files, sendingLinux,
                 scheduled, rule, sendingOwn, resuming, sendingQuiet,
-                sendingTo, sendingAlso, sendingToLeader, false, sendingContinuation);
+                sendingTo, sendingAlso, sendingToLeader, false, sendingContinuation,
+                sendingShopLookUp, sendingShopBrowserSite);
     }
 
     /**
@@ -4324,42 +4362,42 @@ final class ChatHub {
     /** First shop page with a price: the agent says that result now. Null when this screen is not that page. */
     String takeFirstShop(String chat, String screen) {
         Sessions.Session s = byId(chat);
-        if (s == null || !s.running || s.search == null || screen == null) return null;
-        s.search.screenRead();
-        return s.search.firstShopLine(screen);
+        SearchWatch w = s == null ? null : s.search;
+        if (s == null || !s.running || w == null || screen == null) return null;
+        w.screenRead();
+        return w.firstShopLine(screen);
     }
 
     /** Records a {@code read_shop_page} result (success or failure) on this chat's search watch (any thread). */
     void noteShopPage(String chat, ShopPage.Result res) {
         Sessions.Session s = byId(chat);
-        if (s == null || !s.running || s.search == null || res == null) return;
-        s.search.recordShopPage(res);
+        SearchWatch w = s == null ? null : s.search;
+        if (s == null || !s.running || w == null || res == null) return;
+        w.recordShopPage(res);
     }
 
     /** Handles {@code show_prices(items)} on this chat's search watch (any thread). */
     String showPrices(String chat, JSONArray items) {
         Sessions.Session s = byId(chat);
-        if (s == null || !s.running || s.search == null) {
+        SearchWatch w = s == null ? null : s.search;
+        if (s == null || !s.running || w == null) {
             return "Refused: no active job in this chat.";
         }
-        return s.search.showPrices(items);
+        return w.showPrices(items);
     }
 
     /** Consumes the one-shop, one-job browser allow granted when the user tapped "Check <shop> in the browser". */
-    boolean consumeShopBrowserAllow(String chat, String site) {
+    synchronized boolean consumeShopBrowserAllow(String chat, String site) {
         Sessions.Session s = byId(chat);
         if (s == null || site == null || site.isEmpty() || !site.equals(s.shopBrowserOnceSite)) return false;
         s.shopBrowserOnceSite = null;
         return true;
     }
 
-    /** True only while a shop-choice button is sending its sentence, so {@link #send} keeps the one-job browser allow. */
-    private boolean sendingBrowserAllow;
-
     /**
-     * Sends a persistent shop-choice row's sentence as the user's own new message in {@code ses}, exactly like typing
-     * it. Each button is one-shot (cannot be pressed twice); "Check <shop> in the browser" grants browser permission
-     * for that shop in that one job.
+     * Sends a persistent shop-choice row's sentence as the user's own new message in {@code ses}, marked by kind as a
+     * shopping look-up. Each button is one-shot (cannot be pressed twice); "Check <shop> in the browser" grants browser
+     * permission for that shop in that one job (including across SendGate replay).
      */
     String sendShopChoice(Sessions.Session ses, Sessions.Msg msg, boolean checkInBrowser) {
         if (ses == null || msg == null || msg.shopChoice == null) return null;
@@ -4369,13 +4407,16 @@ final class ChatHub {
         String sentence = checkInBrowser ? row.checkLabel() : ShopPage.ChoiceRow.TRY_ANOTHER;
         String prevAllow = ses.shopBrowserOnceSite;
         if (checkInBrowser) ses.shopBrowserOnceSite = row.site;
-        boolean prevFlag = sendingBrowserAllow;
-        sendingBrowserAllow = checkInBrowser;
+        boolean prevLookUp = sendingShopLookUp;
+        String prevSite = sendingShopBrowserSite;
+        sendingShopLookUp = true;
+        sendingShopBrowserSite = checkInBrowser ? row.site : null;
         String err;
         try {
             err = sendFromUser(ses, sentence, null, null, null);
         } finally {
-            sendingBrowserAllow = prevFlag;
+            sendingShopLookUp = prevLookUp;
+            sendingShopBrowserSite = prevSite;
         }
         if (err != null) {
             if (checkInBrowser) {
@@ -4394,8 +4435,9 @@ final class ChatHub {
     /** First priced shop page from {@code read_shop_page}: say that result now, once. */
     String takeFirstShopPage(String chat, ShopPage.Result res) {
         Sessions.Session s = byId(chat);
-        if (s == null || !s.running || s.search == null || res == null || !res.ok) return null;
-        return s.search.firstShopLine(res.text);
+        SearchWatch w = s == null ? null : s.search;
+        if (s == null || !s.running || w == null || res == null || !res.ok) return null;
+        return w.firstShopLine(res.text);
     }
 
     /**
@@ -4582,7 +4624,9 @@ final class ChatHub {
         ses.runStartedAt = System.currentTimeMillis();
         ses.handHadReminder = false;
         ses.search = ses.parent.isEmpty() && ses.member.isEmpty()
-                ? new SearchWatch(lastUserPrompt(ses), ses.runFrom) : null;
+                ? (ses.shopLookUpRun ? new SearchWatch(lastUserPrompt(ses), ses.runFrom, true)
+                        : new SearchWatch(lastUserPrompt(ses), ses.runFrom))
+                : null;
         Tools.runStarted(ses.id);
         StepLog.runStarted(app, ses);
         Prefs.setBusy(app, ses.id, true);
@@ -4762,6 +4806,7 @@ final class ChatHub {
         }
         if (ses.schedule == null && !handed) ses.allowed.clear(); // a scheduled chat keeps them for its next scheduled run
         if (!handed) ses.shopBrowserOnceSite = null;
+        if (!handed) ses.shopLookUpRun = false;
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
         if (!handed && !"stopped".equals(ses.outcome) && ses.search != null && ses.parent.isEmpty()) {
@@ -5238,7 +5283,13 @@ final class ChatHub {
     /** The person's last message in this chat, for a retry when the failed run has no saved prompt. */
     /** maya-run's page reads argument: the limit of a watched look-up, with s when it is shopping, else "". */
     private static String pageReads(Sessions.Session ses, String request) {
-        int n = ses.parent.isEmpty() && ses.member.isEmpty() ? SearchWatch.pageReads(request) : 0;
+        return pageReads(ses, request, false);
+    }
+
+    private static String pageReads(Sessions.Session ses, String request, boolean shopLookUp) {
+        if (!ses.parent.isEmpty() || !ses.member.isEmpty()) return "";
+        if (shopLookUp) return SearchWatch.PAGE_READS + "s";
+        int n = SearchWatch.pageReads(request);
         if (n <= 0) return "";
         return SearchWatch.shoppingLookUp(request) ? n + "s" : String.valueOf(n);
     }

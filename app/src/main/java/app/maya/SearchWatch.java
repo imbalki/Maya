@@ -39,7 +39,7 @@ final class SearchWatch {
             + "struck-out (was) price, add-on, or similar product; if the page shows another version, say so. "
             + "Say this shop's result in one line before your next step. Then a second shop, "
             + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
-            + "never subtract an 'up to' amount. After a price look-up call phone_show_prices once and write only "
+            + "never subtract an 'up to' amount. After a price look-up call show_prices once and write only "
             + "one or two short sentences, without repeating the list.";
     /** Search snippets are not a shop page. */
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
@@ -100,7 +100,7 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll, compare, basket, skipEarly, shop;
+    private final boolean watch, wantsAll, compare, basket, skipEarly, shop, shopLookUpKind;
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
@@ -137,6 +137,10 @@ final class SearchWatch {
     private String lastShortAnswer = "";
 
     SearchWatch(String request, long startMs) {
+        this(request, startMs, false);
+    }
+
+    SearchWatch(String request, long startMs, boolean shopLookUp) {
         this.start = startMs;
         String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
         this.keepLooking = saysKeepLooking(q);
@@ -145,8 +149,9 @@ final class SearchWatch {
         this.basket = BASKET.matcher(q).find();
         this.skipEarly = MORE_SHOPS.matcher(q).find() || EXCHANGE.matcher(q).find()
                 || SCREENSHOT.matcher(q).find() || DELIVERY.matcher(q).find();
-        this.watch = !keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q));
-        this.shop = watch && SHOP.matcher(q).find() && !travel(q);
+        this.shopLookUpKind = shopLookUp;
+        this.watch = shopLookUp || (!keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q)));
+        this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !travel(q));
     }
 
     /** Look-up plus send/open/etc: the look-up part is watched. A command that is only open/set is not. */
@@ -171,8 +176,13 @@ final class SearchWatch {
     }
 
     /** The request asks for everything, or to keep looking. */
-    boolean wantsAll() {
+    synchronized boolean wantsAll() {
         return wantsAll || keepLooking;
+    }
+
+    /** True when this job was started from a shop-choice button rather than a free-text message. */
+    boolean shopLookUpKind() {
+        return shopLookUpKind;
     }
 
     static boolean isLookUp(String q) {
@@ -213,10 +223,14 @@ final class SearchWatch {
      * Unclear or empty is not a look-up (the owner is asked, as today).
      */
     static boolean lookUpOnly(String request) {
+        return lookUpOnly(request, false);
+    }
+
+    static boolean lookUpOnly(String request, boolean shopLookUp) {
         if (request == null) return false;
         String q = request.toLowerCase(Locale.ROOT).trim();
         if (q.isEmpty() || appAction(q) || asksToBuy(q)) return false;
-        return isLookUp(q);
+        return shopLookUp || isLookUp(q);
     }
 
     /** "Buy the cheapest…", "ok, buy it": a buy/purchase left after look-up phrases are taken out. */
@@ -231,7 +245,12 @@ final class SearchWatch {
 
     /** Null when the owner should be asked as today; LOOK_UP_PAY when this request is only a look-up. */
     static String payRefusal(String request) {
-        return lookUpOnly(request) ? LOOK_UP_PAY : null;
+        return payRefusal(request, false);
+    }
+
+    /** Null when the owner should be asked as today; LOOK_UP_PAY when this request is only a look-up. */
+    static String payRefusal(String request, boolean shopLookUp) {
+        return lookUpOnly(request, shopLookUp) ? LOOK_UP_PAY : null;
     }
 
     /** The owner's latest words plus notes typed while Maya works. */
@@ -260,7 +279,7 @@ final class SearchWatch {
     }
 
     /** The reminder reached the agent. */
-    void handed(long now) {
+    synchronized void handed(long now) {
         if (handedAt == 0) handedAt = now;
     }
 
@@ -268,7 +287,7 @@ final class SearchWatch {
      * Should the run be ended now and answered from what it has? worked: how long it has worked since a moment, the
      * waits for a card left out. Only once, and never where the reminder isn't watched or the job fills a basket.
      */
-    boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
+    synchronized boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
         if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
         if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
         if (dueAt == 0) {
@@ -280,50 +299,50 @@ final class SearchWatch {
     }
 
     /** The run is being ended for the answer. */
-    void halt() {
+    synchronized void halt() {
         wrapped = halting = true;
     }
 
-    boolean halting() {
+    synchronized boolean halting() {
         return halting && !userStopped;
     }
 
     /** Halted, and neither an answer turn nor the finds-so-far line has closed it (the person's Stop never wraps). */
-    boolean needsWrap() {
+    synchronized boolean needsWrap() {
         return wrapped && !answered && !userStopped && !keepLooking;
     }
 
     /** The person's Stop: nothing starts after it. */
-    void userStopped() {
+    synchronized void userStopped() {
         userStopped = true;
         clearFailedShops();
     }
 
     /** The ended run is over: true, once, when the answer turn is to start. */
-    boolean takeAnswerTurn() {
+    synchronized boolean takeAnswerTurn() {
         boolean go = halting && !userStopped && !answered && !keepLooking;
         halting = false;
         return go;
     }
 
     /** A web search or a page was opened: this request is really searching (not only acting in apps). */
-    void sawSearch() {
+    synchronized void sawSearch() {
         if (watch) searching = true;
     }
 
     /** A page read (not on the phone) started. */
-    void pageReading(String id) {
+    synchronized void pageReading(String id) {
         pageReading(id, "");
     }
 
     /** A page read started; url is the page's address when the tool named one. */
-    void pageReading(String id, String url) {
+    synchronized void pageReading(String id, String url) {
         sawSearch();
         if (watch) reading.put(id, url == null ? "" : url);
     }
 
     /** A step ended. All page reads that brought something count as one site; refused and failed ones as none. */
-    void pageResult(String id, boolean failed) {
+    synchronized void pageResult(String id, boolean failed) {
         if (!reading.containsKey(id)) return;
         String url = reading.remove(id);
         if (failed) return;
@@ -333,7 +352,7 @@ final class SearchWatch {
     }
 
     /** A site was opened on the phone. Search engines, mail links and deep links don't count as shops or sites. */
-    void sawUrl(String url) {
+    synchronized void sawUrl(String url) {
         if (!watch) return;
         String h = site(url);
         if (!h.isEmpty()) {
@@ -344,12 +363,12 @@ final class SearchWatch {
     }
 
     /** A screen was read on the phone: the last opened shop, if this names no address. Opening alone is not a read. */
-    void screenRead() {
+    synchronized void screenRead() {
         screenRead("");
     }
 
     /** A screen was read on a site that was opened. Opening alone is not a read. */
-    void screenRead(String url) {
+    synchronized void screenRead(String url) {
         if (!watch) return;
         String h = site(url);
         if (h.isEmpty()) h = lastOpened;
@@ -359,17 +378,17 @@ final class SearchWatch {
     }
 
     /** The user wrote something while the search runs (a note): "keep looking" stops the reminder. */
-    void userSaid(String text) {
+    synchronized void userSaid(String text) {
         if (saysKeepLooking(text)) keepLooking = true;
     }
 
     /** Any reply used to count as the answer; kept for callers with no words. */
-    void answered() {
+    synchronized void answered() {
         answered = true;
     }
 
     /** The agent replied: only a real answer ends the watch, not a short remark about checking next. */
-    void answered(String text) {
+    synchronized void answered(String text) {
         if (realAnswer(text)) answered = true;
     }
 
@@ -388,13 +407,13 @@ final class SearchWatch {
         return !NEXT_STEP.matcher(t).find();
     }
 
-    boolean due(long now) {
+    synchronized boolean due(long now) {
         return watch && searching && !answered && !keepLooking && !delivered
                 && (twoShopsDue(now) || now - start >= LIMIT_MS || sites() >= LIMIT_SITES);
     }
 
     /** Two shops that have been read: finish sooner, without asking whether to keep looking. */
-    boolean twoShops() {
+    synchronized boolean twoShops() {
         return found.size() >= 2;
     }
 
@@ -405,16 +424,16 @@ final class SearchWatch {
     }
 
     /** The reminder's exact words when it is due, else null; stays due until {@link #reminderDelivered()}. */
-    String reminder(long now) {
+    synchronized String reminder(long now) {
         if (!due(now)) return null;
         return found.size() >= 2 && !skipEarly ? TWO_SHOPS_REMINDER : REMINDER;
     }
 
-    void reminderDelivered() {
+    synchronized void reminderDelivered() {
         delivered = true;
     }
 
-    int sites() {
+    synchronized int sites() {
         return sites.size() + (pageRead ? 1 : 0);
     }
 
@@ -448,15 +467,21 @@ final class SearchWatch {
         }
         pageRead = true;
         String h = !r.site.isEmpty() ? r.site : site(r.url);
-        String selfKey = ShopPage.canonicalShopUrl(r.url);
+        if (h.isEmpty()) h = site(r.finalUrl);
+        String askedKey = ShopPage.canonicalShopUrl(r.url);
+        String finalKey = ShopPage.canonicalShopUrl(r.finalUrl);
         if (!h.isEmpty() && ShopPage.hasPageAmount(r.plainText)) {
             found.add(h);
             failedShops.remove(h);
         }
         shopPages.add(r);
-        if (!selfKey.isEmpty()) {
-            readPages.put(selfKey, r);
-            allowedLinks.add(selfKey);
+        if (!askedKey.isEmpty()) {
+            readPages.put(askedKey, r);
+            allowedLinks.add(askedKey);
+        }
+        if (!finalKey.isEmpty()) {
+            readPages.put(finalKey, r);
+            allowedLinks.add(finalKey);
         }
         cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange);
     }
@@ -523,7 +548,8 @@ final class SearchWatch {
      */
     synchronized String formatShopAnswer(String answer) {
         speakListOnLastReply = false;
-        if (!usedShopTools || answer == null || answer.trim().isEmpty()) return answer;
+        if (answer == null || answer.trim().isEmpty()) return answer;
+        if (!usedShopTools) return markUnconfirmed(answer);
         String scrubbed = ShopPage.scrubExchange(answer, cachedGuard);
         String verified = ShopPage.verifyLinks(scrubbed, allowedLinks);
         boolean hasShort = ShopPage.hasRealText(verified);
@@ -580,7 +606,7 @@ final class SearchWatch {
      * the answer has a currency price, and no shop page was read. All other answers are untouched.
      */
     synchronized String markUnconfirmed(String answer) {
-        if (answer == null || !usedShopTools || !found.isEmpty() || !hasCurrencyPrice(answer)) return answer;
+        if (answer == null || !(usedShopTools || (shop && searching)) || !found.isEmpty() || !hasCurrencyPrice(answer)) return answer;
         if (answer.contains(UNCONFIRMED) || answer.contains(ShopPage.SEARCH_ONLY_NOTE)) return answer;
         return answer + "\n" + UNCONFIRMED;
     }
