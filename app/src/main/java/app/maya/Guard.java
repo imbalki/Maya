@@ -250,7 +250,7 @@ final class Guard {
     /** May the user put this button on "never ask"? Not one that pays or sends. */
     static boolean skippable(String label) {
         Must m = mustLabel(label);
-        return m != Must.PAY && m != Must.SEND;
+        return m != Must.PAY && m != Must.SEND && !MailFlow.isSendLabel(label);
     }
 
     /** Which of the three an agent's own question (confirm) is about: paying before deleting before sending. */
@@ -279,7 +279,9 @@ final class Guard {
 
     /** An app for messages, mail or posts, where Enter in a field can send. */
     static boolean messages(android.content.Context c, String pkg) {
-        return HARD_BY_DEFAULT.contains(pkg) && !"com.android.vending".equals(pkg) || pkg != null && pkg.equals(KnownApps.usual(c, "sms"));
+        return HARD_BY_DEFAULT.contains(pkg) && !"com.android.vending".equals(pkg)
+                || SendRules.mailApp(pkg)
+                || c != null && pkg != null && pkg.equals(KnownApps.usual(c, "sms"));
     }
 
     /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button"). */
@@ -501,7 +503,7 @@ final class Guard {
     /** Never-do is not for paying, sending or deleting: those keep asking every time. */
     private static boolean neverSkippable(String label) {
         Must m = mustLabel(label);
-        return m != Must.PAY && m != Must.SEND && m != Must.DELETE;
+        return m != Must.PAY && m != Must.SEND && m != Must.DELETE && !MailFlow.isSendLabel(label);
     }
 
     /** "allow" (never ask), "ask" (always ask), "never" (do not do it), or "seen" (buttons the agent tapped, newest first). */
@@ -657,7 +659,7 @@ final class Guard {
         if (pkg == null) return new String[]{"trust", ""};
         String set = Prefs.appSafety(c, pkg);
         if (set != null) return new String[]{set, c.getString(R.string.guard_why_choice)};
-        if (HARD_BY_DEFAULT.contains(pkg)) return new String[]{"hard", c.getString(R.string.guard_why_category)};
+        if (HARD_BY_DEFAULT.contains(pkg) || SendRules.mailApp(pkg)) return new String[]{"hard", c.getString(R.string.guard_why_category)};
         // Settings, permission screens, installers and stores never start on Trust, whatever the first-setup choice
         if (NEVER_ALLOWED.matcher(pkg).find()) return new String[]{"hard", c.getString(R.string.guard_why_category)};
         java.util.regex.Matcher m = HARD_NAME.matcher(pkg);
@@ -1027,24 +1029,33 @@ final class Guard {
         final String app, title, text, button, attachName;
         /** null: Maya can't tell; true: an attachment is there; false: none. */
         final Boolean attach;
+        /** Full mail compose snapshot (receivers, subject, body, attachments) for a listed mail app, else null. */
+        final MailFlow.Draft mail;
 
         ScreenSnap(String app, String title, String text, String button, boolean attach) {
-            this(app, title, text, button, attach, null);
+            this(app, title, text, button, attach, null, null);
         }
 
         ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName) {
+            this(app, title, text, button, attach, attachName, null);
+        }
+
+        ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
+                   MailFlow.Draft mail) {
             this.app = blankToNull(app);
             this.title = blankToNull(title);
             this.text = blankToNull(text);
             this.button = blankToNull(button);
             this.attach = attach;
             this.attachName = blankToNull(attachName);
+            this.mail = mail;
         }
 
         boolean same(ScreenSnap o) {
             if (o == null) return false;
             return fieldEq(app, o.app) && fieldEq(title, o.title) && fieldEq(text, o.text) && fieldEq(button, o.button)
-                    && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName);
+                    && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName)
+                    && MailFlow.Draft.same(mail, o.mail);
         }
 
         private static String blankToNull(String s) {
@@ -1072,6 +1083,7 @@ final class Guard {
      */
     static String sendCardText(String place, ScreenSnap s, String quote,
                                String unknownWho, String withAttach, String unknownAttach) {
+        if (s != null && s.mail != null) return MailFlow.cardText(place, s.mail, quote);
         String app = cleanText(place);
         String title = s == null ? null : cleanText(s.title);
         if (app != null && title != null && title.equalsIgnoreCase(app)) title = null;
