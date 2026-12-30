@@ -32,6 +32,11 @@ public class SpeechHintsTest {
                 Arrays.asList("Open Spotify and message Alice about ChatGPT.", "Mail bob@example.com or visit https://Example.com/Path1"),
                 100);
         assertTrue(hints.containsAll(Arrays.asList("Maya", "OpenCode", "OpenRouter", "Claude", "Gemini", "ChatGPT", "YouTube")));
+        assertTrue("general shop names", hints.containsAll(Arrays.asList("Amazon", "Flipkart", "Walmart", "eBay")));
+        assertTrue("Indian shop names", hints.containsAll(Arrays.asList("Myntra", "Nykaa", "Zepto", "Blinkit", "Swiggy", "Zomato", "Decathlon", "BigBasket")));
+        assertTrue("product brand names", hints.containsAll(Arrays.asList("Samsung", "Galaxy", "iPhone", "OnePlus", "Puma", "Nike", "Sony")));
+        assertTrue("general product words", hints.contains("grocery") || hints.contains("supermarket"));
+        assertFalse("none of the owner's shops", hints.contains("Anna") || hints.contains("Carl"));
         assertTrue(hints.contains("WhatsApp"));
         assertTrue(hints.contains("Google Maps"));
         assertTrue(hints.contains("Spotify"));
@@ -83,6 +88,16 @@ public class SpeechHintsTest {
         assertTrue(startRun >= 0 && startPhone > startRun && watchPipe > startPhone);
         assertEquals("one hint call in startRun", 1, count(voice.substring(startRun, startPhone), "SpeechHints."));
         assertEquals("one hint call in startPhone", 1, count(voice.substring(startPhone, watchPipe), "SpeechHints."));
+        assertTrue("shop list is biasing strings, not contacts", hints.contains("static final String[] SHOP"));
+        String prompt = source("linux/system-prompt.md");
+        assertTrue("confirm an odd shop or product word before a long job",
+                prompt.contains("odd") && prompt.toLowerCase().contains("long")
+                        && prompt.contains("shop") && prompt.contains("ask"));
+        String ask = source("app/src/main/java/app/maya/Tools.java");
+        assertTrue(ask.contains("odd shop or product"));
+        String lite = source("linux/lite-prompt.md");
+        assertTrue("lite prompt confirms odd shop or product word",
+                lite.contains("odd shop or product"));
     }
 
     private static int count(String s, String needle) {

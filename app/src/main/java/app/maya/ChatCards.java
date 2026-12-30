@@ -190,6 +190,7 @@ final class ChatCards {
 
     static void later(Context c, Sessions.Session ses, LinearLayout list, Consumer<Schedules.Later> tap,
                       MayaChatStyle st) {
+        jobQueue(c, ses, list, st);
         for (Schedules.Later l : ses.later) {
             LinearLayout r = row(c);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -220,5 +221,129 @@ final class ChatCards {
             rp.bottomMargin = dp(c, 6);
             list.addView(r, rp);
         }
+    }
+
+    /**
+     * One live block showing the chat's saved waiting list: items in order with Remove, Change/After for unclear
+     * ones while their job runs (Remove/Do it once it ended, see JobWait), and Continue when paused.
+     */
+    static void jobQueue(Context c, Sessions.Session ses, LinearLayout list, MayaChatStyle st) {
+        if (ses == null || !ses.parent.isEmpty() || !ses.member.isEmpty()) return;
+        java.util.List<JobWait.Item> snap;
+        boolean paused;
+        synchronized (ses.jobQueue) {
+            snap = new java.util.ArrayList<>(ses.jobQueue);
+            paused = ses.jobQueuePaused;
+        }
+        java.util.List<JobWait.Item> vis = JobWait.visible(snap);
+        if (vis.isEmpty()) return;
+        final ChatHub hub = ChatHub.get(c);
+        LinearLayout card;
+        if (st != null) {
+            card = st.card(c);
+        } else {
+            card = column(c);
+            card.setBackground(rounded(c, CARD, 14));
+            card.setPaddingRelative(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+        }
+        TextView hdr = st != null
+                ? st.text(c, c.getString(R.string.maya_queue_title), 12f, 600, st.accentText)
+                : text(c, c.getString(R.string.maya_queue_title), 12, ACCENT_TEXT);
+        hdr.setPaddingRelative(0, 0, 0, dp(c, 6));
+        card.addView(hdr);
+
+        for (final JobWait.Item it : vis) {
+            LinearLayout rowBox = column(c);
+            rowBox.setPaddingRelative(0, dp(c, 4), 0, dp(c, 4));
+            LinearLayout top = row(c);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            String badge = it.state == JobWait.State.RUNNING ? c.getString(R.string.maya_queue_running)
+                    : it.state == JobWait.State.NOT_FINISHED ? c.getString(R.string.maya_queue_not_finished)
+                    : it.state == JobWait.State.UNCLEAR ? c.getString(it.jobOver ? R.string.maya_queue_unclear_ended
+                    : R.string.maya_queue_unclear)
+                    : c.getString(R.string.maya_queue_waiting);
+            String line = badge + " · " + it.text;
+            TextView tv = st != null
+                    ? st.text(c, line, 14f, 400, st.text)
+                    : text(c, line, 13, TEXT);
+            tv.setMaxLines(3);
+            tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            top.addView(tv, weight1());
+            if (it.state != JobWait.State.RUNNING && !(it.state == JobWait.State.UNCLEAR && it.jobOver)) {
+                ImageButton rm = st != null
+                        ? st.iconButton(c, R.drawable.ms_close, c.getString(R.string.maya_queue_remove), st.muted)
+                        : iconButton(c, R.drawable.ms_close, c.getString(R.string.maya_queue_remove), MUTED);
+                rm.setOnClickListener(v -> hub.jobQueueRemove(ses, it.id));
+                int xh = st != null ? dp(c, 44) : dp(c, 36);
+                top.addView(rm, new LinearLayout.LayoutParams(xh, xh));
+            }
+            rowBox.addView(top, full());
+
+            if (it.state == JobWait.State.UNCLEAR && it.jobOver) { // its job ended first: it waits for the owner's tap
+                LinearLayout pick = st != null ? new FitRow(c, dp(c, 8)) : row(c);
+                pick.setPaddingRelative(0, dp(c, 6), 0, dp(c, 2));
+                Button rmb = st != null ? st.outlinedButton(c, c.getString(R.string.maya_queue_remove))
+                        : button(c, c.getString(R.string.maya_queue_remove), false);
+                rmb.setOnClickListener(v -> {
+                    CodexLive.stopSpeech();
+                    hub.jobQueueRemove(ses, it.id);
+                });
+                Button doIt = st != null ? st.mainButton(c, c.getString(R.string.maya_queue_do_it))
+                        : button(c, c.getString(R.string.maya_queue_do_it), true);
+                doIt.setOnClickListener(v -> {
+                    CodexLive.stopSpeech();
+                    String err = hub.jobQueueDoIt(ses, it.id);
+                    if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
+                });
+                int bh = st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 40);
+                pick.addView(rmb, new LinearLayout.LayoutParams(0, bh, 1));
+                LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(0, bh, 1);
+                dp2.setMarginStart(dp(c, 8));
+                pick.addView(doIt, dp2);
+                rowBox.addView(pick, full());
+            } else if (it.state == JobWait.State.UNCLEAR) {
+                LinearLayout pick = st != null ? new FitRow(c, dp(c, 8)) : row(c);
+                pick.setPaddingRelative(0, dp(c, 6), 0, dp(c, 2));
+                Button ch = st != null ? st.outlinedButton(c, c.getString(R.string.maya_queue_change_this))
+                        : button(c, c.getString(R.string.maya_queue_change_this), false);
+                ch.setOnClickListener(v -> {
+                    CodexLive.stopSpeech();
+                    String msg = hub.jobQueueChooseChange(ses, it.id);
+                    if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show();
+                });
+                Button after = st != null ? st.mainButton(c, c.getString(R.string.maya_queue_do_after))
+                        : button(c, c.getString(R.string.maya_queue_do_after), true);
+                after.setOnClickListener(v -> {
+                    CodexLive.stopSpeech();
+                    hub.jobQueueChooseAfter(ses, it.id);
+                });
+                int bh = st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 40);
+                pick.addView(ch, new LinearLayout.LayoutParams(0, bh, 1));
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, bh, 1);
+                ap.setMarginStart(dp(c, 8));
+                pick.addView(after, ap);
+                rowBox.addView(pick, full());
+            }
+            card.addView(rowBox, full());
+        }
+
+        if (JobWait.canContinue(snap, paused, ses.running)) {
+            Button cont = st != null ? st.mainButton(c, c.getString(R.string.maya_queue_continue))
+                    : button(c, c.getString(R.string.maya_queue_continue), true);
+            cont.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
+                String err = hub.jobQueueContinue(ses);
+                if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
+            });
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 44));
+            cp.topMargin = dp(c, 8);
+            card.addView(cont, cp);
+        }
+
+        LinearLayout.LayoutParams lp = full();
+        lp.bottomMargin = dp(c, 8);
+        list.addView(card, lp);
     }
 }

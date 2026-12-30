@@ -177,7 +177,7 @@ final class ChatHub {
 
     /** An archived chat leaves the list, the bubble and sharing, and keeps its schedules and history. */
     void setArchived(Sessions.Session ses, boolean on) {
-        if (on) endWait(ses); // (Auto's wait for a free agent ends with it)
+        if (on) giveUpWait(ses); // (Auto's wait for a free agent ends with it)
         ses.archived = on;
         if (!on) ses.editCopy = false; // (taken back into use: see Session.editCopy)
         if (on) ses.pinned = false;
@@ -1055,7 +1055,7 @@ final class ChatHub {
         }
         String forAgent = prompt != null ? prompt : text.isEmpty() && hasFiles ? "Have a look at what I attached." : text;
         if (auto) { // what Auto hands on if this route hits its limit (before the hand-over and the chat so far)
-            endWait(ses); // (a new message ends a wait: it goes now, or waits anew)
+            giveUpWait(ses); // (a new message ends a wait: it goes now, or waits anew)
             ses.autoTried.clear();
             ses.autoGone.clear();
             ses.autoSteps = "";
@@ -1347,7 +1347,7 @@ final class ChatHub {
             handed = handleFreeFailure(ses);
         }
         runEnded(ses, handed);
-        settleNotes(ses, handed);
+        jobEnded(ses, handed);
         if (!ses.member.isEmpty()) Team.reported(this, ses);
         changed();
     }
@@ -1542,7 +1542,7 @@ final class ChatHub {
     /** The chat leaves Auto: the user picked a model or agent by hand. It stays on the route it had. */
     private void leaveAuto(Sessions.Session ses) {
         if (!ses.auto) return;
-        endWait(ses);
+        giveUpWait(ses);
         ses.auto = false;
         ses.autoRoute = "";
         ses.autoPrompt = ses.autoSteps = "";
@@ -1648,6 +1648,16 @@ final class ChatHub {
     }
 
     /**
+     * Auto's wait for a free route ends and the message it carried won't go on (see endWait's callers that say so):
+     * that job is over, not finished, for the saved list too (see JobWait). Not an end while a send still waits.
+     */
+    private void giveUpWait(Sessions.Session ses) {
+        boolean was = ses.autoWaitAt != 0;
+        endWait(ses);
+        if (was && !busy(ses)) listJobEnded(ses, false);
+    }
+
+    /**
      * The message Auto handed on can't go on (the chat left Auto or was archived, or the next agent couldn't
      * start): the task ends here, which the run that hit the limit didn't say. What was allowed without asking ends,
      * and someone who isn't looking is told, as at any run's end.
@@ -1655,6 +1665,7 @@ final class ChatHub {
     private void autoGaveUp(Sessions.Session ses, boolean tell) {
         // (not while a send of this chat is still waiting on a check: it hasn't had its chance yet)
         if (busy(ses)) return;
+        listJobEnded(ses, false); // (the job it carried ends here, not finished)
         if (ses.schedule == null) ses.allowed.clear();
         if (!tell) return;
         CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
@@ -1665,7 +1676,7 @@ final class ChatHub {
     /** Stop waiting, under the chat: the message stays as it is, unsent. */
     void stopWaiting(Sessions.Session ses) {
         if (ses.autoWaitAt == 0) return;
-        endWait(ses);
+        giveUpWait(ses);
         add(ses, Bubble.Kind.NOTE, app.getString(R.string.auto_stopped_waiting));
         changed();
     }
@@ -1800,7 +1811,7 @@ final class ChatHub {
         // (nor while a send of this chat is still waiting on a check: it goes first, in its own order)
         if (busy(ses) || !sessions.all.contains(ses)) return;
         if (!Auto.applies(app, ses) || ses.archived || ses.autoPrompt.isEmpty()) {
-            if (hold) endWait(ses);
+            if (hold) giveUpWait(ses);
             else autoGaveUp(ses, false); // (the user did this, and is looking)
             changed();
             return;
@@ -1950,7 +1961,7 @@ final class ChatHub {
         Sessions.Session ses = sessions.find(chat);
         if (ses == null || ses.autoWaitAt == 0) return;
         if (!Auto.applies(app, ses) || ses.archived) {
-            endWait(ses);
+            giveUpWait(ses);
             changed();
             return;
         }
@@ -2685,6 +2696,10 @@ final class ChatHub {
     /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
         if (ses.search != null) ses.search.userStopped(); // (no answer turn after the person's Stop)
+        synchronized (ses.jobQueue) { // Stop always pauses the waiting list, even if a run just ended
+            if (JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = true;
+        }
+        sessions.save(ses);
         if (ses.parent.isEmpty()) { // a stopped task's helpers stop with it, and its team's members
             Helpers.stop(this, ses.id);
             Team.stop(this, ses.id);
@@ -2693,6 +2708,7 @@ final class ChatHub {
         }
         if (sendGate.stop(ses.id)) {
             FreeModels.cancelPendingCheck(ses.id);
+            if (!ses.running) listJobEnded(ses, false); // (a list item stopped before it could start)
             return;
         }
         if (!ses.running) return;
@@ -2715,7 +2731,7 @@ final class ChatHub {
                 // (stopped: Auto's try lets its held errors go; after Skip it hands the message on, the notes with it)
                 boolean handed = autoEnd(ses);
                 runEnded(ses, handed);
-                settleNotes(ses, handed);
+                jobEnded(ses, handed);
                 if (!ses.member.isEmpty()) Team.reported(this, ses); // (its team's leader isn't waiting for it any more)
                 changed();
             }, STOP_GIVE_UP_MS);
@@ -3045,7 +3061,7 @@ final class ChatHub {
                         Prefs.setHadReply(app);
                         if (ses.parent.isEmpty()) flash(ses, ses.lastReply);
                     }
-                    settleNotes(ses, handed);
+                    jobEnded(ses, handed);
                 }
                 break;
             default:
@@ -3176,7 +3192,14 @@ final class ChatHub {
      * for itself or that came with someone else's message. Nulls when there is no such chat.
      */
     String[] ownWords(String chat) {
-        Sessions.Session s = chat == null ? null : sessions.find(chat);
+        return ownWords(chat == null ? null : sessions.find(chat));
+    }
+
+    /**
+     * As above, for this chat. While a job of its saved list runs, its words are only that item's and the answers given
+     * on question cards during it (see JobWait): never an earlier job's, also when that one ended without an answer.
+     */
+    static String[] ownWords(Sessions.Session s) {
         if (s == null) return new String[]{null, null};
         java.util.LinkedList<String> words = new java.util.LinkedList<>();
         boolean earlier = false;
@@ -3190,12 +3213,23 @@ final class ChatHub {
             if (count++ == 0) last = m.madeAt;
             if (!earlier && words.size() < 3) words.addFirst(m.text);
         }
-        return new String[]{words.isEmpty() ? null : android.text.TextUtils.join("\n", words), count + ":" + last};
+        String item;
+        synchronized (s.jobQueue) {
+            item = JobWait.ownWords(s.jobQueue);
+        }
+        String own = item != null ? item : words.isEmpty() ? null : String.join("\n", words);
+        return new String[]{own, count + ":" + last};
+    }
+
+    /** Whether this chat uses the saved waiting list (never for helpers, team members, rule runs or scheduled runs). */
+    private boolean canJobQueue(Sessions.Session ses) {
+        return ses != null && ses.parent.isEmpty() && ses.member.isEmpty()
+                && !ses.scheduledRun && !ruleRuns.contains(ses.id);
     }
 
     /**
-     * Something the user says while the chat works (typed or dictated): shown in the chat now, passed to the
-     * agent with its next phone action (see takeNotes), or sent as the next message if the task ends first.
+     * Something the user says while the chat works (typed or dictated): clear changes go to the running job as today;
+     * clear new requests and unclear ones go to the saved per-chat waiting list (written to disk before shown).
      */
     String addNote(Sessions.Session ses, String text) {
         text = text == null ? "" : text.trim();
@@ -3210,6 +3244,129 @@ final class ChatHub {
             }
             return err;
         }
+        boolean spoken = spokenNote != null || ses.spokenAsk;
+        boolean list = canJobQueue(ses);
+        boolean approval = list && approvalOpen(ses);
+        switch (JobWait.route(text, list && questionOpen(ses), approval, list)) {
+            case QUESTION: // the agent's question waits: the words are its answer, never a request for the list
+                if (!answerQuestion(ses, text, spoken)) {
+                    ChatActivity.keepUnsent(ses, text); // (the card went meanwhile: the words wait in the box)
+                    changed();
+                }
+                return null;
+            case KEEP: // "yes", "no", "stop" while an approval card waits: an answer to it (a tap), never a request
+                ChatActivity.keepUnsent(ses, text);
+                changed();
+                return null;
+            case LIST:
+                enqueueJobWait(ses, text, spoken, JobWait.kindFor(text, approval));
+                return null;
+            default:
+                return addChangeNote(ses, text);
+        }
+    }
+
+    /** An approval card (not a question) of this chat is open now. Main thread. */
+    static boolean approvalOpen(Sessions.Session ses) {
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null && b.pendingOptions() == null;
+    }
+
+    /** The agent's question card of this chat is open now (an approval card is no question). Main thread. */
+    static boolean questionOpen(Sessions.Session ses) {
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null && b.pendingOptions() != null;
+    }
+
+    /** Typed or spoken words answer the open question of this chat (a spoken choice picks it). False when none is open. */
+    private static boolean answerQuestion(Sessions.Session ses, String text, boolean spoken) {
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        String card = b == null || b.pendingChat() != ses ? null : b.pendingCardId();
+        if (card == null) return false;
+        if (!spoken) return b.changeFromApp(card, text);
+        String pick = AskRules.spoken(b.pendingOptions(), text);
+        if (pick != null && b.pickFromLive(card, pick)) return true;
+        return b.changeFromLive(card, text);
+    }
+
+    /** Spoken words during a live voice job that were not an answer to a card: routed through the saved waiting list. */
+    void enqueueSpokenDuringJob(Sessions.Session ses, String text) {
+        if (ses == null || sessions.find(ses.id) != ses) return;
+        text = text == null ? "" : text.trim();
+        if (text.isEmpty()) return;
+        if (!ses.running || !canJobQueue(ses)) {
+            ChatActivity.keepUnsent(ses, text);
+            changed();
+            return;
+        }
+        boolean approval = approvalOpen(ses);
+        switch (JobWait.route(text, questionOpen(ses), approval, true)) {
+            case QUESTION: // (live voice found these words began before the question: no answer, and no request)
+            case KEEP: // (a plain "yes" or "no" while an approval card waits: never a request)
+                ChatActivity.keepUnsent(ses, text);
+                changed();
+                return;
+            case CHANGE: {
+                String prev = spokenNote;
+                spokenNote = SPOKEN_ROOM;
+                try {
+                    addChangeNote(ses, text);
+                } finally {
+                    spokenNote = prev;
+                }
+                return;
+            }
+            default:
+                enqueueJobWait(ses, text, true, JobWait.kindFor(text, approval));
+        }
+    }
+
+    private void enqueueJobWait(Sessions.Session ses, String text, boolean spoken, JobWait.Kind kind) {
+        final JobWait.Item item;
+        synchronized (ses.jobQueue) {
+            item = JobWait.add(ses.jobQueue, text, System.currentTimeMillis(), spoken, kind);
+            if (item != null) item.persisted = ses.incognito; // non-incognito items are shown only after disk write confirms
+        }
+        if (item == null) { // (nothing of the owner's own once Maya's added lines are cut: kept whole, in the box)
+            ChatActivity.keepUnsent(ses, text);
+            changed();
+            return;
+        }
+        if (ses.incognito) {
+            changed();
+            if (item.state == JobWait.State.UNCLEAR && item.spoken) speakUnclearPrompt(ses);
+            return;
+        }
+        sessions.saveThen(ses, ok -> main.post(() -> {
+            if (sessions.find(ses.id) != ses) return;
+            if (ok) {
+                synchronized (ses.jobQueue) {
+                    item.persisted = true;
+                }
+                changed();
+                if (item.state == JobWait.State.UNCLEAR && item.spoken) speakUnclearPrompt(ses);
+            } else {
+                synchronized (ses.jobQueue) {
+                    ses.jobQueue.remove(item);
+                }
+                ChatActivity.keepUnsent(ses, item.text);
+                add(ses, Bubble.Kind.ERROR, app.getString(R.string.maya_queue_save_failed));
+                changed();
+            }
+        }));
+    }
+
+    private void speakUnclearPrompt(Sessions.Session ses) {
+        String prompt = app.getString(R.string.maya_queue_spoken_ask);
+        if (CodexLive.session() == ses) CodexLive.sayShort(ses, prompt);
+        else Voice.speak(app, prompt);
+    }
+
+    /** Passes a clear change directly to the currently running job (adds USER bubble + noteLine). Main thread. */
+    private String addChangeNote(Sessions.Session ses, String text) {
         ses.carriedOn = 0; // (the user's word, while it works: its leader may carry on by itself again)
         if (ses.search != null) ses.search.userSaid(text);
         // writing to the agent while paused in the browser's live view: the user is done there
@@ -3217,6 +3374,9 @@ final class ChatHub {
         if (svc != null && svc.pausedForBrowser()) svc.resume();
         add(ses, Bubble.Kind.USER, text);
         Sessions.Msg note = ses.messages.get(ses.messages.size() - 1);
+        synchronized (ses.jobQueue) { // (the owner's own request for a running list item's job: its own words too)
+            JobWait.ownerChanged(ses.jobQueue, text);
+        }
         synchronized (ses.notes) {
             ses.notes.add(spokenNote == null ? text : text + spokenNote);
             ses.noteMsgs.add(note);
@@ -3225,6 +3385,153 @@ final class ChatHub {
         note.noteLine = ses.messages.get(ses.messages.size() - 1);
         changed();
         return null;
+    }
+
+    /** Owner tapped "Change this job" on an UNCLEAR item. Returns a short notice if the job already ended. */
+    String jobQueueChooseChange(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses) return null;
+        boolean stillRunning = ses.running && !"stopped".equals(ses.outcome);
+        JobWait.Item it;
+        synchronized (ses.jobQueue) {
+            it = JobWait.chooseChange(ses.jobQueue, itemId, stillRunning);
+        }
+        if (it == null) return null;
+        sessions.save(ses);
+        if (it.state == JobWait.State.WAITING) { // (the tap crossed its job's end: as "Do it")
+            changed();
+            String err = ownerStartItem(ses, it.id);
+            if (err != null) return err;
+            return it.state == JobWait.State.WAITING ? app.getString(R.string.maya_queue_change_ended) : null;
+        }
+        addChangeNote(ses, it.text);
+        return null;
+    }
+
+    /** Owner tapped "Do it after" on an UNCLEAR item. */
+    void jobQueueChooseAfter(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses) return;
+        boolean shouldStart;
+        synchronized (ses.jobQueue) {
+            if (!JobWait.chooseAfter(ses.jobQueue, itemId)) return;
+            shouldStart = !ses.running && !ses.jobQueuePaused && !"stopped".equals(ses.outcome);
+        }
+        sessions.save(ses);
+        changed();
+        if (shouldStart) scheduleNextQueuedJob(ses);
+    }
+
+    /** Owner tapped Remove on a waiting, unclear, or not-finished item. */
+    void jobQueueRemove(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses) return;
+        synchronized (ses.jobQueue) {
+            if (!JobWait.remove(ses.jobQueue, itemId)) return;
+            if (!JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = false;
+        }
+        sessions.save(ses);
+        changed();
+    }
+
+    /** Owner tapped Continue: the first waiting item starts as its own job, whatever the last job's outcome. */
+    String jobQueueContinue(Sessions.Session ses) {
+        return ownerStartItem(ses, null);
+    }
+
+    /** Owner tapped "Do it" on an unclear item whose job ended: it starts now, or waits for the job running now. */
+    String jobQueueDoIt(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses) return null;
+        synchronized (ses.jobQueue) {
+            if (JobWait.chooseDoIt(ses.jobQueue, itemId) == null) return null;
+        }
+        sessions.save(ses);
+        changed();
+        return ownerStartItem(ses, itemId);
+    }
+
+    /**
+     * The owner's tap starts a list item (itemId; null: the first waiting one, which is Continue and lifts the pause),
+     * whatever the last job's outcome. Not while a job runs: it waits for that job's end then.
+     */
+    private String ownerStartItem(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses || busy(ses)) return null;
+        giveUpWait(ses); // (a wait for a free AI ends with the owner's tap, as with a message of theirs)
+        JobWait.Item next;
+        synchronized (ses.jobQueue) {
+            next = JobWait.ownerStart(ses.jobQueue, itemId, ses.running);
+            if (next != null && itemId == null) ses.jobQueuePaused = false;
+        }
+        return next == null ? null : launchItem(ses, next);
+    }
+
+    /**
+     * The one place every end of a chat's job comes to (done, wrap-up, error, limit, Stop and its give-up): what the
+     * user added that the agent never got is settled first, then the saved list (see JobWait's table). handed: Auto
+     * handed the message to another AI or waits for one, which is not an end. Never during answerTurn. Main thread.
+     */
+    private void jobEnded(Sessions.Session ses, boolean handed) {
+        settleNotes(ses, handed);
+        if (!handed) listJobEnded(ses, ses.outcome == null);
+    }
+
+    /** The saved list at a job's end (JobWait.jobEnded); normal: it finished, or its finds were wrapped up. */
+    private void listJobEnded(Sessions.Session ses, boolean normal) {
+        if (ses == null || sessions.find(ses.id) != ses) return;
+        boolean shouldStart;
+        synchronized (ses.jobQueue) {
+            if (ses.jobQueue.isEmpty()) return; // (a chat without a list: nothing changes)
+            ses.jobQueuePaused = JobWait.jobEnded(ses.jobQueue, ses.jobQueuePaused, normal);
+            shouldStart = JobWait.startsByItself(ses.jobQueue, ses.jobQueuePaused, normal);
+        }
+        sessions.save(ses);
+        changed();
+        if (shouldStart) scheduleNextQueuedJob(ses);
+    }
+
+    private void scheduleNextQueuedJob(Sessions.Session ses) {
+        main.post(() -> launchNextQueuedJob(ses));
+    }
+
+    /** After a normal end: the first waiting item starts by itself (never after Stop, nor while paused). */
+    private String launchNextQueuedJob(Sessions.Session ses) {
+        if (ses == null || sessions.find(ses.id) != ses) return null;
+        if (ses.running || "stopped".equals(ses.outcome) || ses.jobQueuePaused) return null;
+        JobWait.Item next;
+        synchronized (ses.jobQueue) {
+            next = JobWait.startNextWaiting(ses.jobQueue, ses.jobQueuePaused, "stopped".equals(ses.outcome), ses.running);
+        }
+        return next == null ? null : launchItem(ses, next);
+    }
+
+    /** Sends a claimed (RUNNING) list item as the owner's message; when it can't start, it is not finished. */
+    private String launchItem(Sessions.Session ses, JobWait.Item next) {
+        // Mark RUNNING on disk BEFORE launching so a crash never repeats it automatically
+        sessions.save(ses);
+        String err = next.spoken ? sendSpokenItem(ses, next.text) : sendFromUser(ses, next.text, null, null, null);
+        if (err != null) {
+            synchronized (ses.jobQueue) {
+                next.state = JobWait.State.NOT_FINISHED;
+                ses.jobQueuePaused = true;
+            }
+            sessions.save(ses);
+            changed();
+            return err;
+        }
+        changed();
+        return null;
+    }
+
+    /** A spoken list item starts as the owner's message, and its agent gets the "came through a microphone" note. */
+    private String sendSpokenItem(Sessions.Session ses, String text) {
+        CodexLive.stopSpeech();
+        clearRetryOnNewMessage(ses);
+        ses.spokenAsk = true; // (said, not typed; set before the send: the reply may come at once)
+        boolean was = userSend;
+        userSend = true;
+        try {
+            switchNow(ses, false);
+            return sendWithKind(FreeModels.SendGate.SenderKind.USER, ses, text, null, text + SPOKEN_ROOM, false, false);
+        } finally {
+            userSend = was;
+        }
     }
 
     /** Queues a note whose USER bubble was already displayed while waiting on SendGate. */
@@ -3597,6 +3904,7 @@ final class ChatHub {
                     Sessions.Session s = sessions.find(chatId);
                     if (s == null) return;
                     if (!s.running) s.outcome = "failed";
+                    if (!s.running) listJobEnded(s, false); // (a list item that could not start)
                     s.interrupted = offerRetry;
                     String why = error == null ? FreeModels.MSG_CHECK_FAILED : error;
                     // (one line for the failure, however many sends waited on it; the card follows the saved list)
@@ -4021,6 +4329,7 @@ final class ChatHub {
                 final String msg = left;
                 main.post(() -> {
                     if (sessions.find(ses.id) != ses) return; // (deleted meanwhile: nothing starts its agent again)
+                    if ("stopped".equals(ses.outcome)) return;
                     if (!ses.running) {
                         sendNoteAsMessage(ses, msg);
                         return;
@@ -4093,10 +4402,15 @@ final class ChatHub {
         return s != null && s.search != null && s.search.comparing();
     }
 
-    /** The person's answer to a question card: "Keep looking" there counts too. */
+    /** The person's answer to a question card: "Keep looking" there counts too, and a list item's job keeps it. */
     void askAnswered(String chat, String answer) {
         Sessions.Session s = byId(chat);
         if (s != null && s.search != null) s.search.userSaid(answer);
+        if (s != null) {
+            synchronized (s.jobQueue) {
+                JobWait.cardAnswered(s.jobQueue, answer);
+            }
+        }
     }
 
     /** One shop/look-up search reminder for this request, appended to a phone tool's answer (any thread). */
@@ -4352,7 +4666,7 @@ final class ChatHub {
                 if (ses.search != null && ses.search.needsWrap()) wrapUpFinds(ses);
                 else {
                     runEnded(ses);
-                    settleNotes(ses, false);
+                    jobEnded(ses, false);
                 }
             }
             changed();
@@ -4430,7 +4744,7 @@ final class ChatHub {
         ses.status = "";
         add(ses, Bubble.Kind.MAYA, SearchWatch.WRAP_UP);
         runEnded(ses);
-        settleNotes(ses, false);
+        jobEnded(ses, false); // (an end like any: the saved list goes on from here too)
         if (!ses.member.isEmpty()) Team.reported(this, ses);
         changed();
     }
@@ -5327,6 +5641,7 @@ final class ChatHub {
             case "share": return MayaApp.str(in.optString("note_app").isEmpty() ? R.string.hub_tool_share : R.string.maya_tool_new_note);
             case DirectPhone.TEXT: return MayaApp.str(R.string.maya_tool_send_text); // (who and what: on the card only)
             case DirectPhone.CALL: return MayaApp.str(R.string.maya_tool_call_contact);
+            case DirectPhone.SEARCH: return MayaApp.str(R.string.maya_tool_contacts_search);
             case GalleryAttach.NAME: return MayaApp.str(R.string.maya_tool_attach_picture);
             case "save_to_downloads": return MayaApp.str(R.string.hub_tool_save_downloads, said(full, in.optString("path").replaceAll(".*/", ""), 40));
             case "device_status": return MayaApp.str(R.string.hub_tool_device_status);

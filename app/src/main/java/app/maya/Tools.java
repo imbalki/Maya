@@ -139,8 +139,8 @@ final class Tools {
                         + "(mailto: a new email with address, cc, bcc, subject and body filled in, tel: the dialer with the "
                         + "number, geo: or a maps link a map, market:// the Play Store). For a mail, open a mailto: "
                         + "link: Android was asked to open a new mail with everything filled in; if several mail apps "
-                        + "fit, the user picks one first. Your part is done: tell the user to check it and tap Send "
-                        + "themselves. Don't work in the mail app any further for this. Nothing "
+                        + "fit, the user picks one first. Call read_screen if you need to check it or tap Send (Maya "
+                        + "asks on a card before sending). Nothing "
                         + "is sent or called by opening a link. For public web pages you only need to read, the browser_* "
                         + "tools work without taking over the screen. Returns \"Opened\"." + FreshScreen.NOTE,
                 props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
@@ -289,7 +289,8 @@ final class Tools {
                         + "Looking up a price counts: once what the user named is picked, look at the next choice on that page (after "
                         + "memory comes storage) and ask at once, with the prices shown; never select dearer options to try them. "
                         + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
-                        + "When a name sounds misheard, offer the 2 or 3 likely meanings.",
+                        + "When a name sounds misheard, offer the 2 or 3 likely meanings. Before a long shopping or "
+                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm.",
                 props().put("question", strProp("The question, short and clear"))
                         .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
                                 + "how to answer is added."))
@@ -554,27 +555,11 @@ final class Tools {
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer",
             DirectPhone.TEXT, DirectPhone.CALL));
-    /** A press Maya never makes in a listed mail app: the person sends it themselves. */
-    static final String MAIL_SEND_REFUSAL =
-            "Maya doesn't press Send in a mail app. Tell the user to check the mail and tap Send themselves.";
-    /** A notification reply in a listed mail app is refused before any card, waiting entry or reply. */
-    static final String MAIL_NOTIFY_REPLY_REFUSAL =
-            "Maya doesn't send mail. Tell the user to reply in the mail app.";
-    /** type_text with submit in a listed mail app's native field types the text but does not press Enter. */
-    static final String MAIL_ENTER_REFUSAL = "Typed. Maya doesn't press Enter in a mail.";
     /** The exact answer after open_url opens a mailto: draft. */
     static final String MAIL_OPENED =
             "Android was asked to open a new mail with everything filled in; if several mail apps fit, the user picks "
-                    + "one first. Your part is done: tell the user to check it and tap Send themselves. Don't work in "
-                    + "the mail app any further for this.";
-
-    static String replyNotificationRefusal(String pkg) {
-        return SendRules.mailApp(pkg) ? MAIL_NOTIFY_REPLY_REFUSAL : null;
-    }
-
-    static boolean mailEnterRefused(String pkg, boolean web, boolean searchField) {
-        return !web && !searchField && SendRules.mailApp(pkg);
-    }
+                    + "one first. Call read_screen to see it; if the user asked you to send it, tap Send (Maya asks "
+                    + "on a card before sending).";
 
     /** Chats in their answer turn: no tool does anything more for them. */
     private static final java.util.Set<String> ANSWERING = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -1384,7 +1369,7 @@ final class Tools {
     /** Answers that mean the action didn't happen: Maya refused it, the user said no, or it failed. */
     private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:", "Not called:",
             "NOT ANSWERED", "Error", "No installed app matches ", "Several apps match ", "Could not open ",
-            "Element is not visible", "Maya doesn't press Send"};
+            "Element is not visible"};
 
     /** Did this answer say the action wasn't done? (its first words) */
     static boolean notDone(JSONObject r) {
@@ -1461,7 +1446,7 @@ final class Tools {
             "team", "team_change", "team_start", "schedule_message", "add_notification_rule", "cancel_scheduled", "update_maya",
             // (what opens on the user's own screen or reaches the user: the installer, the camera, the share sheet)
             "install_apk", "wait_for_install", "take_photo", "share", "notify", "point_out", "reply_notification",
-            DirectPhone.TEXT, DirectPhone.CALL, OtpCopy.NAME));
+            DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, OtpCopy.NAME));
 
     /** Not for a helper (see Helpers): what reaches the user, the phone's own settings or a later time. */
     private static final java.util.Set<String> HELPER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -1469,7 +1454,7 @@ final class Tools {
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
             "set_timer", "take_photo", "clipboard_write", "save_to_downloads", DirectPhone.TEXT, DirectPhone.CALL,
-            OtpCopy.NAME));
+            DirectPhone.SEARCH, OtpCopy.NAME));
 
     /** Tools that act on the screen: the point_out marks go first, as the screen is about to change. */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -1559,8 +1544,6 @@ final class Tools {
             return "There's no notification to answer: reply_notification only works in chats started by a notification "
                     + "rule. Open the app to reply instead.";
         }
-        String mailNo = replyNotificationRefusal(n.pkg);
-        if (mailNo != null) return mailNo;
         if (n.reply == null) return "This notification has no reply field. Open " + n.app + " to answer instead.";
         text = text == null ? "" : text.trim();
         if (text.isEmpty()) return "Give the text to send.";
@@ -1571,13 +1554,16 @@ final class Tools {
         }
         if (Triggers.userAnswered(chat)) return answeredItself(n);
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
-        // like a tap on Send (in a rule's run, where Trust doesn't apply): the confirm just before covers it, or a card
-        // asks now; if the user doesn't answer in time, the reply waits in their list and the run ends
+        boolean mail = SendRules.mailApp(n.pkg);
+        String beforePkg = n.pkg, beforeWho = n.who(), beforeSig = n.sig();
+        // like a tap on Send: no earlier yes counts; for mail, always a card (never auto-approved or Always)
         if (!Guard.takeApproval(Guard.Must.SEND, true, text, false)) {
             final String forChat = chat;
             MayaCards.next(MayaCards.Action.MESSAGE);
-            String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
-                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat));
+            String card = mail ? MailFlow.notifyReplyCard(n.app, n.who(), text)
+                    : svc.getString(R.string.tools_card_reply, n.who(), n.app, text);
+            String answer = svc.askRuleReply(card, chat,
+                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat), !mail);
             if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
             if (answer.startsWith(MayaService.LATER)) {
                 Triggers.later(svc, chat, text, answer.substring(MayaService.LATER.length()));
@@ -1593,7 +1579,13 @@ final class Tools {
         }
         if (Triggers.userAnswered(chat)) return answeredItself(n); // they may have, while the card waited
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
-        if (!Triggers.sendReply(svc, n.reply, text)) {
+        Triggers.Note now = Triggers.note(chat);
+        if (now == null || !java.util.Objects.equals(beforePkg, now.pkg)
+                || !java.util.Objects.equals(beforeWho, now.who())
+                || !java.util.Objects.equals(beforeSig, now.sig())) {
+            return "Not sent: the notification changed while the card waited. Check it before replying.";
+        }
+        if (!Triggers.sendReply(svc, now.reply, text)) {
             return "Not sent: " + n.app + " no longer takes replies from this notification (it was probably answered or "
                     + "dismissed). Open the app to check before trying again.";
         }
@@ -2455,7 +2447,6 @@ final class Tools {
         boolean quotes = "find".equals(action) || "open_app".equals(action) || "open_url".equals(action)
                 || "wait_for".equals(action) || "wait".equals(action);
         if (low.startsWith("failed")) stop = true;
-        else if (r.startsWith(MAIL_SEND_REFUSAL)) stop = true;
         else if ("open_app".equals(action) || "open_url".equals(action)) stop |= !r.startsWith("Opened");
         else if (!quotes && (low.contains("blocked") || low.contains("denied") || low.contains("not done")
                 || low.contains("could not") || low.contains("couldn't") || low.contains("cancelled")
@@ -3754,10 +3745,26 @@ final class Tools {
         seen[3] |= had;
     }
 
-    /** Send in a mail app is the user's own tap (see MailFlow). */
+    /** Send in a mail app always goes through Maya's Send card (see MailFlow). */
     private static boolean mailSend(String pkg, AccessibilityNodeInfo n) {
         return n != null && !inWeb(n) && MailFlow.mailSend(pkg,
                 java.util.Arrays.asList(Guard.buttonLabel(n), Guard.riskyLabel(n)), n.getViewIdResourceName());
+    }
+
+    /** Soft-keyboard Send/Enter/Done key while a mail app is in front (outside a search box). */
+    private boolean mailKeyboardSend(String front, AccessibilityNodeInfo n) {
+        if (n == null || !SendRules.mailApp(front)) return false;
+        AccessibilityWindowInfo w = n.getWindow();
+        boolean keyboard = w != null && w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        if (!keyboard) return false;
+        AccessibilityNodeInfo focused = findFocusedInput();
+        boolean search = focused != null && (inWeb(focused)
+                ? Guard.pageSearch(focused) && !Guard.sendsBeside(focused) : Guard.searchField(focused));
+        boolean header = focused != null && !inWeb(focused) && MailFlow.headerField(focused.getViewIdResourceName(),
+                str(focused.getHintText()), str(focused.getContentDescription()));
+        return MailFlow.mailKeyboardSend(front, true,
+                java.util.Arrays.asList(Guard.buttonLabel(n), Guard.riskyLabel(n), str(n.getText()), str(n.getContentDescription())),
+                n.getViewIdResourceName(), search, header);
     }
 
     /**
@@ -3814,10 +3821,12 @@ final class Tools {
         }
         Guard.clearUnread();
         String pkg = str(target.getPackageName());
-        if (mailSend(pkg, target) || mailSend(pkg, hit)) {
-            Guard.log("mail_send", "block");
-            return MAIL_SEND_REFUSAL;
-        }
+        String front = frontPkg();
+        // Schedule send: the tap that fixes the time is the real send, so it asks there, with the time on the card
+        String scheduleAt = scheduleAt(pkg, named);
+        boolean isMailSend = scheduleAt != null || mailSend(pkg, target) || mailSend(pkg, hit) || (reach != null && mailSend(pkg, reach))
+                || mailKeyboardSend(front, target) || mailKeyboardSend(front, hit)
+                || (reach != null && mailKeyboardSend(front, reach));
         // deleting, paying and sending ask in every app, on every setting
         Guard.Must a = Guard.must(svc, target), b = Guard.must(svc, hit);
         Guard.Must c = reach != null ? Guard.must(svc, reach) : null;
@@ -3825,6 +3834,7 @@ final class Tools {
         if (c == Guard.Must.PAY) must = Guard.Must.PAY;
         else if (must == null) must = c;
         else if (c == Guard.Must.DELETE && must == Guard.Must.SEND) must = Guard.Must.DELETE;
+        if (isMailSend && must != Guard.Must.PAY && must != Guard.Must.DELETE) must = Guard.Must.SEND;
         if (must == Guard.Must.PAY) Guard.notePaySeen(pkg);
         String mode = mode(pkg);
         String reachLabel = Guard.buttonLabel(named);
@@ -3916,7 +3926,12 @@ final class Tools {
             if (note != null) {
                 note.why = settingsAsk ? "settingsAsk" : must != null ? "must" : userAsks ? "listed_ask" : "risky";
             }
-            return guardAction(what, card, draft(), send, byRule, other, must, match, ord);
+            SCHEDULE_AT.set(scheduleAt);
+            try {
+                return guardAction(what, card, draft(), send, byRule, other, must, match, ord);
+            } finally {
+                SCHEDULE_AT.remove();
+            }
         }
         if (!"smart".equals(mode)) {
             Guard.log("mode_pass", "go");
@@ -4257,7 +4272,23 @@ final class Tools {
 
     /** App, window title, draft and button read once from the target app's own window. */
     private Guard.ScreenSnap screenSnap(String button) {
-        return readSnap(button).snap;
+        return screenSnap(button, false);
+    }
+
+    /**
+     * Reads the target app's screen before an approval card. For a mail send whose Cc and Bcc are folded in,
+     * unfolds them first (see mailDraft) and then takes a fresh snapshot of the unfolded screen so the card
+     * and the post-approval check compare the same layout.
+     */
+    private Guard.ScreenSnap screenSnap(String button, boolean unfoldMail) {
+        SnapRead initial = readSnap(button);
+        if (unfoldMail && initial.snap != null && initial.snap.readable
+                && SendRules.mailApp(initial.snap.app)
+                && (initial.snap.mail == null || !initial.snap.mail.ccBccSeen)) {
+            mailDraft(initial.snap.app);
+            return readSnap(button).snap;
+        }
+        return initial.snap;
     }
 
     private SnapRead readSnap(String button) {
@@ -4321,6 +4352,13 @@ final class Tools {
         String winTitle = Guard.cleanText(target.title);
         String webTitle = browserApp ? findWebTitle(target.root) : null;
         String title = webTitle != null ? webTitle : winTitle;
+        if (SendRules.mailApp(targetPkg)) {
+            MailFlow.Draft mail = readMail(target.root);
+            String attachNames = mail.attachNames.isEmpty() ? null : String.join(", ", mail.attachNames);
+            return new SnapRead(mayaOverlay, mayaApp, targetActive, splitScreen,
+                    new Guard.ScreenSnap(targetPkg, title, mail.body, button, mail.attach, attachNames,
+                            true, false, mail.body != null, mail));
+        }
         AccessibilityNodeInfo field = findComposeInput(target.root, browserApp);
         String text = draftFrom(field);
         AttachSeen att = composeAttachFrom(field);
@@ -4410,6 +4448,93 @@ final class Tools {
         }
         if (targetRoot == null || targetPkg == null) return null;
         return findComposeInput(targetRoot, Guard.browser(svc, targetPkg));
+    }
+
+    /**
+     * Reads visible To, Cc, Bcc, Subject, Body and attachments from the active mail app window. With Cc and Bcc
+     * folded in, Maya first opens them itself (their toggle) and reads again, so a hidden Bcc is on the card; if they
+     * still can't be read, the card says so (see MailFlow.cardText).
+     */
+    private MailFlow.Draft mailDraft(String pkg) {
+        try {
+            AccessibilityNodeInfo root = mailRoot(pkg);
+            if (root == null) return MailFlow.Draft.unreadable();
+            MailFlow.Draft d = readMail(root);
+            if (d.ccBccSeen) return d;
+            AccessibilityNodeInfo toggle = ccBccToggle(root, new int[]{500});
+            if (toggle == null) return d;
+            HandBack.act(); // (a tap on the phone: not while the person has it)
+            if (!toggle.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return d;
+            Thread.sleep(600); // (the fields unfold)
+            root = mailRoot(pkg);
+            return root == null ? d : readMail(root);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return MailFlow.Draft.unreadable();
+        } catch (Exception e) {
+            return MailFlow.Draft.unreadable();
+        }
+    }
+
+    private AccessibilityNodeInfo mailRoot(String pkg) {
+        AccessibilityNodeInfo root = null;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo r = FreshTree.root(w);
+            if (r == null) continue;
+            if (pkg != null && pkg.equals(str(r.getPackageName()))) {
+                root = r;
+                if (w.isActive()) break;
+            } else if (root == null && w.isActive()) {
+                root = r;
+            }
+        }
+        return root;
+    }
+
+    /** One read of the compose screen; more nodes than Maya reads (500) is said on the card as unseen receivers. */
+    private static MailFlow.Draft readMail(AccessibilityNodeInfo root) {
+        java.util.List<MailFlow.Node> nodes = new java.util.ArrayList<>();
+        int[] left = {500};
+        walkMailNodes(root, 0, null, null, nodes, left);
+        return MailFlow.extractDraft(nodes, left[0] < 0);
+    }
+
+    /** The visible control that unfolds Cc and Bcc, or null. */
+    private static AccessibilityNodeInfo ccBccToggle(AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return null;
+        if (MailFlow.isCcBccToggle(n.getViewIdResourceName(), str(n.getContentDescription()), str(n.getText()))) {
+            AccessibilityNodeInfo c = n;
+            for (int i = 0; c != null && !c.isClickable() && i < 3; i++) c = c.getParent();
+            if (c != null && c.isClickable()) return c;
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            AccessibilityNodeInfo t = ccBccToggle(c, left);
+            if (t != null) return t;
+        }
+        return null;
+    }
+
+    private static void walkMailNodes(AccessibilityNodeInfo n, int depth, String parentId, String parentDesc,
+                                      java.util.List<MailFlow.Node> out, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        String id = n.getViewIdResourceName();
+        String hint = str(n.getHintText());
+        String desc = str(n.getContentDescription());
+        String text = n.isShowingHintText() ? null : str(n.getText());
+        String cls = str(n.getClassName());
+        boolean fwd = hasAction(n, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        boolean back = hasAction(n, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+        out.add(new MailFlow.Node(id, hint, desc, text, cls, n.isEditable(), n.isClickable(),
+                n.isScrollable(), fwd, back, depth, parentId, parentDesc));
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            walkMailNodes(c, depth + 1, id, desc, out, left);
+        }
+    }
+
+    private static boolean hasAction(AccessibilityNodeInfo n, AccessibilityNodeInfo.AccessibilityAction act) {
+        java.util.List<AccessibilityNodeInfo.AccessibilityAction> list = n.getActionList();
+        return list != null && list.contains(act);
     }
 
     /** What the compose area shows: an attached file, none, or Maya can't tell. */
@@ -4624,10 +4749,11 @@ final class Tools {
             return null;
         }
         Guard.log(h != null && h.why != null && !h.why.isEmpty() ? h.why : "card", "ask");
-        boolean snap = must == Guard.Must.SEND || send || must == Guard.Must.PAY || must == Guard.Must.DELETE;
-        Guard.ScreenSnap before = snap ? screenSnap(what) : null;
+        boolean isSend = must == Guard.Must.SEND || send;
+        boolean snap = isSend || must == Guard.Must.PAY || must == Guard.Must.DELETE;
+        Guard.ScreenSnap before = snap ? screenSnap(what, isSend) : null;
         String summary;
-        if (must == Guard.Must.SEND || send) {
+        if (isSend) {
             summary = sendCard(before);
         } else {
             summary = detailCardText(card.apply(app), detail,
@@ -4685,7 +4811,9 @@ final class Tools {
         } else {
             NEXT_REASK.remove();
         }
-        String answer = ask(summary, send, what);
+        boolean canAuto = send && !SendRules.mailApp(frontPkg());
+        if (before != null && SendRules.mailApp(before.app)) canAuto = false;
+        String answer = ask(summary, canAuto, what);
         String holdId = MayaService.takeLastPressCardId();
         if (holdId != null) PRESS_HOLD.set(holdId);
         if (must == Guard.Must.SEND || send) Guard.sendCardShown();
@@ -4736,9 +4864,10 @@ final class Tools {
     }
 
     private String sendCard(Guard.ScreenSnap s) {
-        String quote = s != null && s.text != null ? svc.getString(R.string.tools_card_quote, s.text) : null;
+        String body = s != null && s.mail != null ? s.mail.body : s != null ? s.text : null;
+        String quote = body != null ? svc.getString(R.string.tools_card_quote, body) : null;
         String place = s != null && s.app != null ? appNameOf(s.app) : frontName();
-        return sendCardText(place, s, quote);
+        return MailFlow.withScheduleTime(sendCardText(place, s, quote), SCHEDULE_AT.get());
     }
 
     private String appNameOf(String pkg) {
@@ -4749,6 +4878,29 @@ final class Tools {
         } catch (Exception e) {
             return pkg;
         }
+    }
+
+    /** While a Schedule send tap asks (see guard): when the mail goes, for its card. */
+    private static final ThreadLocal<String> SCHEDULE_AT = new ThreadLocal<>();
+
+    /** A Schedule send choice or button in a listed mail app: when the mail goes (see MailFlow.scheduleAt), else null. */
+    private static String scheduleAt(String pkg, AccessibilityNodeInfo n) {
+        if (n == null || !SendRules.mailApp(pkg) || inWeb(n)) return null;
+        java.util.List<String> row = new java.util.ArrayList<>();
+        texts(n, row, new int[]{8});
+        AccessibilityNodeInfo top = n;
+        for (int i = 0; i < 40 && top.getParent() != null; i++) top = top.getParent(); // (its own window only)
+        java.util.List<String> screen = new java.util.ArrayList<>();
+        texts(top, screen, new int[]{300});
+        return MailFlow.scheduleAt(android.text.TextUtils.join(", ", row), Guard.buttonLabel(n), screen);
+    }
+
+    private static void texts(AccessibilityNodeInfo n, java.util.List<String> out, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        String t = n.isShowingHintText() ? null : Guard.cleanText(str(n.getText()));
+        if (t == null) t = Guard.cleanText(str(n.getContentDescription()));
+        if (t != null && !out.contains(t)) out.add(t);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) texts(c, out, left);
     }
 
     static String sendCardText(String app, Guard.ScreenSnap s, String quote) {
@@ -4886,7 +5038,6 @@ final class Tools {
         if (a.optBoolean("submit")) {
             try {
                 String pkg = str(target.getPackageName());
-                if (mailEnterRefused(pkg, inWeb(target), Guard.searchField(target))) return MAIL_ENTER_REFUSAL;
                 java.util.function.Function<String, String> card = in -> enterCardText(in,
                         () -> svc.getString(R.string.tools_card_enter),
                         appName -> svc.getString(R.string.tools_card_enter_in, appName));
@@ -4901,10 +5052,13 @@ final class Tools {
                 // (asked only where Enter would otherwise ask: an app on Trust needs neither the test nor the approval)
                 boolean web = inWeb(target);
                 boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
+                boolean nowSearch = web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target);
                 boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                         && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
-                        && (bar ? Guard.barSearch(value, target.getViewIdResourceName()) : Guard.searchEnter(wasSearch,
-                        web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target), must != null));
+                        && (SendRules.mailApp(pkg) ? !MailFlow.mailEnterNeedsCard(pkg, nowSearch, !web && MailFlow.headerField(
+                        target.getViewIdResourceName(), str(target.getHintText()), str(target.getContentDescription())))
+                        : bar ? Guard.barSearch(value, target.getViewIdResourceName())
+                        : Guard.searchEnter(wasSearch, nowSearch, must != null));
                 // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
                 if (search) Guard.afterSearch();
                 // the run rule covers Enter in a browser's own bar only: elsewhere it can send
@@ -5261,7 +5415,11 @@ final class Tools {
             }
             return "Pressed back." + afterAction(before, 1000);
         }
-        if (StayOpen.refusesSystemButton(button, svc.getPackageName().equals(frontPkg()), McpServer.CALLER_CHAT.get() != null))
+        String chat = McpServer.CALLER_CHAT.get();
+        boolean mayaInFront = svc.getPackageName().equals(frontPkg());
+        String own = chat != null && mayaInFront && ("home".equals(button) || "recents".equals(button))
+                ? ownWords(chat) : null;
+        if (StayOpen.refusesSystemButton(button, mayaInFront, chat != null, own))
             return svc.getString(R.string.maya_stay_open_refused);
         int action;
         switch (button) {
@@ -5279,6 +5437,30 @@ final class Tools {
         String after = afterAction(before, 1000);
         // (home at home: it is where it was asked to be)
         return "Pressed " + button + "." + (!"back".equals(button) && after.contains(NOTHING_CHANGED) ? "" : after);
+    }
+
+    /** Owner's own chat words for this task (never notification-rule text or screen content), or null if unavailable. */
+    private String ownWords(String chat) {
+        if (chat == null || ruleRun()) return null;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return ChatHub.get(svc).ownWords(chat)[0];
+        }
+        final String[] out = new String[1];
+        final CountDownLatch got = new CountDownLatch(1);
+        svc.runOnMain(() -> {
+            try {
+                out[0] = ChatHub.get(svc).ownWords(chat)[0];
+            } finally {
+                got.countDown();
+            }
+        });
+        try {
+            if (!got.await(2, TimeUnit.SECONDS)) return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return out[0];
     }
 
     private List<ResolveInfo> launchables() {

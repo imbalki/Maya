@@ -1475,6 +1475,12 @@ final class CodexLive {
         if (ses != null) ChatHub.get(app).note(ses, Bubble.Kind.NOTE, text);
     }
 
+    /** Speaks one short line during an active live voice call for this chat (e.g. unclear queued request). */
+    static void sayShort(Sessions.Session s, String line) {
+        if (s == null || ses != s || line == null || line.isEmpty()) return;
+        tell(AGENT + line);
+    }
+
     /** The live bar was tapped: resumes a paused task (both providers), or interrupts the phone's voice. */
     static void tapped() {
         if (ses == null) return;
@@ -1526,6 +1532,8 @@ final class CodexLive {
         if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
             if (!cardAllowed()) {
                 log("voice words began before the question: not an answer");
+                if (s.running) ChatHub.get(app).enqueueSpokenDuringJob(s, words);
+                else keep(s, words);
                 sent = true;
                 heard.setLength(0);
                 line("");
@@ -1555,6 +1563,8 @@ final class CodexLive {
         for (Ui u : new ArrayList<>(uis)) u.onLine("");
         if (!phone && cardUp && !cardAllowed()) {
             log("voice words began before the card: not an answer");
+            if (s.running) ChatHub.get(app).enqueueSpokenDuringJob(s, words);
+            else keep(s, words);
             sent = true;
             heard.setLength(0);
             clearAwaiting();

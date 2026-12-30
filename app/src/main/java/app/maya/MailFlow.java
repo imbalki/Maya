@@ -113,23 +113,565 @@ final class MailFlow {
 
     /** Whole labels that send a mail, with or without "button". Not prefixes, Reply, Reply all, Forward or Sent. */
     private static final Pattern SEND_LABEL = Pattern.compile(
-            "(?iu)^[^\\p{L}]*(?:send(?:\\s+(?:mail|email|message|now))?|schedule\\s+send)(?:\\s+button)?[^\\p{L}]*$");
+            "(?iu)^[^\\p{L}]*(?:send(?:\\s+(?:mail|email|message|now|again))?|re-?send|schedule\\s+send)(?:\\s+button)?[^\\p{L}]*$");
 
     private static final Set<String> SEND_IDS = new HashSet<>(Arrays.asList(
             "send", "send_button", "sendbutton", "btn_send", "input_send", "conversation_send", "fab_send",
             "ime_send", "send_btn", "action_send", "compose_send_btn", "send_mail", "send_email", "send_message",
-            "schedule_send"));
+            "schedule_send", "resend", "send_again", "btn_resend", "resend_button", "action_resend"));
+
+    /** Does this label alone name a mail send control (including Schedule send)? */
+    static boolean isSendLabel(String label) {
+        return label != null && SEND_LABEL.matcher(label.trim()).matches();
+    }
 
     /** A native control in a listed mail app whose whole label or exact id name is a Send. */
     static boolean mailSend(String pkg, List<String> labels, String viewId) {
         if (!SendRules.mailApp(pkg)) return false;
         if (labels != null) {
             for (String l : labels) {
-                if (l != null && SEND_LABEL.matcher(l.trim()).matches()) return true;
+                if (isSendLabel(l)) return true;
             }
         }
         if (viewId == null) return false;
-        String id = viewId.substring(viewId.lastIndexOf('/') + 1).trim().toLowerCase(Locale.ROOT);
+        String id = idTail(viewId);
         return SEND_IDS.contains(id);
+    }
+
+    /** Enter/submit in a listed mail app asks on a Send card unless the field is a search box. */
+    static boolean mailEnterNeedsCard(String pkg, boolean searchField) {
+        return mailEnterNeedsCard(pkg, searchField, false);
+    }
+
+    /** headerField: To, Cc, Bcc or Subject, where Enter only moves on to the next field: no card there. */
+    static boolean mailEnterNeedsCard(String pkg, boolean searchField, boolean headerField) {
+        return SendRules.mailApp(pkg) && !searchField && !headerField;
+    }
+
+    /** Is this input a mail's To, Cc, Bcc or Subject field (not its body)? */
+    static boolean headerField(String viewId, String hint, String desc) {
+        String id = idTail(viewId);
+        if (!id.isEmpty() && !ID_CC_BCC_TOGGLE.matcher(id).find() && !ID_BODY.matcher(id).find()
+                && (ID_TO.matcher(id).find() || ID_CC.matcher(id).find() || ID_BCC.matcher(id).find()
+                || ID_SUBJECT.matcher(id).find())) return true;
+        for (String s : new String[]{hint, desc}) {
+            String c = Guard.cleanText(s);
+            if (c == null) continue;
+            if (LABEL_TO.matcher(c).matches() || LABEL_CC.matcher(c).matches() || LABEL_BCC.matcher(c).matches()
+                    || LABEL_SUBJECT.matcher(c).matches()) return true;
+        }
+        return false;
+    }
+
+    /** Keyboard keys that only move on from a header field (Next, Done, Go, Enter, Return). */
+    private static final Pattern KEYBOARD_MOVES = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:next|done|go|enter|return)(?:\\s+(?:key|button))?[^\\p{L}]*$");
+
+    private static final Pattern KEYBOARD_SEND_LABEL = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:send|enter|return|done|go|submit)(?:\\s+(?:mail|email|message|now|key|button))?[^\\p{L}]*$");
+    private static final Pattern KEYBOARD_NEXT_OR_SEARCH = Pattern.compile(
+            "(?iu)^[^\\p{L}]*(?:next|search|previous|prev|backspace|delete|shift|space|emoji|symbols?)(?:\\s+(?:key|button))?[^\\p{L}]*$");
+
+    /**
+     * Tapping a soft-keyboard action key (Send/Enter/Done/Go/Return/Submit) while a listed mail app is in front
+     * (outside a search box) gets the same mail Send card. Ordinary letters, Next and Search keys do not.
+     */
+    static boolean mailKeyboardSend(String frontPkg, boolean keyboardWindow, List<String> labels,
+                                    String viewId, boolean searchField) {
+        return mailKeyboardSend(frontPkg, keyboardWindow, labels, viewId, searchField, false);
+    }
+
+    /**
+     * headerField: the focused input is To, Cc, Bcc or Subject: Next, Done, Go or Enter there only moves on to the next
+     * field, so no card; a key that says Send still asks.
+     */
+    static boolean mailKeyboardSend(String frontPkg, boolean keyboardWindow, List<String> labels,
+                                    String viewId, boolean searchField, boolean headerField) {
+        if (!SendRules.mailApp(frontPkg) || !keyboardWindow || searchField) return false;
+        boolean hasLabel = false;
+        if (labels != null) {
+            for (String l : labels) {
+                String t = Guard.cleanText(l);
+                if (t == null) continue;
+                hasLabel = true;
+                if (headerField && KEYBOARD_MOVES.matcher(t).matches()) return false;
+                if (KEYBOARD_SEND_LABEL.matcher(t).matches()) return true;
+                if (KEYBOARD_NEXT_OR_SEARCH.matcher(t).matches()) return false;
+            }
+        }
+        if (viewId == null) return false;
+        String id = idTail(viewId);
+        if (id.contains("send") || id.contains("submit")) return true;
+        if (headerField) return false; // (an unnamed action or Enter key in a header field moves on)
+        if (id.contains("enter")) return true;
+        return !hasLabel && (id.contains("ime_action") || id.equals("key_pos_ime_action"));
+    }
+
+    // ------------------------------------------------------------------ Schedule send
+
+    static final String UNKNOWN_TIME = "Maya can't see the time";
+    private static final Pattern SCHEDULE_LABEL = Pattern.compile("(?iu)^[^\\p{L}]*schedule\\s+send(?:\\s+button)?[^\\p{L}]*$");
+    private static final Pattern TIME_CHOICE = Pattern.compile("(?iu)(?<![\\p{L}\\p{Nd}])(?:\\d{1,2}[:.]\\d{2}|\\d{1,2}\\s*[ap]\\.?m\\.?"
+            + "|morning|afternoon|evening|tonight|tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![\\p{L}])");
+    private static final Pattern NOT_A_TIME_CHOICE = Pattern.compile("(?iu)pick\\s+(?:a\\s+)?date|custom|cancel|date\\s*(?:&|and)\\s*time");
+    private static final Pattern DATE_OR_TIME = Pattern.compile("(?iu)(?<![\\p{L}\\p{Nd}])(?:\\d{1,2}[:.]\\d{2}(?:\\s*[ap]\\.?m\\.?)?"
+            + "|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}|\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*"
+            + "|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)(?![\\p{L}\\p{Nd}])");
+
+    /**
+     * Schedule send in a listed mail app: the tap that fixes the time is the real send. A time choice on the Schedule
+     * send sheet ("Tomorrow morning, Dec 31, 8:00 AM") returns that choice; a Schedule send button returns the date
+     * and time its window shows, or UNKNOWN_TIME. Null for every other tap, and for "Pick date &amp; time".
+     * row: the tapped control's own words; label: its button label; screen: short texts in its window.
+     */
+    static String scheduleAt(String row, String label, List<String> screen) {
+        if (label != null && SCHEDULE_LABEL.matcher(label.trim()).matches()) {
+            List<String> when = new ArrayList<>();
+            if (screen != null) {
+                for (String s : screen) {
+                    String c = Guard.cleanText(s);
+                    if (c != null && c.length() <= 40 && DATE_OR_TIME.matcher(c).find() && !when.contains(c)) when.add(c);
+                }
+            }
+            return when.isEmpty() ? UNKNOWN_TIME : joinCsv(when);
+        }
+        boolean sheet = false;
+        if (screen != null) {
+            for (String s : screen) {
+                String c = Guard.cleanText(s);
+                if (c != null && SCHEDULE_LABEL.matcher(c).matches()) sheet = true;
+            }
+        }
+        String r = Guard.cleanText(row);
+        if (!sheet || r == null || r.length() > 80) return null;
+        if (NOT_A_TIME_CHOICE.matcher(r).find() || !TIME_CHOICE.matcher(r).find()) return null;
+        return r;
+    }
+
+    /** A Send card for Schedule send says when the mail goes. */
+    static String withScheduleTime(String card, String when) {
+        String w = Guard.cleanText(when);
+        if (w == null) return card;
+        return (card == null || card.isEmpty() ? "" : card + "\n") + "Schedule send: " + w;
+    }
+
+    // ------------------------------------------------------------------ mail compose snapshot and card
+
+    /** One visible node from a mail compose screen, in tree order (pure Java for JVM tests). */
+    static final class Node {
+        final String viewId, hint, desc, text, cls, parentId, parentDesc;
+        final boolean editable, clickable, scrollable, canScrollForward, canScrollBackward;
+        final int depth;
+
+        Node(String viewId, String hint, String desc, String text, String cls,
+             boolean editable, boolean clickable, boolean scrollable,
+             boolean canScrollForward, boolean canScrollBackward,
+             int depth, String parentId, String parentDesc) {
+            this.viewId = viewId;
+            this.hint = hint;
+            this.desc = desc;
+            this.text = text;
+            this.cls = cls;
+            this.editable = editable;
+            this.clickable = clickable;
+            this.scrollable = scrollable;
+            this.canScrollForward = canScrollForward;
+            this.canScrollBackward = canScrollBackward;
+            this.depth = depth;
+            this.parentId = parentId;
+            this.parentDesc = parentDesc;
+        }
+    }
+
+    /** What Maya read on a mail compose screen at the card, and again just before pressing Send. */
+    static final class Draft {
+        final List<String> to, cc, bcc;
+        final boolean receiversHidden;
+        /** Both the Cc and the Bcc field were open and read (empty or not); false: folded in, or not found. */
+        final boolean ccBccSeen;
+        final String subject, body;
+        /** null: Maya can't tell; true: an attachment is visible; false: none visible. */
+        final Boolean attach;
+        final List<String> attachNames;
+
+        Draft(List<String> to, List<String> cc, List<String> bcc, boolean receiversHidden,
+              String subject, String body, Boolean attach, List<String> attachNames) {
+            this(to, cc, bcc, receiversHidden, false, subject, body, attach, attachNames);
+        }
+
+        Draft(List<String> to, List<String> cc, List<String> bcc, boolean receiversHidden, boolean ccBccSeen,
+              String subject, String body, Boolean attach, List<String> attachNames) {
+            this.to = cleanList(to);
+            this.cc = cleanList(cc);
+            this.bcc = cleanList(bcc);
+            this.receiversHidden = receiversHidden;
+            this.ccBccSeen = ccBccSeen;
+            this.subject = Guard.cleanText(subject);
+            this.body = Guard.cleanText(body);
+            this.attach = attach;
+            this.attachNames = cleanList(attachNames);
+        }
+
+        static Draft unreadable() {
+            return new Draft(null, null, null, false, null, null, null, null);
+        }
+
+        static boolean same(Draft a, Draft b) {
+            if (a == null && b == null) return true;
+            if (a == null || b == null) return false;
+            return a.to.equals(b.to)
+                    && a.cc.equals(b.cc)
+                    && a.bcc.equals(b.bcc)
+                    && a.receiversHidden == b.receiversHidden
+                    && a.ccBccSeen == b.ccBccSeen
+                    && java.util.Objects.equals(a.subject, b.subject)
+                    && java.util.Objects.equals(a.body, b.body)
+                    && java.util.Objects.equals(a.attach, b.attach)
+                    && a.attachNames.equals(b.attachNames);
+        }
+    }
+
+    private enum Section { NONE, FROM, TO, CC, BCC, SUBJECT, BODY }
+
+    private static final Pattern ID_TO = Pattern.compile("(?i)(?:^|_)(?:to|recipients?)(?:_|$)|peoplekit_autocomplete_to|compose_to|recipient_to|to_content|to_field");
+    private static final Pattern ID_CC = Pattern.compile("(?i)(?:^|_)cc(?:_|$)|peoplekit_autocomplete_cc|compose_cc|recipient_cc|cc_content|cc_field");
+    private static final Pattern ID_BCC = Pattern.compile("(?i)(?:^|_)bcc(?:_|$)|peoplekit_autocomplete_bcc|compose_bcc|recipient_bcc|bcc_content|bcc_field");
+    private static final Pattern ID_FROM = Pattern.compile("(?i)(?:^|_)from(?:_|$)|from_account|from_picker|from_spinner|from_content");
+    private static final Pattern ID_SUBJECT = Pattern.compile("(?i)subject");
+    private static final Pattern ID_BODY = Pattern.compile("(?i)(?:^|_)(?:body|compose_body|message_body|composearea|compose_area|body_wrapper|message_content|email_body|editor)(?:_|$)");
+    private static final Pattern ID_CC_BCC_TOGGLE = Pattern.compile("(?i)add_cc|cc_bcc|expand_cc|show_cc");
+    private static final Pattern ID_ATTACH_BTN = Pattern.compile("(?i)(?:^|_)(?:add_attachment|attach_file|attach_button|attach_btn|menu_attach|action_attach|compose_attach)(?:_|$)");
+    private static final Pattern ID_ATTACH_ITEM = Pattern.compile("(?i)attachment|attached_file|file_chip|remove_attachment|compose_attachment");
+    private static final Pattern LABEL_TO = Pattern.compile("(?i)^to\\s*:?$|^add recipients?$|^recipients?\\s*:?$");
+    private static final Pattern LABEL_CC = Pattern.compile("(?i)^cc\\s*:?$");
+    private static final Pattern LABEL_BCC = Pattern.compile("(?i)^bcc\\s*:?$");
+    private static final Pattern LABEL_FROM = Pattern.compile("(?i)^from\\s*:?$");
+    private static final Pattern LABEL_SUBJECT = Pattern.compile("(?i)^subject\\s*:?$");
+    private static final Pattern LABEL_BODY_HINT = Pattern.compile("(?i)^(?:compose\\s+(?:e-?mail|mail|message)|write\\s+(?:e-?mail|mail|message)|message|e-?mail\\s+body|body|reply|your\\s+message)\\s*:?$");
+    private static final Pattern OVERFLOW_RECEIVERS = Pattern.compile("(?i)(?:^|\\s)\\+\\s*\\d+(?:\\s|$)|\\b\\d+\\s+(?:more|others?)\\b|\\band\\s+\\d+\\s+others?\\b");
+    private static final Pattern SKIP_RECEIVER_UI = Pattern.compile(
+            "(?i)^(?:to|cc|bcc|from|subject|add recipients?|recipients?|add cc/?bcc|show cc/?bcc|cc/?bcc|expand|collapse|more options|remove|clear|close|done|send|attach|add attachment|attach file|paperclip)\\s*:?$");
+
+    /**
+     * Extracts visible To, Cc, Bcc, Subject, Body and attachments from a mail compose screen.
+     * Body text never overrides receiver or subject fields, even if the body contains "To:" or "Subject:".
+     */
+    static Draft extractDraft(List<Node> nodes) {
+        return extractDraft(nodes, false);
+    }
+
+    /**
+     * cut: the screen had more nodes than Maya reads (its node limit), so receivers may be missing: said on the card.
+     */
+    static Draft extractDraft(List<Node> nodes, boolean cut) {
+        if (nodes == null || nodes.isEmpty()) return Draft.unreadable();
+        boolean sawCc = false, sawBcc = false;
+        List<String> to = new ArrayList<>(), cc = new ArrayList<>(), bcc = new ArrayList<>();
+        List<String> attachNames = new ArrayList<>(), bodyParts = new ArrayList<>();
+        String subject = null;
+        boolean receiversHidden = false, hasAttach = false, canScrollDown = false, canScrollUp = false;
+        Section section = Section.NONE;
+        int bodyDepth = -1;
+
+        for (Node n : nodes) {
+            if (n == null) continue;
+            if (n.scrollable) {
+                if (n.canScrollForward) canScrollDown = true;
+                if (n.canScrollBackward) canScrollUp = true;
+            }
+            if (bodyDepth >= 0 && n.depth <= bodyDepth) bodyDepth = -1;
+
+            String id = idTail(n.viewId);
+            String pid = idTail(n.parentId);
+            String hint = Guard.cleanText(n.hint);
+            String desc = Guard.cleanText(n.desc);
+            String text = Guard.cleanText(n.text);
+            String cls = n.cls == null ? "" : n.cls.toLowerCase(Locale.ROOT);
+
+            // Stay inside body subtree so untrusted email text can never pose as To/Cc/Bcc/Subject or an attachment
+            if (bodyDepth >= 0 && n.depth > bodyDepth) {
+                if (text != null && !isBodyHintOnly(text, hint)) addUniqueLine(bodyParts, text);
+                continue;
+            }
+
+            // Attachments anywhere in compose (never an editable field or empty Attach toolbar button)
+            if (isAttachmentNode(id, pid, desc, text, n.clickable, n.editable)) {
+                hasAttach = true;
+                String name = attachmentName(text, desc);
+                if (name != null && !attachNames.contains(name)) attachNames.add(name);
+                continue;
+            }
+
+            Section explicit = explicitSection(id, pid, hint, desc, n.parentDesc, text, n.editable, cls);
+            if (explicit == Section.CC) sawCc = true;
+            if (explicit == Section.BCC) sawBcc = true;
+            if (explicit != Section.NONE) {
+                section = explicit;
+                if (section == Section.BODY && bodyDepth < 0) bodyDepth = n.depth;
+            } else if (section == Section.SUBJECT && (n.editable || cls.contains("webview"))) {
+                section = Section.BODY;
+                bodyDepth = n.depth;
+            }
+
+            if (section == Section.TO || section == Section.CC || section == Section.BCC) {
+                if (ID_CC_BCC_TOGGLE.matcher(id).find()) {
+                    if (text != null && OVERFLOW_RECEIVERS.matcher(text).find()
+                            || desc != null && OVERFLOW_RECEIVERS.matcher(desc).find()) {
+                        receiversHidden = true;
+                    }
+                    continue;
+                }
+                List<String> bucket = section == Section.TO ? to : section == Section.CC ? cc : bcc;
+                String raw = pickReceiverText(text, desc, hint);
+                if (raw != null) {
+                    if (hasHiddenReceivers(raw)) receiversHidden = true;
+                    addReceivers(bucket, raw);
+                }
+            } else if (section == Section.SUBJECT) {
+                String s = pickFieldText(text, desc, LABEL_SUBJECT, "subject");
+                if (s != null && subject == null) subject = s;
+            } else if (section == Section.BODY) {
+                if (text != null && !isBodyHintOnly(text, hint)) addUniqueLine(bodyParts, text);
+            }
+        }
+
+        if (canScrollUp || cut) receiversHidden = true;
+        Boolean attach = hasAttach ? Boolean.TRUE : canScrollDown ? null : Boolean.FALSE;
+        String body = bodyParts.isEmpty() ? null : joinLines(bodyParts);
+        return new Draft(to, cc, bcc, receiversHidden, sawCc && sawBcc, subject, body, attach, attachNames);
+    }
+
+    private static final Pattern LABEL_CC_BCC_TOGGLE = Pattern.compile(
+            "(?i)^(?:(?:add|show|expand|open)\\s+)?cc\\s*(?:/|and|&)?\\s*bcc(?:\\s+fields?)?$");
+
+    /** The control that unfolds the Cc and Bcc fields (Maya opens them itself before a mail Send card). */
+    static boolean isCcBccToggle(String viewId, String desc, String text) {
+        if (ID_CC_BCC_TOGGLE.matcher(idTail(viewId)).find()) return true;
+        for (String s : new String[]{desc, text}) {
+            String c = Guard.cleanText(s);
+            if (c != null && LABEL_CC_BCC_TOGGLE.matcher(c).matches()) return true;
+        }
+        return false;
+    }
+
+    private static Section explicitSection(String id, String pid, String hint, String desc, String parentDesc,
+                                           String text, boolean editable, String cls) {
+        if (ID_CC_BCC_TOGGLE.matcher(id).find()) return Section.NONE;
+        if (ID_BCC.matcher(id).find() || ID_BCC.matcher(pid).find()) return Section.BCC;
+        if (ID_CC.matcher(id).find() || ID_CC.matcher(pid).find()) return Section.CC;
+        if (ID_TO.matcher(id).find() || ID_TO.matcher(pid).find()) return Section.TO;
+        if (ID_FROM.matcher(id).find() || ID_FROM.matcher(pid).find()) return Section.FROM;
+        if (ID_SUBJECT.matcher(id).find() || ID_SUBJECT.matcher(pid).find()) return Section.SUBJECT;
+        if (ID_BODY.matcher(id).find() || ID_BODY.matcher(pid).find()) return Section.BODY;
+
+        for (String s : new String[]{hint, desc, parentDesc}) {
+            if (s == null) continue;
+            if (LABEL_BCC.matcher(s).matches() || startsWithField(s, "bcc")) return Section.BCC;
+            if (LABEL_CC.matcher(s).matches() || startsWithField(s, "cc")) return Section.CC;
+            if (LABEL_TO.matcher(s).matches() || startsWithField(s, "to")) return Section.TO;
+            if (LABEL_FROM.matcher(s).matches() || startsWithField(s, "from")) return Section.FROM;
+            if (LABEL_SUBJECT.matcher(s).matches() || startsWithField(s, "subject")) return Section.SUBJECT;
+            if (LABEL_BODY_HINT.matcher(s).matches()) return Section.BODY;
+        }
+        if (!editable && text != null) {
+            if (LABEL_BCC.matcher(text).matches()) return Section.BCC;
+            if (LABEL_CC.matcher(text).matches()) return Section.CC;
+            if (LABEL_TO.matcher(text).matches()) return Section.TO;
+            if (LABEL_FROM.matcher(text).matches()) return Section.FROM;
+            if (LABEL_SUBJECT.matcher(text).matches()) return Section.SUBJECT;
+        }
+        if (cls.contains("webview")) return Section.BODY;
+        return Section.NONE;
+    }
+
+    private static boolean startsWithField(String s, String field) {
+        String lo = s.trim().toLowerCase(Locale.ROOT);
+        return lo.startsWith(field + ":") || lo.startsWith(field + " ");
+    }
+
+    private static boolean isAttachmentNode(String id, String pid, String desc, String text,
+                                            boolean clickable, boolean editable) {
+        if (editable) return false;
+        if (ID_BODY.matcher(id).find() || ID_SUBJECT.matcher(id).find()
+                || ID_TO.matcher(id).find() || ID_CC.matcher(id).find() || ID_BCC.matcher(id).find()) return false;
+        if (ID_ATTACH_BTN.matcher(id).find()) return false;
+        if (clickable && (isAttachButtonLabel(desc) || isAttachButtonLabel(text))) return false;
+        if (ID_ATTACH_ITEM.matcher(id).find() || ID_ATTACH_ITEM.matcher(pid).find()) {
+            return !isAttachButtonLabel(text) && !isAttachButtonLabel(desc);
+        }
+        String joined = ((desc == null ? "" : desc) + " " + (text == null ? "" : text)).toLowerCase(Locale.ROOT);
+        return !isAttachButtonLabel(desc) && !isAttachButtonLabel(text)
+                && (joined.contains("remove attachment") || joined.contains("attached") || joined.contains("attachment"));
+    }
+
+    private static boolean isAttachButtonLabel(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        return t.equalsIgnoreCase("attach") || t.equalsIgnoreCase("add attachment")
+                || t.equalsIgnoreCase("attach file") || t.equalsIgnoreCase("paperclip")
+                || t.equalsIgnoreCase("attachments");
+    }
+
+    private static String attachmentName(String text, String desc) {
+        String raw = text != null && !isAttachButtonLabel(text) ? text : desc;
+        if (raw == null) return null;
+        String s = raw.replaceFirst("(?i)^(?:remove\\s+attachment|attached|attachment)\\s*[:\\-]?\\s*", "").trim();
+        if (s.isEmpty() || isAttachButtonLabel(s)) return null;
+        return s;
+    }
+
+    private static String pickReceiverText(String text, String desc, String hint) {
+        String cand = text;
+        if (cand != null && !cand.contains("@") && desc != null && desc.contains("@")) cand = desc;
+        if (cand == null && desc != null && !desc.equalsIgnoreCase(hint)) cand = desc;
+        if (cand == null) return null;
+        if (SKIP_RECEIVER_UI.matcher(cand).matches()) return null;
+        if (hint != null && cand.equalsIgnoreCase(hint)) return null;
+        return cand;
+    }
+
+    private static boolean hasHiddenReceivers(String raw) {
+        if (raw == null) return false;
+        if (OVERFLOW_RECEIVERS.matcher(raw).find()) return true;
+        return SendRules.cutShort(raw);
+    }
+
+    private static void addReceivers(List<String> out, String raw) {
+        String cleaned = raw.replaceFirst("(?i)^(?:to|cc|bcc)\\s*:\\s*", "")
+                .replaceFirst("(?i)^remove\\s+", "").trim();
+        if (cleaned.isEmpty() || SKIP_RECEIVER_UI.matcher(cleaned).matches()) return;
+        String[] parts = cleaned.contains(";") || countChar(cleaned, '@') > 1 || (!cleaned.contains("<") && cleaned.contains(","))
+                ? cleaned.split("[,;]") : new String[]{cleaned};
+        for (String p : parts) {
+            String t = p.trim();
+            if (t.isEmpty() || SKIP_RECEIVER_UI.matcher(t).matches()) continue;
+            if (OVERFLOW_RECEIVERS.matcher(t).matches()) continue;
+            if (!out.contains(t)) out.add(t);
+        }
+    }
+
+    private static int countChar(String s, char c) {
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) == c) n++;
+        return n;
+    }
+
+    private static String pickFieldText(String text, String desc, Pattern labelPat, String prefix) {
+        if (text != null && !labelPat.matcher(text).matches()) {
+            String s = text.replaceFirst("(?i)^" + prefix + "\\s*:\\s*", "").trim();
+            return s.isEmpty() ? null : s;
+        }
+        if (desc != null && startsWithField(desc, prefix)) {
+            String s = desc.replaceFirst("(?i)^" + prefix + "\\s*:\\s*", "").trim();
+            return s.isEmpty() || labelPat.matcher(s).matches() ? null : s;
+        }
+        return null;
+    }
+
+    private static boolean isBodyHintOnly(String text, String hint) {
+        if (text == null) return true;
+        if (hint != null && text.equalsIgnoreCase(hint)) return true;
+        return LABEL_BODY_HINT.matcher(text).matches();
+    }
+
+    private static void addUniqueLine(List<String> lines, String text) {
+        for (String existing : lines) {
+            if (existing.equals(text) || existing.contains(text)) return;
+        }
+        lines.add(text);
+    }
+
+    private static String joinLines(List<String> lines) {
+        StringBuilder b = new StringBuilder();
+        for (String l : lines) {
+            if (b.length() > 0) b.append('\n');
+            b.append(l);
+        }
+        return b.toString();
+    }
+
+    private static List<String> cleanList(List<String> in) {
+        List<String> out = new ArrayList<>();
+        if (in == null) return out;
+        for (String s : in) {
+            String c = Guard.cleanText(s);
+            if (c != null && !out.contains(c)) out.add(c);
+        }
+        return out;
+    }
+
+    private static String idTail(String viewId) {
+        if (viewId == null) return "";
+        int slash = viewId.lastIndexOf('/');
+        return (slash >= 0 ? viewId.substring(slash + 1) : viewId).trim().toLowerCase(Locale.ROOT);
+    }
+
+    static final String UNKNOWN_RECEIVER = "Maya can't see who this goes to";
+    static final String HIDDEN_RECEIVERS = "Some receivers can't be seen";
+    static final String UNKNOWN_CC_BCC = "Maya can't see whether there are Cc or Bcc receivers";
+    static final String UNKNOWN_ATTACH = "Maya can't tell if something is attached";
+    static final String NOTIFY_OTHER_RECEIVERS = "Other receivers (Cc, Bcc) can't be seen from a notification";
+
+    /**
+     * Mail Send approval card: app name, every visible receiver (To, Cc, Bcc), subject, body text,
+     * and attachment status; explicitly says when any receiver or attachment can't be seen.
+     */
+    static String cardText(String place, Draft d, String quote) {
+        StringBuilder b = new StringBuilder();
+        String app = Guard.cleanText(place);
+        if (app != null) b.append(app).append('\n');
+        if (d == null) {
+            b.append(UNKNOWN_RECEIVER).append('\n').append(UNKNOWN_ATTACH);
+            return b.toString();
+        }
+        boolean anyReceiver = !d.to.isEmpty() || !d.cc.isEmpty() || !d.bcc.isEmpty();
+        List<String> lines = new ArrayList<>();
+        if (!d.to.isEmpty()) lines.add("To: " + joinCsv(d.to));
+        // Cc and Bcc are always accounted for: what was read ("none" when the open field is empty), or said unseen
+        if (!d.cc.isEmpty()) lines.add("Cc: " + joinCsv(d.cc));
+        else if (d.ccBccSeen) lines.add("Cc: none");
+        if (!d.bcc.isEmpty()) lines.add("Bcc: " + joinCsv(d.bcc));
+        else if (d.ccBccSeen) lines.add("Bcc: none");
+        if (!anyReceiver) lines.add(UNKNOWN_RECEIVER);
+        else if (d.receiversHidden || d.to.isEmpty()) lines.add(HIDDEN_RECEIVERS);
+        if (!d.ccBccSeen) lines.add(UNKNOWN_CC_BCC);
+        b.append(joinLines(lines));
+        if (d.subject != null) b.append('\n').append("Subject: ").append(d.subject);
+        String q = Guard.cleanText(quote);
+        if (q == null && d.body != null) q = "\u201c" + d.body + "\u201d";
+        if (q != null) b.append('\n').append(q);
+        if (Boolean.TRUE.equals(d.attach)) {
+            b.append('\n').append(d.attachNames.isEmpty() ? "with an attachment" : "with " + joinCsv(d.attachNames));
+        } else if (d.attach == null) {
+            b.append('\n').append(UNKNOWN_ATTACH);
+        }
+        return b.toString();
+    }
+
+    /** Approval card for replying to a mail from a notification (never skips the card). */
+    static String notifyReplyCard(String app, String who, String text) {
+        StringBuilder b = new StringBuilder();
+        String a = Guard.cleanText(app);
+        String w = Guard.cleanText(who);
+        if (a != null && w != null && w.equalsIgnoreCase(a)) w = null;
+        if (a != null) b.append(a).append('\n');
+        if (w != null) {
+            b.append("To: ").append(w).append('\n').append(NOTIFY_OTHER_RECEIVERS);
+        } else {
+            b.append(UNKNOWN_RECEIVER);
+        }
+        String t = Guard.cleanText(text);
+        if (t != null) b.append('\n').append('\u201c').append(t).append('\u201d');
+        b.append('\n').append(UNKNOWN_ATTACH);
+        return b.toString();
+    }
+
+    private static String joinCsv(List<String> items) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) b.append(", ");
+            b.append(items.get(i));
+        }
+        return b.toString();
     }
 }

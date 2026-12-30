@@ -44,11 +44,11 @@ final class PhoneTools {
     static final java.util.Set<String> NAMES = new java.util.HashSet<>(java.util.Arrays.asList(
             "clipboard_read", "clipboard_write", "set_alarm", "set_timer", "share", "save_to_downloads", "device_status",
             "take_photo", "location", "notifications", "media", "calendar_events", "add_calendar_event", "call_log",
-            "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, OtpCopy.NAME));
+            "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, OtpCopy.NAME));
     /** Not in a notification rule's run: they read the user's things or send something out. */
     private static final java.util.Set<String> NOT_IN_RULES = new java.util.HashSet<>(java.util.Arrays.asList(
             "clipboard_read", "share", "save_to_downloads", "take_photo", "location", "notifications", "calendar_events",
-            "call_log", "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, OtpCopy.NAME));
+            "call_log", "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, OtpCopy.NAME));
 
     private final MayaService svc;
 
@@ -158,6 +158,7 @@ final class PhoneTools {
             case "sms_list": return text(smsList(a));
             case GalleryAttach.NAME: return text(GalleryAttach.run(svc, a));
             case DirectPhone.TEXT: return text(DirectPhone.run(svc, SendRules.Channel.SMS, a.optString("to"), a.optString("text")));
+            case DirectPhone.SEARCH: return text(DirectPhone.search(svc, a.optString("name")));
             case DirectPhone.CALL: return text(DirectPhone.run(svc, SendRules.Channel.CALL, a.optString("to"), null));
             case OtpCopy.NAME: return text(OtpCopy.run(svc, a));
             default: throw new IllegalArgumentException("Unknown tool " + name);

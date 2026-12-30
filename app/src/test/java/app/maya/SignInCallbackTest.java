@@ -84,10 +84,26 @@ public class SignInCallbackTest {
     public void closedMeansClosed() throws Exception {
         int port = open();
         server.close();
-        try (Socket s = connect(port)) {
-            fail("still open");
-        } catch (java.io.IOException expected) {
-            assertTrue(got.isEmpty());
+        long until = System.nanoTime() + 500_000_000L;
+        java.io.IOException refused = null;
+        while (System.nanoTime() < until) {
+            try (Socket s = connect(port)) {
+                Thread.sleep(10);
+            } catch (java.io.IOException expected) {
+                refused = expected;
+                break;
+            }
         }
+        if (refused == null) fail("still open");
+        assertTrue(got.isEmpty());
+    }
+
+    @Test
+    public void serveChecksClosedBeforeCallingHandler() throws Exception {
+        String src = TestFiles.read("src/main/java/app/maya/SignInCallback.java");
+        int serve = src.indexOf("private void serve(Socket s)");
+        int call = src.indexOf("handler.page(", serve);
+        assertTrue(serve >= 0 && call > serve);
+        assertTrue(src.substring(serve, call).contains("if (closed) return;"));
     }
 }

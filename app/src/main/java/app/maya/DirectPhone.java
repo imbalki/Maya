@@ -28,7 +28,7 @@ import org.json.JSONArray;
  * call. The rules are DirectRules. Nothing here writes a number or the words anywhere.
  */
 final class DirectPhone implements DirectRules.Phone {
-    static final String TEXT = "send_text", CALL = "call_contact";
+    static final String TEXT = "send_text", CALL = "call_contact", SEARCH = "contacts_search";
     private static final long SENT_MS = 60_000L, START_MS = 5000L;
 
     private final MayaService svc;
@@ -51,6 +51,10 @@ final class DirectPhone implements DirectRules.Phone {
         t.put(Tools.tool(CALL, "Place a phone call, only when the user asked for a call. For a call use this first, never "
                 + "the Phone app's screen. Maya finds the contact and asks the user on its own card: don't call confirm before it.",
                 Tools.props().put("to", Tools.strProp("The contact's name as the user said it, or the number the user gave")), "to"));
+        t.put(Tools.tool(SEARCH, "Search the phone's saved contacts for a person. Use this first when you need to find someone, "
+                + "never the Contacts app or a chat app. Returns whether one, several or none match; it never returns numbers. "
+                + "Several or none match: ask the user, never guess or use a name from a page. Messages still only go to approved contacts.",
+                Tools.props().put("name", Tools.strProp("The name as the user said it, or the number they gave")), "name"));
     }
 
     static String run(MayaService svc, SendRules.Channel ch, String to, String text) throws InterruptedException {
@@ -61,6 +65,15 @@ final class DirectPhone implements DirectRules.Phone {
             if (Triggers.locked(svc)) return "Phone is locked: nothing was sent or called. Tell the user to unlock the phone, or stop here.";
         }
         return DirectRules.run(new DirectPhone(svc), Tools.contactRules(svc), DirectRules.MEMORY, ch, to, text);
+    }
+
+    static String search(MayaService svc, String name) throws InterruptedException {
+        if (Triggers.locked(svc)) {
+            return "Phone is locked: Maya cannot search contacts while locked. Tell the user to unlock the phone, or stop here.";
+        }
+        DirectPhone p = new DirectPhone(svc);
+        String words = DirectRules.MEMORY.words(p.chat(), p.mark(), p.ownWords());
+        return DirectRules.search(name, p.contacts(true), words, p.numbers(), p.region());
     }
 
     // ------------------------------------------------------------------ the user's words, and what they said no to
@@ -349,6 +362,19 @@ final class DirectPhone implements DirectRules.Phone {
         final String line = ch == SendRules.Channel.CALL
                 ? svc.getString(R.string.maya_direct_always_called, who, app)
                 : svc.getString(R.string.maya_direct_always_sent, who, app, text == null ? "" : text);
+        svc.runOnMain(() -> {
+            ChatHub hub = ChatHub.get(svc);
+            Sessions.Session s = hub.sessions.find(chat);
+            if (s != null) hub.note(s, Bubble.Kind.STEP, line);
+        });
+    }
+
+    @Override
+    public void notedNever(SendRules.Channel ch, DirectRules.Target t) {
+        if (chat == null) return;
+        String who = DirectRules.alwaysWho(t);
+        final String line = svc.getString(ch == SendRules.Channel.CALL
+                ? R.string.maya_direct_never_call : R.string.maya_direct_never_text, who);
         svc.runOnMain(() -> {
             ChatHub hub = ChatHub.get(svc);
             Sessions.Session s = hub.sessions.find(chat);

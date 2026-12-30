@@ -250,7 +250,7 @@ final class Guard {
     /** May the user put this button on "never ask"? Not one that pays or sends. */
     static boolean skippable(String label) {
         Must m = mustLabel(label);
-        return m != Must.PAY && m != Must.SEND;
+        return m != Must.PAY && m != Must.SEND && !MailFlow.isSendLabel(label);
     }
 
     /** Which of the three an agent's own question (confirm) is about: paying before deleting before sending. */
@@ -279,7 +279,9 @@ final class Guard {
 
     /** An app for messages, mail or posts, where Enter in a field can send. */
     static boolean messages(android.content.Context c, String pkg) {
-        return HARD_BY_DEFAULT.contains(pkg) && !"com.android.vending".equals(pkg) || pkg != null && pkg.equals(KnownApps.usual(c, "sms"));
+        return HARD_BY_DEFAULT.contains(pkg) && !"com.android.vending".equals(pkg)
+                || SendRules.mailApp(pkg)
+                || c != null && pkg != null && pkg.equals(KnownApps.usual(c, "sms"));
     }
 
     /** A send button known only by its id (see RISKY_ID), as riskyLabel words it ("send", "btn send", "send button"). */
@@ -501,7 +503,7 @@ final class Guard {
     /** Never-do is not for paying, sending or deleting: those keep asking every time. */
     private static boolean neverSkippable(String label) {
         Must m = mustLabel(label);
-        return m != Must.PAY && m != Must.SEND && m != Must.DELETE;
+        return m != Must.PAY && m != Must.SEND && m != Must.DELETE && !MailFlow.isSendLabel(label);
     }
 
     /** "allow" (never ask), "ask" (always ask), "never" (do not do it), or "seen" (buttons the agent tapped, newest first). */
@@ -657,7 +659,7 @@ final class Guard {
         if (pkg == null) return new String[]{"trust", ""};
         String set = Prefs.appSafety(c, pkg);
         if (set != null) return new String[]{set, c.getString(R.string.guard_why_choice)};
-        if (HARD_BY_DEFAULT.contains(pkg)) return new String[]{"hard", c.getString(R.string.guard_why_category)};
+        if (HARD_BY_DEFAULT.contains(pkg) || SendRules.mailApp(pkg)) return new String[]{"hard", c.getString(R.string.guard_why_category)};
         // Settings, permission screens, installers and stores never start on Trust, whatever the first-setup choice
         if (NEVER_ALLOWED.matcher(pkg).find()) return new String[]{"hard", c.getString(R.string.guard_why_category)};
         java.util.regex.Matcher m = HARD_NAME.matcher(pkg);
@@ -1033,22 +1035,34 @@ final class Guard {
         final boolean pageTitle;
         /** True when the compose/message text box was found and read (even if empty, e.g. picture without caption). */
         final boolean textReadable;
+        /** Full mail compose snapshot (receivers, subject, body, attachments) for a listed mail app, else null. */
+        final MailFlow.Draft mail;
 
         ScreenSnap(String app, String title, String text, String button, boolean attach) {
             this(app, title, text, button, Boolean.valueOf(attach), null);
         }
 
         ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName) {
-            this(app, title, text, button, attach, attachName, cleanText(app) != null, false);
+            this(app, title, text, button, attach, attachName, cleanText(app) != null, false, cleanText(text) != null, null);
+        }
+
+        ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
+                   MailFlow.Draft mail) {
+            this(app, title, text, button, attach, attachName, cleanText(app) != null, false, cleanText(text) != null, mail);
         }
 
         ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
                    boolean readable, boolean pageTitle) {
-            this(app, title, text, button, attach, attachName, readable, pageTitle, cleanText(text) != null);
+            this(app, title, text, button, attach, attachName, readable, pageTitle, cleanText(text) != null, null);
         }
 
         ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
                    boolean readable, boolean pageTitle, boolean textReadable) {
+            this(app, title, text, button, attach, attachName, readable, pageTitle, textReadable, null);
+        }
+
+        ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
+                   boolean readable, boolean pageTitle, boolean textReadable, MailFlow.Draft mail) {
             this.app = blankToNull(app);
             this.title = blankToNull(title);
             this.text = blankToNull(text);
@@ -1058,10 +1072,11 @@ final class Guard {
             this.readable = readable && this.app != null;
             this.pageTitle = pageTitle;
             this.textReadable = textReadable || this.text != null;
+            this.mail = mail;
         }
 
         static ScreenSnap unreadable(String button) {
-            return new ScreenSnap(null, null, null, button, null, null, false, false, false);
+            return new ScreenSnap(null, null, null, button, null, null, false, false, false, null);
         }
 
         boolean same(ScreenSnap o) {
@@ -1069,7 +1084,8 @@ final class Guard {
             return fieldEq(app, o.app) && fieldEq(title, o.title) && pageTitle == o.pageTitle
                     && fieldEq(text, o.text) && textReadable == o.textReadable
                     && fieldEq(button, o.button)
-                    && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName);
+                    && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName)
+                    && MailFlow.Draft.same(mail, o.mail);
         }
 
         /** Which fields differed between this snapshot and o, as yes/no only (no titles, texts or names). */
@@ -1081,6 +1097,8 @@ final class Guard {
             boolean buttonDiff = o == null || !fieldEq(button, o.button);
             boolean attachDiff = o == null || !java.util.Objects.equals(attach, o.attach);
             boolean attachNameDiff = o == null || !fieldEq(attachName, o.attachName);
+            boolean hasMail = mail != null || (o != null && o.mail != null);
+            boolean mailDiff = o == null || !MailFlow.Draft.same(mail, o.mail);
             return "snap_diff beforeReadable=" + yn(readable)
                     + " afterReadable=" + yn(afterReadable)
                     + " app=" + yn(appDiff)
@@ -1088,7 +1106,8 @@ final class Guard {
                     + " text=" + yn(textDiff)
                     + " button=" + yn(buttonDiff)
                     + " attach=" + yn(attachDiff)
-                    + " attachName=" + yn(attachNameDiff);
+                    + " attachName=" + yn(attachNameDiff)
+                    + (hasMail ? " mail=" + yn(mailDiff) : "");
         }
 
         private static String yn(boolean b) {
@@ -1127,6 +1146,7 @@ final class Guard {
 
     static String sendCardText(String place, ScreenSnap s, String quote,
                                String unknownWho, String unknownText, String withAttach, String unknownAttach) {
+        if (s != null && s.mail != null) return MailFlow.cardText(place, s.mail, quote);
         String app = cleanText(place);
         String title = s == null ? null : cleanText(s.title);
         if (app != null && title != null && title.equalsIgnoreCase(app)) title = null;

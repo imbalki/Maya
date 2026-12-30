@@ -290,7 +290,7 @@
     <string name="maya_model_price">About $%1$s to read and $%2$s to write 1 million tokens (roughly 750,000 words)</string>
 
     <!-- Maya stays open unless the person chooses to minimise it or the task opens another app -->
-    <string name="maya_stay_open_refused">Not pressed: Maya is open for the user. Stay in Maya unless the task needs another app; to open that app call open_app instead of pressing home or recents.</string>
+    <string name="maya_stay_open_refused">Not pressed: Maya is open for the user. Stay in Maya unless the task needs another app; to open that app call open_app instead of pressing home or recents. If the user may want the phone\'s home screen or recent apps, ask them in one short line first.</string>
     <string name="maya_stay_open_screen_note">Maya\'s own screen is in front. It is off limits to you: don\'t tap or type here. Stay in Maya; never press home or recents to leave. If the task needs another app, call open_app with its name.</string>
     <string name="maya_control_step">Now: %1$s</string>
     <string name="maya_minimise">Minimise Maya</string>

@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -37,11 +38,13 @@ public class ApproveOneCardTest {
         String viewId;
         String text;
         String desc;
+        String hint;
         boolean visible = true;
         boolean enabled = true;
         boolean editable;
         boolean focused;
         boolean clickable;
+        boolean scrollable;
         boolean showingHint;
         StubNode parent;
         StubNode inputFocus;
@@ -59,11 +62,13 @@ public class ApproveOneCardTest {
         @Override public String getViewIdResourceName() { return viewId; }
         @Override public CharSequence getText() { return text; }
         @Override public CharSequence getContentDescription() { return desc; }
+        @Override public CharSequence getHintText() { return hint; }
         @Override public boolean isVisibleToUser() { return visible; }
         @Override public boolean isEnabled() { return enabled; }
         @Override public boolean isEditable() { return editable; }
         @Override public boolean isFocused() { return focused; }
         @Override public boolean isClickable() { return clickable; }
+        @Override public boolean isScrollable() { return scrollable; }
         @Override public boolean isShowingHintText() { return showingHint; }
         @Override public AccessibilityNodeInfo getParent() { return parent; }
         @Override public int getChildCount() { return children.size(); }
@@ -978,5 +983,248 @@ public class ApproveOneCardTest {
         int typeAt = tools.indexOf("private String typeText(");
         int typeEnd = tools.indexOf("private static String box(", typeAt);
         assertTrue("typeText still uses findFocusedInput", tools.substring(typeAt, typeEnd).contains("findFocusedInput()"));
+    }
+
+    // ------------------------------------------------------------ 5. mail + after-yes wait & waiting list with held card
+
+    private static StubNode gmailComposeRoot(String toEmail, String ccEmail, String bccEmail,
+                                             String subject, String body, boolean bodyFocused) {
+        String pkg = "com.google.android.gm";
+        StubNode root = new StubNode();
+        root.pkg = pkg;
+        root.cls = "android.widget.FrameLayout";
+
+        StubNode toGroup = new StubNode();
+        toGroup.pkg = pkg;
+        toGroup.cls = "android.view.ViewGroup";
+        toGroup.viewId = pkg + ":id/to_content";
+        toGroup.desc = "To";
+        StubNode toChip = new StubNode();
+        toChip.pkg = pkg;
+        toChip.cls = "android.widget.Button";
+        toChip.viewId = pkg + ":id/peoplekit_chip";
+        toChip.desc = toEmail;
+        toChip.text = toEmail;
+        toChip.clickable = true;
+        toGroup.add(toChip);
+        root.add(toGroup);
+
+        StubNode ccGroup = new StubNode();
+        ccGroup.pkg = pkg;
+        ccGroup.cls = "android.view.ViewGroup";
+        ccGroup.viewId = pkg + ":id/cc_content";
+        ccGroup.desc = "Cc";
+        if (ccEmail != null) {
+            StubNode ccChip = new StubNode();
+            ccChip.pkg = pkg;
+            ccChip.cls = "android.widget.Button";
+            ccChip.viewId = pkg + ":id/peoplekit_chip";
+            ccChip.desc = ccEmail;
+            ccChip.text = ccEmail;
+            ccChip.clickable = true;
+            ccGroup.add(ccChip);
+        } else {
+            StubNode ccEdit = editBox(pkg, pkg + ":id/cc_edit", null, false);
+            ccEdit.hint = "Cc";
+            ccGroup.add(ccEdit);
+        }
+        root.add(ccGroup);
+
+        StubNode bccGroup = new StubNode();
+        bccGroup.pkg = pkg;
+        bccGroup.cls = "android.view.ViewGroup";
+        bccGroup.viewId = pkg + ":id/bcc_content";
+        bccGroup.desc = "Bcc";
+        if (bccEmail != null) {
+            StubNode bccChip = new StubNode();
+            bccChip.pkg = pkg;
+            bccChip.cls = "android.widget.Button";
+            bccChip.viewId = pkg + ":id/peoplekit_chip";
+            bccChip.desc = bccEmail;
+            bccChip.text = bccEmail;
+            bccChip.clickable = true;
+            bccGroup.add(bccChip);
+        } else {
+            StubNode bccEdit = editBox(pkg, pkg + ":id/bcc_edit", null, false);
+            bccEdit.hint = "Bcc";
+            bccGroup.add(bccEdit);
+        }
+        root.add(bccGroup);
+
+        StubNode subjEdit = editBox(pkg, pkg + ":id/subject", subject, false);
+        subjEdit.hint = "Subject";
+        subjEdit.desc = "Subject";
+        root.add(subjEdit);
+
+        StubNode bodyEdit = editBox(pkg, pkg + ":id/body", body, bodyFocused);
+        bodyEdit.hint = "Compose email";
+        root.add(bodyEdit);
+
+        root.inputFocus = bodyFocused ? bodyEdit : null;
+        return root;
+    }
+
+    @Test
+    public void ordinaryMailThroughAfterYesWaitIsOneCardOnePress() throws Exception {
+        // Before the card (after Cc/Bcc unfolded): keyboard open and body focused.
+        StubNode beforeRoot = gmailComposeRoot("alice@example.com", null, null, "Lunch", "See you at 1pm", true);
+        Tools.SnapWin ime = win(AccessibilityWindowInfo.TYPE_INPUT_METHOD, 2, false, "Gboard", null);
+        Tools.SnapWin gmailBefore = win(AccessibilityWindowInfo.TYPE_APPLICATION, 1, true, "Compose", beforeRoot);
+        Guard.ScreenSnap before = Tools.readSnap(
+                Arrays.asList(ime, gmailBefore), "app.maya", false, false, "Tap \u201cSend\u201d", p -> false).snap;
+
+        assertTrue(before.readable);
+        assertNotNull(before.mail);
+        assertTrue(before.mail.ccBccSeen);
+        assertEquals(Collections.singletonList("alice@example.com"), before.mail.to);
+        assertEquals("Lunch", before.mail.subject);
+        assertEquals("See you at 1pm", before.mail.body);
+        assertEquals("Gmail\nTo: alice@example.com\nCc: none\nBcc: none\nSubject: Lunch\n\u201cSee you at 1pm\u201d",
+                Tools.sendCardText("Gmail", before, "\u201c" + before.mail.body + "\u201d"));
+
+        // After YES: Maya's overlay/app folds, keyboard closes and body loses focus (multiple unfocused EditTexts).
+        StubNode afterRoot = gmailComposeRoot("alice@example.com", null, null, "Lunch", "See you at 1pm", false);
+        assertNull("focus cleared across multiple mail fields must not depend on findComposeInput",
+                Tools.findComposeInput(afterRoot, false));
+        StubNode mayaRoot = new StubNode();
+        mayaRoot.pkg = "app.maya";
+        Tools.SnapWin mayaActive = win(AccessibilityWindowInfo.TYPE_APPLICATION, 2, true, "Maya", mayaRoot);
+        Tools.SnapWin gmailAfter = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Compose", afterRoot);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicLong now = new AtomicLong(0);
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> now.get() == 0
+                        ? Tools.readSnap(Collections.singletonList(mayaActive),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", p -> false)
+                        : Tools.readSnap(Collections.singletonList(gmailAfter),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", p -> false),
+                () -> { moves.incrementAndGet(); return true; },
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals("ordinary mail settles and presses once with no second card", Tools.ApproveOutcome.PRESS, check.outcome);
+        assertEquals(1, moves.get());
+        assertEquals(200L, now.get());
+        assertTrue(before.same(check.after));
+        assertTrue(MailFlow.Draft.same(before.mail, check.after.mail));
+    }
+
+    @Test
+    public void mailReceiverChangedWhileCardIsUpCausesNewCardAndNoPress() throws Exception {
+        StubNode beforeRoot = gmailComposeRoot("alice@example.com", null, null, "Notes", "Private notes", true);
+        Tools.SnapWin gmailBefore = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Compose", beforeRoot);
+        Guard.ScreenSnap before = Tools.readSnap(
+                Collections.singletonList(gmailBefore), "app.maya", false, false, "Tap \u201cSend\u201d", p -> false).snap;
+
+        // While the card is up, To changes to bob@example.com (app, title, subject, body, button all stay identical).
+        StubNode changedToRoot = gmailComposeRoot("bob@example.com", null, null, "Notes", "Private notes", false);
+        Tools.SnapWin gmailChangedTo = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Compose", changedToRoot);
+        AtomicLong now1 = new AtomicLong(0);
+        Tools.ApproveCheck changedTo = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> Tools.readSnap(Collections.singletonList(gmailChangedTo),
+                        "app.maya", false, false, "Tap \u201cSend\u201d", p -> false),
+                () -> true,
+                () -> null,
+                now1::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now1::addAndGet);
+
+        assertEquals("changed mail receiver must re-ask with no press", Tools.ApproveOutcome.REASK, changedTo.outcome);
+        assertFalse(before.same(changedTo.after));
+        assertFalse(MailFlow.Draft.same(before.mail, changedTo.after.mail));
+        assertEquals(Collections.singletonList("bob@example.com"), changedTo.after.mail.to);
+        String newCard = Tools.sendCardText("Gmail", changedTo.after, "\u201c" + changedTo.after.mail.body + "\u201d");
+        assertTrue(newCard.contains("To: bob@example.com"));
+        assertFalse(newCard.contains("alice@example.com"));
+        String log = before.diffLog(changedTo.after);
+        assertTrue(log.contains("mail=yes"));
+        assertTrue(log.contains("text=no"));
+        assertFalse(log.contains("alice"));
+        assertFalse(log.contains("bob"));
+        assertFalse(log.contains("Private notes"));
+
+        // A hidden Bcc added while the card is up also forces a new card with no press.
+        StubNode addedBccRoot = gmailComposeRoot("alice@example.com", null, "spy@example.com", "Notes", "Private notes", false);
+        Tools.SnapWin gmailAddedBcc = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Compose", addedBccRoot);
+        AtomicLong now2 = new AtomicLong(0);
+        Tools.ApproveCheck addedBcc = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> Tools.readSnap(Collections.singletonList(gmailAddedBcc),
+                        "app.maya", false, false, "Tap \u201cSend\u201d", p -> false),
+                () -> true,
+                () -> null,
+                now2::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now2::addAndGet);
+
+        assertEquals("added Bcc must re-ask with no press", Tools.ApproveOutcome.REASK, addedBcc.outcome);
+        assertEquals(Collections.singletonList("spy@example.com"), addedBcc.after.mail.bcc);
+    }
+
+    @Test
+    public void waitingListItemWhileCardIsHeld() throws Exception {
+        // Card A (approved press) folds and holds Card B while A's press runs (no card is open on screen).
+        Bubble.CardFold fold = new Bubble.CardFold();
+        fold.cardRequestedOpen(false, true, false);
+        fold.startPressHold("card-A", null, 1000L);
+        assertTrue(fold.shouldFoldOnAnswer(true, true, true, false));
+        assertTrue(fold.holdingForPress(1200L));
+        assertFalse("queued card stays held during A's press", fold.showNowOrQueue(null, 1200L));
+
+        // While Card B is held (pendingCardId is null -> approvalOpen=false, questionOpen=false), new requests route to the list.
+        Sessions.Session ses = new Sessions.Session("c-held", "opencode");
+        ses.messages.add(new Sessions.Msg(Bubble.Kind.USER, "send the email to Alice"));
+        assertEquals(JobWait.Route.LIST, JobWait.route("after that check the weather", false, false, true));
+        JobWait.Kind newKind = JobWait.kindFor("after that check the weather", false);
+        assertEquals(JobWait.Kind.NEW, newKind);
+        JobWait.Item waiting = JobWait.add(ses.jobQueue, "after that check the weather", 1200L, false, newKind);
+        assertNotNull(waiting);
+        assertEquals(JobWait.State.WAITING, waiting.state);
+
+        assertEquals(JobWait.Route.LIST, JobWait.route("buy milk", false, false, true));
+        JobWait.Item unclear = JobWait.add(ses.jobQueue, "buy milk", 1250L, false, JobWait.kindFor("buy milk", false));
+        assertNotNull(unclear);
+        assertEquals(JobWait.State.UNCLEAR, unclear.state);
+
+        // Adding waiting list items does not disturb the press hold.
+        assertTrue(fold.holdingForPress(1300L));
+        assertFalse(fold.showNowOrQueue(null, 1300L));
+
+        // Releasing Card A's press hold lets Card B show; once Card B is open as an approval card, plain "yes" stays in box.
+        assertTrue(fold.releasePressHold("card-A"));
+        assertFalse(fold.holdingForPress(1400L));
+        assertTrue(fold.showNowOrQueue(null, 1400L));
+        assertEquals(JobWait.Route.KEEP, JobWait.route("yes", false, true, true));
+        assertEquals(JobWait.Kind.UNCLEAR, JobWait.kindFor("next call mom", true));
+
+        // When the running job ends normally, the waiting item starts as its own job and the unclear item waits for a tap.
+        boolean paused = JobWait.jobEnded(ses.jobQueue, false, true);
+        assertFalse(paused);
+        assertTrue(JobWait.startsByItself(ses.jobQueue, paused, true));
+        JobWait.Item started = JobWait.startNextWaiting(ses.jobQueue, paused, false, false);
+        assertSame(waiting, started);
+        assertEquals(JobWait.State.RUNNING, started.state);
+        assertEquals(JobWait.State.UNCLEAR, unclear.state);
+        assertTrue(unclear.jobOver);
+        assertEquals("after that check the weather", ChatHub.ownWords(ses)[0]);
+
+        // Wiring check: approvalOpen/questionOpen require a shown card (pendingCardId != null), while held cards remain tracked in queued.
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue(hub.contains("b.pendingCardId() != null && b.pendingOptions() == null"));
+        assertTrue(hub.contains("b.pendingCardId() != null && b.pendingOptions() != null"));
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue(bubble.contains("if (pendingConfirm == null && queued.isEmpty()) return out;"));
+        assertTrue(bubble.contains("return (pendingConfirm == null ? 0 : 1) + queued.size();"));
     }
 }

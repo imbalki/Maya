@@ -55,6 +55,10 @@ final class DirectRules {
     static final String UNREAD = "Maya couldn't read all the contacts, so it can't be sure who this is. Ask the user for the number.";
     static final String TOO_MANY = "many contacts fit that name. Ask the user for the full name.";
     static final String NOT_GIVEN = "that number is neither in the user's own words nor in the contacts. Ask the user who it is for.";
+    static final String NOT_IN_CONTACTS = "that number is not in contacts. Ask the user who it is for.";
+    static final String NAME_NOT_GIVEN = "that name is not in the user's own words. Ask the user who they mean; never guess or use a name from a page.";
+    static final String SEVERAL = "several contacts match that name. Ask the user which one.";
+    static final String FOUND_ONE = "one saved contact matches. Use send_text or call_contact with the name the user said; do not open Contacts.";
 
     static final String NO_CODE = "Maya can't tell which country that number is in. Ask the user for the number with its country code (like +1 ...).";
 
@@ -96,6 +100,64 @@ final class DirectRules {
         }
         if (fit.isEmpty()) return Found.none(NOBODY);
         return fit.size() > MAX_CHOICES ? Found.none(TOO_MANY) : new Found(new ArrayList<>(fit.values()), null);
+    }
+
+    /**
+     * What the agent is told when it only looks up a person: one, several (ask), or none.
+     * Never a number or a phone-book name. Two numbers of one saved person count as one person;
+     * an unsaved number (target with null name) says "not in contacts".
+     */
+    static String lookup(Found f) {
+        if (f == null || f.why != null) return f == null ? NOBODY : f.why;
+        if (f.targets.isEmpty()) return NOBODY;
+        Set<String> people = new HashSet<>();
+        for (Target t : f.targets) {
+            if (t == null || t.name == null || t.name.trim().isEmpty()) return NOT_IN_CONTACTS;
+            people.add(SendRules.normName(t.name));
+        }
+        if (people.isEmpty()) return NOBODY;
+        if (people.size() > 1) return SEVERAL;
+        return FOUND_ONE;
+    }
+
+    /**
+     * contacts_search rule: name must come from the owner's own words (chat or card answer);
+     * an unsaved number says "not in contacts"; two numbers of one person count as one person.
+     */
+    static String search(String to, ContactNames.Read read, String own, ContactNames.NumberNorm norm, String region) {
+        String who = to == null ? "" : to.trim();
+        if (who.isEmpty()) return NOBODY;
+        if (SendRules.digits(who) != null) {
+            if (read == null) return NO_ACCESS;
+            if (!read.complete) return UNREAD;
+            String number = norm.toE164(who, region);
+            if (number == null) return NO_CODE;
+            Set<String> names = new HashSet<>();
+            for (ContactNames.Person p : read.people) {
+                if (p == null || p.name == null) continue;
+                for (String n : p.numbers) {
+                    if (same(number, n, norm, region)) names.add(SendRules.normName(p.name));
+                }
+            }
+            if (names.isEmpty()) return NOT_IN_CONTACTS;
+            return names.size() > 1 ? SEVERAL : FOUND_ONE;
+        }
+        if (!namedInOwnWords(who, own)) return NAME_NOT_GIVEN;
+        return lookup(find(who, read, own, norm, region));
+    }
+
+    /** True when the searched name appears as whole word(s) in the owner's own words (never a page-scraped name). */
+    static boolean namedInOwnWords(String who, String own) {
+        if (who == null || own == null) return false;
+        String target = wordNorm(SendRules.visiblePrefix(who));
+        if (target.length() < 2) return false;
+        String words = wordNorm(own);
+        return (" " + words + " ").contains(" " + target + " ");
+    }
+
+    private static String wordNorm(String s) {
+        if (s == null) return "";
+        return SendRules.normName(s).replaceAll("[^\\p{L}\\p{N}\\p{M}]+", " ").trim().replaceAll("\\s+", " ");
     }
 
     private static boolean hasNumber(ContactNames.Person p) {
@@ -270,6 +332,10 @@ final class DirectRules {
 
         /** A line in the chat when a message or call went without a card, so the owner sees it. */
         void notedAlways(SendRules.Channel ch, Target t, String text);
+
+        /** A line in the chat when a contact is set to Never, saying it can be changed on Saved. */
+        default void notedNever(SendRules.Channel ch, Target t) {
+        }
     }
 
     /** One text or call at a time: a second one asked for meanwhile first hears what the user said to this one. */
@@ -321,7 +387,10 @@ final class DirectRules {
             one = a.index;
         }
         final Target t = f.targets.get(one);
-        if (never(rules, ch, t)) return never(ch);
+        if (never(rules, ch, t)) {
+            p.notedNever(ch, t);
+            return never(ch);
+        }
         String unready = p.ready(ch);
         if (unready != null) {
             memory.no(chat, mark, t.number); // (not asked again until the user writes)
@@ -357,6 +426,7 @@ final class DirectRules {
                 rules.remove(ch, "=" + t.number); // (an Always from before, this channel)
                 rules.putNever(ch, t.number);
                 if (t.name != null && !several) rules.putNever(ch, t.name);
+                p.notedNever(ch, t);
             }
             memory.no(chat, mark, t.number);
             return no(ch) + past(ch, earlier);
@@ -440,6 +510,13 @@ final class DirectRules {
         return "Sent to " + name + " by " + app + " without a card: " + (text == null ? "" : text);
     }
 
+    /** The chat line when a contact is set to Never: one line saying it can be changed on Saved. */
+    static String neverNote(SendRules.Channel ch, String who) {
+        String name = who == null ? "" : who;
+        return (ch == SendRules.Channel.CALL ? "Not called: " : "Not sent: ")
+                + name + " is set to Never. You can change this on Saved.";
+    }
+
     private static boolean never(SendRules.Store rules, SendRules.Channel ch, Target t) {
         return rules.never(ch, t.number) || t.name != null && rules.never(ch, t.name);
     }
@@ -463,9 +540,9 @@ final class DirectRules {
                 + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
     }
 
-    private static String never(SendRules.Channel ch) {
+    static String never(SendRules.Channel ch) {
         return "BLOCKED by Maya: the user said never to " + (ch == SendRules.Channel.CALL ? "call" : "text")
-                + " this contact (Settings keeps that answer). " + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
+                + " this contact (they can change that on Saved). " + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
     }
 
     /** Marks an answer as private: what follows is the user's own words, kept in no record (see logged). */

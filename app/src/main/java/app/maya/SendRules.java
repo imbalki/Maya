@@ -37,7 +37,7 @@ final class SendRules {
             "ch.protonmail.android", "com.samsung.android.email.provider", "com.android.email", "com.google.android.gm.lite",
             "me.proton.android.mail", "com.fsck.k9", "com.zoho.mail"));
 
-    /** A mail app: there Maya writes, and the user presses Send. */
+    /** A mail app: Maya presses Send only after a Send card at the press (no Always). */
     static boolean mailApp(String pkg) {
         return pkg != null && MAIL_APPS.contains(pkg.trim().toLowerCase(Locale.ROOT));
     }

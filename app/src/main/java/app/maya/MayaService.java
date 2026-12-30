@@ -1522,8 +1522,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * time, or STALE when stale turns true first (they wrote again, or the user answered them).
      */
     String askRuleReply(String summary, String chat, java.util.function.BooleanSupplier stale) throws InterruptedException {
-        int cd = Triggers.countdown(chat);
-        boolean now = Triggers.instant(chat);
+        return askRuleReply(summary, chat, stale, true);
+    }
+
+    String askRuleReply(String summary, String chat, java.util.function.BooleanSupplier stale, boolean allowAuto) throws InterruptedException {
+        int cd = allowAuto ? Triggers.countdown(chat) : 0;
+        boolean now = allowAuto && Triggers.instant(chat);
         String shown = summary, why = "";
         if (cd > 0 || now) {
             showStatus(getString(R.string.rules_status_checking));

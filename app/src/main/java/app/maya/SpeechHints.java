@@ -30,6 +30,15 @@ final class SpeechHints {
     static final String[] FIXED = {
             "Maya", "OpenCode", "OpenRouter", "Claude", "Gemini", "ChatGPT", "YouTube"
     };
+    /** General shop names (Indian and global) and product brands for the recogniser. None of the owner's. */
+    static final String[] SHOP = {
+            "Amazon", "Flipkart", "Myntra", "Nykaa", "Zepto", "Blinkit", "Swiggy", "Zomato",
+            "BigBasket", "Decathlon", "Meesho", "Ajio", "Croma", "Jiomart", "Reliance Digital",
+            "Walmart", "eBay", "Target", "Costco", "Tesco",
+            "Samsung", "Galaxy", "Apple", "iPhone", "MacBook", "AirPods", "OnePlus",
+            "Xiaomi", "Redmi", "Pixel", "Sony", "Nike", "Adidas", "Puma", "boAt",
+            "grocery", "supermarket", "pharmacy"
+    };
     static final int MAX = 100;
     private static final long APP_NAMES_MS = 10 * 60_000L;
     private static final Object APPS_LOCK = new Object();
@@ -101,16 +110,17 @@ final class SpeechHints {
         Set<String> seen = new HashSet<>();
         int cap = Math.max(0, Math.min(max, MAX));
         for (String f : FIXED) add(out, seen, f, cap, 40);
-        if (appLabels != null) {
-            for (String a : appLabels) {
-                if (out.size() >= cap) break;
-                add(out, seen, clean(a, 40, false), cap, 40);
-            }
-        }
         if (chatTexts != null && out.size() < cap) {
             for (String text : chatTexts) {
                 if (out.size() >= cap) break;
                 addChat(out, seen, text, cap);
+            }
+        }
+        for (String s : SHOP) add(out, seen, s, cap, 40);
+        if (appLabels != null) {
+            for (String a : appLabels) {
+                if (out.size() >= cap) break;
+                add(out, seen, clean(a, 40, false), cap, 40);
             }
         }
         return new ArrayList<>(out);
