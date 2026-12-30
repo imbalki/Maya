@@ -4114,9 +4114,9 @@ final class Tools {
                 movedMaya = true;
                 returner.moveMayaToBack();
                 returnDeadline = clock.getAsLong() + maxReturnMs;
-            } else if (steadyOtherCount >= 2) {
-                if (!allowResumeApp || resumedApp) {
-                    return new ApproveCheck(ApproveOutcome.REASK, cur.snap, null, resumedApp, true);
+            } else if (steadyOtherCount >= 2 && !resumedApp) {
+                if (!allowResumeApp) {
+                    return new ApproveCheck(ApproveOutcome.REASK, cur.snap, null, false, true);
                 }
                 resumedApp = true;
                 steadyOtherApp = null;
