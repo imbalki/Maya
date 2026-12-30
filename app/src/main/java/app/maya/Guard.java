@@ -1188,7 +1188,8 @@ final class Guard {
 
     /**
      * On a settings surface, ask is the default. A press passes without a card only when it is Back, search,
-     * opening or closing the panel, or opening a page; or an ordinary switch the owner asked for exactly.
+     * opening or closing the panel, or opening a page. An ordinary switch or slider still asks when the
+     * owner asked for that change.
      */
     static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,
             String request) {
@@ -1204,7 +1205,7 @@ final class Guard {
         if (settingsButton(cls, label, viewId)) return true;
         boolean control = checkable || sliderClass(cls);
         if (!control) return false; // opening a page, Back, search, the panel
-        return !askedOrdinary(request, label, checked);
+        return true;
     }
 
     static String settingsKind(AccessibilityNodeInfo n, String activity) {
@@ -1229,7 +1230,7 @@ final class Guard {
         boolean checkable = sw != null;
         Boolean checked = sw == null ? null : sw.isChecked();
         if (mustAskSettings(pkg, n.getViewIdResourceName(), buttonLabel(n), cls, checkable, request, checked)) return true;
-        return floor(pkg, n) && !askedOrdinary(request, buttonLabel(n), checked);
+        return floor(pkg, n);
     }
 
     /**

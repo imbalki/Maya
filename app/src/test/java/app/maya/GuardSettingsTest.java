@@ -10,7 +10,7 @@ import org.junit.After;
 import org.junit.Test;
 
 /**
- * Security settings and an unasked settings change always ask; an ordinary change the owner asked for does not.
+ * Security settings and any settings change always ask, also when the owner asked for that change.
  * A yes names the app and the access, so it does not cover another app.
  */
 public class GuardSettingsTest {
@@ -83,12 +83,12 @@ public class GuardSettingsTest {
     }
 
     @Test
-    public void ordinaryAskedSettingDoesNotAsk() {
-        assertFalse(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
+    public void ordinaryAskedSettingStillAsks() {
+        assertTrue(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
                 "Wi-Fi", "", true, "turn on Wi-Fi"));
-        assertFalse(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
+        assertTrue(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
                 "Brightness", "", true, "lower the brightness"));
-        assertFalse(Guard.mustAskSettings(SYSUI, "com.android.systemui:id/tile",
+        assertTrue(Guard.mustAskSettings(SYSUI, "com.android.systemui:id/tile",
                 "Bluetooth", "", true, "turn on bluetooth"));
         assertNull(Guard.securityKind(SETTINGS, "com.android.settings:id/switch_widget", "Wi-Fi", "", true));
     }
@@ -195,6 +195,23 @@ public class GuardSettingsTest {
     }
 
     @Test
+    public void mediaVolumeAsksBeforeItChanges() throws Exception {
+        String phone = TestFiles.read("src/main/java/app/maya/PhoneTools.java");
+        String media = phone.substring(phone.indexOf("private String media("),
+                phone.indexOf("private String nowPlaying("));
+        int ask = media.indexOf("askConfirm");
+        int set = media.indexOf("setStreamVolume");
+        assertTrue("volume shows a card", ask >= 0 && set > ask);
+        assertTrue(media.contains("tools_card_volume"));
+        assertTrue("play skip has no card", media.contains("KEYCODE_MEDIA_PLAY"));
+        assertFalse("play does not ask",
+                media.substring(media.indexOf("if (!\"status\".equals(action))")).contains("askConfirm"));
+        String xml = TestFiles.read("src/main/res/values/strings.xml");
+        assertTrue(xml.contains("name=\"tools_card_volume\""));
+        assertTrue(xml.contains("Set media volume to %1$d%%?"));
+    }
+
+    @Test
     public void samsungPlayAndPermissionPackagesAskByPackageAndPage() {
         assertTrue(Guard.mustAskSettings("com.samsung.android.rampart",
                 "com.samsung.android.rampart:id/switch_widget", "Auto Blocker", "", true, "take a screenshot"));
@@ -268,6 +285,13 @@ public class GuardSettingsTest {
         String askNode = guardSrc.substring(guardSrc.indexOf("static boolean mustAskNode("),
                 guardSrc.indexOf("static String grantName("));
         assertTrue(askNode.contains("switchNode"));
+        String askSet = guardSrc.substring(guardSrc.indexOf("static boolean mustAskSettings(String pkg, String viewId, String label, String cls, boolean checkable,\n"
+                        + "            String request, Boolean checked)"),
+                guardSrc.indexOf("static String settingsKind("));
+        assertFalse("an ordinary asked change still shows the card",
+                askSet.contains("askedOrdinary"));
+        assertFalse("unmarked QS and other floor controls still ask",
+                askNode.contains("askedOrdinary"));
         String grant = guardSrc.substring(guardSrc.indexOf("static String grantName("),
                 guardSrc.indexOf("static String securityCard("));
         assertTrue(grant.contains("getPaneTitle"));
@@ -321,10 +345,10 @@ public class GuardSettingsTest {
         assertTrue("the switch itself still asks",
                 Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
                         "Wi-Fi", "", true, "take a screenshot"));
-        assertFalse("the owner asked for this one ordinary switch",
+        assertTrue("the owner asked for this one ordinary switch and it still asks",
                 Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
                         "Wi-Fi", "", true, "turn on Wi-Fi"));
-        assertFalse(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/seekbar",
+        assertTrue(Guard.mustAskSettings(SETTINGS, "com.android.settings:id/seekbar",
                 "Brightness", "android.widget.SeekBar", true, "lower the brightness"));
     }
 
@@ -404,7 +428,7 @@ public class GuardSettingsTest {
         assertFalse("a page-opening row is not a button",
                 Guard.mustAskSettings(SETTINGS, "android:id/title", "Apps",
                         "android.widget.TextView", false, "take a screenshot"));
-        assertFalse("a Switch the owner asked for still passes",
+        assertTrue("a Switch the owner asked for still asks",
                 Guard.mustAskSettings(SETTINGS, "com.android.settings:id/switch_widget",
                         "Wi-Fi", "android.widget.Switch", true, "turn on Wi-Fi"));
         assertFalse(Guard.settingsButton("android.widget.Switch", "Wi-Fi", ""));
