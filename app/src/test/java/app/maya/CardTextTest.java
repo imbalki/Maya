@@ -49,7 +49,7 @@ public class CardTextTest {
         Guard.ScreenSnap noTitle = new Guard.ScreenSnap(null, null, null, null, null, null);
         String card = Tools.sendCardText(null, noTitle, null);
         assertFalse(card.contains("null"));
-        assertEquals("Maya can't see who this goes to\nMaya can't tell if something is attached", card);
+        assertEquals("Maya can't see who this goes to\nMaya can't read the text\nMaya can't tell if something is attached", card);
 
         String withAppNoTitle = Tools.sendCardText("Messages",
                 new Guard.ScreenSnap("com.google.android.apps.messaging", null, "hi", "Tap \u201cthis\u201d", false),
@@ -58,7 +58,7 @@ public class CardTextTest {
 
         String nullSnap = Tools.sendCardText(null, null, null);
         assertFalse(nullSnap.contains("null"));
-        assertEquals("Maya can't see who this goes to\nMaya can't tell if something is attached", nullSnap);
+        assertEquals("Maya can't see who this goes to\nMaya can't read the text\nMaya can't tell if something is attached", nullSnap);
     }
 
     @Test
@@ -70,7 +70,7 @@ public class CardTextTest {
         assertEquals("Chrome\nMaya can't see who this goes to\n\u201chi\u201d", card);
 
         Guard.ScreenSnap caseMatch = new Guard.ScreenSnap("com.android.chrome", "chrome", null, "Send", false);
-        assertEquals("Chrome\nMaya can't see who this goes to",
+        assertEquals("Chrome\nMaya can't see who this goes to\nMaya can't read the text",
                 Tools.sendCardText("Chrome", caseMatch, null));
 
         // When app is missing, title is shown once on its own line.

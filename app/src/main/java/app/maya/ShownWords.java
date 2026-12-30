@@ -118,16 +118,18 @@ final class ShownWords {
         markLcs(a, b, ma, mb);
         List<String> shown = numberFold(words(before));
         if (shown.size() >= 3 && inOrder(shown, numberFold(words(after))) * 2 < shown.size()) return true;
+        boolean byLetters = letterAligned(before);
         int i = 0, j = 0;
         while (i < a.size() || j < b.size()) {
             int i0 = i, j0 = j;
             while (i < a.size() && !ma[i]) i++;
             while (j < b.size() && !mb[j]) j++;
-            int gone = 0;
-            for (int k = i0; k < i; k++) if (meaningful(a.get(k), letterAligned(before))) gone++;
+            int meaningfulGone = 0;
+            for (int k = i0; k < i; k++) if (meaningful(a.get(k), byLetters)) meaningfulGone++;
+            int gone = i - i0;
             int came = j - j0;
-            if (came == 0 && gone >= 1) return true;
-            if (gone - came >= 2) return true;
+            if (came == 0 && meaningfulGone >= 1) return true;
+            if (meaningfulGone >= 1 && gone - came >= 2) return true;
             if (i < a.size() && j < b.size()) {
                 i++;
                 j++;

@@ -124,7 +124,8 @@ public class ApprovalLimitsTest {
         assertTrue(tools.contains("sendCard("));
         assertTrue(tools.contains("Maya can't see who this goes to"));
         assertTrue(tools.contains("with an attachment"));
-        assertTrue("re-read just before pressing", tools.contains("!before.same(screenSnap"));
+        assertTrue("re-read just before pressing",
+                tools.contains("settleAfterApprove(before,") && tools.contains("!before.same(last)"));
         assertTrue(web.contains("browserSnap"));
         assertTrue(web.contains("Maya can't see who this goes to"));
         assertTrue(web.contains("!before.same(browserSnap"));

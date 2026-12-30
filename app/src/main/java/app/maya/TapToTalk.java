@@ -113,6 +113,9 @@ final class TapToTalk {
     /** Safety bound while Maya stays in WORKING and waits for the final result after Stop, end of speech or the 60 s cap. */
     static final long FINISHING_TIMEOUT_MS = 6_000L;
 
+    /** Extra wait in WORKING when a plain session heard speech after its last final part and has not answered yet. */
+    static final long FINISHING_EXTRA_MS = 1_500L;
+
     /**
      * After a pre-launch busy refusal, a second tap inside this window tries anyway so a phone whose
      * wake word is always recording can still be used.
@@ -1172,6 +1175,10 @@ final class TapToTalk {
         default void onLevel(float level) {
         }
 
+        /** Raw microphone loudness in dB from onRmsChanged (no fixed range). */
+        default void onRms(float rmsDb) {
+        }
+
         default void onSpeech(boolean began) {
         }
 
@@ -1754,10 +1761,18 @@ final class TapToTalk {
 
                 @Override
                 public void onLevel(float level) {
-                    if (current() && ears.hears(level, clock.nowMs())) {
-                        heardAt = clock.nowMs();
+                    if (!current() || machine.state() == State.WORKING) return;
+                    long now = clock.nowMs();
+                    if (ears.hears(level, now)) {
+                        heardAt = now;
                         doubt.loud();
                     }
+                }
+
+                @Override
+                public void onRms(float rmsDb) {
+                    if (!current() || machine.state() == State.WORKING) return;
+                    doubt.level(rmsDb, clock.nowMs());
                 }
 
                 @Override
@@ -1801,7 +1816,7 @@ final class TapToTalk {
                     String words = shown.result(text);
                     if (shown.lost()) doubt.disappeared();
                     else doubt.reappeared();
-                    doubt.result(words);
+                    doubt.result(words, clock.nowMs());
                     machine.keepRun(words);
                     machine.onPartial(id, shown.open()); // (a newer part still open)
                     machine.ready(true);
@@ -1836,7 +1851,7 @@ final class TapToTalk {
                     String words = text == null || text.trim().isEmpty() ? "" : shown.finalResult(text);
                     if (shown.lost()) doubt.disappeared();
                     else doubt.reappeared();
-                    doubt.result(words);
+                    doubt.result(words, clock.nowMs());
                     if (machine.state() != State.WORKING) {
                         runEnded(id, owner, lang, langs, words, 0);
                     } else if (machine.onFinal(id, words)) {
@@ -1970,6 +1985,7 @@ final class TapToTalk {
         /** The listening is over (tap, silence, cap): the run now is asked for its last words. */
         private void finishSession(long id, String by) {
             endedBy = by;
+            if ("tap".equals(by)) doubt.stopAsked(clock.nowMs());
             if (between) { // no run to wait for
                 machine.onFinal(id, "");
                 teardownSession(true);
@@ -2087,14 +2103,31 @@ final class TapToTalk {
         }
 
         private void armFinishTimer(final long id) {
+            armFinishTimer(id, FINISHING_TIMEOUT_MS, true);
+        }
+
+        private void armFinishTimer(final long id, long waitMs, final boolean canExtend) {
             if (finishTimer != null) scheduler.cancel(finishTimer);
             finishTimer = scheduler.postDelayed(() -> {
-                if (machine.isCurrent(id) && machine.state() == State.WORKING) doubt.failed(true);
+                if (!machine.isCurrent(id) || machine.state() != State.WORKING) return;
+                if (canExtend && doubt.openSpeech()) {
+                    if (env.isPhoneLocked()) {
+                        cancel(StopReason.PHONE_LOCKED);
+                        return;
+                    }
+                    if (isCallAudioMode(env.audioMode())) {
+                        cancel(StopReason.CALL);
+                        return;
+                    }
+                    armFinishTimer(id, FINISHING_EXTRA_MS, false);
+                    return;
+                }
+                doubt.failed(true);
                 if (machine.onFinishTimeout(id)) {
                     teardownSession(true);
                     emit();
                 }
-            }, FINISHING_TIMEOUT_MS);
+            }, waitMs);
         }
 
         private void cancelSilentTimer() {
@@ -2123,6 +2156,7 @@ final class TapToTalk {
                 toSend = false;
             } else if (hadActive) {
                 endedBy = "tap";
+                doubt.stopAsked(clock.nowMs());
             }
             machine.cancelNow(reason == null ? StopReason.SCREEN_LEFT : reason);
             if (hadActive) teardownSession(true);
@@ -2163,11 +2197,12 @@ final class TapToTalk {
         private void teardownSession(boolean destroyRecognizer) {
             long id = activeSessionId;
             State state = machine.state();
+            String doubtReason = doubt.decide();
             toSend = ("tap".equals(endedBy) || "silence".equals(endedBy)) && state == State.READY
-                    && !machine.words().isEmpty() && doubt.reason() == null;
+                    && !machine.words().isEmpty() && doubtReason == null;
             Snapshot end = machine.snapshot("");
             // (left, locked or cancelled: nothing to tell)
-            if (doubt.reason() != null && (endedBy != null || end.stopReason == null)) machine.doubted();
+            if (doubtReason != null && (endedBy != null || end.stopReason == null)) machine.doubted();
             String why = endedBy != null && state == State.NOTHING_HEARD ? "no speech (" + endedBy + ")"
                     : endedBy != null && state == State.READY ? endedBy
                     : end.stopReason == StopReason.SCREEN_LEFT || end.stopReason == StopReason.PHONE_LOCKED
@@ -2287,6 +2322,7 @@ final class TapToTalk {
                 @Override public void onError(int errorCode) { callbacks.onError(errorCode); }
                 @Override public void onEndOfSpeech() { callbacks.onEndOfSpeech(); }
                 @Override public void onLevel(float level) { callbacks.onLevel(level); }
+                @Override public void onRms(float rmsDb) { callbacks.onRms(rmsDb); }
                 @Override public void onCancelled() { callbacks.onCancelled(); }
                 @Override public void onSpeech(boolean began) { callbacks.onSpeech(began); }
                 @Override public void onSegment(String text) { callbacks.onSegment(text); }

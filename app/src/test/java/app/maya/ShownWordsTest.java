@@ -419,4 +419,66 @@ public class ShownWordsTest {
         assertTrue(chinese.lost());
         assertFalse(ShownWords.isLoss(zh, zh));
     }
+
+    @Test
+    public void smallWordInReplacedStretchCountsAsGone() {
+        // Live case: "which day of the week" -> "which date"
+        assertTrue(ShownWords.isLoss("which day of the week", "which date"));
+        // At the start
+        String startBefore = "which day of the week is the science museum least crowded";
+        String startAfter = "which date is the science museum least crowded";
+        assertTrue(ShownWords.isLoss(startBefore, startAfter));
+        assertTrue(ShownWords.isLoss(
+                "day of the week is least crowded at the science museum",
+                "date is least crowded at the science museum"));
+        ShownWords atStart = new ShownWords();
+        assertEquals(startBefore, atStart.partial(startBefore));
+        assertTrue(atStart.finalResult(startAfter).startsWith(startBefore));
+        assertTrue(atStart.lost());
+        assertEquals("", atStart.open());
+
+        // In the middle
+        String midBefore = "please tell me which day of the week is least crowded";
+        String midAfter = "please tell me which date is least crowded";
+        assertTrue(ShownWords.isLoss(midBefore, midAfter));
+        ShownWords inMiddle = new ShownWords();
+        assertEquals(midBefore, inMiddle.partial(midBefore));
+        assertTrue(inMiddle.finalResult(midAfter).startsWith(midBefore));
+        assertTrue(inMiddle.lost());
+        assertEquals("", inMiddle.open());
+
+        // At the end
+        String endBefore = "please tell me which day of the week";
+        String endAfter = "please tell me which date";
+        assertTrue(ShownWords.isLoss(endBefore, endAfter));
+        assertTrue(ShownWords.isLoss("please tell me which day of the week is", endAfter));
+        ShownWords atEnd = new ShownWords();
+        assertEquals(endBefore, atEnd.partial(endBefore));
+        assertTrue(atEnd.finalResult(endAfter).startsWith(endBefore));
+        assertTrue(atEnd.lost());
+        assertEquals("", atEnd.open());
+    }
+
+    @Test
+    public void shortRewritesAndNumberFormsAreStillNotALoss() {
+        assertFalse(ShownWords.isLoss("twenty five", "25"));
+        assertFalse(ShownWords.isLoss("five hundred rupees", "500 rupees"));
+        assertFalse(ShownWords.isLoss("send five hundred rupees tomorrow", "send 500 rupees tomorrow"));
+        assertFalse(ShownWords.isLoss("going to", "gonna"));
+        assertFalse(ShownWords.isLoss("I am going to call later", "I am gonna call later"));
+        assertFalse(ShownWords.isLoss(
+                "meet them outside after the science museum opening hours tonight",
+                "see you after the science museum opening hours tonight"));
+        assertFalse(ShownWords.isLoss(
+                "please tell me the day of the week for the museum",
+                "please tell me which date for the museum"));
+        ShownWords gonna = new ShownWords();
+        gonna.partial("I am going to call later");
+        assertEquals("I am gonna call later", gonna.finalResult("I am gonna call later"));
+        assertFalse(gonna.lost());
+        ShownWords rupees = new ShownWords();
+        rupees.partial("send five hundred rupees tomorrow");
+        assertEquals("send 500 rupees tomorrow", rupees.finalResult("send 500 rupees tomorrow"));
+        assertFalse(rupees.lost());
+    }
 }

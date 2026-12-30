@@ -223,7 +223,10 @@ final class ChatCards {
         }
     }
 
-    /** One live block showing the chat's saved waiting list: items in order with Remove, Change/After for unclear, and Continue when paused. */
+    /**
+     * One live block showing the chat's saved waiting list: items in order with Remove, Change/After for unclear
+     * ones while their job runs (Remove/Do it once it ended, see JobWait), and Continue when paused.
+     */
     static void jobQueue(Context c, Sessions.Session ses, LinearLayout list, MayaChatStyle st) {
         if (ses == null || !ses.parent.isEmpty() || !ses.member.isEmpty()) return;
         java.util.List<JobWait.Item> snap;
@@ -256,7 +259,8 @@ final class ChatCards {
             top.setGravity(Gravity.CENTER_VERTICAL);
             String badge = it.state == JobWait.State.RUNNING ? c.getString(R.string.maya_queue_running)
                     : it.state == JobWait.State.NOT_FINISHED ? c.getString(R.string.maya_queue_not_finished)
-                    : it.state == JobWait.State.UNCLEAR ? c.getString(R.string.maya_queue_unclear)
+                    : it.state == JobWait.State.UNCLEAR ? c.getString(it.jobOver ? R.string.maya_queue_unclear_ended
+                    : R.string.maya_queue_unclear)
                     : c.getString(R.string.maya_queue_waiting);
             String line = badge + " · " + it.text;
             TextView tv = st != null
@@ -265,7 +269,7 @@ final class ChatCards {
             tv.setMaxLines(3);
             tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             top.addView(tv, weight1());
-            if (it.state != JobWait.State.RUNNING) {
+            if (it.state != JobWait.State.RUNNING && !(it.state == JobWait.State.UNCLEAR && it.jobOver)) {
                 ImageButton rm = st != null
                         ? st.iconButton(c, R.drawable.ms_close, c.getString(R.string.maya_queue_remove), st.muted)
                         : iconButton(c, R.drawable.ms_close, c.getString(R.string.maya_queue_remove), MUTED);
@@ -275,7 +279,29 @@ final class ChatCards {
             }
             rowBox.addView(top, full());
 
-            if (it.state == JobWait.State.UNCLEAR) {
+            if (it.state == JobWait.State.UNCLEAR && it.jobOver) { // its job ended first: it waits for the owner's tap
+                LinearLayout pick = st != null ? new FitRow(c, dp(c, 8)) : row(c);
+                pick.setPaddingRelative(0, dp(c, 6), 0, dp(c, 2));
+                Button rmb = st != null ? st.outlinedButton(c, c.getString(R.string.maya_queue_remove))
+                        : button(c, c.getString(R.string.maya_queue_remove), false);
+                rmb.setOnClickListener(v -> {
+                    CodexLive.stopSpeech();
+                    hub.jobQueueRemove(ses, it.id);
+                });
+                Button doIt = st != null ? st.mainButton(c, c.getString(R.string.maya_queue_do_it))
+                        : button(c, c.getString(R.string.maya_queue_do_it), true);
+                doIt.setOnClickListener(v -> {
+                    CodexLive.stopSpeech();
+                    String err = hub.jobQueueDoIt(ses, it.id);
+                    if (err != null) Toast.makeText(c, err, Toast.LENGTH_LONG).show();
+                });
+                int bh = st != null ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(c, 40);
+                pick.addView(rmb, new LinearLayout.LayoutParams(0, bh, 1));
+                LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(0, bh, 1);
+                dp2.setMarginStart(dp(c, 8));
+                pick.addView(doIt, dp2);
+                rowBox.addView(pick, full());
+            } else if (it.state == JobWait.State.UNCLEAR) {
                 LinearLayout pick = st != null ? new FitRow(c, dp(c, 8)) : row(c);
                 pick.setPaddingRelative(0, dp(c, 6), 0, dp(c, 2));
                 Button ch = st != null ? st.outlinedButton(c, c.getString(R.string.maya_queue_change_this))

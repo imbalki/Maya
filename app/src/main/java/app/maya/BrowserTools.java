@@ -490,7 +490,7 @@ final class BrowserTools {
         String[] page = Browser.page(key);
         String title = page == null ? null : page[1];
         String content = draft == null || draft.trim().isEmpty() ? null : draft.trim();
-        return new Guard.ScreenSnap(host(key), title, content, button, null, null);
+        return new Guard.ScreenSnap(host(key), title, content, button, null, null, page != null, true);
     }
 
     /** The site of the chat's tab, for cards and messages ("amazon.de"). */
