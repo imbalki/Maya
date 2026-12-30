@@ -31,13 +31,18 @@ import java.io.File;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** The phone-control tools exposed to the agents (Claude Code, Codex, OpenCode, Antigravity, Grok, Copilot, Pi, Mistral Vibe, Muse Code) over
  *  MCP. */
@@ -3990,9 +3995,27 @@ final class Tools {
         return draftFrom(findComposeInput());
     }
 
+    /** Usual placeholder hints of an empty message or caption box (some apps report them in getText() with isShowingHintText false). */
+    private static final Pattern BOX_HINT = Pattern.compile(
+            "(?i)^(?:(?:type|write|enter|send)\\s+(?:a\\s+)?)?(?:text\\s+|rcs\\s+|sms\\s+|chat\\s+)?message$"
+                    + "|^(?:add\\s+(?:a\\s+)?|write\\s+(?:a\\s+)?)?caption$"
+                    + "|^(?:write\\s+(?:a\\s+)?)?reply$"
+                    + "|^say\\s+something$");
+
+    static boolean isBoxHint(String text, String hint) {
+        String t = Guard.cleanText(text);
+        if (t == null) return true;
+        String h = Guard.cleanText(hint);
+        if (h != null && t.equalsIgnoreCase(h)) return true;
+        String norm = t.replaceAll("[.\u2026]+$", "").trim();
+        return BOX_HINT.matcher(norm).matches();
+    }
+
     static String draftFrom(AccessibilityNodeInfo field) {
-        CharSequence text = field == null || field.isShowingHintText() ? null : field.getText();
-        return text == null ? null : text.toString();
+        if (field == null || field.isShowingHintText()) return null;
+        String text = Guard.cleanText(str(field.getText()));
+        if (text == null || isBoxHint(text, str(field.getHintText()))) return null;
+        return text;
     }
 
     /** Draft for the send-mark compare: null if the box can't be read. */
@@ -4398,9 +4421,12 @@ final class Tools {
         }
         AccessibilityNodeInfo field = findComposeInput(target.root, browserApp);
         String text = draftFrom(field);
-        AttachSeen att = composeAttachFrom(field);
+        AttachSeen att = composeAttachFrom(field, browserApp ? null : target.root, targetPkg);
+        String receiver = browserApp ? null : findChatReceiver(target.root, targetPkg, winTitle, att.pictures > 0);
+        boolean textReadable = field != null || att.emptyCaption;
         return new SnapRead(mayaOverlay, mayaApp, targetActive, splitScreen,
-                new Guard.ScreenSnap(targetPkg, title, text, button, att.present, att.name, true, browserApp, field != null));
+                new Guard.ScreenSnap(targetPkg, title, receiver, text, button, att.present, att.name, att.pictures,
+                        true, browserApp, textReadable, null));
     }
 
     /** Visible WebView title inside root (text, else description), or null. */
@@ -4574,10 +4600,12 @@ final class Tools {
         return list != null && list.contains(act);
     }
 
-    /** What the compose area shows: an attached file, none, or Maya can't tell. */
+    /** What the compose area shows: an attached file or picture(s), none, or Maya can't tell. */
     static final class AttachSeen {
         Boolean present;
         String name;
+        int pictures;
+        boolean emptyCaption;
         static AttachSeen unsure() {
             AttachSeen a = new AttachSeen();
             return a;
@@ -4594,16 +4622,463 @@ final class Tools {
     }
 
     static AttachSeen composeAttachFrom(AccessibilityNodeInfo field) {
+        return composeAttachFrom(field, null, null);
+    }
+
+    static AttachSeen composeAttachFrom(AccessibilityNodeInfo field, AccessibilityNodeInfo root, String pkg) {
+        AttachSeen seen;
         try {
-            if (field == null) return AttachSeen.unsure();
-            AccessibilityNodeInfo area = field;
-            for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
-            AttachSeen seen = AttachSeen.none();
-            walkComposeAttach(area, seen);
-            return seen;
+            if (field == null) {
+                seen = AttachSeen.unsure();
+            } else {
+                AccessibilityNodeInfo area = field;
+                for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
+                seen = AttachSeen.none();
+                walkComposeAttach(area, seen);
+            }
         } catch (Exception e) {
-            return AttachSeen.unsure();
+            seen = AttachSeen.unsure();
         }
+        if (seen.name == null && root != null) {
+            try {
+                detectPictures(root, field, pkg, seen);
+            } catch (Exception ignored) {
+            }
+        }
+        return seen;
+    }
+
+    private static final Pattern PIC_PREVIEW_ID = Pattern.compile(
+            "(?i)(?:^|_)(?:media_preview|photo_preview|image_preview|media_composer|doodle_view|crop_rotate|"
+                    + "view_once|hd_button|caption_entry|caption_layout|send_media|media_thumbnail|"
+                    + "attached_media|attachment_preview|compose_attachment|preview_thumbnail)(?:_|$)");
+    private static final Pattern PIC_PREVIEW_LABEL = Pattern.compile(
+            "(?i)^(?:crop and rotate|view once|set view once|add a caption[.\u2026]*|remove photo|"
+                    + "remove image|remove picture|photo preview|image preview|attached photo|attached image)$");
+    private static final Pattern PIC_COUNT_EXPLICIT = Pattern.compile(
+            "(?i)^(\\d{1,2})\\s+(?:photos?|images?|pictures?)\\s+selected$");
+    private static final Pattern PIC_COUNT_SELECTED = Pattern.compile(
+            "(?i)^(\\d{1,2})\\s+selected$");
+    private static final Pattern PIC_COUNT_SEND = Pattern.compile(
+            "(?i)^send\\s*\\(?(\\d{1,2})\\)?(?:\\s+(?:photos?|images?|pictures?))?$");
+    private static final Pattern CAPTION_HINT_ONLY = Pattern.compile("(?i)^add\\s+(?:a\\s+)?caption[.\u2026]*$");
+
+    private static void detectPictures(AccessibilityNodeInfo root, AccessibilityNodeInfo field, String pkg, AttachSeen seen) {
+        boolean picSeen = false;
+        boolean galleryHint = false;
+        int picCount = 0;
+        if (field != null) {
+            String fid = idTail(field.getViewIdResourceName());
+            String fh = low(field.getHintText());
+            String fd = low(field.getContentDescription());
+            if (fid.contains("caption") || fh.contains("caption") || fd.contains("caption")) {
+                picSeen = true;
+            }
+        }
+        List<ChatNode> nodes = collectChatNodes(root);
+        boolean knownChat = isKnownChatApp(pkg);
+        for (ChatNode cn : nodes) {
+            if (cn.inList) continue;
+            if (!cn.idTail.isEmpty()) {
+                if (PIC_PREVIEW_ID.matcher(cn.idTail).find()) picSeen = true;
+                if (cn.idTail.contains("gallery") || cn.idTail.contains("media_picker") || cn.idTail.contains("photo_picker")) {
+                    galleryHint = true;
+                }
+            }
+            String hint = Guard.cleanText(str(cn.node.getHintText()));
+            for (String s : new String[]{cn.text, cn.desc, hint}) {
+                if (s == null) continue;
+                if (PIC_PREVIEW_LABEL.matcher(s).matches()) {
+                    picSeen = true;
+                    if (field == null && CAPTION_HINT_ONLY.matcher(s).matches()) seen.emptyCaption = true;
+                }
+                Matcher m1 = PIC_COUNT_EXPLICIT.matcher(s);
+                if (m1.matches()) {
+                    picCount = Math.max(picCount, parsePositive(m1.group(1)));
+                } else if (knownChat || galleryHint || picSeen) {
+                    Matcher m2 = PIC_COUNT_SELECTED.matcher(s);
+                    if (m2.matches()) {
+                        picCount = Math.max(picCount, parsePositive(m2.group(1)));
+                    } else {
+                        Matcher m3 = PIC_COUNT_SEND.matcher(s);
+                        if (m3.matches()) picCount = Math.max(picCount, parsePositive(m3.group(1)));
+                    }
+                }
+            }
+        }
+        if (picSeen || picCount > 0) {
+            seen.present = Boolean.TRUE;
+            seen.pictures = picCount > 0 ? picCount : 1;
+        }
+    }
+
+    private static int parsePositive(String s) {
+        try {
+            int v = Integer.parseInt(s);
+            return v > 0 ? v : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    // ------------------------------------------------------------ chat receiver reading (same window only)
+
+    private static final class ChatNode {
+        final AccessibilityNodeInfo node;
+        final ChatNode parent;
+        final String idTail, cls, text, desc;
+        final boolean editable, clickable, scrollable, inList;
+        final int left, top, right, bottom;
+
+        ChatNode(AccessibilityNodeInfo node, ChatNode parent, String idTail, String cls, String text, String desc,
+                 boolean editable, boolean clickable, boolean scrollable, boolean inList, Rect r) {
+            this.node = node;
+            this.parent = parent;
+            this.idTail = idTail;
+            this.cls = cls;
+            this.text = text;
+            this.desc = desc;
+            this.editable = editable;
+            this.clickable = clickable;
+            this.scrollable = scrollable;
+            this.inList = inList;
+            this.left = r.left;
+            this.top = r.top;
+            this.right = r.right;
+            this.bottom = r.bottom;
+        }
+    }
+
+    private static String idTail(String viewId) {
+        if (viewId == null) return "";
+        int slash = viewId.lastIndexOf('/');
+        return (slash >= 0 ? viewId.substring(slash + 1) : viewId).trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isKnownChatApp(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.trim().toLowerCase(Locale.ROOT);
+        return p.equals("com.whatsapp") || p.equals("com.whatsapp.w4b")
+                || p.equals("com.google.android.apps.messaging")
+                || p.equals("com.samsung.android.messaging")
+                || p.equals("org.telegram.messenger") || p.equals("org.telegram.messenger.web")
+                || p.equals("org.thunderdog.challegram");
+    }
+
+    private static final Set<String> HEADER_TITLE_IDS = new HashSet<>(Arrays.asList(
+            "conversation_contact_name", "conversation_title", "composer_title", "chat_title",
+            "action_bar_title", "toolbar_title"));
+    private static final Set<String> RECIPIENT_CHIP_IDS = new HashSet<>(Arrays.asList(
+            "caption_recipients", "recipients", "recipient_name", "recipient_names",
+            "send_media_recipients", "media_recipients", "caption_to", "recipients_text",
+            "recipient_chip", "recipient_chips", "to_recipients", "selected_recipients"));
+    private static final Pattern SUBTITLE_ID = Pattern.compile(
+            "(?i)(?:subtitle|sub_title|status|presence|secondary|members|info|count|badge|time|date|avatar|photo|icon)");
+    private static final Pattern BACK_LABEL = Pattern.compile("(?i)^(?:navigate up|back|go back|up)$");
+    private static final Pattern BACK_ID = Pattern.compile(
+            "(?i)^(?:back|back_button|navigate_up|toolbar_back|action_bar_up|ib_back|up_button)$");
+    private static final Pattern TO_PREFIX = Pattern.compile("(?i)^(?:to:|send to|recipient:)\\s+(.+)$");
+
+    private static final Set<String> NOT_RECEIVER_EXACT = new HashSet<>(Arrays.asList(
+            "whatsapp", "whatsapp business", "messages", "google messages", "samsung messages",
+            "telegram", "signal", "messenger", "chats", "chat", "calls", "updates", "status",
+            "communities", "contacts", "settings", "gallery", "camera", "photos", "recents",
+            "recent", "all media", "media", "albums", "select", "selected", "send to", "forward to",
+            "new chat", "new message", "new group", "share", "preview", "edit", "home", "inbox",
+            "search", "online", "offline", "typing", "recording", "connecting", "waiting for network",
+            "back", "navigate up", "go back", "up", "close", "cancel", "done", "ok", "okay", "send",
+            "attach", "call", "voice call", "video call", "audio call", "more options", "more", "menu",
+            "emoji", "stickers", "sticker", "gif", "voice message", "record voice message", "hd",
+            "crop", "crop and rotate", "rotate", "draw", "text", "filter", "filters", "view once",
+            "add", "add more", "delete", "remove", "forward", "reply", "copy", "info", "mute",
+            "unmute", "new", "save", "today", "yesterday", "just now", "now", "you", "bot",
+            "rcs chat", "sms", "mms", "texting", "encrypted", "end-to-end encrypted", "archived",
+            "starred", "pinned"));
+
+    private static final Pattern NOT_RECEIVER_PAT = Pattern.compile(
+            "(?i)^(?:last seen|active |tap here|click here|view contact|business account|official business|"
+                    + "typing|recording|calling|ringing|texting with|chatting with|end-to-end|"
+                    + "messages and calls|search |filter ).*"
+                    + "|.*,\\s*you$"
+                    + "|^\\d{1,2}:\\d{2}(?:\\s*[ap]\\.?m\\.?)?$"
+                    + "|^\\d+\\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)(?:\\s+ago)?$"
+                    + "|^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(?:day)?$"
+                    + "|^\\d{1,4}(?:\\s*/\\s*\\d{1,4})?$"
+                    + "|^\\d+\\s+(?:members?|subscribers?|participants?|online|photos?|videos?|images?|pictures?|items?|files?|selected|unread|messages?|chats?).*");
+
+    static boolean isNotReceiverName(String raw) {
+        String t = Guard.cleanText(raw);
+        if (t == null || t.length() > 80 || t.contains("\n")) return true;
+        String low = t.toLowerCase(Locale.ROOT);
+        if (low.contains("http://") || low.contains("https://") || low.startsWith("www.")) return true;
+        if (isBoxHint(t, null)) return true;
+        String norm = low.replaceAll("[.\u2026:]+$", "").trim();
+        if (norm.isEmpty() || NOT_RECEIVER_EXACT.contains(norm)) return true;
+        if (NOT_RECEIVER_PAT.matcher(t).matches()) return true;
+        boolean hasAlnum = false;
+        for (int i = 0; i < t.length(); i++) {
+            if (Character.isLetterOrDigit(t.charAt(i))) {
+                hasAlnum = true;
+                break;
+            }
+        }
+        return !hasAlnum;
+    }
+
+    private static List<ChatNode> collectChatNodes(AccessibilityNodeInfo root) {
+        List<ChatNode> out = new ArrayList<>();
+        if (root == null) return out;
+        walkChatNodes(root, null, false, out, new int[]{500});
+        return out;
+    }
+
+    private static void walkChatNodes(AccessibilityNodeInfo n, ChatNode parent, boolean inList,
+                                      List<ChatNode> out, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        String cls = low(n.getClassName());
+        if (Settle.WEB.equalsIgnoreCase(cls)) return;
+        String id = idTail(n.getViewIdResourceName());
+        String text = n.isShowingHintText() ? null : Guard.cleanText(str(n.getText()));
+        String desc = Guard.cleanText(str(n.getContentDescription()));
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        boolean listHere = inList || isMessageList(cls, id, n.isScrollable());
+        ChatNode cn = new ChatNode(n, parent, id, cls, text, desc, n.isEditable(), n.isClickable(),
+                n.isScrollable(), inList, r);
+        out.add(cn);
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            walkChatNodes(c, cn, listHere, out, left);
+        }
+    }
+
+    private static boolean isMessageList(String cls, String idTail, boolean scrollable) {
+        if (idTail.contains("recipient")) return false;
+        return cls.contains("recyclerview") || cls.contains("listview") || scrollable;
+    }
+
+    /**
+     * Reads the open chat's receiver name (person or group) from the same app window: known header/recipient IDs,
+     * toolbar title beside Back above the messages, or a recipient chip in a full-screen picture preview.
+     * Never guesses: returns null unless exactly one clear name stands there.
+     */
+    static String findChatReceiver(AccessibilityNodeInfo root, String pkg, String winTitle, boolean hasPicture) {
+        if (root == null) return null;
+        List<ChatNode> nodes = collectChatNodes(root);
+        if (nodes.isEmpty()) return null;
+        ChatNode rootCn = nodes.get(0);
+        int winTop = rootCn.top, winBottom = rootCn.bottom;
+        boolean hasBounds = winBottom > winTop;
+        boolean knownChat = isKnownChatApp(pkg);
+
+        // Strategy 1A: known chat header title IDs (outside message lists, non-editable)
+        List<String> byHeaderId = new ArrayList<>();
+        for (ChatNode cn : nodes) {
+            if (cn.editable || cn.inList || cn.idTail.isEmpty()) continue;
+            boolean match = HEADER_TITLE_IDS.contains(cn.idTail)
+                    || (knownChat && "title".equals(cn.idTail) && insideToolbar(cn));
+            if (!match) continue;
+            String cand = cn.text != null ? cn.text : (isPlainTitleView(cn) ? cn.desc : null);
+            if (cand != null && !isNotReceiverName(cand)) addUniqueName(byHeaderId, cand);
+        }
+        if (byHeaderId.size() == 1) return byHeaderId.get(0);
+        if (byHeaderId.size() > 1) return null;
+
+        // Strategy 1B: known recipient chip IDs (e.g. WhatsApp full-screen picture preview)
+        List<String> byChipId = new ArrayList<>();
+        for (ChatNode cn : nodes) {
+            if (cn.editable || cn.idTail.isEmpty() || !RECIPIENT_CHIP_IDS.contains(cn.idTail)) continue;
+            if (cn.text != null) {
+                String cand = stripToPrefix(cn.text);
+                if (!isNotReceiverName(cand)) addUniqueName(byChipId, cand);
+            } else {
+                for (ChatNode child : nodes) {
+                    if (child == cn || child.editable || !isDescendant(child, cn) || child.text == null) continue;
+                    String cand = stripToPrefix(child.text);
+                    if (!isNotReceiverName(cand)) addUniqueName(byChipId, cand);
+                }
+            }
+        }
+        if (byChipId.size() == 1) return byChipId.get(0);
+        if (byChipId.size() > 1) return null;
+
+        // Strategy 2: open chat header — toolbar title beside Back, above the messages
+        ChatNode back = findHeaderBack(nodes, winTop, winBottom, hasBounds);
+        if (back != null) {
+            ChatNode header = findHeaderContainer(back, rootCn, nodes);
+            List<ChatNode> cands = new ArrayList<>();
+            if (header != null) {
+                for (ChatNode cn : nodes) {
+                    if (cn == header || cn == back || isDescendant(cn, back) || !isDescendant(cn, header)) continue;
+                    if (isHeaderTitleCandidate(cn)) cands.add(cn);
+                }
+            } else if (hasBounds) {
+                int bandBottom = Math.max(back.bottom + 24, winTop + (winBottom - winTop) / 6);
+                for (ChatNode cn : nodes) {
+                    if (cn == back || cn.top >= bandBottom || cn.left < back.right - 8) continue;
+                    if (isHeaderTitleCandidate(cn)) cands.add(cn);
+                }
+            }
+            String picked = pickSingleHeaderTitle(cands, hasBounds, knownChat || isToolbarNode(header));
+            if (picked != null) return picked;
+        }
+
+        // Strategy 3A: explicit "To: <name>" / "Send to <name>" / "Recipient: <name>" chip outside message lists
+        List<String> explicitTo = new ArrayList<>();
+        for (ChatNode cn : nodes) {
+            if (cn.editable || cn.inList) continue;
+            for (String s : new String[]{cn.text, cn.desc}) {
+                if (s == null) continue;
+                Matcher m = TO_PREFIX.matcher(s);
+                if (m.matches()) {
+                    String cand = Guard.cleanText(m.group(1));
+                    if (cand != null && !isNotReceiverName(cand)) addUniqueName(explicitTo, cand);
+                }
+            }
+        }
+        if (explicitTo.size() == 1) return explicitTo.get(0);
+        if (explicitTo.size() > 1) return null;
+
+        // Strategy 3B: full-screen picture preview bottom recipient chip in known messaging apps
+        if (knownChat && hasPicture) {
+            int bottomBand = hasBounds ? winTop + (winBottom - winTop) * 6 / 10 : Integer.MIN_VALUE;
+            List<String> chips = new ArrayList<>();
+            for (ChatNode cn : nodes) {
+                if (cn.editable || cn.inList || cn.text == null) continue;
+                if (hasBounds && cn.top < bottomBand) continue;
+                if (cn.cls.contains("imageview") || cn.cls.contains("imagebutton")) continue;
+                if (cn.idTail.contains("caption") || cn.idTail.contains("send") || cn.idTail.contains("entry")
+                        || SUBTITLE_ID.matcher(cn.idTail).find()) continue;
+                String cand = stripToPrefix(cn.text);
+                if (!isNotReceiverName(cand)) addUniqueName(chips, cand);
+            }
+            if (chips.size() == 1) return chips.get(0);
+        }
+        return null;
+    }
+
+    private static boolean isToolbarNode(ChatNode n) {
+        if (n == null) return false;
+        return n.cls.contains("toolbar") || n.cls.contains("actionbar")
+                || n.idTail.contains("toolbar") || n.idTail.contains("action_bar")
+                || n.idTail.contains("actionbar") || n.idTail.contains("appbar")
+                || n.idTail.contains("header") || n.idTail.contains("top_bar")
+                || n.idTail.contains("title_bar");
+    }
+
+    private static boolean insideToolbar(ChatNode n) {
+        ChatNode p = n == null ? null : n.parent;
+        for (int i = 0; p != null && i < 4; i++, p = p.parent) {
+            if (isToolbarNode(p)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isPlainTitleView(ChatNode cn) {
+        return !cn.cls.contains("button") && !cn.cls.contains("imageview");
+    }
+
+    private static ChatNode findHeaderBack(List<ChatNode> nodes, int winTop, int winBottom, boolean hasBounds) {
+        int topBand = hasBounds ? winTop + (winBottom - winTop) / 4 : Integer.MAX_VALUE;
+        for (ChatNode cn : nodes) {
+            if (cn.editable || cn.inList) continue;
+            if (hasBounds && cn.top >= topBand) continue;
+            boolean isBack = (cn.desc != null && BACK_LABEL.matcher(cn.desc).matches())
+                    || (cn.text != null && BACK_LABEL.matcher(cn.text).matches())
+                    || (!cn.idTail.isEmpty() && BACK_ID.matcher(cn.idTail).matches());
+            if (isBack) return cn;
+        }
+        return null;
+    }
+
+    private static ChatNode findHeaderContainer(ChatNode back, ChatNode root, List<ChatNode> nodes) {
+        ChatNode p = back.parent;
+        for (int i = 0; p != null && p != root && i < 3; i++, p = p.parent) {
+            if (isToolbarNode(p)) return p;
+        }
+        p = back.parent;
+        for (int i = 0; p != null && p != root && i < 2; i++, p = p.parent) {
+            if (containsMessageList(p, nodes)) return null;
+            if (hasSiblingTitleNode(p, back, nodes)) return p;
+        }
+        return null;
+    }
+
+    private static boolean containsMessageList(ChatNode container, List<ChatNode> nodes) {
+        for (ChatNode cn : nodes) {
+            if (cn != container && isDescendant(cn, container) && cn.inList) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasSiblingTitleNode(ChatNode container, ChatNode back, List<ChatNode> nodes) {
+        for (ChatNode cn : nodes) {
+            if (cn != container && cn != back && !isDescendant(cn, back) && isDescendant(cn, container)
+                    && !cn.editable && cn.text != null) return true;
+        }
+        return false;
+    }
+
+    private static boolean isHeaderTitleCandidate(ChatNode cn) {
+        if (cn.editable || cn.inList) return false;
+        if (cn.cls.contains("imageview") || cn.cls.contains("imagebutton")) return false;
+        if (!cn.idTail.isEmpty() && SUBTITLE_ID.matcher(cn.idTail).find()) return false;
+        String cand = cn.text != null ? cn.text : (isPlainTitleView(cn) ? cn.desc : null);
+        return cand != null && !isNotReceiverName(cand);
+    }
+
+    private static String pickSingleHeaderTitle(List<ChatNode> cands, boolean hasBounds, boolean allowSubtitleBelow) {
+        if (cands.isEmpty()) return null;
+        List<ChatNode> unique = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (ChatNode cn : cands) {
+            String cand = cn.text != null ? cn.text : cn.desc;
+            if (cand == null) continue;
+            boolean dup = false;
+            for (String existing : names) {
+                if (existing.equalsIgnoreCase(cand)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                names.add(cand);
+                unique.add(cn);
+            }
+        }
+        if (names.size() == 1) return names.get(0);
+        if (names.size() == 2 && hasBounds && allowSubtitleBelow) {
+            ChatNode a = unique.get(0), b = unique.get(1);
+            if (b.top < a.top) {
+                ChatNode tmp = a;
+                a = b;
+                b = tmp;
+            }
+            boolean stacked = a.bottom <= b.top + 8 && Math.min(a.right, b.right) > Math.max(a.left, b.left);
+            if (stacked) return a.text != null ? a.text : a.desc;
+        }
+        return null;
+    }
+
+    private static String stripToPrefix(String s) {
+        if (s == null) return null;
+        Matcher m = TO_PREFIX.matcher(s);
+        return m.matches() ? Guard.cleanText(m.group(1)) : Guard.cleanText(s);
+    }
+
+    private static boolean isDescendant(ChatNode node, ChatNode ancestor) {
+        ChatNode p = node == null ? null : node.parent;
+        while (p != null) {
+            if (p == ancestor) return true;
+            p = p.parent;
+        }
+        return false;
+    }
+
+    private static void addUniqueName(List<String> list, String name) {
+        for (String existing : list) {
+            if (existing.equalsIgnoreCase(name)) return;
+        }
+        list.add(name);
     }
 
     private static void walkComposeAttach(AccessibilityNodeInfo n, AttachSeen seen) {

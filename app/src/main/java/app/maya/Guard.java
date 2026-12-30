@@ -1026,9 +1026,11 @@ final class Guard {
      * screen shows them just before the press. A missing field does not match a value. Unreadable is never "same".
      */
     static final class ScreenSnap {
-        final String app, title, text, button, attachName;
+        final String app, title, receiver, text, button, attachName;
         /** null: Maya can't tell; true: an attachment is there; false: none. */
         final Boolean attach;
+        /** > 0 when picture attachment(s) were detected without an explicit filename, else 0. */
+        final int pictures;
         /** True only when the target app's window and tree were readable (and app is known). */
         final boolean readable;
         /** True when the title came from a browser web page (never proof of a receiver). */
@@ -1063,12 +1065,20 @@ final class Guard {
 
         ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
                    boolean readable, boolean pageTitle, boolean textReadable, MailFlow.Draft mail) {
+            this(app, title, null, text, button, attach, attachName, 0, readable, pageTitle, textReadable, mail);
+        }
+
+        ScreenSnap(String app, String title, String receiver, String text, String button, Boolean attach,
+                   String attachName, int pictures, boolean readable, boolean pageTitle, boolean textReadable,
+                   MailFlow.Draft mail) {
             this.app = blankToNull(app);
             this.title = blankToNull(title);
+            this.receiver = blankToNull(receiver);
             this.text = blankToNull(text);
             this.button = blankToNull(button);
             this.attach = attach;
             this.attachName = blankToNull(attachName);
+            this.pictures = Math.max(0, pictures);
             this.readable = readable && this.app != null;
             this.pageTitle = pageTitle;
             this.textReadable = textReadable || this.text != null;
@@ -1076,15 +1086,17 @@ final class Guard {
         }
 
         static ScreenSnap unreadable(String button) {
-            return new ScreenSnap(null, null, null, button, null, null, false, false, false, null);
+            return new ScreenSnap(null, null, null, null, button, null, null, 0, false, false, false, null);
         }
 
         boolean same(ScreenSnap o) {
             if (!readable || o == null || !o.readable || app == null || o.app == null) return false;
             return fieldEq(app, o.app) && fieldEq(title, o.title) && pageTitle == o.pageTitle
+                    && fieldEq(receiver, o.receiver)
                     && fieldEq(text, o.text) && textReadable == o.textReadable
                     && fieldEq(button, o.button)
                     && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName)
+                    && pictures == o.pictures
                     && MailFlow.Draft.same(mail, o.mail);
         }
 
@@ -1093,9 +1105,11 @@ final class Guard {
             boolean afterReadable = o != null && o.readable;
             boolean appDiff = o == null || !fieldEq(app, o.app);
             boolean titleDiff = o == null || !fieldEq(title, o.title) || pageTitle != o.pageTitle;
+            boolean hasReceiver = receiver != null || (o != null && o.receiver != null);
+            boolean receiverDiff = o == null || !fieldEq(receiver, o.receiver);
             boolean textDiff = o == null || !fieldEq(text, o.text) || textReadable != o.textReadable;
             boolean buttonDiff = o == null || !fieldEq(button, o.button);
-            boolean attachDiff = o == null || !java.util.Objects.equals(attach, o.attach);
+            boolean attachDiff = o == null || !java.util.Objects.equals(attach, o.attach) || pictures != o.pictures;
             boolean attachNameDiff = o == null || !fieldEq(attachName, o.attachName);
             boolean hasMail = mail != null || (o != null && o.mail != null);
             boolean mailDiff = o == null || !MailFlow.Draft.same(mail, o.mail);
@@ -1107,6 +1121,7 @@ final class Guard {
                     + " button=" + yn(buttonDiff)
                     + " attach=" + yn(attachDiff)
                     + " attachName=" + yn(attachNameDiff)
+                    + (hasReceiver ? " receiver=" + yn(receiverDiff) : "")
                     + (hasMail ? " mail=" + yn(mailDiff) : "");
         }
 
@@ -1148,6 +1163,7 @@ final class Guard {
                                String unknownWho, String unknownText, String withAttach, String unknownAttach) {
         if (s != null && s.mail != null) return MailFlow.cardText(place, s.mail, quote);
         String app = cleanText(place);
+        String receiver = s == null ? null : cleanText(s.receiver);
         String title = s == null ? null : cleanText(s.title);
         if (app != null && title != null && title.equalsIgnoreCase(app)) title = null;
         boolean pageOnly = s != null && s.pageTitle;
@@ -1156,13 +1172,19 @@ final class Guard {
         if (pageOnly) {
             if (title != null) b.append("Page: ").append(title).append('\n');
             b.append(unknownWho);
+        } else if (receiver != null) {
+            b.append("To: ").append(receiver);
         } else {
             b.append(title != null ? title : unknownWho);
         }
         String q = cleanText(quote);
         if (q != null) b.append('\n').append(q);
         else if (unknownText != null && (s == null || !s.textReadable)) b.append('\n').append(unknownText);
-        if (s != null && Boolean.TRUE.equals(s.attach)) {
+        if (s != null && s.pictures > 0) {
+            String pic = s.pictures == 1 ? "1 picture" : s.pictures + " pictures";
+            if (q == null && s.textReadable) pic += " (no caption)";
+            b.append('\n').append(pic);
+        } else if (s != null && Boolean.TRUE.equals(s.attach)) {
             String att = cleanText(s.attachName);
             b.append('\n').append(att != null ? "with " + att : withAttach);
         } else if (s == null || s.attach == null) {
