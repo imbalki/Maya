@@ -294,4 +294,28 @@ public class CardLayoutTest {
         assertTrue(longCard.moreBelow);
         assertNeverHiddenCut("confirm long", longCard, room, fixed, 820, null, moreH);
     }
+
+    @Test
+    public void smsCardStringHasNoBlankGapAndBothScreensWireTextFirstPlan() throws Exception {
+        String xml = TestFiles.read("src/main/res/values/strings_maya.xml");
+        assertTrue("SMS card puts quoted message directly under receiver line",
+                xml.contains("<string name=\"maya_direct_card\">Send a text to %1$s?\\n\u201c%2$s\u201d</string>"));
+        assertFalse("SMS card has no blank-line gap before message",
+                xml.contains("Send a text to %1$s?\\n\\n"));
+        assertTrue("More below sign exists in strings",
+                xml.contains("name=\"card_more_below\">More below"));
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("Bubble uses CardLayout.plan", bubble.contains("CardLayout.plan("));
+        assertTrue("Bubble pairs choices via CardViews", bubble.contains("CardViews.packOptionRows("));
+        assertTrue("Bubble wires More below signs", bubble.contains("CardViews.moreBelowView(")
+                && bubble.contains("CardViews.syncMoreSign("));
+
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("ChatActivity uses CardLayout.plan", chat.contains("CardLayout.plan("));
+        assertTrue("ChatActivity pairs choices via CardViews", chat.contains("CardViews.packOptionRows("));
+        assertTrue("ChatActivity wires More below signs", chat.contains("CardViews.moreBelowView(")
+                && chat.contains("CardViews.syncMoreSign("));
+        assertTrue("ChatActivity accounts for liveBar in cardRoom", chat.contains("c == liveBar"));
+    }
 }

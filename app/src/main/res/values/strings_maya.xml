@@ -30,12 +30,13 @@
     <string name="maya_contact_card_call">Call %1$s?</string>
     <string name="maya_contacts_while_using">Choose “While using the app” so Maya can keep working.</string>
     <string name="maya_direct_who">%1$s · %2$s</string>
-    <string name="maya_direct_card">Send a text to %1$s?\n\n“%2$s”</string>
+    <string name="maya_direct_card">Send a text to %1$s?\n“%2$s”</string>
     <string name="maya_needs_ok">Maya needs your OK</string>
     <string name="maya_direct_again">The same text was already sent.</string>
     <string name="maya_direct_maybe">An earlier try may already have gone out.</string>
     <string name="maya_direct_change">Change</string>
-    <string name="maya_direct_new_words">Write the new text for %1$s. It says now:\n\n“%2$s”</string>
+    <string name="maya_direct_new_words">Write the new text for %1$s. It says now:\n“%2$s”</string>
+    <string name="card_more_below">More below ↓</string>
     <string name="maya_direct_write">Write new words</string>
     <string name="maya_direct_use">Use these words</string>
     <string name="maya_direct_keep">Keep these words</string>

@@ -101,9 +101,17 @@ final class Bubble implements ChatHub.Listener {
     private ScrollView scroll;
     /** The messages' scroll view with its "to the end" arrow over it (Ui.withJumpToEnd): what the panel shows or hides. */
     private View scrollFrame;
-    /** The card's own scrolling parts: the question text and the answers, each capped so the buttons stay in view. */
-    private ScrollView cardTextScroll, cardOptionsScroll;
-    private int cardTextMax, cardOptionsMax;
+    /** The card's own scrolling parts: whole body, text and choices, planned via CardLayout. */
+    private ScrollView cardBodyScroll, cardTextScroll, cardOptionsScroll;
+    private LinearLayout cardLabelRow;
+    private TextView cardOptionsMore, cardBodyMore;
+    private int cardBodyMax, cardTextMax, cardOptionsMax;
+    private final java.util.List<Button> cardOptionButtons = new java.util.ArrayList<>();
+    private int cardOptionsMeasuredWidth = -1;
+    private int[] cardOptionSingleHeights, cardOptionWidths;
+    private String cardOptionsRowsKey = "single";
+    private boolean cardOptionsMoreActive, cardBodyMoreActive;
+    private Runnable cardApplyPosted;
     private TextView header, confirmText, confirmLabel, heardLabel;
     private LinearLayout confirmOptions, confirmRow, countdownRow, heardRow;
     private android.widget.ProgressBar countdownBar;
@@ -529,62 +537,130 @@ final class Bubble implements ChatHub.Listener {
         panel = new LinearLayout(svc) {
             @Override
             protected void onMeasure(int w, int h) {
-                cardTextMax = 0;
-                cardOptionsMax = 0;
+                if (confirmCard != null && confirmCard.getVisibility() == VISIBLE && cardBodyScroll != null
+                        && (cardBodyMax != CardLayout.UNBOUNDED || cardTextMax != CardLayout.UNBOUNDED
+                        || cardOptionsMax != CardLayout.UNBOUNDED)) {
+                    confirmCard.forceLayout();
+                    cardBodyScroll.forceLayout();
+                    cardTextScroll.forceLayout();
+                    cardOptionsScroll.forceLayout();
+                }
+                cardBodyMax = CardLayout.UNBOUNDED;
+                cardTextMax = CardLayout.UNBOUNDED;
+                cardOptionsMax = CardLayout.UNBOUNDED;
                 if (stateRoom != Integer.MAX_VALUE) { // (all of it again, if there is room now)
                     stateRoom = Integer.MAX_VALUE;
                     stateScroll.forceLayout();
                 }
                 super.onMeasure(w, h);
-                // the chat's state over the message box, or a card, taller than the room left (landscape, or with the
-                // keyboard up) would push the composer out of the panel: their scrolling parts give up the difference
-                // instead, the state's first
+                // the chat's state over the message box, taller than the room left (landscape, or with the
+                // keyboard up) gives up the difference first
                 int over = over();
                 if (over > 0 && stateScroll != null && stateScroll.getVisibility() == VISIBLE) {
                     stateRoom = Math.max(dp(48), stateScroll.getMeasuredHeight() - over);
                     stateScroll.forceLayout();
                     super.onMeasure(w, h);
-                    over = over();
                 }
                 if (confirmCard == null || confirmCard.getVisibility() != VISIBLE || cardTextScroll == null) return;
-                boolean optsShown = cardOptionsScroll.getVisibility() == VISIBLE && confirmOptions.getChildCount() > 0;
-                int textH = cardTextScroll.getMeasuredHeight();
-                int optH = optsShown ? cardOptionsScroll.getMeasuredHeight() : 0;
-                int total = textH + optH;
-                int budget = total;
-                if (over > 0) budget = Math.max(0, budget - over);
-                int cap = (int) (screen().height() * (changing ? 0.12f : 0.55f));
-                if (budget > cap) budget = cap;
-                if (budget >= total && !changing) return;
-                int[] opts = optsShown ? optionHeights() : new int[0];
-                int[] lim = CardLayout.fit(budget, confirmText.getMeasuredHeight(), opts);
-                if (lim[0] < confirmText.getMeasuredHeight())
-                    lim[0] = CardLayout.wholeLines(lim[0], confirmText.getPaddingTop(), confirmText.getLineHeight());
-                cardTextMax = Math.max(dp(24), lim[0]);
-                cardOptionsMax = Math.max(dp(24), lim[1]);
-                confirmCard.forceLayout();
-                cardTextScroll.forceLayout();
-                cardOptionsScroll.forceLayout();
-                super.onMeasure(w, h);
-            }
-
-            /** Each answer's height as it wants to be (the first two must stay in view when the room allows). */
-            private int[] optionHeights() {
-                boolean side = confirmOptions.getOrientation() == LinearLayout.HORIZONTAL;
-                java.util.List<Integer> hs = new java.util.ArrayList<>();
-                int widest = 0;
-                for (int i = 0; i < confirmOptions.getChildCount(); i++) {
-                    android.view.View c = confirmOptions.getChildAt(i);
-                    if (c.getVisibility() == GONE) continue;
-                    LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) c.getLayoutParams();
-                    int h = c.getMeasuredHeight() + p.topMargin + p.bottomMargin;
-                    if (side) widest = Math.max(widest, h);
-                    else hs.add(h);
+                // Room left for confirmCard inside the panel (the weighted message list may shrink to 0).
+                int panelH = MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED
+                        ? MeasureSpec.getSize(h) : Math.max(1, usable().height() - dp(16) - root.getPaddingBottom());
+                int taken = getPaddingTop() + getPaddingBottom();
+                for (int i = 0; i < getChildCount(); i++) {
+                    View v = getChildAt(i);
+                    if (v == confirmCard || v == scrollFrame || v == listScroll || v.getVisibility() == GONE) continue;
+                    LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) v.getLayoutParams();
+                    taken += v.getMeasuredHeight() + p.topMargin + p.bottomMargin;
                 }
-                if (side) hs.add(widest);
-                int[] out = new int[hs.size()];
-                for (int i = 0; i < out.length; i++) out[i] = hs.get(i);
-                return out;
+                LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) confirmCard.getLayoutParams();
+                int room = CardLayout.cardRoom(panelH, 0, taken, clp.topMargin + clp.bottomMargin);
+                boolean optsShown = cardOptionsScroll.getVisibility() == VISIBLE && !cardOptionButtons.isEmpty();
+                int optWidth = Math.max(1, confirmCard.getMeasuredWidth()
+                        - confirmCard.getPaddingLeft() - confirmCard.getPaddingRight());
+                int moreGap = dp(4);
+                int moreH = CardViews.measureMoreHeight(cardBodyMore, optWidth, moreGap);
+                int[] singleHeights = null, widths = null;
+                boolean measuredOpts = false;
+                if (optsShown) {
+                    if (cardOptionsMeasuredWidth != optWidth || cardOptionSingleHeights == null
+                            || cardOptionSingleHeights.length != cardOptionButtons.size()) {
+                        int[][] m = CardViews.measureOptions(cardOptionButtons, optWidth, dp(6));
+                        cardOptionSingleHeights = m[0];
+                        cardOptionWidths = m[1];
+                        cardOptionsMeasuredWidth = optWidth;
+                        measuredOpts = true;
+                    }
+                    singleHeights = cardOptionSingleHeights;
+                    widths = cardOptionWidths;
+                }
+                int optMoreShownH = cardOptionsMore.getVisibility() != GONE
+                        ? cardOptionsMore.getMeasuredHeight() + moreGap : 0;
+                int bodyMoreShownH = cardBodyMore.getVisibility() != GONE
+                        ? cardBodyMore.getMeasuredHeight() + moreGap : 0;
+                int fixed = confirmCard.getMeasuredHeight()
+                        - cardTextScroll.getMeasuredHeight()
+                        - (optsShown ? cardOptionsScroll.getMeasuredHeight() : 0)
+                        - optMoreShownH - bodyMoreShownH;
+                CardLayout.Plan plan = CardLayout.plan(room, fixed, confirmText.getMeasuredHeight(),
+                        singleHeights, widths, optWidth, dp(6), moreH);
+                boolean wantOptMore = plan.mode == CardLayout.Mode.SCROLL_OPTIONS;
+                boolean wantBodyMore = plan.wholeCardScrolls;
+                if (plan.wholeCardScrolls) {
+                    int bodyChrome = confirmCard.getPaddingTop() + confirmCard.getPaddingBottom()
+                            + (cardLabelRow == null ? 0 : cardLabelRow.getMeasuredHeight());
+                    cardBodyMax = Math.max(dp(48), room - bodyChrome - moreH);
+                    cardTextMax = CardLayout.UNBOUNDED;
+                    cardOptionsMax = CardLayout.UNBOUNDED;
+                } else {
+                    cardBodyMax = CardLayout.UNBOUNDED;
+                    cardTextMax = Math.max(1, plan.textMax);
+                    cardOptionsMax = optsShown ? Math.max(1, plan.optionsMax) : 0;
+                }
+                int[][] wantRows = optsShown && plan.paired ? plan.rows : null;
+                String wantKey = optsShown ? CardViews.rowsKey(wantRows) : cardOptionsRowsKey;
+                boolean needRepack = optsShown && !wantKey.equals(cardOptionsRowsKey);
+                boolean needMoreToggle = wantOptMore != cardOptionsMoreActive || wantBodyMore != cardBodyMoreActive;
+                if (needRepack || needMoreToggle) {
+                    final int[][] rowsToPack = wantRows;
+                    final String keyToSet = wantKey;
+                    final boolean optMore = wantOptMore;
+                    final boolean bodyMore = wantBodyMore;
+                    if (cardApplyPosted != null) confirmCard.removeCallbacks(cardApplyPosted);
+                    cardApplyPosted = () -> {
+                        cardApplyPosted = null;
+                        if (confirmCard == null || confirmCard.getVisibility() != VISIBLE) return;
+                        boolean changed = false;
+                        if (optsShown && !keyToSet.equals(cardOptionsRowsKey) && !cardOptionButtons.isEmpty()) {
+                            CardViews.packOptionRows(svc, confirmOptions, cardOptionButtons, rowsToPack, dp(6), dp(6), false);
+                            cardOptionsRowsKey = keyToSet;
+                            changed = true;
+                        }
+                        if (cardOptionsMoreActive != optMore) {
+                            cardOptionsMoreActive = optMore;
+                            cardOptionsMore.setVisibility(optMore ? VISIBLE : GONE);
+                            changed = true;
+                        }
+                        if (cardBodyMoreActive != bodyMore) {
+                            cardBodyMoreActive = bodyMore;
+                            cardBodyMore.setVisibility(bodyMore ? VISIBLE : GONE);
+                            changed = true;
+                        }
+                        if (changed) confirmCard.requestLayout();
+                        cardOptionsScroll.post(() -> CardViews.syncMoreSign(cardOptionsScroll, cardOptionsMore, cardOptionsMoreActive));
+                        cardBodyScroll.post(() -> CardViews.syncMoreSign(cardBodyScroll, cardBodyMore, cardBodyMoreActive));
+                    };
+                    confirmCard.post(cardApplyPosted);
+                } else if (wantOptMore || wantBodyMore) {
+                    cardOptionsScroll.post(() -> CardViews.syncMoreSign(cardOptionsScroll, cardOptionsMore, cardOptionsMoreActive));
+                    cardBodyScroll.post(() -> CardViews.syncMoreSign(cardBodyScroll, cardBodyMore, cardBodyMoreActive));
+                }
+                if (measuredOpts || plan.wholeCardScrolls || wantOptMore) {
+                    confirmCard.forceLayout();
+                    cardBodyScroll.forceLayout();
+                    cardTextScroll.forceLayout();
+                    cardOptionsScroll.forceLayout();
+                    super.onMeasure(w, h);
+                }
             }
 
             /** How much taller than the panel its parts are, as measured. */
@@ -804,6 +880,13 @@ final class Bubble implements ChatHub.Listener {
         listScroll.setVisibility(View.GONE);
         panel.addView(listScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
+        cardOptionsMeasuredWidth = -1;
+        cardOptionSingleHeights = null;
+        cardOptionWidths = null;
+        cardOptionsRowsKey = "single";
+        cardOptionsMoreActive = false;
+        cardBodyMoreActive = false;
+        cardApplyPosted = null;
         confirmCard = new LinearLayout(svc);
         confirmCard.setOrientation(LinearLayout.VERTICAL);
         confirmCard.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
@@ -816,43 +899,62 @@ final class Bubble implements ChatHub.Listener {
         confirmLabel.setTypeface(st.sans(svc, 600));
         // a card on its own has no header with the panel's X: its own one hides the panel, the card waits in the pill
         LinearLayout labelRow = new LinearLayout(svc);
+        cardLabelRow = labelRow;
         labelRow.setGravity(Gravity.CENTER_VERTICAL);
         labelRow.addView(confirmLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         cardHide = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), st.muted, v -> ownerCollapse());
         cardHide.setVisibility(View.GONE);
         labelRow.addView(cardHide, new LinearLayout.LayoutParams(dp(36), dp(36)));
         confirmCard.addView(labelRow);
+        LinearLayout cardBody = new LinearLayout(svc);
+        cardBody.setOrientation(LinearLayout.VERTICAL);
+        cardBodyScroll = new ScrollView(svc) {
+            @Override
+            protected void onMeasure(int w, int h) {
+                int most = cardBodyMax > 0 ? cardBodyMax : CardLayout.UNBOUNDED;
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, most), MeasureSpec.AT_MOST));
+            }
+        };
+        cardBodyScroll.addView(cardBody, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        confirmCard.addView(cardBodyScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         confirmText = new TextView(svc);
         st.field(confirmText, svc, 14f, 400, st.text, st.text2);
         confirmText.setPaddingRelative(0, dp(6), 0, dp(10));
-        // The question's text scrolls in its own area and the answers in theirs: neither ever pushes the other
-        // out of sight, and the card's buttons below stay fixed (see the panel's onMeasure and CardLayout).
+        // Text gets its full height first; when too long, cardBodyScroll scrolls the whole card as one (CardLayout.plan).
         cardTextScroll = new ScrollView(svc) {
             @Override
             protected void onMeasure(int w, int h) {
-                int most = cardTextMax > 0 ? cardTextMax : (int) (screen().height() * (changing ? 0.12f : 0.5f));
+                int most = cardTextMax > 0 ? cardTextMax : CardLayout.UNBOUNDED;
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, most), MeasureSpec.AT_MOST));
             }
         };
         cardTextScroll.addView(confirmText, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
-        confirmCard.addView(cardTextScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+        cardBody.addView(cardTextScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        // a question's answers, one button each (filled in by showCard)
+        // a question's answers, one button each (filled in by showCard, paired two-in-a-row when helpful)
         confirmOptions = new LinearLayout(svc);
         confirmOptions.setOrientation(LinearLayout.VERTICAL);
         cardOptionsScroll = new ScrollView(svc) {
             @Override
             protected void onMeasure(int w, int h) {
-                int most = cardOptionsMax > 0 ? cardOptionsMax : (int) (screen().height() * 0.5f);
+                int most = cardOptionsMax > 0 ? cardOptionsMax : CardLayout.UNBOUNDED;
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, most), MeasureSpec.AT_MOST));
             }
         };
         cardOptionsScroll.addView(confirmOptions, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
         cardOptionsScroll.setVisibility(View.GONE);
-        confirmCard.addView(cardOptionsScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+        cardBody.addView(cardOptionsScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        cardOptionsMore = CardViews.moreBelowView(svc, st);
+        CardViews.wireScrollMore(cardOptionsScroll, cardOptionsMore);
+        LinearLayout.LayoutParams omp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        omp.topMargin = dp(4);
+        cardBody.addView(cardOptionsMore, omp);
         // unmatched spoken words on a question card: shown with Use this / Say it again while options stay
         heardRow = new LinearLayout(svc);
         heardRow.setOrientation(LinearLayout.VERTICAL);
@@ -880,7 +982,7 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout.LayoutParams heardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         heardLp.topMargin = dp(8);
-        confirmCard.addView(heardRow, heardLp);
+        cardBody.addView(heardRow, heardLp);
         // a notification rule's countdown: the card approves itself when it runs out; a tap stops it
         countdownRow = new LinearLayout(svc);
         countdownRow.setOrientation(LinearLayout.VERTICAL);
@@ -898,7 +1000,7 @@ final class Bubble implements ChatHub.Listener {
         countdownRow.addView(countdownText);
         countdownRow.setOnClickListener(v -> stopCountdown());
         countdownRow.setVisibility(View.GONE);
-        confirmCard.addView(countdownRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        cardBody.addView(countdownRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout row = new FitRow(svc, dp(8)); // (stacked when the buttons don't fit: issue #69)
         confirmRow = row;
         row.setGravity(Gravity.END);
@@ -931,8 +1033,14 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         alp.setMarginStart(dp(8));
         row.addView(approve, alp);
-        confirmCard.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+        cardBody.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        cardBodyMore = CardViews.moreBelowView(svc, st);
+        CardViews.wireScrollMore(cardBodyScroll, cardBodyMore);
+        LinearLayout.LayoutParams bmp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        bmp.topMargin = dp(4);
+        confirmCard.addView(cardBodyMore, bmp);
         confirmCard.setVisibility(View.GONE);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -3964,8 +4072,23 @@ final class Bubble implements ChatHub.Listener {
         askOptions = options;
         String label = svc.getString(asking ? R.string.card_label_question : R.string.card_label_approval);
         setCardLabel(cardChat == null ? otherLabel(label) : label);
-        confirmOptions.removeAllViews();
-        if (asking) for (String o : options) confirmOptions.addView(optionButton(o, false,
+        if (cardApplyPosted != null) {
+            confirmCard.removeCallbacks(cardApplyPosted);
+            cardApplyPosted = null;
+        }
+        cardOptionButtons.clear();
+        cardOptionsMeasuredWidth = -1;
+        cardOptionSingleHeights = null;
+        cardOptionWidths = null;
+        cardOptionsRowsKey = "single";
+        cardOptionsMoreActive = false;
+        cardBodyMoreActive = false;
+        if (cardOptionsMore != null) cardOptionsMore.setVisibility(View.GONE);
+        if (cardBodyMore != null) cardBodyMore.setVisibility(View.GONE);
+        if (cardBodyScroll != null) cardBodyScroll.scrollTo(0, 0);
+        if (cardTextScroll != null) cardTextScroll.scrollTo(0, 0);
+        if (cardOptionsScroll != null) cardOptionsScroll.scrollTo(0, 0);
+        if (asking) for (String o : options) cardOptionButtons.add(optionButton(o, false,
                 v -> answerOption(card.id, o, CardAnswer.Origin.TAP)));
         layoutOptions();
         cardOptionsScroll.setVisibility(asking ? View.VISIBLE : View.GONE);
@@ -4254,25 +4377,23 @@ final class Bubble implements ChatHub.Listener {
     private Button optionButton(String label, boolean muted, View.OnClickListener onClick) {
         Button b = actionButton(label, muted ? st.card : st.card2);
         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setSingleLine(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
         b.setTextColor(muted ? st.muted : st.text);
         if (!muted) b.setBackground(rounded(st.card2, 16, Theme.withAlpha(st.accent, 0x40), 1));
         b.setOnClickListener(onClick);
         return b;
     }
 
-    /** A question's answers: one under the other, or side by side in landscape, where the panel is short. */
+    /** Starts choices single-column and resets cached option sizes so onMeasure packs them via CardLayout.plan. */
     private void layoutOptions() {
-        Rect sc = screen();
-        boolean side = sc.width() > sc.height();
-        confirmOptions.setOrientation(side ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        for (int i = 0; i < confirmOptions.getChildCount(); i++) {
-            LinearLayout.LayoutParams p = side
-                    ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1)
-                    : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            p.topMargin = dp(6);
-            if (side && i > 0) p.setMarginStart(dp(6));
-            confirmOptions.getChildAt(i).setLayoutParams(p);
-        }
+        cardOptionsMeasuredWidth = -1;
+        cardOptionSingleHeights = null;
+        cardOptionWidths = null;
+        cardOptionsRowsKey = "single";
+        CardViews.packOptionRows(svc, confirmOptions, cardOptionButtons, null, dp(6), dp(6), false);
+        if (confirmCard != null) confirmCard.requestLayout();
     }
 
     private boolean answerOption(String cardId, String option, CardAnswer.Origin origin) {
