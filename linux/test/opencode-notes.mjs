@@ -91,6 +91,61 @@ const freshRun = async (tag) => {
   for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 }
 
+{
+  const SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
+    + "giving a price. If webfetch fails, open it on the phone.";
+  const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
+    + "or say which could not be read and why.";
+  const env = ["MAYA_PAGE_READS", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
+  delete process.env.MAYA_NOTES_URL;
+  delete process.env.MAYA_NOTES_TOKEN;
+  const loadAfter = async (tag) => {
+    const p = (await import("data:text/javascript;base64," + Buffer.from(src + "\n//" + tag).toString("base64"))).default;
+    let fn;
+    await p.setup({ tool: { async hook(name, f) { if (name === "execute.after") fn = f; } }, session: ctx.session });
+    return fn;
+  };
+  delete process.env.MAYA_PAGE_READS;
+  let afterFn = await loadAfter("hint-free");
+  let ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
+  await afterFn(ev);
+  check("no search hint without the variable", ev.result.content === "₹1,15,990 Flipkart");
+
+  process.env.MAYA_PAGE_READS = "5";
+  afterFn = await loadAfter("hint-on");
+  ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
+  await afterFn(ev);
+  check("websearch tells to webfetch the shop page", ev.result.content.includes("₹1,15,990 Flipkart")
+    && ev.result.content.endsWith(SEARCH_TEXT));
+
+  ev = { tool: "webfetch", sessionID: "main", status: "completed",
+    input: { url: "https://www.google.com/search?q=s25" }, result: { content: "₹1,15,990 from search" } };
+  await afterFn(ev);
+  check("a search-engine page is not a shop", ev.result.content === "₹1,15,990 from search");
+
+  ev = { tool: "webfetch", sessionID: "main", status: "completed",
+    input: { url: "https://www.flipkart.com/item" }, result: { content: "no price here" } };
+  await afterFn(ev);
+  check("a shop page without a price is silent", ev.result.content === "no price here");
+
+  ev = { tool: "webfetch", sessionID: "main", status: "completed",
+    input: { url: "https://www.flipkart.com/item" }, result: { content: "Samsung S25 Ultra ₹1,41,999" } };
+  await afterFn(ev);
+  check("first priced shop page says to tell it now", ev.result.content.endsWith(FIRST_LINE));
+
+  ev = { tool: "webfetch", sessionID: "main", status: "completed",
+    input: { url: "https://www.amazon.in/item" }, result: { content: "₹1,39,999" } };
+  await afterFn(ev);
+  check("later shop pages do not repeat it", ev.result.content === "₹1,39,999");
+
+  ev = { tool: "webfetch", sessionID: "main", status: "error",
+    input: { url: "https://www.flipkart.com/item" }, result: { content: "₹1,41,999" } };
+  await afterFn(ev);
+  check("a failed page read is not a shop result", ev.result.content === "₹1,41,999");
+
+  for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+}
+
 const origFetch = globalThis.fetch;
 const origUrl = process.env.MAYA_NOTES_URL, origToken = process.env.MAYA_NOTES_TOKEN;
 process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";

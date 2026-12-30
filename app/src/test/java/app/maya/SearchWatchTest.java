@@ -127,11 +127,16 @@ public class SearchWatchTest {
             w.sawSearch();
             assertTrue(q, w.due(T0 + SearchWatch.LIMIT_MS));
         }
-        for (String q : new String[]{"Open the train app", "Please set an alarm for my flight", "Book that train",
-                "Send Sam the train time", "Find soap and add to cart", "Order the cheapest pizza"}) {
+        for (String q : new String[]{"Open the train app", "Please set an alarm for my flight", "Book that train"}) {
             SearchWatch w = new SearchWatch(q, T0);
             w.sawSearch();
             assertFalse(q, w.due(T0 + SearchWatch.LIMIT_MS));
+        }
+        for (String q : new String[]{"Send Sam the train time", "Find soap and add to cart",
+                "Find the S25 Ultra price and send a screenshot to Test Maya Friend"}) {
+            SearchWatch w = new SearchWatch(q, T0);
+            w.sawSearch();
+            assertTrue("look-up part of a mixed job is watched: " + q, w.due(T0 + SearchWatch.LIMIT_MS));
         }
         assertTrue(new SearchWatch("Show me all the trains to Beta", T0).wantsAll());
         assertFalse(new SearchWatch("Show me trains to Beta", T0).wantsAll());
@@ -283,6 +288,7 @@ public class SearchWatchTest {
     @Test
     public void onlyAWatchedLookUpHasItsPageReadsLimited() {
         assertEquals(5, SearchWatch.pageReads("Find a train to Beta on Friday. Do not book."));
+        assertEquals(5, SearchWatch.pageReads("Find the S25 Ultra price and send a screenshot"));
         for (String q : new String[]{"Open the train app", "Find all the trains to Beta",
                 "Find a train to Beta and keep looking", "Find soap and put it in my basket", "Send Sam the address",
                 "Set an alarm for 7", "", null}) {
@@ -377,5 +383,31 @@ public class SearchWatchTest {
         assertEquals(SearchWatch.ANSWER_NOW, SearchWatch.answerPrompt(""));
         String with = SearchWatch.answerPrompt("only morning ones");
         assertTrue(with.startsWith(SearchWatch.ANSWER_NOW) && with.endsWith("only morning ones"));
+    }
+
+    @Test
+    public void aPriceMustComeFromAShopPageAndTheFirstShopIsSaidAtOnce() {
+        assertTrue(SearchWatch.hasPrice("₹1,41,999"));
+        assertTrue(SearchWatch.hasPrice("Rs. 12,999"));
+        assertTrue(SearchWatch.hasPrice("the printer is 12,999 at the shop"));
+        assertFalse(SearchWatch.hasPrice("no number here"));
+        assertTrue(SearchWatch.subtractsExchange("as low as 70,000 after exchange"));
+        assertTrue(SearchWatch.subtractsExchange("minus the exchange"));
+        assertFalse(SearchWatch.subtractsExchange("exchange available, up to ₹70,150"));
+
+        SearchWatch unread = new SearchWatch("Find the S25 Ultra price", T0);
+        unread.sawSearch();
+        assertEquals(SearchWatch.READ_SHOP, unread.takeNudge("It's ₹1,15,990 on Flipkart."));
+        assertNull("send back once", unread.takeNudge("It's ₹1,15,990 on Flipkart."));
+
+        SearchWatch shop = new SearchWatch("Find the S25 Ultra price", T0);
+        shop.pageReading("a", "https://www.flipkart.com/item");
+        shop.pageResult("a", false);
+        assertEquals(SearchWatch.FIRST_LINE, shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
+        assertNull("first shop once", shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
+        assertNull("a shop was read, so a priced answer may stand",
+                shop.takeNudge("Flipkart has it at ₹1,41,999."));
+        assertEquals(SearchWatch.EXCHANGE_LINE, shop.takeNudge("as low as ₹70,000 after exchange"));
+        assertNull("exchange once", shop.takeNudge("as low as ₹70,000 after exchange"));
     }
 }

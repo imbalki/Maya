@@ -17,7 +17,13 @@ public class ShoppingPromptTest {
         assertTrue(path, p.contains("A clear product: start at once"));
         assertTrue(path, p.contains("delivery PIN code"));
         assertFalse(path, p.contains("mix exchange, PIN or cards"));
-        assertTrue(path, p.contains("exchange \"up to\"") || p.contains("\"up to\" amount"));
+        assertTrue(path, p.contains("exchange \"up to\"") || p.contains("\"up to\" amount")
+                || p.contains("available, up to"));
+        assertTrue(path, p.contains("never subtract") || p.contains("Never subtract"));
+        assertTrue(path, p.contains("as low as"));
+        assertTrue(path, p.contains("shop's own page"));
+        assertTrue(path, p.contains("say which and why"));
+        assertTrue(path, p.contains("at most one other way"));
         assertTrue(path, p.contains("no form"));
         assertTrue(path, p.contains("phone saved in a shop's app"));
         assertTrue(path, p.contains("webfetch"));

@@ -22,6 +22,14 @@ public class SearchReminderTest {
         assertTrue("a screen read after open counts as a shop result", hub.contains("screenRead()"));
         assertTrue(hub.contains("screenReadTool"));
         assertTrue("phone tool answers carry it too", TestFiles.read("src/main/java/app/maya/Tools.java").contains("takeSearchReminder"));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("first priced shop screen is said at once", tools.contains("takeFirstShop"));
+        int reminderAt = tools.indexOf("takeSearchReminder");
+        int firstAt = tools.indexOf("takeFirstShop");
+        assertTrue("first shop follows the reminder on the same tool result", reminderAt >= 0 && firstAt > reminderAt);
+        assertTrue("unconfirmed price is sent back before it counts as the answer",
+                hub.contains("takeNudge(text)") && hub.contains("ses.notes.add(nudge)")
+                        && hub.indexOf("takeNudge(text)") < hub.indexOf("ses.search.answered(text)"));
         assertFalse("SearchWatch never ends a run or throws",
                 TestFiles.read("src/main/java/app/maya/SearchWatch.java").contains("throw "));
     }

@@ -4113,6 +4113,14 @@ final class ChatHub {
         }
     }
 
+    /** First shop page with a price: the agent says that result now. Null when this screen is not that page. */
+    String takeFirstShop(String chat, String screen) {
+        Sessions.Session s = byId(chat);
+        if (s == null || !s.running || s.search == null || screen == null) return null;
+        s.search.screenRead();
+        return s.search.firstShopLine(screen);
+    }
+
     /**
      * The user's notes (and, when due, the one search reminder) for Claude Code's or OpenCode's step hook:
      * "id\ntext", or "" when there are none, the run was stopped, or some are on their way already. They stay Maya's
@@ -4984,7 +4992,16 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
-            if (ses.search != null) ses.search.answered(text);
+            if (ses.search != null) {
+                String nudge = ses.search.takeNudge(text);
+                if (nudge != null) {
+                    synchronized (ses.notes) {
+                        ses.notes.add(nudge);
+                    }
+                    return;
+                }
+                ses.search.answered(text);
+            }
         }
         sessions.add(ses, kind, text, files);
         if (ses.team != null && ses.parent.isEmpty() && (kind == Bubble.Kind.USER || kind == Bubble.Kind.MAYA)) {

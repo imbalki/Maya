@@ -710,6 +710,8 @@ final class Tools {
         String reminder = hub.takeSearchReminder(caller);
         if (reminder == null && fresh != null && !hub.wantsAllResults(caller)) reminder = resultsHint(caller, fresh);
         if (reminder != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + reminder));
+        String first = hub.takeFirstShop(caller, fresh);
+        if (first != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + first));
         return r;
     }
 

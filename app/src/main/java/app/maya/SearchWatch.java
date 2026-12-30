@@ -12,8 +12,9 @@ import java.util.regex.Pattern;
  * within about 3 minutes or 5 different sites. Two shops that have been read (a successful page read, or a screen
  * read on a site after it was opened) make Maya finish sooner: after about 30 s of further work she reminds the
  * agent to answer now and not ask whether to keep looking; the firm stop then runs as after the ordinary reminder.
- * Opening a shop is not a read. Time and site limits are never switched off by the number of shops. App actions,
- * requests for a long or complete search, and a user who already said to keep looking are left alone.
+ * Opening a shop is not a read. Time and site limits are never switched off by the number of shops. A request that
+ * is only an app action, a long or complete search, or a user who already said to keep looking is left alone. A
+ * look-up that also asks to send is still watched.
  */
 final class SearchWatch {
     static final long LIMIT_MS = 3 * 60_000;
@@ -28,9 +29,28 @@ final class SearchWatch {
     /** The reminder when two shops have been read (exact wording). */
     static final String TWO_SHOPS_REMINDER = "You have two shops. Answer now with what you have; do not ask whether "
             + "to keep looking.";
+    /** First shop page that has a price: say it at once, then a second shop. */
+    static final String FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
+            + "or say which could not be read and why.";
+    /** Search snippets are not a shop page. */
+    static final String SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
+            + "giving a price. If webfetch fails, open it on the phone.";
+    /** A price in the answer with no shop page read in this job. */
+    static final String READ_SHOP = "A price must come from a shop's own page read in this job. Webfetch that page "
+            + "(or open it on the phone if webfetch fails). Search text is only to find the page. Do not give this "
+            + "price as fact yet.";
+    /** Exchange is never subtracted from the price. */
+    static final String EXCHANGE_LINE = "Exchange is only \"available, up to X\". Never subtract it, never \"as low as\". "
+            + "Say the price and the exchange up to amount separately.";
+    private static final Pattern PRICE = Pattern.compile(
+            "(?iu)(?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s?\\d[\\d,]*(?:\\.\\d+)?|\\b\\d{1,3}(?:,\\d{3})+\\b|\\b\\d{1,2}(?:,\\d{2}){2,}\\b");
+    private static final Pattern AS_LOW = Pattern.compile("(?iu)\\bas low as\\b|after exchange|minus (?:the )?exchange");
 
     private static final Pattern LOOK_UP = Pattern.compile("(?iu)\\b(search|look\\s*up|lookup|find|compare|price|prices|"
             + "pricing|cost|cheapest|deals?|shops?|stores?|where\\s+to\\s+buy|how\\s+much|best\\s+(?:price|deal|option|phone|laptop))\\b");
+    /** Look-up verbs (not only "shop" or a travel noun) so a mixed find-and-send is still watched. */
+    private static final Pattern FIND = Pattern.compile("(?iu)\\b(search|look\\s*up|lookup|find|compare|price|prices|"
+            + "pricing|cost|cheapest|how\\s+much|where\\s+to\\s+buy)\\b");
     private static final Pattern APP_ACTION = Pattern.compile("(?iu)\\b(send|reply|open|tap|type|play|pause|resume|set|"
             + "turn\\s+(?:on|off)|delete|remove|install|uninstall|post|comment|follow|subscribe|pay|checkout|remind|"
             + "navigate|share|forward|call|message|book|order|add\\s+to\\s+cart)\\b");
@@ -77,7 +97,7 @@ final class SearchWatch {
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
-    private boolean searching, answered, keepLooking, delivered, pageRead;
+    private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, nudged;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
     /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
@@ -94,7 +114,13 @@ final class SearchWatch {
         this.basket = BASKET.matcher(q).find();
         this.skipEarly = MORE_SHOPS.matcher(q).find() || EXCHANGE.matcher(q).find()
                 || SCREENSHOT.matcher(q).find() || DELIVERY.matcher(q).find();
-        this.watch = !keepLooking && isLookUp(q) && !appAction(q) && !longSearch(q);
+        this.watch = !keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q));
+    }
+
+    /** Look-up plus send/open/etc: the look-up part is watched. A command that is only open/set is not. */
+    private static boolean mixedLookUp(String q) {
+        if (q == null || COMMAND.matcher(q).find()) return false;
+        return travel(q) || FIND.matcher(q).find();
     }
 
     /** The page reads a run for this request gets, or 0 for no limit. */
@@ -357,6 +383,42 @@ final class SearchWatch {
     /** A shopping or look-up search request (used for the plain wording of grouped web checks). */
     boolean shopping() {
         return watch;
+    }
+
+    /** A price as written in shops and answers (₹, Rs, a thousands comma). */
+    static boolean hasPrice(String s) {
+        return s != null && PRICE.matcher(s).find();
+    }
+
+    /** Subtracted exchange or "as low as". */
+    static boolean subtractsExchange(String s) {
+        return s != null && AS_LOW.matcher(s).find();
+    }
+
+    /**
+     * The first shop page in this job that has a price: say that result now, then a second shop. Once.
+     */
+    String firstShopLine(String page) {
+        if (!watch || saidFirst || found.isEmpty() || !hasPrice(page)) return null;
+        saidFirst = true;
+        return FIRST_LINE;
+    }
+
+    /**
+     * Once, when the agent answers with a price and no shop page was read, or subtracts exchange: the words to send
+     * back. Null when the answer may stand.
+     */
+    String takeNudge(String answer) {
+        if (!watch || nudged || answer == null) return null;
+        if (hasPrice(answer) && found.isEmpty()) {
+            nudged = true;
+            return READ_SHOP;
+        }
+        if (subtractsExchange(answer)) {
+            nudged = true;
+            return EXCHANGE_LINE;
+        }
+        return null;
     }
 
     /** A URL's site name (host without www/m or its port), or "" for links that aren't a public web site. */
