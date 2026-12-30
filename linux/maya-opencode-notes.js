@@ -102,10 +102,8 @@ async function after(ctx, event, cache) {
 }
 
 // Watched look-ups (MAYA_PAGE_READS): search snippets are not a shop page; the first priced shop page is said now.
-const SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
-  + "giving a price. If webfetch fails, open it on the phone.";
-const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
-  + "or say which could not be read and why.";
+const SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before giving a price. If webfetch fails, open it on the phone.";
+const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, or say which could not be read and why.";
 const PRICE = /(?:₹|\brs\.?|\binr\b|[$€£])\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+\b|\b\d{1,2}(?:,\d{2}){2,}\b/iu;
 const SEARCH_HOST = /^(?:www\.|m\.)?(?:google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|yandex\.[a-z.]+|search\.brave\.com|brave\.com|ecosia\.org|startpage\.com|baidu\.com|qwant\.com)$/i;
 let saidFirst = false;
