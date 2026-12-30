@@ -1526,6 +1526,7 @@ final class CodexLive {
         if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
             if (!cardAllowed()) {
                 log("voice words began before the question: not an answer");
+                keep(s, words);
                 sent = true;
                 heard.setLength(0);
                 line("");
@@ -1555,6 +1556,7 @@ final class CodexLive {
         for (Ui u : new ArrayList<>(uis)) u.onLine("");
         if (!phone && cardUp && !cardAllowed()) {
             log("voice words began before the card: not an answer");
+            keep(s, words);
             sent = true;
             heard.setLength(0);
             clearAwaiting();

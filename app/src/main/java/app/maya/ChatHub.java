@@ -3252,7 +3252,11 @@ final class ChatHub {
 
     /** The chat's line under a note added while it works ("Added while working: …"); the bubble says it too. */
     String noteLine(Sessions.Session ses) {
-        return app.getString(R.string.hub_note_added, ses.brainName());
+        String waiting;
+        synchronized (ses.notes) {
+            waiting = JobWait.waitingLine(ses.notes);
+        }
+        return waiting.isEmpty() ? app.getString(R.string.hub_note_added, ses.brainName()) : waiting;
     }
 
     /** A message the user added while the agent works, which the agent hasn't had yet (see takeBack). Main thread. */
@@ -3968,7 +3972,7 @@ final class ChatHub {
         for (Sessions.Session s : new ArrayList<>(sessions.all)) {
             if (!s.running || (chat != null ? !s.id.equals(chat) : !s.parent.isEmpty())) continue;
             synchronized (s.notes) {
-                if (!s.notes.isEmpty()) return true;
+                for (String n : s.notes) if (JobWait.now(n)) return true;
             }
         }
         return false;
@@ -3983,9 +3987,16 @@ final class ChatHub {
             String joined;
             synchronized (s.notes) {
                 if (s.notes.isEmpty()) continue;
-                joined = android.text.TextUtils.join("\n", s.notes);
-                s.notes.clear();
+                List<Sessions.Msg> laterMsgs = new ArrayList<>();
+                for (int i = 0; i < s.notes.size(); i++) {
+                    Sessions.Msg m = i < s.noteMsgs.size() ? s.noteMsgs.get(i) : null;
+                    if (m != null && !JobWait.now(s.notes.get(i))) laterMsgs.add(m);
+                }
+                List<String> now = JobWait.takeNow(s.notes);
                 s.noteMsgs.clear();
+                s.noteMsgs.addAll(laterMsgs);
+                if (now.isEmpty()) continue;
+                joined = android.text.TextUtils.join("\n", now);
             }
             main.post(() -> {
                 if (sessions.find(s.id) != s) return; // (deleted meanwhile: a line would bring it back)
@@ -4009,8 +4020,8 @@ final class ChatHub {
         List<Sessions.Msg> msgs;
         synchronized (ses.notes) {
             restoreHand(ses);
-            left = ses.notes.isEmpty() ? null : android.text.TextUtils.join("\n", ses.notes)
-                    .replace(SPOKEN_ROOM, "").trim();
+            left = ses.notes.isEmpty() ? null : JobWait.nextJob(ses.notes);
+            if (left != null) left = left.replace(SPOKEN_ROOM, "").trim();
             if (left != null && left.isEmpty()) left = null;
             msgs = new ArrayList<>(ses.noteMsgs);
             final List<String> texts = new ArrayList<>(ses.notes);
@@ -4125,7 +4136,22 @@ final class ChatHub {
         String id, text;
         synchronized (s.notes) {
             if (s.handId != null) return "";
-            boolean has = !s.notes.isEmpty();
+            List<String> nowRaw = new ArrayList<>();
+            List<Sessions.Msg> nowMsgs = new ArrayList<>();
+            List<String> later = new ArrayList<>();
+            List<Sessions.Msg> laterMsgs = new ArrayList<>();
+            for (int i = 0; i < s.notes.size(); i++) {
+                String n = s.notes.get(i);
+                Sessions.Msg m = i < s.noteMsgs.size() ? s.noteMsgs.get(i) : null;
+                if (JobWait.now(n)) {
+                    nowRaw.add(n);
+                    if (m != null) nowMsgs.add(m);
+                } else {
+                    later.add(n);
+                    if (m != null) laterMsgs.add(m);
+                }
+            }
+            boolean has = !nowRaw.isEmpty();
             String reminder = s.search == null ? null : s.search.reminder(SystemClock.elapsedRealtime());
             if (!has && reminder == null) return "";
             byte[] b = new byte[12];
@@ -4134,14 +4160,18 @@ final class ChatHub {
             for (byte x : b) h.append(String.format("%02x", x));
             id = h.toString();
             s.handId = id;
-            s.handNotes = new ArrayList<>(s.notes);
-            s.handMsgs = new ArrayList<>(s.noteMsgs);
+            s.handNotes = nowRaw;
+            s.handMsgs = nowMsgs;
             s.handHadReminder = reminder != null;
-            String joined = android.text.TextUtils.join("\n", s.notes);
+            List<String> wrapped = new ArrayList<>();
+            for (String n : nowRaw) wrapped.add(JobWait.wrap(n));
+            String joined = android.text.TextUtils.join("\n", wrapped);
             text = has ? Tools.noteText(Untrusted.updateMark(chat), joined) : "";
             if (reminder != null) text = text.isEmpty() ? reminder : text + "\n\n" + reminder;
             s.notes.clear();
+            s.notes.addAll(later);
             s.noteMsgs.clear();
+            s.noteMsgs.addAll(laterMsgs);
         }
         main.postDelayed(() -> {
             synchronized (s.notes) {
