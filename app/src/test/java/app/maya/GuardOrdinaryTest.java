@@ -68,7 +68,7 @@ public class GuardOrdinaryTest {
     }
 
     @Test
-    public void namedOrdinaryIsOnlyTheKnownList() {
+    public void namedOrdinaryIsOnlyTheKnownList() throws Exception {
         for (String ok : new String[]{"Wi-Fi", "Bluetooth", "Brightness", "Volume", "Sound mode",
                 "Do Not Disturb", "Torch", "Flashlight", "Auto-rotate", "Rotation", "Dark mode",
                 "Battery saver", "Internet"}) {
