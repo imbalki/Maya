@@ -286,6 +286,7 @@ final class Bubble implements ChatHub.Listener {
         return input != null && !input.getText().toString().trim().isEmpty();
     }
     private int imeTop;
+    private boolean imeFloating;
     private ConfirmCallback pendingConfirm;
     /** A card that waits its turn behind the one shown (another chat asked meanwhile). */
     private static final class Card {
@@ -1112,6 +1113,7 @@ final class Bubble implements ChatHub.Listener {
             return false;
         });
         root.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
+            if (has) fitKeyboard();
             refit();
             updatePaste();
         });
@@ -1381,9 +1383,16 @@ final class Bubble implements ChatHub.Listener {
      * a floating keyboard, sits elsewhere, and room made for it from its top squeezed the panel to nothing (issue #88).
      */
     void onKeyboardTop(int top, int bottom) {
-        if (top > 0 && bottom < usable().bottom - dp(48)) top = 0; // (above a taskbar or a tall navigation bar: still along the bottom)
-        if (top == imeTop) return;
+        boolean floating = top > 0 && bottom < usable().bottom - dp(48); // (above a taskbar or a tall navigation bar: still along the bottom)
+        if (floating) top = 0;
+        if (top == imeTop && floating == imeFloating) return;
+        int prevTop = imeTop;
         imeTop = top;
+        imeFloating = floating;
+        if (top == 0 && prevTop > 0) {
+            keyboardDue = 0;
+            root.removeCallbacks(keyboardLate);
+        }
         fitKeyboard();
         // focus may still be settling (the panel just opened): check again shortly
         root.removeCallbacks(lateFit);
@@ -1392,28 +1401,67 @@ final class Bubble implements ChatHub.Listener {
 
     private final Runnable lateFit = this::fitKeyboard;
 
+    private int wmImeBottom() {
+        if (imeFloating) return 0;
+        try {
+            return wm.getCurrentWindowMetrics().getWindowInsets()
+                    .getInsets(android.view.WindowInsets.Type.ime()).bottom;
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
     /**
-     * Keep the composer above the keyboard: pad the open panel by the keyboard's height. The window's own
-     * insets slide it smoothly, but they come late (or not at all) over some apps, so the keyboard's position
-     * on screen counts too (only for Maya's own text field, not when another app's is focused).
+     * How many pixels of the expanded bubble's root window are covered by a bottom keyboard, or 0 when closed or
+     * when the bubble window does not have focus (so another app's keyboard never shrinks Maya's panel).
+     * Does not require {@code input.hasFocus()}: view focus inside the bubble may move to a header or card while the
+     * keyboard is still up.
+     */
+    static int keyboardOverlap(int insetIme, int imeTop, int wmImeBottom,
+                               int screenBottom, int rootBottom, boolean windowFocused) {
+        if (!windowFocused) return 0;
+        int top = imeTop > 0 ? imeTop : (wmImeBottom > 0 ? screenBottom - wmImeBottom : 0);
+        int overlap = top > 0 ? Math.max(0, rootBottom - top) : 0;
+        return Math.max(Math.max(0, insetIme), overlap);
+    }
+
+    /** Bottom padding for the open bubble: keyboard overlap plus a small gap, keeping at least minKeep visible. */
+    static int keyboardPadding(int kb, int gap, int availHeight, int minKeep) {
+        if (kb <= 0) return 0;
+        int pad = kb + Math.max(0, gap);
+        if (availHeight > 0) {
+            int keep = Math.min(availHeight, Math.max(0, minKeep));
+            if (pad > availHeight - keep) pad = Math.max(0, availHeight - keep);
+        }
+        return pad;
+    }
+
+    /**
+     * Keep the card and composer above any bottom keyboard: pad the open panel by the keyboard's overlap with the
+     * bubble window. Window insets can stay 0 on an accessibility overlay with SOFT_INPUT_ADJUST_NOTHING, so the
+     * IME window bounds and WindowMetrics IME insets count too whenever the bubble window itself has focus.
      */
     private void fitKeyboard() {
         if (!expanded || passThrough) return;
-        int kb = insetIme;
-        if (imeTop > 0 && input != null && input.hasFocus() && root.hasWindowFocus()) {
-            int[] loc = new int[2];
-            root.getLocationOnScreen(loc);
-            kb = Math.max(kb, loc[1] + root.getHeight() - imeTop);
-        }
+        int[] loc = new int[2];
+        root.getLocationOnScreen(loc);
+        Rect sc = screen();
+        Rect us = usable();
+        int rootBottom = root.getHeight() > 0 ? loc[1] + root.getHeight() : us.bottom - dp(8);
+        int wmIme = wmImeBottom();
+        int kb = keyboardOverlap(insetIme, imeTop, wmIme, sc.bottom, rootBottom, root.hasWindowFocus());
         int slot = keyboardSlot();
+        if (imeTop > 0 || wmIme > 0) {
+            // real keyboard height is known: drop the pre-reserved timer so the bubble never jumps mid-typing
+            keyboardDue = 0;
+            root.removeCallbacks(keyboardLate);
+        }
         if (SystemClock.uptimeMillis() < keyboardDue) kb = Math.max(kb, lastKeyboard[slot]); // still on its way
         else if (kb > 0) lastKeyboard[slot] = kb;
-        // (a card on its own already sits above the navigation bar: only the rest of the keyboard needs room)
-        int pad = kb > 0 ? Math.max(0, kb - (cardOnly ? lp.y : 0)) + dp(8) : 0;
         // and never so much that the panel has no room left for the message box and a few lines of the chat: a
         // keyboard that reports more than it covers (a landscape tablet, issue #88) can't hide the panel then
-        int keep = Math.min(root.getHeight(), dp(120)); // (the message box and a line or two above it)
-        if (root.getHeight() > 0 && pad > root.getHeight() - keep) pad = Math.max(0, root.getHeight() - keep);
+        int availH = !cardOnly && root.getHeight() > 0 ? root.getHeight() : us.height();
+        int pad = keyboardPadding(kb, dp(8), availH, dp(120));
         if (headButtons != null) headButtons.setVisibility(pad > 0 ? View.GONE : View.VISIBLE); // room for the chat
         if (root.getPaddingBottom() != pad) {
             root.setPaddingRelative(0, 0, 0, pad);
@@ -2070,7 +2118,8 @@ final class Bubble implements ChatHub.Listener {
     private boolean keyboardVisible() {
         if (imeTop > 0) return true;
         WindowInsets insets = root.getRootWindowInsets();
-        return insets != null && insets.isVisible(WindowInsets.Type.ime());
+        if (insets != null && insets.isVisible(WindowInsets.Type.ime())) return true;
+        return !imeFloating && wmImeBottom() > 0;
     }
 
     private void onBack() {
@@ -2082,6 +2131,8 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void hideKeyboard() {
+        keyboardDue = 0;
+        root.removeCallbacks(keyboardLate);
         InputMethodManager imm = svc.getSystemService(InputMethodManager.class);
         imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
         input.clearFocus();

@@ -305,7 +305,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                 Rect r = new Rect();
                 w.getBoundsInScreen(r);
-                if (!r.isEmpty()) {
+                if (!r.isEmpty() && (bottom == 0 || r.bottom > bottom || (r.bottom == bottom && r.top < top))) {
                     top = r.top;
                     bottom = r.bottom;
                 }
@@ -314,10 +314,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 app = w;
             }
         }
-        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            bubble.onKeyboardTop(top, bottom);
-            handBackBar.onKeyboardTop(top);
-        }
+        bubble.onKeyboardTop(top, bottom);
+        handBackBar.onKeyboardTop(top);
         // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();

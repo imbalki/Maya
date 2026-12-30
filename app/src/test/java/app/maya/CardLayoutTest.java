@@ -318,4 +318,46 @@ public class CardLayoutTest {
                 && chat.contains("CardViews.syncMoreSign("));
         assertTrue("ChatActivity accounts for liveBar in cardRoom", chat.contains("c == liveBar"));
     }
+
+    @Test
+    public void bubbleKeyboardOverlapKeepsCardAndTypingBoxAboveAnyBottomKeyboard() throws Exception {
+        // 1080x2400 phone: root ends at y=2296 (above nav bar), bottom keyboard is y=1522..2400 (wmImeBottom=878).
+        // WindowInsets ime bottom stays 0 on TYPE_ACCESSIBILITY_OVERLAY with SOFT_INPUT_ADJUST_NOTHING.
+        assertEquals("imeTop overlap is computed even without input view focus",
+                774, Bubble.keyboardOverlap(0, 1522, 878, 2400, 2296, true));
+        assertEquals("wmImeBottom fallback matches imeTop identically so typing never jumps",
+                774, Bubble.keyboardOverlap(0, 0, 878, 2400, 2296, true));
+        assertEquals("keyboard closed returns 0 so bubble returns to full size",
+                0, Bubble.keyboardOverlap(0, 0, 0, 2400, 2296, true));
+        assertEquals("unfocused bubble window ignores another app's keyboard",
+                0, Bubble.keyboardOverlap(0, 1522, 878, 2400, 2296, false));
+
+        // Padding keeps card & composer above keyboard (including tall card-only overlays) and resets to 0 on close.
+        int padOpen = Bubble.keyboardPadding(774, 24, 2200, 360);
+        assertEquals(798, padOpen);
+        assertEquals(0, Bubble.keyboardPadding(0, 24, 2200, 360));
+        // Even on a very short window, minKeep stays visible.
+        assertEquals(640, Bubble.keyboardPadding(900, 24, 1000, 360));
+
+        // With the keyboard open over a bubble card, cardRoom shrinks by padOpen and whole-card scroll engages
+        // with the "More below" sign when needed, keeping the typing box and card buttons reachable above it.
+        int panelAboveKb = 2200 - padOpen; // 1402 px
+        int composerAndHeader = 560;
+        int roomAboveKb = CardLayout.cardRoom(panelAboveKb, 0, composerAndHeader, 24);
+        assertEquals(818, roomAboveKb);
+        CardLayout.Plan cardPlan = CardLayout.plan(roomAboveKb, 360, 620, null, null, 912, 18, 72);
+        assertEquals(CardLayout.Mode.WHOLE_CARD, cardPlan.mode);
+        assertTrue(cardPlan.wholeCardScrolls);
+        assertTrue(cardPlan.moreBelow);
+        assertNeverHiddenCut("bubble card above keyboard", cardPlan, roomAboveKb, 360, 620, null, 72);
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("fitKeyboard uses keyboardOverlap without gating on input.hasFocus()",
+                bubble.contains("keyboardOverlap(insetIme, imeTop, wmIme,")
+                        && !bubble.contains("imeTop > 0 && input != null && input.hasFocus()"));
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        assertTrue("MayaService updates keyboard top on both WINDOWS_CHANGED and WINDOW_STATE_CHANGED",
+                !svc.contains("if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {\n            bubble.onKeyboardTop(")
+                        && !svc.contains("if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {\r\n            bubble.onKeyboardTop("));
+    }
 }
