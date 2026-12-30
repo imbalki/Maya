@@ -393,7 +393,8 @@ final class Guard {
     static boolean namedOrdinary(String label, String pkg) {
         if (label == null || label.trim().isEmpty()) return false;
         if ("this".equalsIgnoreCase(label.trim())) return false;
-        return pkg != null && !pkg.trim().isEmpty();
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        return ORDINARY.matcher(label).find();
     }
 
     /** The way this press would take a switch: on, off, or unknown. */
@@ -443,6 +444,7 @@ final class Guard {
     static boolean neverApplies(String request, String label, Boolean checked, java.util.List<Rule> never,
                                 String pkg, String dir) {
         if (never == null || never.isEmpty()) return false;
+        if (!namedOrdinary(label, pkg)) return false;
         if (askedOrdinary(request, label, checked)) return false;
         for (Rule r : never) if (ruleMatches(r, label, pkg, dir)) return true;
         return false;
@@ -548,6 +550,7 @@ final class Guard {
 
     static boolean listed(android.content.Context c, String list, String label, String pkg, String dir) {
         if (label == null) return false;
+        if (dir != null && !namedOrdinary(label, pkg)) return false;
         for (Rule r : rules(c, list)) {
             if (ruleMatches(r, label, pkg, dir)) return true;
         }
@@ -1469,9 +1472,8 @@ final class Guard {
     }
 
     private static final Pattern ORDINARY = Pattern.compile(
-            "(?i)(wi-?fi|wlan|wifi|bluetooth|brightness|volume|flashlight|torch|aeroplane|airplane|"
-                    + "do not disturb|dnd|auto-?rotate|rotation|battery saver|dark (?:theme|mode)|hotspot|"
-                    + "nfc|night light|extra dim|internet)");
+            "(?i)(wi-?fi|wlan|wifi|bluetooth|brightness|volume|sound mode|ringer|flashlight|torch|"
+                    + "do not disturb|dnd|auto-?rotate|rotation|battery saver|dark (?:theme|mode)|internet)");
     private static final Pattern ACTION = Pattern.compile(
             "(?i)\\b(?:turn|switch|set|change|enable|disable|toggle|lower|raise|increase|decrease|dim|brighten)\\b");
     private static final Pattern NEGATED = Pattern.compile("(?i)\\b(?:do not|don't|dont|never|stop|without)\\b");

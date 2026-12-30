@@ -68,6 +68,30 @@ public class GuardOrdinaryTest {
     }
 
     @Test
+    public void namedOrdinaryIsOnlyTheKnownList() {
+        for (String ok : new String[]{"Wi-Fi", "Bluetooth", "Brightness", "Volume", "Sound mode",
+                "Do Not Disturb", "Torch", "Flashlight", "Auto-rotate", "Rotation", "Dark mode",
+                "Battery saver", "Internet"}) {
+            assertTrue(ok, Guard.namedOrdinary(ok, SETTINGS));
+        }
+        assertFalse("location is not ordinary", Guard.namedOrdinary("Location", SETTINGS));
+        assertFalse(Guard.namedOrdinary("VPN", SETTINGS));
+        assertFalse(Guard.namedOrdinary("Always-on VPN", SETTINGS));
+        assertFalse(Guard.namedOrdinary("Airplane mode", SETTINGS));
+        assertTrue("ordinary() still offers Just this time / No", Guard.ordinary(null, false, null));
+        assertFalse("VPN is not a stored Always", Guard.namedOrdinary("VPN", SETTINGS));
+        List<Guard.Rule> vpnNever = Collections.singletonList(
+                new Guard.Rule("VPN", SETTINGS, "Settings", "on"));
+        assertFalse("an earlier Never for VPN no longer counts",
+                Guard.neverApplies("take a screenshot", "VPN", false, vpnNever, SETTINGS, "on"));
+        List<Guard.Rule> wifiNever = Collections.singletonList(
+                new Guard.Rule("Wi-Fi", SETTINGS, "Settings", "on"));
+        assertTrue(Guard.neverApplies("take a screenshot", "Wi-Fi", false, wifiNever, SETTINGS, "on"));
+        String named = method(src("Guard.java"), "static boolean namedOrdinary(String label, String pkg) {");
+        assertTrue("Always/Never only for the known ordinary list", named.contains("ORDINARY.matcher"));
+    }
+
+    @Test
     public void pressDirIsTheWayTheSwitchWouldGo() {
         assertEquals("off", Guard.pressDir(true));
         assertEquals("on", Guard.pressDir(false));
