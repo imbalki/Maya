@@ -159,7 +159,7 @@ public class SpeechHushTest {
         assertTrue(Hush.stale(other));
         assertTrue(Hush.stale(card));
         has("live lines waiting", method(src("CodexLive.java"), "static void stopSpeech() {"), "pending.clear()");
-        has("reply speaks for its chat", src("ChatHub.java"), "Voice.speakFor(app, ses.id, text);");
+        has("reply speaks for its chat", src("ChatHub.java"), "Voice.speakFor(app, ses.id, spoken);");
     }
 
     @Test
