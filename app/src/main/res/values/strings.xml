@@ -436,6 +436,14 @@
     <string name="card_unread_buy">I can\'t read this screen. Tap here in %1$s?</string>
     <!-- One-time card: keep this screenshot in Pictures/Maya and this chat. -->
     <string name="card_keep_picture">Keep a picture of this screen?</string>
+    <!-- Warning on the keep card when the screen shows a one-time code. -->
+    <string name="card_keep_otp">This picture shows a one-time code. Anyone who can see your photos can see it.</string>
+    <!-- Warning on the keep card when the screen shows a bank or payment page. -->
+    <string name="card_keep_bank">This picture shows a bank or payment screen. Anyone who can see your photos can see it.</string>
+    <!-- Warning on the keep card when the screen shows a password. -->
+    <string name="card_keep_password">This picture shows a password. Anyone who can see your photos can see it.</string>
+    <!-- Warning on the keep card when the screen is otherwise private (notification panel, password app). -->
+    <string name="card_keep_private">This picture shows a private screen. Anyone who can see your photos can see it.</string>
     <!-- Hint in the text field after tapping Change. -->
     <string name="card_change_hint">What should change?</string>
     <!-- Hint in the text field when typing an answer to a question. -->
@@ -1850,6 +1858,8 @@
     <string name="tools_card_open_url">Open %1$s</string>
     <string name="tools_card_clipboard">Let the agent read what you last copied?</string>
     <string name="tools_card_location">Share this phone\'s location with the agent?</string>
+    <!-- Ordinary media-volume change from the media tool. %1$d: 0 to 100. -->
+    <string name="tools_card_volume">Set media volume to %1$d%%?</string>
     <string name="tools_photo_why">Take a photo: %1$s</string>
     <!-- %1$s = the action (e.g. Tap “Send” in WhatsApp); on the next line, %2$s = what it would send, or why Maya asks. -->
     <string name="tools_card_detail">%1$s:\n%2$s</string>

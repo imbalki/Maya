@@ -149,15 +149,15 @@ final class Tools {
                         + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
                         + "with your reply (don't look for screenshot files). The reply says how to convert image "
                         + "coordinates to screen pixels. keep=true saves a copy in Pictures/Maya and this chat's files "
-                        + "(default off); private, OTP, bank and password screens are never kept. Sharing or sending that "
-                        + "picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
+                        + "(default off). A private, OTP, bank or password screen shows one warning first; on yes, it is kept. "
+                        + "Sharing or sending that picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
                 props().put("screen", strProp("Only in background mode, where you work on a hidden screen of your own: "
                         + "\"own\" (the default) reads that screen; \"user\" reads the user's real screen instead, read only, "
                         + "e.g. when they ask about what they're looking at. Taps and typing always go to your own screen."))
                         .put("show", boolProp("Put the screenshot in the chat with your reply (true when the user asks "
                                 + "for a screenshot or picture)"))
-                        .put("keep", boolProp("Save a copy in Pictures/Maya and this chat's files (default off). Private, OTP, "
-                                + "bank and password screens are never kept. The reply names the path for share and attach_picture."))));
+                        .put("keep", boolProp("Save a copy in Pictures/Maya and this chat's files (default off). A private, OTP, "
+                                + "bank or password screen shows one warning first. The reply names the path for share and attach_picture."))));
         t.put(tool("wait", "Wait for the UI to settle, up to 10000 ms. To wait for something to happen, wait_for is "
                         + "quicker and surer.",
                 props().put("ms", intProp("Milliseconds")), "ms"));
@@ -5202,8 +5202,8 @@ final class Tools {
     /**
      * Kept without a question only in browsers, shops, travel, maps, food and media, and only when
      * the page is not a sign-in, payment, bank or one-time-code page. Bank, payment, authenticator
-     * and password apps and the notification panel never keep. Everything else, a capped walk and
-     * an unreadable page ask once.
+     * and password apps and the notification panel, a password field and OTP words are NEVER: one
+     * warning card, then keep on yes. Everything else, a capped walk and an unreadable page ask once.
      */
     static KeepHow keepHow(String pkg, boolean password, boolean otpOrCard, boolean capped, boolean unreadable) {
         if (keepNeverApp(pkg) || password || otpOrCard) return KeepHow.NEVER;
@@ -5286,19 +5286,37 @@ final class Tools {
 
     private String keepNote(byte[] jpg) throws InterruptedException {
         KeepPage page = lookKeepPage();
-        KeepHow how = keepHow(frontPkg(), page.password, page.otpOrCard, page.capped, page.unreadable);
+        String pkg = frontPkg();
+        KeepHow how = keepHow(pkg, page.password, page.otpOrCard, page.capped, page.unreadable);
         if (how == KeepHow.NEVER) {
-            return " Not kept: that screen is private, a password, a bank, or an OTP.";
-        }
-        if (how == KeepHow.ASK) {
+            String answer = svc.askConfirm(svc.getString(keepWarn(page, pkg)), false);
+            if (!answer.startsWith("APPROVED")) return " Not kept.";
+        } else if (how == KeepHow.ASK) {
             String answer = svc.askConfirm(svc.getString(R.string.card_keep_picture), false);
             if (!answer.startsWith("APPROVED")) return " Not kept.";
         }
         String name = keepToGallery(jpg);
-        if (name == null) return " Could not keep it in the gallery.";
+        if (name == null) return " Could not keep it: Android would not save the picture.";
         String path = keepToChat(jpg, name);
         if (path == null) return " Kept as Pictures/Maya/" + name + ".";
         return " Kept as Pictures/Maya/" + name + ". Path for share or attach_picture: " + path + ".";
+    }
+
+    /** The one warning line on the keep card for a private, OTP, bank or password screen. */
+    static int keepWarn(KeepPage page, String pkg) {
+        boolean password = page != null && page.password;
+        boolean otpOrCard = page != null && page.otpOrCard;
+        if (password) return R.string.card_keep_password;
+        if (otpOrCard) {
+            if (Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg)) return R.string.card_keep_bank;
+            return R.string.card_keep_otp;
+        }
+        if (Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg)) return R.string.card_keep_bank;
+        String p = pkg == null ? "" : pkg.toLowerCase(Locale.ROOT);
+        if (p.contains("password") || p.contains("keepass") || p.contains("bitwarden")
+                || p.contains("lastpass") || p.contains("1password")) return R.string.card_keep_password;
+        if (p.contains("authenticator") || p.contains("otp")) return R.string.card_keep_otp;
+        return R.string.card_keep_private;
     }
 
     /** Linux path share and attach_picture accept for a picture this chat kept. Null when the chat or name is not theirs. */

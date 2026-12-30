@@ -76,6 +76,39 @@ public class ScreenshotKeepTest {
     }
 
     @Test
+    public void askedKeepOnOtpBankOrPasswordShowsAWarning() throws Exception {
+        Tools.KeepPage otp = new Tools.KeepPage();
+        otp.otpOrCard = true;
+        assertEquals(R.string.card_keep_otp, Tools.keepWarn(otp, "com.google.android.apps.messaging"));
+        Tools.KeepPage pw = new Tools.KeepPage();
+        pw.password = true;
+        assertEquals(R.string.card_keep_password, Tools.keepWarn(pw, "com.android.chrome"));
+        Tools.KeepPage bankWords = new Tools.KeepPage();
+        bankWords.otpOrCard = true;
+        assertEquals(R.string.card_keep_bank, Tools.keepWarn(bankWords, "com.phonepe.app"));
+        assertEquals(R.string.card_keep_bank, Tools.keepWarn(new Tools.KeepPage(), "com.phonepe.app"));
+        assertEquals(R.string.card_keep_otp, Tools.keepWarn(new Tools.KeepPage(),
+                "com.google.android.apps.authenticator2"));
+        assertEquals(R.string.card_keep_password, Tools.keepWarn(new Tools.KeepPage(), "com.bitwarden.app"));
+        assertEquals(R.string.card_keep_private, Tools.keepWarn(new Tools.KeepPage(), "com.android.systemui"));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String note = tools.substring(tools.indexOf("private String keepNote("),
+                tools.indexOf("static int keepWarn("));
+        assertTrue("NEVER asks with the warning, it does not refuse",
+                note.contains("KeepHow.NEVER") && note.contains("keepWarn") && note.contains("askConfirm"));
+        assertFalse(note.contains("Not kept: that screen is private"));
+        assertTrue(note.contains("Android would not save"));
+        String spec = tools.substring(tools.indexOf("t.put(tool(\"screenshot\""),
+                tools.indexOf("t.put(tool(\"wait\""));
+        assertTrue("the tool names the warning, not a refusal",
+                spec.contains("shows one warning first") && !spec.contains("never kept"));
+        String xml = TestFiles.read("src/main/res/values/strings.xml");
+        assertTrue(xml.contains("This picture shows a one-time code. Anyone who can see your photos can see it."));
+        assertTrue(xml.contains("This picture shows a bank or payment screen. Anyone who can see your photos can see it."));
+        assertTrue(xml.contains("This picture shows a password. Anyone who can see your photos can see it."));
+    }
+
+    @Test
     public void galleryOwnPicturesStaySkippedByAttach() {
         GalleryPick.Image maya = new GalleryPick.Image(1, "Maya_20261230_120000.jpg", "Maya",
                 "Pictures/Maya/", 1, "image/jpeg", "content://img/1", 100);
