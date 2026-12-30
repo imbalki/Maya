@@ -2,9 +2,14 @@ package app.maya;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Voice's phone recognizer: {@link ShownWords} for the open part, {@link MicRules#join} for finished
@@ -125,5 +130,383 @@ public class VoicePathTest {
         String out = p.results(segs[segs.length - 1]);
         assertFalse(p.shown.lost());
         return out;
+    }
+
+    // ------------------------------------------------------------------ Voice's plain session through SpeechDoubt + SessionWait
+
+    private static final class WaitTask {
+        final long dueMs;
+        final Runnable task;
+        boolean cancelled;
+
+        WaitTask(long dueMs, Runnable task) {
+            this.dueMs = dueMs;
+            this.task = task;
+        }
+    }
+
+    /** Plain-Java harness driving Voice.startPhone's SpeechDoubt + Voice.SessionWait path. */
+    private static final class VoicePhoneRig {
+        long now = 1_000L;
+        final boolean fed;
+        final boolean session;
+        final SpeechDoubt doubt = new SpeechDoubt();
+        final ShownWords shown = new ShownWords();
+        final List<WaitTask> tasks = new ArrayList<>();
+        String segments = "";
+        String phonePartial = "";
+        String deliveredFinal;
+        boolean deliveredEnd;
+        boolean interrupted;
+        boolean callOrLocked;
+        boolean lockWatched;
+        Runnable onLocked;
+        int finishCalls;
+        Voice.SessionWait wait;
+
+        VoicePhoneRig(String way) {
+            this.fed = SpeechDoubt.FED_SESSION.equals(way);
+            this.session = SpeechDoubt.SESSION.equals(way) || this.fed;
+            doubt.reset();
+            doubt.run(way);
+            doubt.ready(now);
+            if (session) {
+                wait = new Voice.SessionWait(new Voice.SessionWait.Hooks() {
+                    @Override
+                    public Object postDelayed(Runnable r, long delayMs) {
+                        WaitTask t = new WaitTask(now + delayMs, r);
+                        tasks.add(t);
+                        return t;
+                    }
+
+                    @Override
+                    public void cancel(Object handle) {
+                        if (handle instanceof WaitTask) ((WaitTask) handle).cancelled = true;
+                    }
+
+                    @Override
+                    public boolean canExtend() {
+                        return !fed && !interrupted && doubt.openSpeech();
+                    }
+
+                    @Override
+                    public boolean blocked() {
+                        return interrupted || callOrLocked;
+                    }
+
+                    @Override
+                    public void watchLock(Runnable r) {
+                        lockWatched = true;
+                        onLocked = r;
+                    }
+
+                    @Override
+                    public void unwatchLock() {
+                        lockWatched = false;
+                        onLocked = null;
+                    }
+
+                    @Override
+                    public void finishNow(boolean interruptedByEnv) {
+                        finishCalls++;
+                        if (interruptedByEnv) interrupted = true;
+                        doubt.failed(true);
+                        String all = MicRules.join(segments, phonePartial);
+                        closeWait();
+                        if (!all.trim().isEmpty()) deliveredFinal = all.trim();
+                        else deliveredEnd = true;
+                    }
+                });
+            }
+        }
+
+        void rms(float rms) {
+            float level = Math.max(0f, Math.min(1f, (rms + 2f) / 12f));
+            if (wait == null || !wait.isArmed()) doubt.level(level, now);
+        }
+
+        void speak(long durationMs, long stepMs) {
+            rms(-2f);
+            advanceBy(stepMs);
+            for (long t = 0; t < durationMs; t += stepMs) {
+                rms(10f);
+                advanceBy(stepMs);
+            }
+            rms(-2f);
+        }
+
+        void segment(String raw) {
+            String t = shown.result(raw);
+            if (shown.lost()) doubt.disappeared();
+            else doubt.reappeared();
+            doubt.result(t);
+            phonePartial = shown.open();
+            if (!t.trim().isEmpty()) segments = MicRules.join(segments, t.trim());
+        }
+
+        void endSegmented() {
+            doubt.closed();
+            String all = MicRules.join(segments, phonePartial);
+            closeWait();
+            if (!all.trim().isEmpty()) deliveredFinal = all.trim();
+            else deliveredEnd = true;
+        }
+
+        void results(String raw) {
+            String t = raw;
+            if ((t == null || t.trim().isEmpty()) && !phonePartial.trim().isEmpty()) t = phonePartial;
+            else if (t != null && !t.trim().isEmpty()) {
+                t = shown.finalResult(t);
+                if (shown.lost()) doubt.disappeared();
+                else doubt.reappeared();
+            }
+            if (session) doubt.way(SpeechDoubt.RUNS);
+            doubt.result(raw);
+            t = MicRules.join(segments, t == null ? "" : t);
+            closeWait();
+            if (!t.trim().isEmpty()) deliveredFinal = t.trim();
+            else deliveredEnd = true;
+        }
+
+        void error(int code) {
+            doubt.failed(code != TapToTalk.ERR_NO_MATCH && code != TapToTalk.ERR_SPEECH_TIMEOUT);
+            String said = MicRules.join(segments, phonePartial);
+            closeWait();
+            if (session && !said.trim().isEmpty()) deliveredFinal = said.trim();
+            else deliveredEnd = true;
+        }
+
+        void finishListening() {
+            if (wait != null && wait.isArmed()) {
+                wait.finish(true);
+                return;
+            }
+            if (wait != null) {
+                if (!fed) doubt.stopAsked(now);
+                wait.finish(false);
+            }
+        }
+
+        void stopListening() {
+            closeWait();
+            deliveredEnd = true;
+        }
+
+        void closeWait() {
+            if (wait != null) {
+                wait.close();
+                wait = null;
+            }
+        }
+
+        boolean hasPendingTimers() {
+            for (WaitTask t : tasks) if (!t.cancelled) return true;
+            return false;
+        }
+
+        void advanceBy(long deltaMs) {
+            long target = now + deltaMs;
+            while (true) {
+                WaitTask next = null;
+                for (WaitTask t : tasks) {
+                    if (!t.cancelled && t.dueMs <= target) {
+                        if (next == null || t.dueMs < next.dueMs) next = t;
+                    }
+                }
+                if (next == null) break;
+                now = next.dueMs;
+                next.cancelled = true;
+                next.task.run();
+            }
+            now = target;
+        }
+    }
+
+    @Test
+    public void voicePlainSessionThroughSpeechDoubtRule() {
+        // Timer runs out after 6 s + single 1.5 s extra wait: doubted, never runs twice.
+        VoicePhoneRig timedOut = new VoicePhoneRig(SpeechDoubt.SESSION);
+        timedOut.segment("first half");
+        timedOut.speak(400, 20);
+        timedOut.advanceBy(400);
+        timedOut.finishListening();
+        timedOut.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        assertNull(timedOut.deliveredFinal);
+        assertTrue(timedOut.wait.isExtended());
+        timedOut.advanceBy(TapToTalk.FINISHING_EXTRA_MS - 1);
+        assertNull(timedOut.deliveredFinal);
+        timedOut.advanceBy(1);
+        assertEquals("first half", timedOut.deliveredFinal);
+        assertEquals(1, timedOut.finishCalls);
+        assertFalse(timedOut.hasPendingTimers());
+        assertFalse(timedOut.lockWatched);
+        assertNotNull(timedOut.doubt.decide());
+
+        // Empty segment, end of session, onResults(""), no-match error, late onBeginningOfSpeech, second tap.
+        VoicePhoneRig empty = new VoicePhoneRig(SpeechDoubt.SESSION);
+        empty.segment("first half");
+        empty.speak(400, 20);
+        empty.segment(null);
+        empty.endSegmented();
+        assertNotNull(empty.doubt.decide());
+
+        VoicePhoneRig end = new VoicePhoneRig(SpeechDoubt.SESSION);
+        end.segment("first half");
+        end.speak(400, 20);
+        end.endSegmented();
+        assertNotNull(end.doubt.decide());
+
+        VoicePhoneRig finalEmpty = new VoicePhoneRig(SpeechDoubt.SESSION);
+        finalEmpty.segment("first half");
+        finalEmpty.speak(400, 20);
+        finalEmpty.results("");
+        assertNotNull(finalEmpty.doubt.decide());
+
+        VoicePhoneRig noMatch = new VoicePhoneRig(SpeechDoubt.SESSION);
+        noMatch.segment("first half");
+        noMatch.speak(400, 20);
+        noMatch.error(TapToTalk.ERR_NO_MATCH);
+        assertNotNull(noMatch.doubt.decide());
+
+        VoicePhoneRig lateBegan = new VoicePhoneRig(SpeechDoubt.SESSION);
+        lateBegan.segment("first half");
+        lateBegan.speak(400, 20);
+        lateBegan.doubt.began(lateBegan.now);
+        lateBegan.advanceBy(50);
+        lateBegan.doubt.ended(lateBegan.now);
+        lateBegan.segment(null);
+        lateBegan.endSegmented();
+        assertNotNull(lateBegan.doubt.decide());
+
+        VoicePhoneRig secondTap = new VoicePhoneRig(SpeechDoubt.SESSION);
+        secondTap.segment("first half");
+        secondTap.speak(400, 20);
+        secondTap.advanceBy(400);
+        secondTap.finishListening();
+        secondTap.finishListening(); // second tap ends wait at once
+        assertEquals("first half", secondTap.deliveredFinal);
+        assertFalse(secondTap.hasPendingTimers());
+        assertNotNull(secondTap.doubt.decide());
+
+        // Two pauses with middle part unanswered -> doubt stays after third part.
+        VoicePhoneRig middle = new VoicePhoneRig(SpeechDoubt.SESSION);
+        middle.segment("first part");
+        middle.speak(400, 20);
+        middle.segment(null);
+        middle.speak(400, 20);
+        middle.segment("third part");
+        middle.endSegmented();
+        assertEquals("first part third part", middle.deliveredFinal);
+        assertNotNull(middle.doubt.decide());
+
+        // Click only (10 loud callbacks within 150 ms before tap), knock, and silence send at once without extra wait.
+        VoicePhoneRig click = new VoicePhoneRig(SpeechDoubt.SESSION);
+        click.segment("first half");
+        click.rms(-2f);
+        click.advanceBy(800);
+        for (int i = 0; i < 10; i++) {
+            click.rms(10f);
+            click.advanceBy(14);
+        }
+        click.finishListening();
+        click.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        assertEquals("first half", click.deliveredFinal);
+        assertNull(click.doubt.decide());
+
+        VoicePhoneRig knock = new VoicePhoneRig(SpeechDoubt.SESSION);
+        knock.segment("first half");
+        knock.speak(120, 20);
+        knock.advanceBy(500);
+        knock.finishListening();
+        knock.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        assertEquals("first half", knock.deliveredFinal);
+        assertNull(knock.doubt.decide());
+
+        // Words arriving during the 1.5 s extra wait send complete and clean up timers.
+        VoicePhoneRig wordsLate = new VoicePhoneRig(SpeechDoubt.SESSION);
+        wordsLate.segment("first half");
+        wordsLate.speak(400, 20);
+        wordsLate.advanceBy(400);
+        wordsLate.finishListening();
+        wordsLate.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 500);
+        assertTrue(wordsLate.wait.isExtended());
+        wordsLate.segment("second half");
+        wordsLate.endSegmented();
+        assertEquals("first half second half", wordsLate.deliveredFinal);
+        assertFalse(wordsLate.hasPendingTimers());
+        assertFalse(wordsLate.lockWatched);
+        assertNull(wordsLate.doubt.decide());
+    }
+
+    @Test
+    public void voiceSessionWaitEndsAtOnceOnStopCallLockAndLeavesFedUnchanged() {
+        // Stop (stopListening) during extra wait cancels immediately and never outlives listening.
+        VoicePhoneRig stop = new VoicePhoneRig(SpeechDoubt.SESSION);
+        stop.segment("first half");
+        stop.speak(400, 20);
+        stop.advanceBy(400);
+        stop.finishListening();
+        stop.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 100);
+        assertTrue(stop.wait.isExtended());
+        stop.stopListening();
+        assertTrue(stop.deliveredEnd);
+        assertFalse(stop.hasPendingTimers());
+        assertFalse(stop.lockWatched);
+        stop.advanceBy(TapToTalk.FINISHING_EXTRA_MS * 2);
+        assertEquals(0, stop.finishCalls);
+
+        // Call during extra wait ends at once and marks interrupted.
+        VoicePhoneRig call = new VoicePhoneRig(SpeechDoubt.SESSION);
+        call.segment("first half");
+        call.speak(400, 20);
+        call.advanceBy(400);
+        call.finishListening();
+        call.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 100);
+        assertTrue(call.wait.isExtended());
+        call.callOrLocked = true;
+        call.advanceBy(150);
+        assertEquals("first half", call.deliveredFinal);
+        assertTrue(call.interrupted);
+        assertFalse(call.hasPendingTimers());
+        assertFalse(call.lockWatched);
+
+        // Locking the phone during extra wait ends at once and marks interrupted.
+        VoicePhoneRig lock = new VoicePhoneRig(SpeechDoubt.SESSION);
+        lock.segment("first half");
+        lock.speak(400, 20);
+        lock.advanceBy(400);
+        lock.finishListening();
+        lock.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 100);
+        assertTrue(lock.lockWatched);
+        lock.onLocked.run();
+        assertEquals("first half", lock.deliveredFinal);
+        assertTrue(lock.interrupted);
+        assertFalse(lock.hasPendingTimers());
+        assertFalse(lock.lockWatched);
+
+        // Fed session does not extend past FINISHING_TIMEOUT_MS.
+        VoicePhoneRig fed = new VoicePhoneRig(SpeechDoubt.FED_SESSION);
+        fed.segment("first half");
+        fed.speak(400, 20);
+        fed.finishListening();
+        fed.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        assertEquals("first half", fed.deliveredFinal);
+        assertEquals(1, fed.finishCalls);
+        assertFalse(fed.hasPendingTimers());
+    }
+
+    @Test
+    public void voiceWiresEmptySegmentLevelsDoubtAndSessionWait() throws Exception {
+        String voice = TestFiles.read("src/main/java/app/maya/Voice.java");
+        assertTrue("startRun passes empty segment instead of dropping null",
+                voice.contains("tap.onSegment(t == null ? \"\" : t.trim());"));
+        assertTrue("startPhone feeds RMS levels into phoneDoubt",
+                voice.contains("phoneDoubt.level(level, android.os.SystemClock.uptimeMillis());"));
+        assertTrue("Voice.doubt asks SpeechDoubt.decide once",
+                voice.contains("return phoneDoubt.decide();"));
+        assertTrue("finishListening marks stopAsked on phoneDoubt",
+                voice.contains("phoneDoubt.stopAsked(android.os.SystemClock.uptimeMillis());"));
+        assertTrue("startPhone session wait asks phoneDoubt.openSpeech",
+                voice.contains("return !fed && !interrupted && phoneDoubt.openSpeech();"));
     }
 }

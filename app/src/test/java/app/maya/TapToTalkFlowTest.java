@@ -1421,30 +1421,24 @@ public class TapToTalkFlowTest {
         assertTrue(t.controller.machine.snapshot("").doubted);
     }
 
+    /** Feeds quiet floor, then loud callbacks every stepMs for durationMs, then quiet. */
+    private static void speakLevels(TestRig rig, long durationMs, long stepMs) {
+        last(rig).onLevel(0f);
+        rig.scheduler.advanceBy(stepMs);
+        for (long t = 0; t < durationMs; t += stepMs) {
+            last(rig).onLevel(0.9f);
+            rig.scheduler.advanceBy(stepMs);
+        }
+        last(rig).onLevel(0f);
+    }
+
     @Test
-    public void plainSessionLoudAfterFirstPartWaitsThenDoubtsOnTimeoutOrEmptyAnswer() {
-        // Exact order: part 1 finishes, part 2 is loud without onSpeech(true) or partials, tap to end,
-        // finish timer reaches FINISHING_TIMEOUT_MS, then an empty answer arrives 66 ms later in the extra wait.
-        TestRig lateEmpty = session();
-        phrase(lateEmpty, "first half");
-        speakThen(lateEmpty, 1000);
-        lateEmpty.controller.stop();
-        lateEmpty.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
-        lateEmpty.assertRecognizerStillActiveWaitingForFinal();
-        assertNull(lateEmpty.controller.takeSpoken());
-
-        lateEmpty.scheduler.advanceBy(66);
-        last(lateEmpty).onSegment("");
-        last(lateEmpty).onEndSegmented();
-        lateEmpty.assertMicFullyReleased();
-        assertEquals("first half", lateEmpty.controller.machine.words());
-        assertNull(lateEmpty.controller.takeSpoken());
-        assertTrue(lateEmpty.controller.machine.snapshot("").doubted);
-
-        // Same order, but the service never answers even after the extra wait: doubted and not sent.
+    public void plainSessionEveryEndingOrderNeverSendsFirstHalfAlone() {
+        // 1a. Timer runs out: waits FINISHING_TIMEOUT_MS + FINISHING_EXTRA_MS once, then doubts.
         TestRig timedOut = session();
         phrase(timedOut, "first half");
-        speakThen(timedOut, 1000);
+        speakLevels(timedOut, 400, 20);
+        timedOut.scheduler.advanceBy(400);
         timedOut.controller.stop();
         timedOut.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
         timedOut.assertRecognizerStillActiveWaitingForFinal();
@@ -1456,13 +1450,170 @@ public class TapToTalkFlowTest {
         assertEquals("first half", timedOut.controller.machine.words());
         assertNull(timedOut.controller.takeSpoken());
         assertTrue(timedOut.controller.machine.snapshot("").doubted);
+
+        // 1b. Empty segment arriving in the extra wait.
+        TestRig lateEmpty = session();
+        phrase(lateEmpty, "first half");
+        speakLevels(lateEmpty, 400, 20);
+        lateEmpty.scheduler.advanceBy(400);
+        lateEmpty.controller.stop();
+        lateEmpty.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        lateEmpty.assertRecognizerStillActiveWaitingForFinal();
+        lateEmpty.scheduler.advanceBy(66);
+        last(lateEmpty).onSegment("");
+        last(lateEmpty).onEndSegmented();
+        lateEmpty.assertMicFullyReleased();
+        assertEquals("first half", lateEmpty.controller.machine.words());
+        assertNull(lateEmpty.controller.takeSpoken());
+        assertTrue(lateEmpty.controller.machine.snapshot("").doubted);
+
+        // 1c. End of session directly without a segment for part 2.
+        TestRig endSession = session();
+        phrase(endSession, "first half");
+        speakLevels(endSession, 400, 20);
+        endSession.scheduler.advanceBy(400);
+        endSession.controller.stop();
+        last(endSession).onEndSegmented();
+        endSession.assertMicFullyReleased();
+        assertEquals("first half", endSession.controller.machine.words());
+        assertNull(endSession.controller.takeSpoken());
+        assertTrue(endSession.controller.machine.snapshot("").doubted);
+
+        // 1d. onResults("") after a segment (way switches to RUNS, still doubted).
+        TestRig finalEmpty = session();
+        phrase(finalEmpty, "first half");
+        speakLevels(finalEmpty, 400, 20);
+        finalEmpty.scheduler.advanceBy(400);
+        finalEmpty.controller.stop();
+        last(finalEmpty).onFinal("");
+        finalEmpty.assertMicFullyReleased();
+        assertEquals("first half", finalEmpty.controller.machine.words());
+        assertNull(finalEmpty.controller.takeSpoken());
+        assertTrue(finalEmpty.controller.machine.snapshot("").doubted);
+
+        // 1e. No-match error while finishing.
+        TestRig noMatch = session();
+        phrase(noMatch, "first half");
+        speakLevels(noMatch, 400, 20);
+        noMatch.scheduler.advanceBy(400);
+        noMatch.controller.stop();
+        last(noMatch).onError(TapToTalk.ERR_NO_MATCH);
+        noMatch.assertMicFullyReleased();
+        assertEquals("first half", noMatch.controller.machine.words());
+        assertNull(noMatch.controller.takeSpoken());
+        assertTrue(noMatch.controller.machine.snapshot("").doubted);
+
+        // 1f. Late onBeginningOfSpeech within 100 ms of onEndOfSpeech.
+        TestRig lateBegan = session();
+        phrase(lateBegan, "first half");
+        speakLevels(lateBegan, 400, 20);
+        last(lateBegan).onSpeech(true);
+        lateBegan.scheduler.advanceBy(50);
+        last(lateBegan).onSpeech(false);
+        lateBegan.scheduler.advanceBy(350);
+        lateBegan.controller.stop();
+        last(lateBegan).onSegment("");
+        last(lateBegan).onEndSegmented();
+        lateBegan.assertMicFullyReleased();
+        assertEquals("first half", lateBegan.controller.machine.words());
+        assertNull(lateBegan.controller.takeSpoken());
+        assertTrue(lateBegan.controller.machine.snapshot("").doubted);
+
+        // 1g. Second tap while Maya is still turning speech into words (cancel(USER_TAP) in WORKING).
+        TestRig secondTap = session();
+        phrase(secondTap, "first half");
+        speakLevels(secondTap, 400, 20);
+        secondTap.scheduler.advanceBy(400);
+        secondTap.controller.stop(); // -> WORKING
+        assertEquals(TapToTalk.State.WORKING, secondTap.lastSnap().state);
+        secondTap.controller.stop(); // -> cancel(USER_TAP) in WORKING
+        secondTap.assertMicFullyReleased();
+        assertEquals("first half", secondTap.controller.machine.words());
+        assertNull(secondTap.controller.takeSpoken());
+        assertTrue(secondTap.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void plainSessionTwoPausesWithUnansweredMiddlePartIsNotSent() {
+        TestRig r = session();
+        phrase(r, "first part");
+        r.scheduler.advanceBy(500);
+        speakLevels(r, 400, 20);
+        last(r).onSegment("");
+        assertTrue(r.controller.machine.snapshot("").doubting);
+        r.scheduler.advanceBy(500);
+        speakLevels(r, 400, 20);
+        phrase(r, "third part");
+        r.controller.stop();
+        last(r).onEndSegmented();
+        r.assertMicFullyReleased();
+        assertEquals("first part third part", r.controller.machine.words());
+        assertNull(r.controller.takeSpoken());
+        assertTrue(r.controller.machine.snapshot("").doubted);
+    }
+
+    @Test
+    public void plainSessionClickOnlyKnockAndSteadyNoiseSendAtOnce() {
+        // Click only: 3 loud callbacks within 150 ms before the tap.
+        TestRig click3 = session();
+        phrase(click3, "first half");
+        last(click3).onLevel(0f);
+        click3.scheduler.advanceBy(800);
+        for (int i = 0; i < 3; i++) {
+            last(click3).onLevel(0.9f);
+            click3.scheduler.advanceBy(40);
+        }
+        click3.controller.stop();
+        click3.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        click3.assertMicFullyReleased();
+        assertFalse(click3.controller.machine.snapshot("").doubted);
+        assertEquals("first half", click3.controller.takeSpoken());
+
+        // Click only: 10 loud callbacks within 150 ms before the tap.
+        TestRig click10 = session();
+        phrase(click10, "first half");
+        last(click10).onLevel(0f);
+        click10.scheduler.advanceBy(800);
+        for (int i = 0; i < 10; i++) {
+            last(click10).onLevel(0.9f);
+            click10.scheduler.advanceBy(14);
+        }
+        click10.controller.stop();
+        click10.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        click10.assertMicFullyReleased();
+        assertFalse(click10.controller.machine.snapshot("").doubted);
+        assertEquals("first half", click10.controller.takeSpoken());
+
+        // Short knock (120 ms) in the pause sends at once without extra wait.
+        TestRig knock = session();
+        phrase(knock, "first half");
+        speakLevels(knock, 120, 20);
+        knock.scheduler.advanceBy(600);
+        knock.controller.stop();
+        knock.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        knock.assertMicFullyReleased();
+        assertFalse(knock.controller.machine.snapshot("").doubted);
+        assertEquals("first half", knock.controller.takeSpoken());
+
+        // Steady room noise sends at once without extra wait.
+        TestRig steady = session();
+        phrase(steady, "first half");
+        for (int i = 0; i < 30; i++) {
+            last(steady).onLevel(0.5f);
+            steady.scheduler.advanceBy(20);
+        }
+        steady.controller.stop();
+        steady.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        steady.assertMicFullyReleased();
+        assertFalse(steady.controller.machine.snapshot("").doubted);
+        assertEquals("first half", steady.controller.takeSpoken());
     }
 
     @Test
     public void plainSessionQuietAfterFirstPartSendsAtOnceWithoutExtraWait() {
         TestRig r = session();
         last(r).onSpeech(true);
-        speakThen(r, 500);
+        speakLevels(r, 400, 20);
         last(r).onPartial("first half");
         last(r).onSpeech(false);
         last(r).onSegment("first half");
@@ -1481,7 +1632,8 @@ public class TapToTalkFlowTest {
     public void plainSessionWordsArrivingInExtraFinishTimeAreSentComplete() {
         TestRig r = session();
         phrase(r, "first half");
-        speakThen(r, 1000);
+        speakLevels(r, 400, 20);
+        r.scheduler.advanceBy(400);
         r.controller.stop();
         r.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 500);
         r.assertRecognizerStillActiveWaitingForFinal();
@@ -1493,6 +1645,74 @@ public class TapToTalkFlowTest {
         assertFalse(r.controller.machine.snapshot("").doubted);
         assertEquals("first half second half", r.controller.takeSpoken());
         assertNull(r.controller.takeSpoken());
+    }
+
+    @Test
+    public void plainSessionTenMsAndFortyMsCallbacksGiveSameResult() {
+        for (long step : new long[]{10, 40}) {
+            TestRig realSpeech = session();
+            phrase(realSpeech, "first half");
+            speakLevels(realSpeech, 360, step);
+            realSpeech.scheduler.advanceBy(400);
+            realSpeech.controller.stop();
+            realSpeech.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+            realSpeech.assertRecognizerStillActiveWaitingForFinal();
+            realSpeech.scheduler.advanceBy(TapToTalk.FINISHING_EXTRA_MS);
+            realSpeech.assertMicFullyReleased();
+            assertNull("real speech at " + step + " ms must not send", realSpeech.controller.takeSpoken());
+            assertTrue(realSpeech.controller.machine.snapshot("").doubted);
+
+            TestRig knock = session();
+            phrase(knock, "first half");
+            speakLevels(knock, 120, step);
+            knock.scheduler.advanceBy(400);
+            knock.controller.stop();
+            knock.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+            knock.assertMicFullyReleased();
+            assertFalse(knock.controller.machine.snapshot("").doubted);
+            assertEquals("knock at " + step + " ms sends", "first half", knock.controller.takeSpoken());
+        }
+    }
+
+    @Test
+    public void plainSessionExtraWaitEndsAtOnceOnStopCallOrLock() {
+        // Stop (second tap) during the extra wait ends at once and never sends the first half.
+        TestRig stop = session();
+        phrase(stop, "first half");
+        speakLevels(stop, 400, 20);
+        stop.scheduler.advanceBy(400);
+        stop.controller.stop();
+        stop.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 200);
+        stop.assertRecognizerStillActiveWaitingForFinal();
+        stop.controller.stop();
+        stop.assertMicFullyReleased();
+        assertNull(stop.controller.takeSpoken());
+        assertTrue(stop.controller.machine.snapshot("").doubted);
+
+        // Call during the extra wait ends at once and sends nothing.
+        TestRig call = session();
+        phrase(call, "first half");
+        speakLevels(call, 400, 20);
+        call.scheduler.advanceBy(400);
+        call.controller.stop();
+        call.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 100);
+        call.assertRecognizerStillActiveWaitingForFinal();
+        call.audioMode = TapToTalk.AUDIO_MODE_RINGTONE;
+        call.scheduler.advanceBy(TapToTalk.CALL_POLL_MS);
+        call.assertMicFullyReleased();
+        assertNull(call.controller.takeSpoken());
+
+        // Locking the phone during the extra wait ends at once and sends nothing.
+        TestRig locked = session();
+        phrase(locked, "first half");
+        speakLevels(locked, 400, 20);
+        locked.scheduler.advanceBy(400);
+        locked.controller.stop();
+        locked.scheduler.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 100);
+        locked.assertRecognizerStillActiveWaitingForFinal();
+        locked.lockCallbacks.get(locked.activeLockToken).run();
+        locked.assertMicFullyReleased();
+        assertNull(locked.controller.takeSpoken());
     }
 
     @Test

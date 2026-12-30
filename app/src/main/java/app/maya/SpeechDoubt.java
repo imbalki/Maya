@@ -24,6 +24,12 @@ final class SpeechDoubt {
     static final long RESTART_MS = 700;
     /** A quiet session's empty first part begins and ends at the same moment. */
     static final long SAME_MOMENT_MS = 100;
+    /** Real speech in an open part of a plain session: loud against the room this long in total. */
+    static final long REAL_SPEECH_MS = 300;
+    /** Loudness this close before the tap that ends listening does not count (the finger's click). */
+    static final long TAP_CLICK_MS = 250;
+    /** Longest gap between two loud callbacks still treated as one continuous loud stretch. */
+    static final long MAX_LEVEL_STEP_MS = 100;
 
     /** A session's failure this soon after its start, with nothing heard, is tried again. */
     static final long SESSION_QUICK_MS = 3_000;
@@ -36,7 +42,13 @@ final class SpeechDoubt {
     private String reason, way = RUNS;
     private int runs, runsWithWords;
     private boolean restarted, counted, words, loud;
-    private long readyAt, beganAt, endedAt;
+    private boolean plainSession, hadFinalWords;
+    private long readyAt, beganAt, endedAt, stoppedAt;
+    private float floor = -1f;
+    private long lastLevelAt;
+    private boolean lastLoud;
+    /** Loud stretches [start, end] in the open part of a plain session. */
+    private final java.util.ArrayList<long[]> loudParts = new java.util.ArrayList<>();
 
     void reset() {
         reason = null;
@@ -47,20 +59,34 @@ final class SpeechDoubt {
     /** The person paused and goes on: what was doubted stays, the next run isn't a restart. */
     void resumed() {
         runs = runsWithWords = 0;
+        plainSession = false;
+        hadFinalWords = false;
+        stoppedAt = 0;
+        floor = -1f;
+        lastLevelAt = 0;
         clearPart();
+        clearOpenSpeech();
     }
 
     void run(String how) {
         way = how;
+        plainSession = SESSION.equals(how);
+        hadFinalWords = false;
         restarted = runs++ > 0;
         counted = false;
         readyAt = 0;
+        stoppedAt = 0;
+        floor = -1f;
+        lastLevelAt = 0;
         clearPart();
+        clearOpenSpeech();
     }
 
     /** How this run listens, when known only after it was started, or when the service didn't do as asked. */
     void way(String how) {
         way = how;
+        if (SESSION.equals(how)) plainSession = true;
+        else if (!hadFinalWords) plainSession = false;
     }
 
     String way() {
@@ -90,21 +116,66 @@ final class SpeechDoubt {
         loud = true;
     }
 
-    /** A plain session heard something loud after the last final part and has not answered it yet. */
-    boolean openSessionLoud() {
-        return SESSION.equals(way) && loud;
+    /** Microphone loudness (0..1) at {@code now} ms; tracks room floor and loud time in the open part. */
+    void level(float v, long now) {
+        long dt = lastLevelAt > 0 && now > lastLevelAt ? Math.min(now - lastLevelAt, MAX_LEVEL_STEP_MS) : 0;
+        lastLevelAt = now;
+        // Same room-noise floor rule as EndOfSpeech, scaled by time so 10 ms and 40 ms callbacks match.
+        if (floor < 0 || v < floor) floor = v;
+        else if (dt > 0) floor += (v - floor) * (0.003f * dt / 40f);
+        if (v > floor + 0.18f) {
+            if (lastLoud && !loudParts.isEmpty()) {
+                long[] cur = loudParts.get(loudParts.size() - 1);
+                if (now >= cur[1] && now - cur[1] <= MAX_LEVEL_STEP_MS) {
+                    cur[1] = now;
+                } else if (now > cur[1]) {
+                    loudParts.add(new long[]{now, now});
+                }
+            } else {
+                loudParts.add(new long[]{now, now});
+            }
+            lastLoud = true;
+        } else {
+            if (lastLoud && !loudParts.isEmpty()) {
+                long[] cur = loudParts.get(loudParts.size() - 1);
+                if (cur[1] > cur[0] && now > cur[1] && now - cur[1] <= MAX_LEVEL_STEP_MS) {
+                    cur[1] = now;
+                }
+            }
+            lastLoud = false;
+        }
+    }
+
+    /** The tap that ends listening: loudness in the last {@link #TAP_CLICK_MS} does not count. */
+    void stopAsked(long now) {
+        if (stoppedAt == 0 || now < stoppedAt) stoppedAt = now;
+    }
+
+    /**
+     * In a plain recogniser session ({@link #SESSION}), real speech was heard after the last part with final words,
+     * and no words came for it yet.
+     */
+    boolean openSpeech() {
+        if (!plainSession) return false;
+        long cutoff = stoppedAt > 0 ? stoppedAt - TAP_CLICK_MS : Long.MAX_VALUE;
+        return loudMsBefore(cutoff) >= REAL_SPEECH_MS;
     }
 
     /** A segment's or a run's final words. */
     void result(String text) {
+        if (!blank(text)) {
+            hadFinalWords = true;
+        } else if (openSpeech()) {
+            mark(NO_WORDS);
+        }
+        clearOpenSpeech();
         if (words || !blank(text)) {
             if (!counted) {
                 counted = true;
                 runsWithWords++;
             }
             if (runsWithWords > 1 && !fed(way)) mark(MANY_RUNS);
-        } else if (beganAt > 0 ? (endedAt == 0 || endedAt - beganAt > SAME_MOMENT_MS)
-                : SESSION.equals(way) && loud) {
+        } else if (beganAt > 0 && (endedAt == 0 || endedAt - beganAt > SAME_MOMENT_MS)) {
             mark(NO_WORDS);
         }
         clearPart();
@@ -112,7 +183,7 @@ final class SpeechDoubt {
 
     /** A run ended by an error or a timeout. real: not just "no words" or "nothing said". */
     void failed(boolean real) {
-        if ((beganAt > 0 && endedAt == 0) || (real && (words || openSessionLoud()))) mark(NO_FINAL);
+        if ((beganAt > 0 && endedAt == 0) || (real && words)) mark(NO_FINAL);
         else if (fed(way) && loud && !words) mark(NO_WORDS);
         result("");
     }
@@ -140,12 +211,31 @@ final class SpeechDoubt {
 
     /** For the log: how it listened and whether it doubts; empty when no run was made. */
     String summary() {
-        return runs == 0 ? "" : ", way " + way + ", doubt " + (reason == null ? "no" : "yes: " + reason);
+        String why = reason != null ? reason : openSpeech() ? NO_WORDS : null;
+        return runs == 0 ? "" : ", way " + way + ", doubt " + (why == null ? "no" : "yes: " + why);
     }
 
     /** Why the words may be incomplete; null: no reason to doubt. */
     String reason() {
         return reason;
+    }
+
+    /**
+     * Asked once where the decision to send is taken: returns why the words may be incomplete (including any open
+     * speech in a plain session that never got words), or null when there is no reason to doubt.
+     */
+    String decide() {
+        if (openSpeech()) mark(NO_WORDS);
+        return reason;
+    }
+
+    private long loudMsBefore(long cutoff) {
+        long total = 0;
+        for (long[] p : loudParts) {
+            long end = Math.min(p[1], cutoff);
+            if (end > p[0]) total += end - p[0];
+        }
+        return total;
     }
 
     private void mark(String why) {
@@ -155,6 +245,11 @@ final class SpeechDoubt {
     private void clearPart() {
         beganAt = endedAt = 0;
         words = loud = false;
+    }
+
+    private void clearOpenSpeech() {
+        loudParts.clear();
+        lastLoud = false;
     }
 
     private static boolean blank(String s) {
