@@ -35,7 +35,7 @@ public class ApprovalLimitsTest {
         assertFalse("default: an older Always does not skip",
                 DirectRules.skipByAlways(true, null, false, SendRules.Channel.SMS, null, t));
         DirectRules.Answer tap = new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 0, true);
-        assertFalse("default: Always is not stored", DirectRules.keepAlwaysFromTap(true, tap, t));
+        assertFalse("default: Always is not stored", DirectRules.keepAlwaysFromTap(true, tap, t, SendRules.Channel.SMS));
         String rules = TestFiles.read("src/main/java/app/maya/DirectRules.java");
         assertTrue("the switch is one constant", rules.contains("ASK_EVERY_MESSAGE = true"));
         assertTrue("Never is still remembered", rules.contains("Pick.NEVER"));

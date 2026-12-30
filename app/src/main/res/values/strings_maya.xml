@@ -54,7 +54,7 @@
     <string name="maya_tool_new_note">Writing a new note</string>
     <string name="maya_contact_this_time">This time</string>
     <string name="maya_contact_always">Always</string>
-    <string name="maya_contact_always_this">Always for this contact (texts and calls)</string>
+    <string name="maya_contact_always_this">Always for this contact here</string>
     <string name="maya_contact_both">Texts and calls</string>
     <string name="maya_contact_texts">Texts</string>
     <string name="maya_contact_calls">Calls</string>

@@ -146,8 +146,11 @@ final class SendRules {
 
     /**
      * The user's Always and Never answers, one small text file in Maya's own storage: one rule a line,
-     * "v1 TAB channel TAB choice TAB key TAB name", fields URL-encoded. An Always is for one contact with one number, for
-     * texts and calls alike: its key is "=" and the whole international number. (Older kinds of Always are not read.)
+     * "v1 TAB channel TAB choice TAB key TAB name [TAB app]", fields URL-encoded. An Always is one
+     * exact name, one exact number (key "=" and the whole international number) and one channel or
+     * app; it works only for those three. A fifth-field Always from before has no app: it is kept
+     * and shown, and the next card asks again until a tap writes the app. (Older kinds of Always
+     * whose key is not "=" are not read.)
      */
     static final class Store {
         private final File file;
@@ -159,13 +162,18 @@ final class SendRules {
         static final class Rule {
             final Channel channel;
             final Choice choice;
-            final String key, name;
+            final String key, name, app;
 
             Rule(Channel channel, Choice choice, String key, String name) {
+                this(channel, choice, key, name, null);
+            }
+
+            Rule(Channel channel, Choice choice, String key, String name, String app) {
                 this.channel = channel;
                 this.choice = choice;
                 this.key = key;
                 this.name = name;
+                this.app = app == null || app.isEmpty() ? null : app;
             }
         }
 
@@ -176,9 +184,10 @@ final class SendRules {
                 String line;
                 while ((line = r.readLine()) != null) {
                     String[] f = line.split("\t", -1);
-                    if (f.length != 5 || !"v1".equals(f[0])) continue;
+                    if (!"v1".equals(f[0]) || (f.length != 5 && f.length != 6)) continue;
                     try {
-                        Rule rule = new Rule(Channel.valueOf(f[1]), Choice.valueOf(f[2]), dec(f[3]), dec(f[4]));
+                        Rule rule = new Rule(Channel.valueOf(f[1]), Choice.valueOf(f[2]), dec(f[3]), dec(f[4]),
+                                f.length == 6 ? dec(f[5]) : null);
                         if (rule.choice == Choice.NEVER || rule.key.startsWith("=")) out.add(rule);
                     } catch (Exception ignored) { // a broken line is dropped, not guessed
                     }
@@ -188,16 +197,20 @@ final class SendRules {
             return out;
         }
 
-        /** Did the user say Always for this contact with this very number? */
-        synchronized boolean always(String name, String number) {
+        /** Did the user say Always for this exact name, number and channel or app? */
+        synchronized boolean always(Channel ch, String name, String number) {
+            if (ch == null || name == null || number == null) return false;
+            String app = ch.name();
             for (Rule r : all()) {
-                if (r.choice == Choice.ALWAYS && r.key.equals("=" + number) && name != null && r.name.equals(name)) return true;
+                if (r.choice == Choice.ALWAYS && r.key.equals("=" + number) && r.name.equals(name)
+                        && app.equals(r.app)) return true;
             }
             return false;
         }
 
-        synchronized void putAlways(String name, String number) {
-            put(new Rule(Channel.SMS, Choice.ALWAYS, "=" + number, name));
+        synchronized void putAlways(Channel ch, String name, String number) {
+            if (ch == null || name == null || number == null) return;
+            put(new Rule(ch, Choice.ALWAYS, "=" + number, name, ch.name()));
         }
 
         /** Never this contact (a name or a number) on this channel? */
@@ -230,7 +243,8 @@ final class SendRules {
             File tmp = new File(file.getPath() + ".tmp");
             try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8)) {
                 for (Rule r : rules) {
-                    w.write("v1\t" + r.channel.name() + "\t" + r.choice.name() + "\t" + enc(r.key) + "\t" + enc(r.name) + "\n");
+                    w.write("v1\t" + r.channel.name() + "\t" + r.choice.name() + "\t" + enc(r.key) + "\t" + enc(r.name)
+                            + (r.app != null ? "\t" + enc(r.app) : "") + "\n");
                 }
             } catch (Exception e) {
                 return;

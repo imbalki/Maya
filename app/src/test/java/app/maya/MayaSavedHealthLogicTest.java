@@ -99,13 +99,13 @@ public class MayaSavedHealthLogicTest {
                 SendRules.Choice.NEVER, "#1", "Alpha");
         SendRules.Store.Rule neverText = new SendRules.Store.Rule(SendRules.Channel.SMS,
                 SendRules.Choice.NEVER, "#2", "Beta");
-        assertEquals(R.string.maya_saved_calls_texts, MayaSavedHealthLogic.savedRowLabelRes(always));
+        assertEquals(R.string.maya_saved_texts, MayaSavedHealthLogic.savedRowLabelRes(always));
         assertEquals(R.string.maya_saved_calls, MayaSavedHealthLogic.savedRowLabelRes(neverCall));
         assertEquals(R.string.maya_saved_texts, MayaSavedHealthLogic.savedRowLabelRes(neverText));
         assertEquals(R.string.maya_saved_texts, MayaSavedHealthLogic.savedRowLabelRes(null));
         String xml = new String(Files.readAllBytes(
                 new File(appDir(), "res/values/strings_maya_settings.xml").toPath()), StandardCharsets.UTF_8);
-        assertTrue(xml.contains("<string name=\"maya_saved_calls_texts\">Calls and texts</string>"));
+        assertTrue(xml.contains("<string name=\"maya_saved_texts\">Texts</string>"));
         String saved = readSource("MayaSavedActivity.java");
         assertTrue("the Saved row asks the shared label helper",
                 saved.contains("getString(MayaSavedHealthLogic.savedRowLabelRes(item))"));
@@ -135,7 +135,7 @@ public class MayaSavedHealthLogicTest {
         SendRules.Store store = new SendRules.Store(new File(tmp.getRoot(), "rules.tsv"));
         store.putNever(SendRules.Channel.CALL, "Alpha");
         store.putNever(SendRules.Channel.SMS, "Beta");
-        store.putAlways("Gamma", "+919876543210");
+        store.putAlways(SendRules.Channel.SMS, "Gamma", "+919876543210");
 
         List<SendRules.Store.Rule> saved = MayaSavedHealthLogic.savedChoices(store);
         assertNotNull(saved);
@@ -157,7 +157,7 @@ public class MayaSavedHealthLogicTest {
         }
         assertTrue("expected a saved Always rule", always != null);
         MayaSavedHealthLogic.remove(store, always);
-        assertFalse(store.always("Gamma", "+919876543210"));
+        assertFalse(store.always(SendRules.Channel.SMS, "Gamma", "+919876543210"));
         assertTrue(store.never(SendRules.Channel.SMS, "Beta"));
         List<SendRules.Store.Rule> left = MayaSavedHealthLogic.savedChoices(store);
         assertEquals(1, left.size());

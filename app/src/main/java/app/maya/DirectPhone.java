@@ -300,7 +300,7 @@ final class DirectPhone implements DirectRules.Phone {
         List<String> options = new ArrayList<>();
         List<DirectRules.Pick> picks = new ArrayList<>();
         add(options, picks, R.string.maya_contact_this_time, DirectRules.Pick.THIS_TIME);
-        if (!DirectRules.ASK_EVERY_MESSAGE && !call && t.name != null) {
+        if (DirectRules.offersAlways(DirectRules.ASK_EVERY_MESSAGE, ch, t)) {
             add(options, picks, R.string.maya_contact_always_this, DirectRules.Pick.ALWAYS);
         }
         if (!call) add(options, picks, R.string.maya_direct_change, DirectRules.Pick.CHANGE);

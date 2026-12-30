@@ -334,8 +334,8 @@ final class DirectRules {
             usedAlways = skipByAlways(ASK_EVERY_MESSAGE, earlier, changed, ch, rules, t);
             if (usedAlways) break;
             Answer a = p.card(ch, t, now, earlier);
-            if (keepAlwaysFromTap(ASK_EVERY_MESSAGE, a, t)) {
-                rules.putAlways(t.name, t.number);
+            if (keepAlwaysFromTap(ASK_EVERY_MESSAGE, a, t, ch)) {
+                rules.putAlways(ch, t.name, t.number);
                 break;
             }
             if (a.pick == Pick.THIS_TIME || a.pick == Pick.ALWAYS) break;
@@ -351,7 +351,7 @@ final class DirectRules {
                 if (!no2) continue; // whatever it is now is shown, and only that may go
             }
             if (a.pick == Pick.NEVER) {
-                rules.remove(SendRules.Channel.SMS, "=" + t.number); // (an Always from before)
+                rules.remove(ch, "=" + t.number); // (an Always from before, this channel)
                 rules.putNever(ch, t.number);
                 if (t.name != null && !several) rules.putNever(ch, t.name);
             }
@@ -377,7 +377,7 @@ final class DirectRules {
         try {
             return !p.over() && !p.locked() && !p.paused() && (p.chat() == null || mark != null && mark.equals(p.mark()))
                     && !never(rules, ch, t) && !memory.refused(p.chat(), mark, t.number) && p.has(t)
-                    && alwaysStillOn(ASK_EVERY_MESSAGE, usedAlways, rules, t);
+                    && alwaysStillOn(ASK_EVERY_MESSAGE, usedAlways, rules, t, ch);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -385,30 +385,40 @@ final class DirectRules {
     }
 
     /**
-     * The other switch value: skip the card for a new text to one exact named number in this app.
-     * Calls, groups, attachments, a missing id, an older Always without the exact number, and a
-     * repeat of the same text, still ask.
+     * The other switch value: skip the card for a new send to one exact name, number and channel
+     * or app. Groups, attachments, a missing id, an older Always without the app, a name-only
+     * match, and a repeat of the same text, still ask.
      */
     static boolean skipByAlways(boolean askEvery, Went earlier, boolean changed, SendRules.Channel ch,
                                 SendRules.Store rules, Target t) {
-        if (askEvery) return false;
-        if (earlier != null || changed) return false;
-        if (ch != SendRules.Channel.SMS) return false;
-        if (t == null || t.name == null || t.name.isEmpty() || t.number == null || t.number.isEmpty()) return false;
-        return rules != null && rules.always(t.name, t.number);
+        return skipByAlways(askEvery, earlier, changed, ch, rules, t, false);
     }
 
-    /** Always is stored only from a tap, and only when the switch allows it. */
-    static boolean keepAlwaysFromTap(boolean askEvery, Answer a, Target t) {
-        if (askEvery || a == null || t == null) return false;
-        return a.pick == Pick.ALWAYS && a.tapped && t.name != null && !t.name.isEmpty()
-                && t.number != null && !t.number.isEmpty();
+    static boolean skipByAlways(boolean askEvery, Went earlier, boolean changed, SendRules.Channel ch,
+                                SendRules.Store rules, Target t, boolean attached) {
+        if (askEvery || attached) return false;
+        if (earlier != null || changed) return false;
+        if (!offersAlways(false, ch, t)) return false;
+        return rules != null && rules.always(ch, t.name, t.number);
+    }
+
+    /** Always is on the card only when name, number and channel can be stored exactly. */
+    static boolean offersAlways(boolean askEvery, SendRules.Channel ch, Target t) {
+        if (askEvery || ch == null) return false;
+        return t != null && t.name != null && !t.name.isEmpty() && t.number != null && !t.number.isEmpty();
+    }
+
+    /** Always is stored only from a tap, and only when the switch allows it and the three are known. */
+    static boolean keepAlwaysFromTap(boolean askEvery, Answer a, Target t, SendRules.Channel ch) {
+        if (askEvery || a == null || !offersAlways(false, ch, t)) return false;
+        return a.pick == Pick.ALWAYS && a.tapped;
     }
 
     /** A send that skipped the card because of Always must still have that Always when it goes. */
-    static boolean alwaysStillOn(boolean askEvery, boolean usedAlways, SendRules.Store rules, Target t) {
+    static boolean alwaysStillOn(boolean askEvery, boolean usedAlways, SendRules.Store rules, Target t,
+                                 SendRules.Channel ch) {
         if (askEvery || !usedAlways) return true;
-        return t != null && rules != null && rules.always(t.name, t.number);
+        return t != null && rules != null && rules.always(ch, t.name, t.number);
     }
 
     private static boolean never(SendRules.Store rules, SendRules.Channel ch, Target t) {

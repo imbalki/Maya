@@ -78,14 +78,31 @@ public class SendRulesTest {
 
     @Test
     public void ap6_alwaysIsForOneContactWithOneNumber() {
-        store().putAlways("Anna Example", "+15550101234");
-        assertTrue(store().always("Anna Example", "+15550101234"));
-        assertFalse(store().always("Anna Example", "+445550101234"));
-        assertFalse(store().always("Bob Sample", "+15550101234"));
-        assertFalse(store().always(null, "+15550101234"));
+        store().putAlways(SendRules.Channel.SMS, "Anna Example", "+15550101234");
+        assertTrue(store().always(SendRules.Channel.SMS, "Anna Example", "+15550101234"));
+        assertFalse(store().always(SendRules.Channel.CALL, "Anna Example", "+15550101234"));
+        assertFalse(store().always(SendRules.Channel.SMS, "Anna Example", "+445550101234"));
+        assertFalse(store().always(SendRules.Channel.SMS, "Bob Sample", "+15550101234"));
+        assertFalse(store().always(SendRules.Channel.SMS, null, "+15550101234"));
         SendRules.Store.Rule r = store().all().get(0);
+        assertEquals(SendRules.Channel.SMS.name(), r.app);
         store().remove(r.channel, r.key);
         assertTrue(store().all().isEmpty());
+    }
+
+    @Test
+    public void ap6_oldAlwaysWithoutAppAsksAgainUntilATapCompletesIt() throws Exception {
+        String key = java.net.URLEncoder.encode("=+15550101234", "UTF-8");
+        String name = java.net.URLEncoder.encode("Anna Example", "UTF-8");
+        java.nio.file.Files.write(new File(tmp.getRoot(), "rules.tsv").toPath(),
+                ("v1\tSMS\tALWAYS\t" + key + "\t" + name + "\n").getBytes("UTF-8"));
+        assertEquals(1, store().all().size());
+        assertNull("old row has no app", store().all().get(0).app);
+        assertFalse(store().always(SendRules.Channel.SMS, "Anna Example", "+15550101234"));
+        store().putAlways(SendRules.Channel.SMS, "Anna Example", "+15550101234");
+        assertEquals(1, store().all().size());
+        assertEquals(SendRules.Channel.SMS.name(), store().all().get(0).app);
+        assertTrue(store().always(SendRules.Channel.SMS, "Anna Example", "+15550101234"));
     }
 
     @Test
@@ -105,6 +122,6 @@ public class SendRulesTest {
                 + "broken\nv1\tCALL\tNEVER\t" + key + "\tx\n").getBytes("UTF-8"));
         assertEquals(1, store().all().size());
         assertTrue(store().never(SendRules.Channel.CALL, "+15550101234"));
-        assertFalse(store().always("x", "+15550101234"));
+        assertFalse(store().always(SendRules.Channel.SMS, "x", "+15550101234"));
     }
 }
