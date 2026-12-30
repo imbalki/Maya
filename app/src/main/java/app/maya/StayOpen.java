@@ -23,12 +23,12 @@ final class StayOpen {
                     + "(?:(?!(?:forget|hesitate|fail|cancel|just|only|but|and|then|you)\\b)[\\p{L}]+\\s+){0,4}?"
                     + "(?:(?:press|tap|hit|click|push|use|open|show|view|check|go\\s+to|switch\\s+to|bring\\s+up|pull\\s+up|clear|close)\\s+)?"
                     + "(?:(?:the|my|all)\\s+){0,2}"
-                    + "(?:recents?(?:\\s+(?:button|key|screen|apps?|list|view))?|recent\\s+apps?(?:\\s+(?:button|screen|list|switcher|view))?|app\\s+switcher|open\\s+apps\\s+list))(?![\\p{L}\\p{M}])");
+                    + "(?:recents(?:\\s+(?:button|key|screen|apps?|list|view))?|recent\\s+apps?(?:\\s+(?:button|screen|list|switcher|view))?|app\\s+switcher|open\\s+apps\\s+list))(?![\\p{L}\\p{M}])");
 
     /** Clear owner requests for Android's Home button or home screen (not navigation home, Google Home, or home page). */
     private static final Pattern ASK_HOME = Pattern.compile(
             "(?iu)(?<![\\p{L}])(?:"
-                    + "(?:press|tap|hit|click|push|use)\\s+(?:the\\s+|my\\s+)?home(?:\\s*(?:button|key|screen))?"
+                    + "(?:press|tap|hit|click|push|use)\\s+(?:the\\s+|my\\s+)?home(?:\\s*(?:button|key|screen))?(?!\\s*(?:page|depot|app|address|delivery|loan|insurance|decor|office)\\b)"
                     + "|(?:go(?:\\s+back)?|back|return|switch|take\\s+me|exit|leave)\\s+to\\s+(?:the\\s+|my\\s+)?(?:phone(?:'s|\u2019s)?\\s+)?home\\s*screen"
                     + "|(?:show|open|view|see)\\s+(?:the\\s+|my\\s+)?(?:phone(?:'s|\u2019s)?\\s+)?home\\s*screen"
                     + "|(?:go\\s+to|return\\s+to|back\\s+to)\\s+(?:the\\s+)?phone(?:'s|\u2019s)?\\s+home"
@@ -39,9 +39,9 @@ final class StayOpen {
     private static final Pattern ASK_RECENTS = Pattern.compile(
             "(?iu)(?<![\\p{L}])(?:"
                     + "(?:press|tap|hit|click|push|use|open|show|view|check|go\\s+to|switch\\s+to|bring\\s+up|pull\\s+up)\\s+(?:the\\s+|my\\s+)?"
-                    + "(?:recents?(?:\\s+(?:button|key|screen|apps?|list|view))?|recent\\s+apps?(?:\\s+(?:button|screen|list|switcher|view))?|app\\s+switcher|open\\s+apps\\s+list)"
+                    + "(?:recents(?:\\s+(?:button|key|screen|apps?|list|view))?|recent\\s+apps?(?:\\s+(?:button|screen|list|switcher|view))?|app\\s+switcher|open\\s+apps\\s+list)"
                     + "|(?:clear|close)\\s+(?:all\\s+)?recent\\s+apps?"
-                    + "|^\\s*(?:the\\s+|my\\s+)?(?:recents?(?:\\s+(?:button|key|screen|apps?))?|recent\\s+apps?|app\\s+switcher)\\s*[.!]?\\s*$"
+                    + "|^\\s*(?:the\\s+|my\\s+)?(?:recents(?:\\s+(?:button|key|screen|apps?))?|recent\\s+apps?|app\\s+switcher)\\s*[.!]?\\s*$"
                     + ")(?![\\p{L}\\p{M}])");
 
     /**
