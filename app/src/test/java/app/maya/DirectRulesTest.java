@@ -39,7 +39,8 @@ public class DirectRulesTest {
         String chat = "c", mark = "1", words = "text Anna Example: hi", unready;
         DirectRules.Went went = DirectRules.Went.OUT;
         final Deque<DirectRules.Answer> answers = new ArrayDeque<>();
-        final List<String> cards = new ArrayList<>(), out = new ArrayList<>(), notes = new ArrayList<>();
+        final List<String> cards = new ArrayList<>(), out = new ArrayList<>(), notes = new ArrayList<>(),
+                neverNotes = new ArrayList<>();
         /** What happens between the OK and the send. */
         Runnable meanwhile = () -> { };
 
@@ -94,6 +95,9 @@ public class DirectRulesTest {
         }
         public void notedAlways(SendRules.Channel ch, DirectRules.Target t, String text) {
             notes.add(DirectRules.alwaysNote(ch, DirectRules.alwaysWho(t), text));
+        }
+        public void notedNever(SendRules.Channel ch, DirectRules.Target t) {
+            neverNotes.add(DirectRules.neverNote(ch, DirectRules.alwaysWho(t)));
         }
     }
 
@@ -735,5 +739,37 @@ public class DirectRulesTest {
         assertTrue("Saved row still names the contact and the app",
                 TestFiles.read("src/main/java/app/maya/MayaSavedActivity.java")
                         .contains("savedRowLabelRes(item)"));
+    }
+
+    @Test
+    public void contactSetToNeverSaysItCanBeChangedOnSaved() throws Exception {
+        phone.says(DirectRules.Pick.NEVER);
+        assertEquals(DirectRules.no(SMS), text("Anna Example", "hi"));
+        assertEquals(1, phone.neverNotes.size());
+        assertEquals("Not sent: Anna Example is set to Never. You can change this on Saved.", phone.neverNotes.get(0));
+        assertFalse(phone.neverNotes.get(0).contains("\n"));
+
+        memory = new DirectRules.Memory();
+        String blockedText = text("Anna Example", "hi again");
+        assertTrue(blockedText.contains("said never to text"));
+        assertTrue(blockedText.contains("change that on Saved"));
+        assertEquals(2, phone.neverNotes.size());
+        assertEquals("Not sent: Anna Example is set to Never. You can change this on Saved.", phone.neverNotes.get(1));
+
+        rules.putNever(CALL, ANNA);
+        phone.words = "call Anna Example";
+        String blockedCall = call("Anna Example");
+        assertTrue(blockedCall.contains("said never to call"));
+        assertTrue(blockedCall.contains("change that on Saved"));
+        assertEquals("Not called: Anna Example is set to Never. You can change this on Saved.", phone.neverNotes.get(2));
+        assertFalse(phone.neverNotes.get(2).contains("\n"));
+
+        String xml = TestFiles.read("src/main/res/values/strings_maya.xml");
+        assertTrue(xml.contains("maya_direct_never_text"));
+        assertTrue(xml.contains("maya_direct_never_call"));
+        assertTrue(xml.contains("You can change this on Saved."));
+        String phoneSrc = TestFiles.read("src/main/java/app/maya/DirectPhone.java");
+        assertTrue(phoneSrc.contains("notedNever") && phoneSrc.contains("maya_direct_never_text")
+                && phoneSrc.contains("maya_direct_never_call"));
     }
 }

@@ -62,6 +62,9 @@
     <string name="maya_direct_always_sent">Sent to %1$s by %2$s without a card: %3$s</string>
     <!-- Chat line when Always placed a call without a card. %1$s contact, %2$s app. -->
     <string name="maya_direct_always_called">Called %1$s by %2$s without a card.</string>
+    <!-- Chat line when a contact is set to Never. %1$s contact. -->
+    <string name="maya_direct_never_text">Not sent: %1$s is set to Never. You can change this on Saved.</string>
+    <string name="maya_direct_never_call">Not called: %1$s is set to Never. You can change this on Saved.</string>
     <string name="maya_contact_both">Texts and calls</string>
     <string name="maya_contact_texts">Texts</string>
     <string name="maya_contact_calls">Calls</string>

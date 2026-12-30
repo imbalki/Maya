@@ -332,6 +332,10 @@ final class DirectRules {
 
         /** A line in the chat when a message or call went without a card, so the owner sees it. */
         void notedAlways(SendRules.Channel ch, Target t, String text);
+
+        /** A line in the chat when a contact is set to Never, saying it can be changed on Saved. */
+        default void notedNever(SendRules.Channel ch, Target t) {
+        }
     }
 
     /** One text or call at a time: a second one asked for meanwhile first hears what the user said to this one. */
@@ -383,7 +387,10 @@ final class DirectRules {
             one = a.index;
         }
         final Target t = f.targets.get(one);
-        if (never(rules, ch, t)) return never(ch);
+        if (never(rules, ch, t)) {
+            p.notedNever(ch, t);
+            return never(ch);
+        }
         String unready = p.ready(ch);
         if (unready != null) {
             memory.no(chat, mark, t.number); // (not asked again until the user writes)
@@ -419,6 +426,7 @@ final class DirectRules {
                 rules.remove(ch, "=" + t.number); // (an Always from before, this channel)
                 rules.putNever(ch, t.number);
                 if (t.name != null && !several) rules.putNever(ch, t.name);
+                p.notedNever(ch, t);
             }
             memory.no(chat, mark, t.number);
             return no(ch) + past(ch, earlier);
@@ -502,6 +510,13 @@ final class DirectRules {
         return "Sent to " + name + " by " + app + " without a card: " + (text == null ? "" : text);
     }
 
+    /** The chat line when a contact is set to Never: one line saying it can be changed on Saved. */
+    static String neverNote(SendRules.Channel ch, String who) {
+        String name = who == null ? "" : who;
+        return (ch == SendRules.Channel.CALL ? "Not called: " : "Not sent: ")
+                + name + " is set to Never. You can change this on Saved.";
+    }
+
     private static boolean never(SendRules.Store rules, SendRules.Channel ch, Target t) {
         return rules.never(ch, t.number) || t.name != null && rules.never(ch, t.name);
     }
@@ -525,9 +540,9 @@ final class DirectRules {
                 + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
     }
 
-    private static String never(SendRules.Channel ch) {
+    static String never(SendRules.Channel ch) {
         return "BLOCKED by Maya: the user said never to " + (ch == SendRules.Channel.CALL ? "call" : "text")
-                + " this contact (Settings keeps that answer). " + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
+                + " this contact (they can change that on Saved). " + (ch == SendRules.Channel.CALL ? "Nobody was called." : "Nothing was sent.") + STOP;
     }
 
     /** Marks an answer as private: what follows is the user's own words, kept in no record (see logged). */
