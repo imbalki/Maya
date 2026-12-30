@@ -90,11 +90,11 @@ public class MayaChatWaysTest {
     @Test
     public void questionCardScrollsItselfAndClosesKeyboard() throws Exception {
         String chat = read("src/main/java/app/maya/ChatActivity.java");
-        assertTrue("question card scrolls the question and its choices in their own areas, Skip fixed below",
+        assertTrue("question card scrolls as one column via CardViews.Shell and closes the keyboard",
                 chat.contains("hideKeyboardForQuestion();")
-                        && chat.contains("renderQuestion(card, options, cardId, cap, heard);")
-                        && chat.contains("ScrollView ts = new ScrollView(this)")
-                        && chat.contains("CardLayout.fit(budget, wellBox.getMeasuredHeight(), hs)")
+                        && chat.contains("renderQuestion(card, body, options, cardId, heard);")
+                        && chat.contains("new CardViews.Shell(this, chatStyle,")
+                        && chat.contains("new CardViews.Choices(this, dp(this, 6), dp(this, 6), true)")
                         && chat.contains("hideSoftInputFromWindow(input.getWindowToken(), 0);"));
         String workUi = read("src/main/java/app/maya/WorkUi.java");
         assertTrue("dark work preview controls stay light in light mode",

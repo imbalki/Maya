@@ -241,7 +241,7 @@ public class SpeechHushTest {
         has("card box typing", askChange, "CodexLive.stopSpeech(); // typing an answer to the card");
         has("chat card answer", method(chat, "private void answer(String cardId, boolean approved) {"), "CodexLive.stopSpeech()");
         String options = chat.substring(at(chat, "Button b = chatStyle.optionButton(this, o);"),
-                at(chat, "ScrollView os = new ScrollView(this)"));
+                at(chat, "final CardViews.Choices choices = new CardViews.Choices("));
         has("chat card option", options, "CodexLive.stopSpeech()");
         has("chat live mic", method(chat, "private void startLive() {"), "CodexLive.stopSpeech()");
         String edit = chat.substring(at(chat, "private void editMessage(final Sessions.Msg m, final View bubble) {"),

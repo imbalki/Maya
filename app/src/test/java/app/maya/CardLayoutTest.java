@@ -2,327 +2,295 @@ package app.maya;
 
 import org.junit.Test;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-/** The card's text and answers share the room: a long question scrolls and never pushes the answers out. */
+/**
+ * Pure-JVM tests for the single-scroller card layout rules shared by Bubble and ChatActivity.
+ * (The project runs JVM unit tests without Robolectric; view geometry and scroll rules live in CardLayout.)
+ */
 public class CardLayoutTest {
-    @Test
-    public void shortTextAndFewAnswersTakeTheirNaturalHeight() {
-        int[] lim = CardLayout.fit(400, 80, new int[]{60, 60});
-        assertEquals(80, lim[0]);
-        assertEquals(120, lim[1]);
-    }
 
-    @Test
-    public void longQuestionGetsAWindowAndAllAnswersStayVisible() {
-        int[] lim = CardLayout.fit(400, 5000, new int[]{60, 60, 60, 60});
-        assertEquals(400 - 240, lim[0]);
-        assertEquals(240, lim[1]);
-    }
-
-    @Test
-    public void manyAnswersScrollAndFirstTwoAlwaysStayInView() {
-        int[] opt = new int[12];
-        for (int i = 0; i < opt.length; i++) opt[i] = 60;
-        for (int room : new int[]{300, 400, 500}) {
-            int[] lim = CardLayout.fit(room, 9000, opt);
-            assertTrue("first two answers fit at " + room, lim[1] >= 120);
-            assertTrue("question keeps some room at " + room, lim[0] > 0);
-            assertTrue("never taller than the room at " + room, lim[0] + lim[1] <= room);
+    /** Asserts that stacked blocks in the card's single column are strictly ordered top-to-bottom without overlap. */
+    private static void assertOrderedNonOverlappingStack(String label, int[][] blocks, int expectedCount) {
+        assertEquals(label + ": block count", expectedCount, blocks.length);
+        int prevBottom = 0;
+        for (int i = 0; i < blocks.length; i++) {
+            int top = blocks[i][0];
+            int bottom = blocks[i][1];
+            assertTrue(label + ": block " + i + " non-negative height", bottom >= top);
+            assertTrue(label + ": block " + i + " does not overlap earlier block (" + top + " >= " + prevBottom + ")",
+                    top >= prevBottom);
+            prevBottom = bottom;
         }
     }
 
-    @Test
-    public void largeTextTwiceSizeStillKeepsTwoAnswers() {
-        int[] opt = {110, 110, 110, 110, 110};
-        int[] lim = CardLayout.fit(520, 2400, opt);
-        assertTrue(lim[1] >= 220);
-        assertEquals(520, lim[0] + lim[1]);
-    }
-
-    @Test
-    public void approvalCardTextTakesTheRoomUpToItsFullHeight() {
-        assertEquals(120, CardLayout.fit(400, 120, new int[0])[0]);
-        assertEquals(400, CardLayout.fit(400, 5000, new int[0])[0]);
-    }
-
-    @Test
-    public void tinyRoomNeverOverflows() {
-        int[] lim = CardLayout.fit(100, 900, new int[]{70, 70, 70});
-        assertTrue(lim[0] >= 1);
-        assertTrue(lim[1] >= 1);
-        assertTrue(lim[0] + lim[1] <= 100);
-    }
-
-    @Test
-    public void cardAndMessageBoxFitAboveTheNavigationBar() {
-        // sideways, 200% text: short window, status+nav padding, bars above, a tall email draft
-        int window = 720;
-        int padding = 24 + 48; // status + navigation bar
-        int barsAbove = 72 + 1 + 48 + 40; // top bar, divider, approvals line, working strip
-        int draft = 220; // long email draft in the message box
-        int taken = barsAbove + draft;
-        int other = 16; // card margins
-        int room = CardLayout.cardRoom(window, padding, taken, other);
-        assertEquals(window - padding - taken - other, room);
-        assertTrue("card plus bars, draft and padding stay in the window",
-                room + taken + other + padding <= window);
-        int[] lim = CardLayout.fit(room, 9000, new int[]{110, 110, 110});
-        assertTrue(lim[0] + lim[1] <= room);
-        assertEquals(1, CardLayout.cardRoom(100, 80, 40, 20));
-        int tight = CardLayout.cardRoom(400, 72, 280, 16); // 32 px left
-        int shortest = 48 + 24 + 110; // header + shortest text + buttons
-        assertTrue("whole card scrolls when even the shortest text cannot fit",
-                CardLayout.wholeCardScrolls(tight, shortest));
-        assertTrue("message box stays whole", tight + 280 + 16 + 72 <= 400);
-        assertFalse(CardLayout.wholeCardScrolls(400, 200));
-    }
-
-    @org.junit.Test
-    public void aLongQuestionIsCutBetweenLines() {
-        org.junit.Assert.assertEquals(66, CardLayout.wholeLines(75, 6, 20));
-        org.junit.Assert.assertEquals(15, CardLayout.wholeLines(15, 6, 20)); // not even one line: as it is
-    }
-
-    // --------------------------------------------------------- text-first layout (real phone sizes)
-
-    /** Asserts the core card invariant: message is fully visible or whole card scrolls, never a hidden cut. */
-    private static void assertNeverHiddenCut(String label, CardLayout.Plan p, int room, int fixed,
-                                             int textFull, int[] singleHeights, int moreH) {
-        if (p.wholeCardScrolls) {
-            assertEquals(label + ": whole-card scroll shows full text first", CardLayout.UNBOUNDED, p.textMax);
-            assertEquals(label + ": whole-card mode always has a More below sign", true, p.moreBelow);
-            assertEquals(label + ": mode is WHOLE_CARD", CardLayout.Mode.WHOLE_CARD, p.mode);
-            if (singleHeights != null && singleHeights.length > 0) {
-                assertEquals(label + ": whole-card scroll keeps all options unbounded inside one scroller",
-                        CardLayout.UNBOUNDED, p.optionsMax);
+    /** Asserts that no two choice buttons overlap, every button has positive area, and option order 0..n-1 is kept. */
+    private static void assertChoiceBoxesValid(String label, int[][] boxes, int rowWidth) {
+        for (int i = 0; i < boxes.length; i++) {
+            int[] a = boxes[i];
+            assertTrue(label + ": choice " + i + " inside row width", a[0] >= 0 && a[2] <= rowWidth && a[2] > a[0]);
+            assertTrue(label + ": choice " + i + " positive height", a[3] > a[1]);
+            for (int j = i + 1; j < boxes.length; j++) {
+                int[] b = boxes[j];
+                boolean overlapX = a[0] < b[2] && b[0] < a[2];
+                boolean overlapY = a[1] < b[3] && b[1] < a[3];
+                assertFalse(label + ": choice " + i + " and choice " + j + " must never overlap",
+                        overlapX && overlapY);
+                assertTrue(label + ": choice " + i + " comes before choice " + j + " in reading order",
+                        a[1] < b[1] || (a[1] == b[1] && a[2] <= b[0]));
             }
-            return;
-        }
-        // Not whole-card scrolling: the entire message text must be visible without scrolling.
-        assertEquals(label + ": message text must get its full height without scrolling", textFull, p.textMax);
-        int used = fixed + p.textMax + p.optionsMax + (p.moreBelow ? moreH : 0);
-        assertTrue(label + ": fits within card room (" + used + " <= " + room + ")", used <= room);
-        if (p.mode == CardLayout.Mode.SCROLL_OPTIONS) {
-            assertTrue(label + ": scrolling choices must show More below sign", p.moreBelow);
-            int[] rowH = CardLayout.rowHeights(p.rows, singleHeights);
-            int two = CardLayout.firstTwoHeight(p.rows, rowH);
-            assertTrue(label + ": at least first two choices stay visible (" + p.optionsMax + " >= " + two + ")",
-                    p.optionsMax >= two);
-        } else {
-            assertFalse(label + ": nothing cut means no More below sign", p.moreBelow);
         }
     }
 
     @Test
-    public void fitGivesTextItsFullHeightFirstWhenFirstTwoChoicesFit() {
-        // 5 choices of 162 px each (810 px total) + 3-line message (324 px) in 750 px budget:
-        // text gets all 324 px, choices scroll in 426 px (>= 324 px for first two choices).
-        int[] choices = {162, 162, 162, 162, 162};
-        int[] lim = CardLayout.fit(750, 324, choices);
-        assertEquals(324, lim[0]);
-        assertEquals(426, lim[1]);
-        assertTrue(lim[1] >= choices[0] + choices[1]);
+    public void fifteenLineApproveCardScrollsAsOneColumnAndNeverHidesTextWithoutSign() {
+        // 1080x2340 phone: label (54 px), 1-line vs 15-line text, and Deny/Change/Approve row (144 px).
+        int labelH = 54;
+        int buttonsH = 144;
+        int oneLineText = 114;
+        int fifteenLineText = 1260;
+        int cardPad = 52;
+        int panelH = 2150;
+        int room = CardLayout.cardRoom(panelH, 0, 480, 21); // 1649 px after header + composer
+        int state = 255; // approvals + running strip
+        int cap = CardLayout.cardCap(room, state, panelH) - cardPad; // 1342 px inner window
+
+        // 1. Short 1-line approve card first: everything fits at once, no scroll, no "More below" sign.
+        int[][] shortStack = CardLayout.stack(new int[]{labelH, oneLineText, buttonsH}, 16);
+        assertOrderedNonOverlappingStack("1-line approve", shortStack, 3);
+        int shortContent = shortStack[2][1];
+        int shortWindow = Math.min(shortContent, cap);
+        assertEquals(0, CardLayout.scrollRange(shortContent, shortWindow));
+        assertFalse(CardLayout.moreBelow(shortContent, shortWindow, 0));
+
+        // 2. Replaced by a 15-line approve card in a tighter bubble window (e.g. 960 px inner cap):
+        //    full 15-line text sits ABOVE Deny/Change/Approve, card starts at top (scrollY=0),
+        //    Approve is below the fold so nobody can tap it without scrolling past all 15 lines,
+        //    and "More below" shows until scrolled to the bottom.
+        int bubbleWindow = 960;
+        int[][] longStack = CardLayout.stack(new int[]{labelH, fifteenLineText, buttonsH}, 16);
+        assertOrderedNonOverlappingStack("15-line approve", longStack, 3);
+        int longContent = longStack[2][1]; // 54 + 16 + 1260 + 16 + 144 = 1490 px
+        int approveTop = longStack[2][0];  // 1346 px
+        assertTrue("15-line text pushes Approve below the initial viewport", approveTop >= bubbleWindow);
+        int range = CardLayout.scrollRange(longContent, bubbleWindow);
+        assertEquals(1490 - 960, range);
+        assertTrue("More below sign shows at top of 15-line card", CardLayout.moreBelow(longContent, bubbleWindow, 0));
+
+        // Tapping "More below" scrolls down step by step until Approve enters view and sign hides at bottom.
+        int step = bubbleWindow * 2 / 3;
+        int y1 = Math.min(range, step);
+        assertFalse("one tap has not reached bottom yet -> sign only hides once at range",
+                y1 < range && !CardLayout.moreBelow(longContent, bubbleWindow, y1));
+        int yEnd = Math.min(range, y1 + step);
+        assertEquals(range, yEnd);
+        assertFalse("More below sign hides once scrolled to bottom", CardLayout.moreBelow(longContent, bubbleWindow, yEnd));
+        assertTrue("Approve button row is fully visible at bottom", longStack[2][1] <= yEnd + bubbleWindow);
     }
 
     @Test
-    public void pairRowsPacksAdjacentShortChoicesWithoutReordering() {
-        // SMS choices: "This time", "Always for this contact here", "Change", "Don't", "Never"
+    public void threeLineSmsCardBeforeDuringAndAfterKeyboardNeverRepacksOrOverlaps() {
+        // 5 SMS choices: "This time", "Always for this contact here", "Change", "Don't", "Never"
         int[] widths = {306, 740, 270, 222, 234};
-        int[][] portrait = CardLayout.pairRows(widths, 912, 18); // half = 447
-        assertEquals(4, portrait.length);
-        assertEquals(1, portrait[0].length);
-        assertEquals(0, portrait[0][0]);
-        assertEquals(1, portrait[1].length);
-        assertEquals(1, portrait[1][0]);
-        assertEquals(2, portrait[2].length);
-        assertEquals(2, portrait[2][0]);
-        assertEquals(3, portrait[2][1]);
-        assertEquals(1, portrait[3].length);
-        assertEquals(4, portrait[3][0]);
+        int rowWidth = 954, hGap = 16, vGap = 16, choiceH = 132;
+        float font = 1.0f;
 
-        // Landscape width (half = 1041): all 5 choices fit in half-width -> 3 rows.
-        int[][] landscape = CardLayout.pairRows(widths, 2100, 18);
-        assertEquals(3, landscape.length);
-        assertEquals(2, landscape[0].length);
-        assertEquals(2, landscape[1].length);
-        assertEquals(1, landscape[2].length);
+        // Packed ONCE when the card is built.
+        int[][] rows = CardLayout.pairRows(widths, rowWidth, hGap);
+        assertEquals("0|1|2,3|4", CardLayout.rowsKey(rows));
+        assertEquals(4, rows.length);
+
+        int labelH = 54, threeLineText = 310, skipRowH = 132;
+        int choicesTotalH = rows.length * (choiceH + vGap);
+        int[][] col = CardLayout.stack(new int[]{labelH, threeLineText, choicesTotalH, skipRowH}, 0);
+        assertOrderedNonOverlappingStack("3-line SMS column", col, 4);
+        int[][] boxes = CardLayout.choiceBoxes(rows, widths.length, col[2][0], rowWidth, choiceH, hGap, vGap, false);
+        assertChoiceBoxesValid("3-line SMS choices", boxes, rowWidth);
+        assertTrue("Skip/Type my own sits below Never", col[3][0] >= boxes[4][3]);
+        int contentH = col[3][1]; // 1088 px
+
+        // 1. BEFORE keyboard (portrait panel 2150 px, inner room 1340 px): whole card visible at once, no sign.
+        int openWindow = Math.min(contentH, 1340);
+        assertEquals(contentH, openWindow);
+        assertFalse("before keyboard: entire 3-line SMS card fits -> no More below sign",
+                CardLayout.moreBelow(contentH, openWindow, 0));
+
+        // 2. DURING keyboard open (panel above keyboard = 1340 px, tall state lines = 520 px):
+        //    width and font did NOT change -> repack is FALSE (choices are never moved!).
+        assertFalse("keyboard open must never repack choices", CardLayout.repack(rowWidth, font, rowWidth, font));
+        int panelKb = 1340;
+        int fixedKb = 490; // header + composer
+        int roomKb = CardLayout.cardRoom(panelKb, 0, fixedKb, 20); // 830 px
+        int[] stateH = {400, 120, 135}; // stateScroll (shrinkable), approvals, running strip
+        int[] stateM = {0, 0, 16};
+        boolean[] shrink = {true, false, false};
+        int initCap = CardLayout.cardCap(roomKb, 400 + 120 + 151, panelKb);
+        assertTrue("card keeps at least 40% of keyboard-open panel", initCap >= panelKb * 40 / 100);
+        int sRoom = CardLayout.stateRoom(roomKb, contentH + 52, initCap);
+        int[] stateCaps = CardLayout.stateCaps(stateH, stateM, sRoom, shrink);
+        assertEquals("running strip with Stop kept whole", 135, stateCaps[2]);
+        assertEquals("approvals line kept whole", 120, stateCaps[1]);
+        assertTrue("stateScroll shrank first to make room for card", stateCaps[0] < 400);
+        int keptState = (stateCaps[0] > 0 ? stateCaps[0] : 0) + stateCaps[1] + stateCaps[2] + 16;
+        int kbCap = CardLayout.cardCap(roomKb, keptState, panelKb);
+        assertTrue("card + kept state never overflow room (composer stays whole)", kbCap + keptState <= roomKb);
+        int kbWindow = Math.min(contentH, kbCap - 52);
+        assertTrue("during keyboard: card scrolls and shows More below sign",
+                CardLayout.moreBelow(contentH, kbWindow, 0));
+        assertFalse("during keyboard: sign hides at bottom of scroll",
+                CardLayout.moreBelow(contentH, kbWindow, CardLayout.scrollRange(contentH, kbWindow)));
+
+        // 3. AFTER keyboard closes: width and font still unchanged -> repack is FALSE, zero button overlap, sign off!
+        assertFalse("keyboard close must never repack choices", CardLayout.repack(rowWidth, font, rowWidth, font));
+        assertChoiceBoxesValid("after keyboard close", boxes, rowWidth);
+        assertFalse("after keyboard close: card fits whole again -> More below sign off",
+                CardLayout.moreBelow(contentH, Math.min(contentH, 1340), 0));
     }
 
     @Test
-    public void smsCardNormalPhonePortraitOneThreeAndTwelveLines() {
-        // 1080x2400 phone at 3x density, font scale 1.0.
-        // 5 SMS choices + Skip/Type own bottom row (in fixed chrome).
-        int[] heights = {162, 162, 162, 162, 162};
-        int[] widths = {306, 740, 270, 222, 234};
-        int rowWidth = 912, gap = 18, fixed = 366, moreH = 72;
-        int lineH = 66, textPad = 60;
-        int oneLine = textPad + 2 * lineH;     // receiver + 1-line message = 192 px
-        int threeLines = textPad + 4 * lineH;  // receiver + 3-line message = 324 px
-        int twelveLines = textPad + 13 * lineH; // receiver + 12-line message = 918 px
+    public void rotationAndFontScaleRepackAsAWholeAndLandscapeKeepsFortyPercent() {
+        int[] widths1x = {306, 740, 270, 222, 234};
+        int portraitW = 954, landscapeW = 2100, gap = 16, choiceH = 132;
 
-        // Full chat room (~1548 px) and tighter bubble / live-voice room (~1120 px and ~960 px).
-        int fullRoom = CardLayout.cardRoom(2400, 216, 576, 60); // 1548 px
-        int bubbleRoom = 1260; // e.g. compact bubble with live voice bar (budget 894 px)
-        int tightBubbleRoom = 960;
+        // Portrait -> Landscape: width changed -> repack is TRUE -> 3 rows, non-overlapping, order kept.
+        assertTrue(CardLayout.repack(portraitW, 1.0f, landscapeW, 1.0f));
+        int[][] landRows = CardLayout.pairRows(widths1x, landscapeW, gap);
+        assertEquals("0,1|2,3|4", CardLayout.rowsKey(landRows));
+        assertChoiceBoxesValid("landscape choices",
+                CardLayout.choiceBoxes(landRows, widths1x.length, 0, landscapeW, choiceH, gap, gap, false), landscapeW);
 
-        // Full chat: 1-line and 3-line fit completely without scrolling; 12-line scrolls whole card.
-        CardLayout.Plan p1 = CardLayout.plan(fullRoom, fixed, oneLine, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.FIT, p1.mode);
-        assertNeverHiddenCut("normal full 1-line", p1, fullRoom, fixed, oneLine, heights, moreH);
+        // In landscape (panel = 960 px, header + composer + padding = 534 px -> room = 426 px, 40% floor = 384 px):
+        // state lines (stateScroll, helpers, approvals=120, strip=135) give up their room so the card gets >= 40%
+        // and the composer never overflows off the bottom.
+        int landPanel = 960;
+        int landRoom = CardLayout.cardRoom(landPanel, 58, 476, 0); // 426 px
+        int[] landState = {0, 0, 120, 135};
+        int[] landMargins = {0, 0, 0, 16};
+        boolean[] landShrink = {true, false, false, false};
+        int initCap = CardLayout.cardCap(landRoom, 120 + 151, landPanel);
+        assertEquals(384, initCap); // 40% of 960 px
+        int cardNatural = 920;
+        int sRoom = CardLayout.stateRoom(landRoom, cardNatural, initCap); // 42 px
+        int[] caps = CardLayout.stateCaps(landState, landMargins, sRoom, landShrink);
+        assertArrayEquals(new int[]{0, 0, 0, 0}, caps); // bars don't half-clip in 42 px; they fold cleanly to 0
+        int finalCap = CardLayout.cardCap(landRoom, 0, landPanel);
+        assertEquals("card takes all 426 px (>= 40%) without pushing composer off screen", 426, finalCap);
+        assertTrue(CardLayout.moreBelow(cardNatural, finalCap, 0));
 
-        CardLayout.Plan p3 = CardLayout.plan(fullRoom, fixed, threeLines, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.FIT, p3.mode);
-        assertNeverHiddenCut("normal full 3-line", p3, fullRoom, fixed, threeLines, heights, moreH);
+        // Short card in landscape (260 px): strip (135 + 16 = 151 px) STILL fits in remaining 166 px, so Stop stays!
+        int shortSRoom = CardLayout.stateRoom(landRoom, 260, initCap); // 166 px
+        int[] shortCaps = CardLayout.stateCaps(landState, landMargins, shortSRoom, landShrink);
+        assertEquals("Approvals folds first on short landscape card", 0, shortCaps[2]);
+        assertEquals("Running strip with Stop stays visible on short landscape card", 135, shortCaps[3]);
 
-        CardLayout.Plan p12 = CardLayout.plan(fullRoom, fixed, twelveLines, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.WHOLE_CARD, p12.mode);
-        assertNeverHiddenCut("normal full 12-line", p12, fullRoom, fixed, twelveLines, heights, moreH);
+        // Landscape -> Portrait: width changed back -> repack is TRUE -> back to 4 portrait rows.
+        assertTrue(CardLayout.repack(landscapeW, 1.0f, portraitW, 1.0f));
+        int[][] backToPortrait = CardLayout.pairRows(widths1x, portraitW, gap);
+        assertEquals("0|1|2,3|4", CardLayout.rowsKey(backToPortrait));
 
-        // Compact bubble (1260 px): 1-line pairs short choices to fit without scrolling; 3-line keeps full text
-        // and scrolls paired choices with More below sign; 12-line scrolls whole card as one.
-        CardLayout.Plan b1 = CardLayout.plan(bubbleRoom, fixed, oneLine, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.PAIRED_FIT, b1.mode);
-        assertTrue(b1.paired);
-        assertNeverHiddenCut("normal bubble 1-line", b1, bubbleRoom, fixed, oneLine, heights, moreH);
-
-        CardLayout.Plan b3 = CardLayout.plan(bubbleRoom, fixed, threeLines, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.SCROLL_OPTIONS, b3.mode);
-        assertEquals(threeLines, b3.textMax);
-        assertTrue(b3.moreBelow);
-        assertNeverHiddenCut("normal bubble 3-line", b3, bubbleRoom, fixed, threeLines, heights, moreH);
-
-        CardLayout.Plan b12 = CardLayout.plan(bubbleRoom, fixed, twelveLines, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.WHOLE_CARD, b12.mode);
-        assertNeverHiddenCut("normal bubble 12-line", b12, bubbleRoom, fixed, twelveLines, heights, moreH);
-
-        // Very tight bubble (960 px): 3-line message + first two choices + sign would not fit -> whole card scrolls.
-        CardLayout.Plan t3 = CardLayout.plan(tightBubbleRoom, fixed, threeLines, heights, widths, rowWidth, gap, moreH);
-        assertNeverHiddenCut("tight bubble 3-line", t3, tightBubbleRoom, fixed, threeLines, heights, moreH);
+        // Font scale 1.0 -> 1.5 at portrait width: repack is TRUE, wider buttons unpair cleanly without overlap.
+        assertTrue(CardLayout.repack(portraitW, 1.0f, portraitW, 1.5f));
+        int[] widths15x = {490, 1110, 468, 340, 355}; // half of (954 - 16) = 469 -> Change(468) + Don't(340) still fit; This time(490) stays solo
+        int[][] largeFontRows = CardLayout.pairRows(widths15x, portraitW, gap);
+        assertChoiceBoxesValid("fontScale 1.5 choices",
+                CardLayout.choiceBoxes(largeFontRows, widths15x.length, 0, portraitW, 168, gap, gap, false), portraitW);
     }
 
     @Test
-    public void smsCardFontScale13OneThreeAndTwelveLines() {
-        // 1080x2400 phone at 3x density, font scale 1.3 (larger text, taller choices and chrome).
-        int[] heights = {186, 186, 186, 186, 186};
-        int[] widths = {398, 962, 351, 289, 304};
-        int rowWidth = 912, gap = 18, fixed = 430, moreH = 88;
-        int lineH = 86, textPad = 60;
-        int oneLine = textPad + 2 * lineH;      // 232 px
-        int threeLines = textPad + 4 * lineH;   // 404 px
-        int twelveLines = textPad + 13 * lineH; // 1178 px
+    public void cardReplacedByCardWithOtherChoicesResetsToTopAndLeavesNoStaleRows() {
+        int rowW = 954, gap = 16;
 
-        int fullRoom = CardLayout.cardRoom(2400, 216, 640, 60); // 1484 px
-        int bubbleRoom = 1140; // budget 710 px: 1-line (232 + 372 two + 88 sign = 692) scrolls options with sign
+        // Card A: 5 SMS choices, scrolled to scrollY = 300.
+        int[][] rowsA = CardLayout.pairRows(new int[]{306, 740, 270, 222, 234}, rowW, gap);
+        assertEquals("0|1|2,3|4", CardLayout.rowsKey(rowsA));
+        assertTrue(CardLayout.moreBelow(1100, 700, 300));
 
-        for (int room : new int[]{fullRoom, bubbleRoom}) {
-            CardLayout.Plan p1 = CardLayout.plan(room, fixed, oneLine, heights, widths, rowWidth, gap, moreH);
-            assertNeverHiddenCut("scale 1.3 room=" + room + " 1-line", p1, room, fixed, oneLine, heights, moreH);
-            assertFalse("1-line message fits without whole-card scroll at room " + room, p1.wholeCardScrolls);
+        // Replaced by Card B: 2 choices ("Keep these words", "Don't send"), fits in window -> starts at scrollY = 0, no sign.
+        int[] widthsB = {420, 310};
+        int[][] rowsB = CardLayout.pairRows(widthsB, rowW, gap);
+        assertEquals("0,1", CardLayout.rowsKey(rowsB));
+        int[][] boxesB = CardLayout.choiceBoxes(rowsB, widthsB.length, 240, rowW, 132, gap, gap, true);
+        assertEquals(2, boxesB.length);
+        assertChoiceBoxesValid("replacement 2-choice card", boxesB, rowW);
+        assertFalse("short replacement card starts at top with no More below sign",
+                CardLayout.moreBelow(520, 520, 0));
 
-            CardLayout.Plan p3 = CardLayout.plan(room, fixed, threeLines, heights, widths, rowWidth, gap, moreH);
-            assertNeverHiddenCut("scale 1.3 room=" + room + " 3-line", p3, room, fixed, threeLines, heights, moreH);
+        // Replaced by Card C: 6 long full-width contact choices -> 6 single rows, starts at scrollY = 0, sign shown.
+        int[] widthsC = {820, 860, 840, 810, 830, 850};
+        int[][] rowsC = CardLayout.pairRows(widthsC, rowW, gap);
+        assertEquals("0|1|2|3|4|5", CardLayout.rowsKey(rowsC));
+        int[][] boxesC = CardLayout.choiceBoxes(rowsC, widthsC.length, 180, rowW, 170, gap, gap, false);
+        assertEquals(6, boxesC.length);
+        assertChoiceBoxesValid("replacement 6-choice card", boxesC, rowW);
+        assertTrue("tall 6-choice replacement card shows More below sign at top",
+                CardLayout.moreBelow(1420, 1100, 0));
 
-            CardLayout.Plan p12 = CardLayout.plan(room, fixed, twelveLines, heights, widths, rowWidth, gap, moreH);
-            assertEquals("12-line message at scale 1.3 scrolls whole card", CardLayout.Mode.WHOLE_CARD, p12.mode);
-            assertNeverHiddenCut("scale 1.3 room=" + room + " 12-line", p12, room, fixed, twelveLines, heights, moreH);
-        }
-
-        // At fullRoom (1484 px, budget 1054 px): 1-line (232 + 744 paired = 976) fits paired;
-        // 3-line (404 + 372 two + 88 sign = 864) shows full message and scrolls choices with sign.
-        CardLayout.Plan full1 = CardLayout.plan(fullRoom, fixed, oneLine, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.PAIRED_FIT, full1.mode);
-        CardLayout.Plan full3 = CardLayout.plan(fullRoom, fixed, threeLines, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.SCROLL_OPTIONS, full3.mode);
-        assertEquals(threeLines, full3.textMax);
-        assertTrue(full3.moreBelow);
+        // Replaced by Card D: approve card with 0 choices -> empty choice rows.
+        int[][] rowsD = CardLayout.pairRows(new int[0], rowW, gap);
+        assertEquals(0, rowsD.length);
+        assertEquals("", CardLayout.rowsKey(rowsD));
     }
 
     @Test
-    public void smsCardLandscapeOneThreeAndTwelveLines() {
-        // 2400x1080 phone in landscape (short screen, wide card: all 5 choices pair into 3 rows).
-        int[] heights = {162, 162, 162, 162, 162};
-        int[] widths = {306, 740, 270, 222, 234};
-        int rowWidth = 2100, gap = 18, fixed = 330, moreH = 72;
-        int lineH = 66, textPad = 60;
-        int oneLine = textPad + 2 * lineH;      // 192 px
-        int threeLines = textPad + 4 * lineH;   // 324 px
-        int twelveLines = textPad + 13 * lineH; // 918 px
+    public void cardShowsOnlyInItsOwnChatAndHidesOverNewChatOrLists() throws Exception {
+        assertFalse("no waiting card -> hidden", CardLayout.cardVisibleInPanel(false, "chat-1", "chat-1", false));
+        assertTrue("card in current chat -> shown", CardLayout.cardVisibleInPanel(true, "chat-1", "chat-1", false));
+        assertFalse("New chat / All chats / Model picker open -> hidden",
+                CardLayout.cardVisibleInPanel(true, "chat-1", "chat-1", true));
+        assertFalse("switched to newly created chat-2 -> hidden there",
+                CardLayout.cardVisibleInPanel(true, "chat-1", "chat-2", false));
+        assertTrue("returning to chat-1 shows card again unanswered",
+                CardLayout.cardVisibleInPanel(true, "chat-1", "chat-1", false));
+        assertTrue("outside-session card (null chat) shows when not in list",
+                CardLayout.cardVisibleInPanel(true, null, "chat-2", false));
+        assertFalse("outside-session card hides if list is open",
+                CardLayout.cardVisibleInPanel(true, null, "chat-2", true));
 
-        // Phone landscape room (~516 px): whole card scrolls as one, text first, paired choices + Skip under it.
-        int phoneLandRoom = CardLayout.cardRoom(1080, 144, 380, 40); // 516 px
-        for (int textH : new int[]{oneLine, threeLines, twelveLines}) {
-            CardLayout.Plan p = CardLayout.plan(phoneLandRoom, fixed, textH, heights, widths, rowWidth, gap, moreH);
-            assertEquals(CardLayout.Mode.WHOLE_CARD, p.mode);
-            assertTrue("landscape pairs short choices to reduce scroll", p.paired);
-            assertNeverHiddenCut("phone landscape text=" + textH, p, phoneLandRoom, fixed, textH, heights, moreH);
-        }
-
-        // Taller landscape room (e.g. tablet or card-only overlay, 1020 px):
-        // 1-line (192 + 486 paired = 678 <= 690) fits paired without scrolling;
-        // 3-line (324 + 162 first two paired + 72 sign = 558 <= 690) keeps full message and scrolls choices with sign;
-        // 12-line scrolls whole card as one with sign.
-        int wideRoom = 1020;
-        CardLayout.Plan w1 = CardLayout.plan(wideRoom, fixed, oneLine, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.PAIRED_FIT, w1.mode);
-        assertNeverHiddenCut("wide landscape 1-line", w1, wideRoom, fixed, oneLine, heights, moreH);
-
-        CardLayout.Plan w3 = CardLayout.plan(wideRoom, fixed, threeLines, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.SCROLL_OPTIONS, w3.mode);
-        assertEquals(threeLines, w3.textMax);
-        assertNeverHiddenCut("wide landscape 3-line", w3, wideRoom, fixed, threeLines, heights, moreH);
-
-        CardLayout.Plan w12 = CardLayout.plan(wideRoom, fixed, twelveLines, heights, widths, rowWidth, gap, moreH);
-        assertEquals(CardLayout.Mode.WHOLE_CARD, w12.mode);
-        assertNeverHiddenCut("wide landscape 12-line", w12, wideRoom, fixed, twelveLines, heights, moreH);
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("Bubble gates card visibility and typed answers on cardShownHere()",
+                bubble.contains("CardLayout.cardVisibleInPanel(")
+                        && bubble.contains("syncCardVisibility()")
+                        && bubble.contains("if ((changing || asking) && pendingConfirm != null && cardShownHere())"));
     }
 
     @Test
-    public void confirmCardWithoutChoicesShowsFullTextOrWholeCardScrollsWithSign() {
-        // WhatsApp / mail / share / pay / delete confirm card (Deny, Change, Approve buttons, no choices list).
-        int room = 900, fixed = 320, moreH = 72;
-        CardLayout.Plan shortCard = CardLayout.plan(room, fixed, 260, null, null, 912, 18, moreH);
-        assertEquals(CardLayout.Mode.FIT, shortCard.mode);
-        assertFalse(shortCard.moreBelow);
-        assertNeverHiddenCut("confirm short", shortCard, room, fixed, 260, null, moreH);
-
-        CardLayout.Plan longCard = CardLayout.plan(room, fixed, 820, null, null, 912, 18, moreH);
-        assertEquals(CardLayout.Mode.WHOLE_CARD, longCard.mode);
-        assertTrue(longCard.wholeCardScrolls);
-        assertTrue(longCard.moreBelow);
-        assertNeverHiddenCut("confirm long", longCard, room, fixed, 820, null, moreH);
-    }
-
-    @Test
-    public void smsCardStringHasNoBlankGapAndBothScreensWireTextFirstPlan() throws Exception {
+    public void bothBubbleAndFullChatShareOneScrollerHelperAndDropOldModes() throws Exception {
         String xml = TestFiles.read("src/main/res/values/strings_maya.xml");
         assertTrue("SMS card puts quoted message directly under receiver line",
                 xml.contains("<string name=\"maya_direct_card\">Send a text to %1$s?\\n\u201c%2$s\u201d</string>"));
-        assertFalse("SMS card has no blank-line gap before message",
-                xml.contains("Send a text to %1$s?\\n\\n"));
         assertTrue("More below sign exists in strings",
                 xml.contains("name=\"card_more_below\">More below"));
 
+        String layout = TestFiles.read("src/main/java/app/maya/CardLayout.java");
+        assertFalse("old four-mode Plan removed from CardLayout",
+                layout.contains("enum Mode") || layout.contains("class Plan") || layout.contains("SCROLL_OPTIONS"));
+
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
-        assertTrue("Bubble uses CardLayout.plan", bubble.contains("CardLayout.plan("));
-        assertTrue("Bubble pairs choices via CardViews", bubble.contains("CardViews.packOptionRows("));
-        assertTrue("Bubble wires More below signs", bubble.contains("CardViews.moreBelowView(")
-                && bubble.contains("CardViews.syncMoreSign("));
+        assertTrue("Bubble uses shared CardViews.Panel, Shell and Choices",
+                bubble.contains("new CardViews.Panel(")
+                        && bubble.contains("new CardViews.Shell(")
+                        && bubble.contains("new CardViews.Choices("));
+        assertFalse("Bubble has no separate text or options scrollers",
+                bubble.contains("cardTextScroll") || bubble.contains("cardOptionsScroll")
+                        || bubble.contains("packOptionRows"));
+        assertTrue("Bubble uses overlay WindowContext and re-layouts on config/display changes",
+                bubble.contains("createWindowContext(") && bubble.contains("void onConfigurationChanged()"));
 
         String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
-        assertTrue("ChatActivity uses CardLayout.plan", chat.contains("CardLayout.plan("));
-        assertTrue("ChatActivity pairs choices via CardViews", chat.contains("CardViews.packOptionRows("));
-        assertTrue("ChatActivity wires More below signs", chat.contains("CardViews.moreBelowView(")
-                && chat.contains("CardViews.syncMoreSign("));
-        assertTrue("ChatActivity accounts for liveBar in cardRoom", chat.contains("c == liveBar"));
+        assertTrue("ChatActivity uses shared CardViews.Panel, Shell and Choices",
+                chat.contains("new CardViews.Panel(")
+                        && chat.contains("new CardViews.Shell(")
+                        && chat.contains("new CardViews.Choices("));
+        assertFalse("ChatActivity has no separate text or options scrollers",
+                chat.contains("CardLayout.plan(") || chat.contains("packOptionRows") || chat.contains("addCappedCard"));
     }
 
     @Test
     public void bubbleKeyboardOverlapKeepsCardAndTypingBoxAboveAnyBottomKeyboard() throws Exception {
         // 1080x2400 phone: root ends at y=2296 (above nav bar), bottom keyboard is y=1522..2400 (wmImeBottom=878).
-        // WindowInsets ime bottom stays 0 on TYPE_ACCESSIBILITY_OVERLAY with SOFT_INPUT_ADJUST_NOTHING.
         assertEquals("imeTop overlap is computed even without input view focus",
                 774, Bubble.keyboardOverlap(0, 1522, 878, 2400, 2296, true));
         assertEquals("wmImeBottom fallback matches imeTop identically so typing never jumps",
@@ -332,24 +300,17 @@ public class CardLayoutTest {
         assertEquals("unfocused bubble window ignores another app's keyboard",
                 0, Bubble.keyboardOverlap(0, 1522, 878, 2400, 2296, false));
 
-        // Padding keeps card & composer above keyboard (including tall card-only overlays) and resets to 0 on close.
         int padOpen = Bubble.keyboardPadding(774, 24, 2200, 360);
         assertEquals(798, padOpen);
         assertEquals(0, Bubble.keyboardPadding(0, 24, 2200, 360));
-        // Even on a very short window, minKeep stays visible.
         assertEquals(640, Bubble.keyboardPadding(900, 24, 1000, 360));
+        assertEquals(1, CardLayout.cardRoom(100, 80, 40, 20));
 
-        // With the keyboard open over a bubble card, cardRoom shrinks by padOpen and whole-card scroll engages
-        // with the "More below" sign when needed, keeping the typing box and card buttons reachable above it.
         int panelAboveKb = 2200 - padOpen; // 1402 px
-        int composerAndHeader = 560;
-        int roomAboveKb = CardLayout.cardRoom(panelAboveKb, 0, composerAndHeader, 24);
-        assertEquals(818, roomAboveKb);
-        CardLayout.Plan cardPlan = CardLayout.plan(roomAboveKb, 360, 620, null, null, 912, 18, 72);
-        assertEquals(CardLayout.Mode.WHOLE_CARD, cardPlan.mode);
-        assertTrue(cardPlan.wholeCardScrolls);
-        assertTrue(cardPlan.moreBelow);
-        assertNeverHiddenCut("bubble card above keyboard", cardPlan, roomAboveKb, 360, 620, null, 72);
+        int roomAboveKb = CardLayout.cardRoom(panelAboveKb, 0, 560, 24); // 818 px
+        int capAboveKb = CardLayout.cardCap(roomAboveKb, 150, panelAboveKb);
+        assertTrue(capAboveKb >= panelAboveKb * 40 / 100);
+        assertTrue(CardLayout.moreBelow(980, capAboveKb, 0));
 
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
         assertTrue("fitKeyboard uses keyboardOverlap without gating on input.hasFocus()",

@@ -4,7 +4,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertTrue;
 
-/** Full-chat question answers match the floating chat: filled chip, gold outline, room for the message box. */
+/** Full-chat question answers match the floating chat: filled chip, gold outline, shared one-scroller card helper. */
 public class ChatCardButtonsTest {
     @Test
     public void answersUseFilledChipAndGoldOutline() throws Exception {
@@ -16,18 +16,19 @@ public class ChatCardButtonsTest {
                         && style.contains("b.setSingleLine(false)"));
         assertTrue("Skip, Type my own, Deny and Change get the same fill",
                 style.contains("void paintCardChoice(Button b, int ink)"));
+        String views = TestFiles.read("src/main/java/app/maya/CardViews.java");
+        assertTrue("shared panel leaves the message box above the nav bar",
+                views.contains("CardLayout.cardRoom(")
+                        && views.contains("if (lp != null && lp.weight > 0f) continue"));
         String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
-        assertTrue("card room leaves the message box above the nav bar",
-                chat.contains("return CardLayout.cardRoom(window, padding, taken, other);")
-                        && chat.contains("if (p != null && p.weight > 0f) continue")
-                        && chat.contains("CardLayout.wholeCardScrolls")
-                        && chat.contains("addCappedCard(card)")
-                        && chat.contains("final int maxCard = cardRoom();")
+        assertTrue("full chat uses the shared card panel, shell and choice buttons",
+                chat.contains("new CardViews.Panel(this, null)")
+                        && chat.contains("new CardViews.Shell(this, chatStyle,")
                         && chat.contains("chatStyle.paintCardChoice(deny, chatStyle.err)")
                         && chat.contains("chatStyle.paintCardChoice(change, chatStyle.text)")
                         && chat.contains("chatStyle.paintCardChoice(skip, chatStyle.text)")
                         && chat.contains("chatStyle.paintCardChoice(own, chatStyle.text)"));
         assertTrue("answer spacing matches the floating chat",
-                chat.contains("bp.bottomMargin = dp(this, 6);"));
+                chat.contains("new CardViews.Choices(this, dp(this, 6), dp(this, 6), true)"));
     }
 }
