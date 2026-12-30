@@ -126,8 +126,7 @@ public class GuardSettingsTest {
         Guard.approved(messages);
         assertFalse("Phone is not the app that was approved", Guard.takeApproval(false, phone, true));
         Guard.approved(messages);
-        assertTrue(Guard.takeApproval(false, messages, true));
-        assertFalse("the yes was already used", Guard.takeApproval(false, messages, true));
+        assertFalse("a settings card is only the press itself", Guard.takeApproval(false, messages, true));
     }
 
     @Test
@@ -232,8 +231,7 @@ public class GuardSettingsTest {
         Guard.approved("OK");
         assertFalse("a general yes does not cover an unknown setting", Guard.takeApproval(false, unknown, true));
         Guard.approved(unknown);
-        assertTrue(Guard.takeApproval(false, unknown, true));
-        assertFalse("the yes was for that one press", Guard.takeApproval(false, unknown, true));
+        assertFalse("a settings card is only the press itself", Guard.takeApproval(false, unknown, true));
     }
 
     @Test

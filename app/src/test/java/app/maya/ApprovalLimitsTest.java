@@ -79,10 +79,27 @@ public class ApprovalLimitsTest {
                     VoiceAnswers.originMayApprove(MayaCards.Action.PAYMENT, o, true));
         }
         Guard.approved("Pay 20 for the ticket");
-        assertTrue(Guard.takeApproval(Guard.Must.PAY, false, null, true));
-        assertFalse("the yes was already used", Guard.takeApproval(Guard.Must.PAY, false, null, true));
+        assertFalse("a yes beforehand never covers paying", Guard.takeApproval(Guard.Must.PAY, false, null, true));
         Guard.approved("Delete the note Groceries");
-        assertTrue(Guard.takeApproval(Guard.Must.DELETE, false, null, true));
-        assertFalse("the yes was already used", Guard.takeApproval(Guard.Must.DELETE, false, null, true));
+        assertFalse("a yes beforehand never covers deleting", Guard.takeApproval(Guard.Must.DELETE, false, null, true));
+    }
+
+    @Test
+    public void aYesForATextToOnePersonDoesNotSendItToAnother() throws Exception {
+        Guard.approved("Send \"hi\" to Anna");
+        assertFalse("Bob is not Anna", Guard.takeApproval(Guard.Must.SEND, true, "hi to Bob", false));
+        Guard.approved("Send \"hi\" to Anna");
+        assertTrue(Guard.takeApproval(Guard.Must.SEND, true, "hi to Anna", false));
+        Guard.approved("Pay Alice 50");
+        assertFalse("Alice's pay yes is not spent on a Pay tap", Guard.takeApproval(Guard.Must.PAY, false, null, true));
+        String vpn = Guard.securityCard("VPN", null);
+        Guard.approved(vpn);
+        assertFalse("a settings card is only the press itself", Guard.takeApproval(null, false, vpn, true));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue(tools.contains("Guard.takeApproval(must,"));
+        String web = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
+        assertTrue(web.contains("Guard.takeApproval(must,"));
+        String prompt = TestFiles.read("linux/system-prompt.md");
+        assertTrue(prompt.contains("Do not call confirm before a pay, delete or settings press"));
     }
 }

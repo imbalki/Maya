@@ -134,8 +134,7 @@ public class GuardWordsTest {
         Guard.approved("Turn on Bluetooth");
         assertFalse(Guard.takeApproval(Guard.Must.DELETE, false, null, true));
         Guard.approved("Delete the note Groceries");
-        assertTrue(Guard.takeApproval(Guard.Must.DELETE, false, null, true));
-        assertFalse("used up", Guard.takeApproval(Guard.Must.DELETE, false, null, true));
+        assertFalse("a yes beforehand never covers deleting", Guard.takeApproval(Guard.Must.DELETE, false, null, true));
     }
 
     private static final java.util.List<String> NONE = java.util.Collections.emptyList();

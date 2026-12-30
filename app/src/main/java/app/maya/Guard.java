@@ -908,6 +908,7 @@ final class Guard {
      * An approval whose text was only about sending doesn't cover it, and stays for the send it was given for.
      */
     static synchronized boolean takeApproval(boolean send, String content, boolean otherRisk) {
+        if (otherRisk && !send) return false;
         if (otherRisk && approvedSendOnly && approvedAt != 0) return false;
         if (approvedAt == 0 || !java.util.Objects.equals(approvedFor, who())
                 || !java.util.Objects.equals(approvedRun, McpServer.CALLER_RUN.get())) return false;
@@ -922,8 +923,24 @@ final class Guard {
      * its own text said so ("Send" in a money app: the send it was given for).
      */
     static synchronized boolean takeApproval(Must must, boolean send, String content, boolean otherRisk) {
-        if (must == Must.DELETE && !says(approvedText, DELETE) || must == Must.PAY && otherRisk && !says(approvedText, PAY)) return false;
+        if (must == Must.PAY || must == Must.DELETE) return false;
+        if (must == null && otherRisk) return false;
+        if ((must == Must.SEND || send) && recipientMismatch(approvedText, content)) return false;
         return takeApproval(send, content, otherRisk);
+    }
+
+    /** A yes for a text to A never sends the same words to B. */
+    static boolean recipientMismatch(String approved, String content) {
+        String named = recipientOf(approved);
+        if (named == null) return false;
+        String got = recipientOf(content);
+        return got == null || !plain(named).equals(plain(got));
+    }
+
+    static String recipientOf(String s) {
+        if (s == null || s.isEmpty()) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)\\bto\\s+([^\\s,]+)").matcher(s);
+        return m.find() ? m.group(1).replaceAll("[\"“”']", "") : null;
     }
 
     /** For comparing what was approved with what's sent: case, spacing and quote styles don't matter. */
