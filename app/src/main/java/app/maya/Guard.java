@@ -305,8 +305,8 @@ final class Guard {
     private static String approvedRun;
     /** What the pending approval's confirm said: a message whose text is known must be that one (see takeApproval). */
     private static String approvedText;
-    /** A send yes: who, which app, the exact text and any attachment, stored when that card was shown. */
-    private static String approvedRecipient, approvedApp, approvedSendText, approvedAttachment;
+    /** After confirm for a send: the next press in this package gets a send card until that card is shown. */
+    private static String pendingSendPkg;
 
     /** Apps that start on "hard limit": messaging, email, social, calls, shopping, payments, banking. */
     private static final java.util.Set<String> HARD_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -845,14 +845,6 @@ final class Guard {
      * sends something, and it isn't a plan the user OK'd (the smart reviewer doesn't get it as one).
      */
     static synchronized void approved(String summary, boolean auto) {
-        approved(summary, auto, null);
-    }
-
-    /**
-     * send: who, which app, the exact text and any attachment as they stood on the screen when the card was shown.
-     * A send yes without those fields never covers a Send press.
-     */
-    static synchronized void approved(String summary, boolean auto, SendSeen send) {
         approvedAt = System.currentTimeMillis();
         approvedAuto = auto;
         // what the user approved says what it covers: an OK for sending a message (its text says send, and nothing
@@ -862,18 +854,10 @@ final class Guard {
         approvedFor = who();
         approvedRun = McpServer.CALLER_RUN.get();
         approvedText = summary;
-        approvedRecipient = send == null ? null : send.recipient;
-        approvedApp = send == null ? null : send.app;
-        approvedSendText = send == null ? null : send.text;
-        approvedAttachment = send == null ? null : send.attachment;
         if (auto) return;
         planAt = approvedAt;
         plan = summary;
         planFor = approvedFor;
-    }
-
-    static synchronized void approved(String summary, SendSeen send) {
-        approved(summary, false, send);
     }
 
     /**
@@ -907,12 +891,43 @@ final class Guard {
     /** The person took the phone, or gave it back: an OK from before isn't for the screen there is now. */
     static synchronized void screenTaken() {
         approvedAt = 0;
+        pendingSendPkg = null;
     }
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */
     static synchronized void forget(String chat) {
         if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
+        pendingSendPkg = null;
+    }
+
+    /**
+     * Confirm for a send: a later press in this app that is not Back, Up, Close, Cancel, Search, a text box or a
+     * scroll gets a send card, even if the button is not recognised as Send. Back/Close/Cancel keep the mark.
+     * The mark ends when a send card is answered, Maya leaves the app, or the job ends.
+     */
+    static synchronized void markSendConfirm(String pkg) {
+        pendingSendPkg = pkg == null || pkg.isEmpty() ? null : pkg;
+    }
+
+    /**
+     * True when this press should get a send card because of the confirm mark. Harmless nav, a text box and a
+     * different app do not; an icon with no label does. Leaving the app ends the mark.
+     */
+    static synchronized boolean forceSendCard(String pkg, String label, String viewId, boolean textBox) {
+        if (pendingSendPkg == null) return false;
+        if (pkg == null) return false;
+        if (!pendingSendPkg.equals(pkg)) {
+            pendingSendPkg = null;
+            return false;
+        }
+        if (textBox) return false;
+        if (harmlessNav(label, viewId)) return false;
+        return true;
+    }
+
+    static synchronized void sendCardShown() {
+        pendingSendPkg = null;
     }
 
     /** Use the pending approval, if any (one approval, one action). */
@@ -941,98 +956,58 @@ final class Guard {
      * An approval whose text was only about sending doesn't cover it, and stays for the send it was given for.
      */
     static synchronized boolean takeApproval(boolean send, String content, boolean otherRisk) {
+        if (send) return false;
         if (otherRisk && !send) return false;
         if (otherRisk && approvedSendOnly && approvedAt != 0) return false;
-        if (send && (content == null || approvedRecipient == null || approvedSendText == null)) return false;
         if (approvedAt == 0 || !java.util.Objects.equals(approvedFor, who())
                 || !java.util.Objects.equals(approvedRun, McpServer.CALLER_RUN.get())) return false;
-        boolean textOk = send && approvedSendText != null
-                ? plain(approvedSendText).equals(plain(content))
-                : content == null || approvedText != null && plain(approvedText).contains(plain(content));
-        boolean ok = System.currentTimeMillis() - approvedAt < APPROVAL_USE_MS && (send || !approvedAuto) && textOk;
+        boolean textOk = content == null || approvedText != null && plain(approvedText).contains(plain(content));
+        boolean ok = System.currentTimeMillis() - approvedAt < APPROVAL_USE_MS && !approvedAuto && textOk;
         approvedAt = 0;
         return ok;
     }
 
     /**
-     * As above, for one of the three things that always need a yes: an approval covers paying or deleting only when
-     * its own text said so ("Send" in a money app: the send it was given for).
+     * As above, for one of the three things that always need a yes: paying, deleting and sending never use an
+     * earlier yes. The card at the press is the yes, used at once for that one press.
      */
     static synchronized boolean takeApproval(Must must, boolean send, String content, boolean otherRisk) {
-        return takeApproval(must, send, content, otherRisk, null);
-    }
-
-    /**
-     * press: who, which app, the draft and any attachment as the screen shows them now. For a send, null content or
-     * a null recipient is not covered. All known and equal: the yes is used. Recipient missing or not certain: the
-     * old yes is not used. Different: not sent.
-     */
-    static synchronized boolean takeApproval(Must must, boolean send, String content, boolean otherRisk, SendSeen press) {
-        if (must == Must.PAY || must == Must.DELETE) return false;
+        if (must == Must.PAY || must == Must.DELETE || must == Must.SEND || send) return false;
         if (must == null && otherRisk) return false;
-        if (must == Must.SEND || send) {
-            if (content == null || press == null || press.recipient == null || press.text == null) return false;
-            if (!sendCovers(press)) return false;
-        }
         return takeApproval(send, content, otherRisk);
     }
 
     /**
-     * Who, which app, the exact text and any attachment as they stood when the send card was shown, or as the
-     * screen shows them at the press. Empty becomes null (not known).
+     * App, window title, text box and button as they stood when the send/pay/delete card was shown, or as the
+     * screen shows them just before the press. A missing field does not match a value.
      */
-    static final class SendSeen {
-        final String recipient, app, text, attachment;
+    static final class ScreenSnap {
+        final String app, title, text, button;
+        final boolean attach;
 
-        SendSeen(String recipient, String app, String text, String attachment) {
-            this.recipient = blankToNull(recipient);
+        ScreenSnap(String app, String title, String text, String button, boolean attach) {
             this.app = blankToNull(app);
+            this.title = blankToNull(title);
             this.text = blankToNull(text);
-            this.attachment = blankToNull(attachment);
+            this.button = blankToNull(button);
+            this.attach = attach;
+        }
+
+        boolean same(ScreenSnap o) {
+            if (o == null) return false;
+            return fieldEq(app, o.app) && fieldEq(title, o.title) && fieldEq(text, o.text) && fieldEq(button, o.button);
         }
 
         private static String blankToNull(String s) {
             return s == null || s.trim().isEmpty() ? null : s.trim();
         }
-    }
 
-    private static final Pattern GENERIC_TITLE = Pattern.compile(
-            "(?i)^(compose|new message|new chat|new conversation|chat|messages|inbox|whatsapp|telegram|signal|"
-                    + "instagram|mail|gmail|email|sms)$");
-    private static final Pattern TO_HINT = Pattern.compile("(?i)^(to|recipient|email|name)$");
-
-    /** Conversation title or To-field; a generic title with no To is not certain. */
-    static String sendRecipient(String title, String toField) {
-        String to = toField == null ? "" : toField.trim();
-        if (!to.isEmpty()) return to;
-        String t = title == null ? "" : title.trim();
-        if (t.isEmpty() || GENERIC_TITLE.matcher(t).matches()) return null;
-        return t;
-    }
-
-    static boolean toField(String hint) {
-        return hint != null && TO_HINT.matcher(hint.trim()).matches();
-    }
-
-    static boolean looksAttached(String desc, String viewId) {
-        String s = ((desc == null ? "" : desc) + " " + (viewId == null ? "" : viewId)).toLowerCase(Locale.ROOT);
-        return s.contains("attach");
-    }
-
-    /** Confirm for a send is skipped when the press itself will ask (recipient or text not on the screen). */
-    static boolean skipSendConfirm(SendSeen seen) {
-        return seen == null || seen.recipient == null || seen.text == null;
-    }
-
-    static boolean sendCovers(SendSeen press) {
-        if (press == null || press.recipient == null || press.text == null) return false;
-        if (approvedRecipient == null || approvedSendText == null) return false;
-        if (!plain(approvedRecipient).equals(plain(press.recipient))) return false;
-        if (!plain(approvedSendText).equals(plain(press.text))) return false;
-        if (approvedApp != null && press.app != null && !plain(approvedApp).equals(plain(press.app))) return false;
-        String a = approvedAttachment == null ? "" : approvedAttachment;
-        String b = press.attachment == null ? "" : press.attachment;
-        return plain(a).equals(plain(b));
+        /** A missing field does not match a value; two missing fields are the same screen. */
+        private static boolean fieldEq(String a, String b) {
+            if (a == null && b == null) return true;
+            if (a == null || b == null) return false;
+            return a.equals(b);
+        }
     }
 
     /** For comparing what was approved with what's sent: case, spacing and quote styles don't matter. */
@@ -1621,11 +1596,11 @@ final class Guard {
         String id = idTail(viewId);
         if (id.equals("up") || id.equals("home") || id.equals("search") || id.equals("search_src_text")
                 || id.equals("search_button") || id.equals("collapse") || id.equals("expand")
-                || id.equals("close") || id.equals("dismiss") || id.equals("qs_footer")
+                || id.equals("close") || id.equals("dismiss") || id.equals("cancel") || id.equals("qs_footer")
                 || id.equals("quick_settings_panel")) return true;
         String l = label == null ? "" : label.trim();
         return eqWord(l, "back") || eqWord(l, "up") || eqWord(l, "search") || eqWord(l, "close")
-                || eqWord(l, "dismiss") || eqWord(l, "navigate up");
+                || eqWord(l, "dismiss") || eqWord(l, "navigate up") || eqWord(l, "cancel");
     }
 
     private static boolean eqWord(String label, String word) {

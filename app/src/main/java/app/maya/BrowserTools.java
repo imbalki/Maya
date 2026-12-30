@@ -475,6 +475,14 @@ final class BrowserTools {
         return "There's no item [" + ref + "] on the page now (it changed). Call browser_read again.";
     }
 
+    private Guard.ScreenSnap browserSnap(String draft, String button) {
+        String key = Browser.key(McpServer.CALLER_CHAT.get());
+        String[] page = Browser.page(key);
+        String title = page == null ? null : page[1];
+        String content = draft == null || draft.trim().isEmpty() ? null : draft.trim();
+        return new Guard.ScreenSnap(host(key), title, content, button, false);
+    }
+
     /** The site of the chat's tab, for cards and messages ("amazon.de"). */
     private static String host(String key) {
         String[] p = Browser.page(key);
@@ -496,23 +504,33 @@ final class BrowserTools {
             String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
-        Guard.SendSeen seen = null;
+        if (Guard.takeApproval(must, send, send ? draft : null, must == Guard.Must.PAY)) return null;
+        Guard.ScreenSnap before = send || must == Guard.Must.PAY || must == Guard.Must.DELETE
+                ? browserSnap(draft, what) : null;
+        String summary;
         if (send) {
-            String key = Browser.key(McpServer.CALLER_CHAT.get());
-            String[] page = Browser.page(key);
-            String title = page == null ? null : page[1];
-            String content = draft == null || draft.trim().isEmpty() ? null : draft.trim();
-            seen = new Guard.SendSeen(Guard.sendRecipient(title, null), host(key), content, null);
+            String who = before == null || before.title == null ? "Maya can't see who this goes to" : before.title;
+            StringBuilder b = new StringBuilder();
+            b.append(host(Browser.key(McpServer.CALLER_CHAT.get()))).append('\n').append(who);
+            if (before != null && before.text != null) {
+                b.append('\n').append(svc.getString(R.string.tools_card_quote, ChatHub.clip(before.text, 300)));
+            }
+            summary = b.toString();
+        } else {
+            summary = draft == null || draft.trim().isEmpty() ? card
+                    : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
         }
-        if (Guard.takeApproval(must, send, send ? (seen == null ? null : seen.text) : null,
-                must == Guard.Must.PAY, seen)) return null;
-        String summary = draft == null || draft.trim().isEmpty() ? card
-                : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
         MayaCards.next(Guard.cardKind(must));
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
         String answer = must == Guard.Must.PAY || WebDevices.money(what) || WebDevices.money(summary) ? WebDevices.askOnPhone(svc, summary)
                 : svc.askConfirm(summary, false);
-        if (answer.startsWith("APPROVED")) return null;
+        if (send) Guard.sendCardShown();
+        if (answer.startsWith("APPROVED")) {
+            if (before != null && !before.same(browserSnap(draft, what))) {
+                return approve(what, card, draft, send, must);
+            }
+            return null;
+        }
         if (answer.startsWith("CHANGES")) return "Not done: the user wants changes first. " + answer;
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; ask the user what they want.";
     }

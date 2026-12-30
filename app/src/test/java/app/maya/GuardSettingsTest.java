@@ -436,6 +436,8 @@ public class GuardSettingsTest {
                 "android.widget.EditText", false, "take a screenshot"));
         assertFalse("close", Guard.mustAskSettings(SYSUI, "com.android.systemui:id/dismiss", "Close",
                 "android.widget.ImageButton", false, "take a screenshot"));
+        assertFalse("Cancel", Guard.mustAskSettings(SETTINGS, "", "Cancel",
+                "android.widget.Button", false, "take a screenshot"));
         assertFalse("opening the panel", Guard.mustAskSettings(SYSUI,
                 "com.android.systemui:id/quick_settings_panel", "Quick settings", "", false, "take a screenshot"));
         assertFalse("a page-opening row is not a button",

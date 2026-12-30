@@ -2,7 +2,6 @@ package app.maya;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -84,76 +83,120 @@ public class ApprovalLimitsTest {
         assertFalse("a yes beforehand never covers paying", Guard.takeApproval(Guard.Must.PAY, false, null, true));
         Guard.approved("Delete the note Groceries");
         assertFalse("a yes beforehand never covers deleting", Guard.takeApproval(Guard.Must.DELETE, false, null, true));
-    }
-
-    @Test
-    public void sendRecipientIsTheTitleOrTheToField() {
-        assertEquals("Alice", Guard.sendRecipient("Alice", null));
-        assertEquals("Alice Smith", Guard.sendRecipient("Alice Smith", null));
-        assertEquals("bob@x.com", Guard.sendRecipient("Compose", "bob@x.com"));
-        assertNull("a generic title is not certain", Guard.sendRecipient("Compose", null));
-        assertNull(Guard.sendRecipient("New message", null));
-        assertTrue(Guard.skipSendConfirm(new Guard.SendSeen(null, "WhatsApp", "hi", null)));
-        assertTrue(Guard.skipSendConfirm(new Guard.SendSeen("Alice", "WhatsApp", null, null)));
-        assertFalse(Guard.skipSendConfirm(new Guard.SendSeen("Alice", "WhatsApp", "hi", null)));
-    }
-
-    @Test
-    public void aYesForATextToOnePersonDoesNotSendItToAnother() throws Exception {
-        Guard.SendSeen alice = new Guard.SendSeen("Alice", "WhatsApp", "hi", null);
-        Guard.SendSeen bob = new Guard.SendSeen("Bob", "WhatsApp", "hi", null);
-        Guard.approved("Send hi to Alice", alice);
-        assertFalse("Bob is not Alice", Guard.takeApproval(Guard.Must.SEND, true, "hi", false, bob));
-        Guard.approved("Send hi to Alice", alice);
-        assertTrue(Guard.takeApproval(Guard.Must.SEND, true, "hi", false, alice));
-
-        Guard.SendSeen aliceSmith = new Guard.SendSeen("Alice Smith +15550101234", "WhatsApp", "hi", null);
-        Guard.SendSeen bobJones = new Guard.SendSeen("Bob Jones +15550999", "WhatsApp", "hi", null);
-        Guard.approved("Send hi to Alice Smith", aliceSmith);
-        assertFalse("two-word names", Guard.takeApproval(Guard.Must.SEND, true, "hi", false, bobJones));
-        Guard.approved("Send hi to Alice Smith", aliceSmith);
-        assertTrue(Guard.takeApproval(Guard.Must.SEND, true, "hi", false, aliceSmith));
-
-        Guard.SendSeen toShop = new Guard.SendSeen("Alice", "WhatsApp", "going to the shop", null);
-        Guard.SendSeen toShopBob = new Guard.SendSeen("Bob", "WhatsApp", "going to the shop", null);
-        Guard.approved("Send going to the shop", toShop);
-        assertFalse("text containing to", Guard.takeApproval(Guard.Must.SEND, true, "going to the shop", false, toShopBob));
-        Guard.approved("Send going to the shop", toShop);
-        assertTrue(Guard.takeApproval(Guard.Must.SEND, true, "going to the shop", false, toShop));
-
-        Guard.approved("Send hi to Alice", alice);
-        assertFalse("null draft is not covered",
-                Guard.takeApproval(Guard.Must.SEND, true, null, false, alice));
-        Guard.approved("Send hi to Alice", alice);
-        assertFalse("null recipient is not covered",
-                Guard.takeApproval(Guard.Must.SEND, true, "hi", false, new Guard.SendSeen(null, "WhatsApp", "hi", null)));
         Guard.approved("Send hi to Alice");
-        assertFalse("a summary-only yes does not cover a send",
-                Guard.takeApproval(Guard.Must.SEND, true, "hi", false, alice));
-
-        Guard.approved("Pay Alice 50");
-        assertFalse("Alice's pay yes is not spent on a Pay tap", Guard.takeApproval(Guard.Must.PAY, false, null, true));
+        assertFalse("a yes beforehand never covers sending", Guard.takeApproval(Guard.Must.SEND, true, "hi", false));
+        assertFalse(Guard.takeApproval(true, "hi"));
         String vpn = Guard.securityCard("VPN", null);
         Guard.approved(vpn);
         assertFalse("a settings card is only the press itself", Guard.takeApproval(null, false, vpn, true));
+    }
+
+    @Test
+    public void aSendYesNeverCoversALaterSendPress() throws Exception {
+        Guard.approved("Send hi to Alice");
+        assertFalse("Alice then Bob still asks", Guard.takeApproval(Guard.Must.SEND, true, "hi", false));
+        Guard.approved("Send hi to Alice");
+        assertFalse("the same words still ask", Guard.takeApproval(Guard.Must.SEND, true, "hi", false));
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
-        assertTrue(tools.contains("Guard.takeApproval(must,"));
-        assertTrue("the press passes who the screen shows", tools.contains("lookSend("));
-        assertTrue("confirm for a send is skipped when the press will ask",
-                tools.contains("skipSendConfirm"));
+        String guard = TestFiles.read("src/main/java/app/maya/Guard.java");
         String web = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
+        assertFalse(tools.contains("lookSend("));
+        assertFalse(tools.contains("walkSend("));
+        assertFalse(tools.contains("walkAttach("));
+        assertFalse(guard.contains("class SendSeen"));
+        assertFalse(guard.contains("skipSendConfirm"));
+        assertFalse(guard.contains("sendRecipient"));
+        assertFalse(guard.contains("GENERIC_TITLE"));
+        assertFalse(web.contains("SendSeen"));
+        assertTrue(tools.contains("Guard.takeApproval(must,"));
         assertTrue(web.contains("Guard.takeApproval(must,"));
-        assertTrue("browser send passes the draft and who the page shows",
-                web.contains("new Guard.SendSeen") && web.contains("sendRecipient"));
         assertFalse("browser send does not pass content=null",
                 web.contains("takeApproval(must, send, null,"));
+        String confirm = tools.substring(tools.indexOf("case \"confirm\""), tools.indexOf("case \"ask\""));
+        int sendMark = confirm.indexOf("Guard.Must.SEND");
+        int noCard = confirm.indexOf("go on, Maya asks at the Send button");
+        int ask = confirm.indexOf("ask(summary");
+        assertTrue("confirm for a send shows no card", sendMark >= 0 && noCard > sendMark && ask > noCard);
+        int force = tools.indexOf("Guard.forceSendCard");
+        int trust = tools.indexOf("if (\"trust\".equals(mode) && must == null && !settingsAsk)");
+        assertTrue("unusual Send after confirm still cards in a trusted app", force >= 0 && trust > force);
+        assertTrue(tools.contains("screenSnap("));
+        assertTrue(tools.contains("sendCard("));
+        assertTrue(tools.contains("Maya can't see who this goes to"));
+        assertTrue(tools.contains("with an attachment"));
+        assertTrue("re-read just before pressing", tools.contains("!before.same(screenSnap"));
+        assertTrue(web.contains("browserSnap"));
+        assertTrue(web.contains("Maya can't see who this goes to"));
+        assertTrue(web.contains("!before.same(browserSnap"));
         String prompt = TestFiles.read("linux/system-prompt.md");
-        assertTrue(prompt.contains("Do not call confirm before a pay, delete, settings or send press"));
+        assertTrue(prompt.contains("Call confirm before a send"));
+        assertTrue(prompt.contains("Do not call confirm before a pay, delete or settings press"));
         String mcp = TestFiles.read("src/main/java/app/maya/McpServer.java");
-        assertTrue(mcp.contains("do not call confirm before a pay, delete, settings or send press"));
-        String guard = TestFiles.read("src/main/java/app/maya/Guard.java");
-        assertFalse("words cannot carry the recipient", guard.contains("recipientOf"));
-        assertTrue(guard.contains("class SendSeen"));
-        assertTrue(guard.contains("content == null || press == null || press.recipient == null"));
+        assertTrue(mcp.contains("call confirm before a send"));
+        assertTrue(mcp.contains("do not call confirm before a pay, delete or settings press"));
+        String lite = TestFiles.read("linux/lite-prompt.md");
+        assertTrue(lite.contains("Call it before a send"));
+        String spec = tools.substring(tools.indexOf("t.put(tool(\"confirm\""),
+                tools.indexOf("t.put(tool(\"ask\""));
+        assertTrue(spec.contains("Call confirm before a send"));
+    }
+
+    @Test
+    public void afterConfirmOnlyANonHarmlessPressGetsASendCard() {
+        String wa = "com.whatsapp";
+        Guard.forget("t");
+        Guard.markSendConfirm(wa);
+        assertFalse("Back", Guard.forceSendCard(wa, "Back", "android:id/up", false));
+        assertFalse("Up", Guard.forceSendCard(wa, "Up", "up", false));
+        assertFalse("Close", Guard.forceSendCard(wa, "Close", "close", false));
+        assertFalse("Cancel", Guard.forceSendCard(wa, "Cancel", null, false));
+        assertFalse("Search", Guard.forceSendCard(wa, "Search", "search", false));
+        assertFalse("a text box", Guard.forceSendCard(wa, "Message", null, true));
+        assertTrue("the mark stays after Back and Cancel",
+                Guard.forceSendCard(wa, "Done", null, false));
+        Guard.forget("t");
+        Guard.markSendConfirm(wa);
+        assertTrue("an icon with no label is not harmless", Guard.forceSendCard(wa, null, null, false));
+        assertTrue("Attach is not on the harmless list", Guard.forceSendCard(wa, "Attach", null, false));
+        assertTrue("a contact name is not on the harmless list", Guard.forceSendCard(wa, "Alice", null, false));
+        assertFalse("left the app", Guard.forceSendCard("com.google.android.gm", "Done", null, false));
+        assertFalse("leaving ends the mark", Guard.forceSendCard(wa, "Done", null, false));
+        Guard.markSendConfirm(wa);
+        assertFalse("a missing app does not end the mark", Guard.forceSendCard(null, "Done", null, false));
+        assertTrue(Guard.forceSendCard(wa, "Done", null, false));
+        Guard.sendCardShown();
+        assertFalse("the mark ends when the send card is answered",
+                Guard.forceSendCard(wa, "Done", null, false));
+        Guard.markSendConfirm(wa);
+        Guard.screenTaken();
+        assertFalse(Guard.forceSendCard(wa, "Done", null, false));
+        Guard.markSendConfirm(wa);
+        Guard.forget("t");
+        assertFalse("the job ending ends the mark", Guard.forceSendCard(wa, "Done", null, false));
+    }
+
+    @Test
+    public void aSendCardIsForTheScreenAsItIsThen() {
+        Guard.ScreenSnap alice = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", false);
+        Guard.ScreenSnap bob = new Guard.ScreenSnap("com.whatsapp", "Bob", "hi", "Send", false);
+        Guard.ScreenSnap same = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", "Send", false);
+        Guard.ScreenSnap changed = new Guard.ScreenSnap("com.whatsapp", "Alice", "bye", "Send", false);
+        Guard.ScreenSnap noTitle = new Guard.ScreenSnap("com.whatsapp", null, "hi", "Send", false);
+        Guard.ScreenSnap alsoNoTitle = new Guard.ScreenSnap("com.whatsapp", null, "hi", "Send", false);
+        Guard.ScreenSnap noApp = new Guard.ScreenSnap(null, "Alice", "hi", "Send", false);
+        assertTrue(alice.same(same));
+        assertFalse("Alice then Bob", alice.same(bob));
+        assertFalse("the text changed after the yes", alice.same(changed));
+        assertFalse("a missing title is not Alice", alice.same(noTitle));
+        assertTrue("two missing titles are the same screen", noTitle.same(alsoNoTitle));
+        assertFalse("a missing app is not WhatsApp", alice.same(noApp));
+        assertFalse(alice.same(null));
+        Guard.ScreenSnap google = new Guard.ScreenSnap("com.google.android.apps.messaging", "Alice", "hi", "Send", false);
+        Guard.ScreenSnap samsung = new Guard.ScreenSnap("com.samsung.android.messaging", "Alice", "hi", "Send", false);
+        Guard.ScreenSnap chrome = new Guard.ScreenSnap("com.android.chrome", "Alice", "hi", "Send", false);
+        assertFalse("Google Messages then Samsung Messages", google.same(samsung));
+        assertFalse(google.same(chrome));
+        Guard.ScreenSnap noButton = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi", null, false);
+        assertFalse("a missing button is not Send", alice.same(noButton));
     }
 }

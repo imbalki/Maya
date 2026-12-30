@@ -69,6 +69,9 @@ public class ScreenshotKeepTest {
         assertTrue("Aadhaar with a value", Tools.keepSecretWords("Aadhaar 1234 5678 9012"));
         assertTrue("PAN with a value", Tools.keepSecretWords("PAN ABCDE1234F"));
         assertTrue("shown password with a value", Tools.keepSecretWords("Password: hunter2"));
+        assertTrue("MPIN with a value", Tools.keepSecretWords("MPIN 1234"));
+        assertTrue("letters only next to password", Tools.keepSecretWords("Password: abcd"));
+        assertTrue("letters only next to recovery code", Tools.keepSecretWords("recovery code ABCD"));
         assertFalse("forgot password has no value", Tools.keepSecretWords("Forgot password"));
         assertEquals("a shop page with UPI and PIN code stays ordinary",
                 Tools.KeepHow.AUTO, Tools.keepHow("com.android.chrome", false,
@@ -87,6 +90,8 @@ public class ScreenshotKeepTest {
         assertTrue("one look per picture", keep.contains("lookKeepPage") && keep.contains("walkKeep"));
         assertTrue("node cap asks, it does not keep by itself", keep.contains("capped"));
         assertTrue(keep.contains("keepAsked"));
+        assertTrue("unasked keep only in a look-up on a shop or browser page",
+                keep.contains("SearchWatch.isLookUp"));
         assertTrue(keep.contains("the user did not ask for a picture"));
         assertTrue(TestFiles.read("src/main/res/values/strings.xml")
                 .contains("Keep a picture of this screen?"));
