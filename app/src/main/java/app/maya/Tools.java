@@ -162,13 +162,15 @@ final class Tools {
                         + "use its app if it is installed; if the person named an app or site, use that one. https:// pages open in the user's browser or "
                         + "in the app that handles them (a YouTube link in YouTube), and deep links open their app "
                         + "(mailto: a new email with address, cc, bcc, subject and body filled in, tel: the dialer with the "
-                        + "number, geo: or a maps link a map, market:// the Play Store). For a mail, open a mailto: "
+                        + "number, geo: or a maps link a map, market:// the Play Store). You can also pass an .html file "
+                        + "path Maya made in your work folder or saved to Download/Maya in this chat to open it directly "
+                        + "in the phone browser in one step. For a mail, open a mailto: "
                         + "link: Android was asked to open a new mail with everything filled in; if several mail apps "
                         + "fit, the user picks one first. Call read_screen if you need to check it or tap Send (Maya "
                         + "asks on a card before sending). Nothing "
                         + "is sent or called by opening a link. For public web pages you only need to read, the browser_* "
                         + "tools work without taking over the screen. Returns \"Opened\"." + FreshScreen.NOTE,
-                props().put("url", strProp("The URL or deep link, e.g. https://example.com or tel:12345")), "url"));
+                props().put("url", strProp("The URL, deep link, or path to an .html file Maya made in this chat")), "url"));
         t.put(tool("screenshot",
                 "Take a screenshot (JPEG). Use only when read_screen is not enough (images, games, canvas UIs), or "
                         + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
@@ -348,7 +350,7 @@ final class Tools {
                         + "building an app, running commands). Use it BEFORE starting such a job while Linux tools are off. "
                         + "It shows them a card with Turn on and Not now; only their tap turns them on. Returns at once: "
                         + "end your turn and wait, and if they turn them on Maya sends you a message to carry on.",
-                props()));
+                props().put("promised", strProp("Optional: short note of every step you promised to finish once Linux tools are on"))));
         t.put(tool("point_out",
                 "Show the user where to look or what to do on the screen: a box, circle or arrow with a short label "
                         + "around up to 6 elements, drawn over the app without blocking their touches. When the user does "
@@ -577,13 +579,13 @@ final class Tools {
     /** The actions "View steps" keeps (see StepLog). */
     private static final java.util.Set<String> STEPPED = new java.util.HashSet<>(java.util.Arrays.asList(
             "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect",
-            "find", "take_photo", "set_alarm", "set_timer", "share", "save_to_downloads", "add_calendar_event", "media",
+            "find", "take_photo", "set_alarm", "set_timer", "share", "save_to_downloads", QuickNotes.NAME, "add_calendar_event", "media",
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "routine",
             "run_on_computer", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.OPEN_CHAT));
     /** Of those, the ones that don't change the screen: listed without a picture. */
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer",
-            DirectPhone.TEXT, DirectPhone.CALL));
+            QuickNotes.NAME, DirectPhone.TEXT, DirectPhone.CALL));
     /** The exact answer after open_url opens a mailto: draft. */
     static final String MAIL_OPENED =
             "Android was asked to open a new mail with everything filled in; if several mail apps fit, the user picks "
@@ -1050,17 +1052,18 @@ final class Tools {
             }
             case "confirm": {
                 final String front = frontPkg(); // (asked once: it can change, or be unknown for a moment)
-                if (front != null && "trust".equals(mode(front))) { // (never in a rule's run, see mode)
+                String summary = a.getString("summary");
+                boolean accountConfirm = AccountGuard.isAccountConfirmSummary(summary);
+                if (!accountConfirm && front != null && "trust".equals(mode(front))) { // (never in a rule's run, see mode)
                     // no card in an app the user trusts; not counted as approval for a tap in another app
                     return text("APPROVED automatically: the user trusts " + frontName() + ", so work on "
                             + "your own there without calling confirm. Apps on Hard or Smart still ask the user.");
                 }
-                String summary = a.getString("summary");
                 if (Guard.mustIn(summary) == Guard.Must.SEND) {
                     Guard.markSendConfirm(front);
                     return text("go on, Maya asks at the Send button");
                 }
-                if (!ruleRun() && front != null && Guard.routineText(summary) && Guard.mustIn(summary) == null && Guard.runRule(svc, front)) {
+                if (!accountConfirm && !ruleRun() && front != null && Guard.routineText(summary) && Guard.mustIn(summary) == null && Guard.runRule(svc, front)) {
                     // the user allowed this app until the run ends: no card for the agent's question. Nothing is kept
                     // as an approval: the action itself is judged when it comes (see guard: is it a send, in an app
                     // the rule covers, not a button the user listed as always asking), and noted in the chat then
@@ -1071,11 +1074,14 @@ final class Tools {
                             + "they set to always ask.");
                 }
                 Guard.Must about = Guard.mustIn(summary);
-                MayaCards.next(about == null ? MayaCards.Action.QUESTION : Guard.cardKind(about));
-                String answer = ask(summary, true, summary, a.optString("say", "").trim());
+                MayaCards.next(accountConfirm ? MayaCards.Action.COMMAND
+                        : about == null ? MayaCards.Action.QUESTION : Guard.cardKind(about));
+                String answer = ask(summary, !accountConfirm, summary, a.optString("say", "").trim());
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
                 if (answer.startsWith("APPROVED")) {
-                    Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
+                    boolean self = MayaService.selfApproved(answer);
+                    Guard.approved(a.getString("summary"), self);
+                    if (accountConfirm && !self) AccountGuard.approveOnce(accountRunKey(), summary);
                     return text(withApprovedCard(answer, summary));
                 }
                 return text(answer);
@@ -1127,7 +1133,7 @@ final class Tools {
                 }
             }
             case "request_linux_tools":
-                return text(requestLinuxTools());
+                return text(requestLinuxTools(a.optString("promised", "")));
             case "phone_shell":
                 return text(phoneShell(a));
             case "point_out":
@@ -1160,7 +1166,7 @@ final class Tools {
      * The AI asks for Linux tools before a job that needs them. A card with Turn on and Not now shows; only the
      * person's tap turns them on (ChatHub.setDev), and then Maya sends the AI its own carry-on message.
      */
-    private String requestLinuxTools() {
+    private String requestLinuxTools(String promised) {
         String chat = McpServer.CALLER_CHAT.get();
         ChatHub hub = ChatHub.get(svc);
         Sessions.Session ses = chat == null ? null : hub.sessions.find(chat);
@@ -1176,7 +1182,7 @@ final class Tools {
                 + svc.getString(R.string.chat_linux_tools_what) + "\n\n" + svc.getString(R.string.chat_linux_tools_risk);
         final String cardId = CardAnswer.newCardId();
         svc.runOnMain(() -> {
-            hub.linuxToolsAsked(ses, cardId);
+            hub.linuxToolsAsked(ses, cardId, promised);
             Bubble b = svc.bubble();
             if (b == null) {
                 hub.linuxToolsDeclined(ses);
@@ -1291,6 +1297,9 @@ final class Tools {
         if (SHELL_NO.matcher(cmd).find()) {
             return "BLOCKED: phone commands don't touch the screen or Maya itself. For taps, typing and swipes use the "
                     + "phone tools, which ask the user where they should; Maya's own settings are the user's.";
+        }
+        if (AccountGuard.shellNeedsAccountApproval(cmd) && !AccountGuard.consumeOnce(accountRunKey())) {
+            return AccountGuard.REFUSAL;
         }
         if (OtpCopy.held() && OtpCopy.shellReadsClip(cmd)) return OtpCopy.LEAVE_IT;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
@@ -1511,7 +1520,7 @@ final class Tools {
             "team", "team_change", "team_start", "phone_shell", "run_on_computer", "install_apk", "update_maya", "wait_for_install", "schedule_message",
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
-            "set_timer", "take_photo", "clipboard_write", "save_to_downloads", DirectPhone.TEXT, DirectPhone.CALL,
+            "set_timer", "take_photo", "clipboard_write", "save_to_downloads", QuickNotes.NAME, DirectPhone.TEXT, DirectPhone.CALL,
             DirectPhone.SEARCH, DirectPhone.OPEN_CHAT, OtpCopy.NAME));
 
     /** Tools that act on the screen: the point_out marks go first, as the screen is about to change. */
@@ -2570,6 +2579,12 @@ final class Tools {
 
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
+        if (LocalHtmlOpen.isLocalPathOrFileUri(url)) {
+            if (ruleRun()) return "Not opened: local files cannot be opened in a notification rule's run.";
+            String bgBlocked = backgroundScreenBlockMessage(false, "the browser");
+            if (bgBlocked != null) return bgBlocked;
+            return openLocalHtml(url);
+        }
         boolean mail = MailFlow.isMailto(url);
         String bgBlocked = backgroundScreenBlockMessage(background() && !mail,
                 mail ? "the mail app" : ShopPage.shopDisplayName(url, SearchWatch.site(url)));
@@ -3954,6 +3969,9 @@ final class Tools {
                 || named != null && named.isEditable();
         if (must == null) {
             if (Guard.forceSendCard(pkg, label, viewId, textBox)) must = Guard.Must.SEND;
+            else if (Guard.messages(svc, pkg) && OpenChat.isSendToListTap(true, windowTexts(target), label, viewId, textBox)) {
+                must = Guard.Must.SEND;
+            }
         }
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
@@ -3972,8 +3990,12 @@ final class Tools {
         if (grant == null) grant = Guard.grantName(target, Guard.appLabels(svc));
         String who = grant != null ? grant : label;
         String match = settingsAsk ? Guard.securityCard(who, kind) : null;
-        String what = match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
-        java.util.function.Function<String, String> card = match != null ? in -> match : in -> tapCard(label, in);
+        String accountEmail = must == Guard.Must.ACCOUNT ? visibleAccountEmail(target) : null;
+        String what = must == Guard.Must.ACCOUNT ? AccountGuard.signUpCard(app, accountEmail)
+                : match != null ? match : "Tap “" + (label == null ? "this" : label) + "”"; // for the agent and the reviewer
+        java.util.function.Function<String, String> card = must == Guard.Must.ACCOUNT
+                ? in -> AccountGuard.signUpCard(in, accountEmail)
+                : match != null ? in -> match : in -> tapCard(label, in);
         boolean userAsks = Guard.listed(svc, "ask", label, pkg);
         boolean ask = must != null || userAsks || settingsAsk
                 || (Prefs.guardBuiltin(svc) && (Guard.riskyLabel(target) != null || (hit != null && Guard.riskyLabel(hit) != null)
@@ -4016,7 +4038,7 @@ final class Tools {
             }
             SCHEDULE_AT.set(scheduleAt);
             try {
-                return guardAction(what, card, draft(), send, byRule, other, must, match, ord);
+                return guardAction(what, card, must == Guard.Must.ACCOUNT ? null : draft(), send, byRule, other, must, match, ord);
             } finally {
                 SCHEDULE_AT.remove();
             }
@@ -5312,7 +5334,7 @@ final class Tools {
         }
         Guard.log(h != null && h.why != null && !h.why.isEmpty() ? h.why : "card", "ask");
         boolean isSend = must == Guard.Must.SEND || send;
-        boolean snap = isSend || must == Guard.Must.PAY || must == Guard.Must.DELETE;
+        boolean snap = isSend || must == Guard.Must.PAY || must == Guard.Must.DELETE || must == Guard.Must.ACCOUNT;
         Guard.ScreenSnap before = snap ? screenSnap(what, isSend) : null;
         String summary;
         if (isSend) {
@@ -5468,6 +5490,44 @@ final class Tools {
         java.util.List<String> screen = new java.util.ArrayList<>();
         texts(top, screen, new int[]{300});
         return MailFlow.scheduleAt(android.text.TextUtils.join(", ", row), Guard.buttonLabel(n), screen);
+    }
+
+    private static String accountRunKey() {
+        String run = McpServer.CALLER_RUN.get();
+        if (run != null && !run.isEmpty()) return run;
+        String key = McpServer.CALLER_KEY.get();
+        return key != null && !key.isEmpty() ? key : McpServer.CALLER_CHAT.get();
+    }
+
+    /** Joins visible non-password texts in the target node's window (for detecting Send-to recipient pickers). */
+    private static String windowTexts(AccessibilityNodeInfo n) {
+        if (n == null) return "";
+        AccessibilityNodeInfo top = n;
+        for (int i = 0; i < 40 && top.getParent() != null; i++) top = top.getParent();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        collectVisibleNonPasswordTexts(top, out, new int[]{300});
+        return android.text.TextUtils.join("\n", out);
+    }
+
+    /** First visible email address in the target node's window (skipping password fields), or null. */
+    private static String visibleAccountEmail(AccessibilityNodeInfo n) {
+        if (n == null) return null;
+        AccessibilityNodeInfo top = n;
+        for (int i = 0; i < 40 && top.getParent() != null; i++) top = top.getParent();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        collectVisibleNonPasswordTexts(top, out, new int[]{300});
+        return AccountGuard.findVisibleEmail(out);
+    }
+
+    private static void collectVisibleNonPasswordTexts(AccessibilityNodeInfo n, java.util.List<String> out, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        if (!n.isPassword()) {
+            String t = n.isShowingHintText() ? null : Guard.cleanText(str(n.getText()));
+            if (t != null) out.add(t);
+            String d = Guard.cleanText(str(n.getContentDescription()));
+            if (d != null) out.add(d);
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) collectVisibleNonPasswordTexts(c, out, left);
     }
 
     private static void texts(AccessibilityNodeInfo n, java.util.List<String> out, int[] left) {
@@ -6862,6 +6922,100 @@ final class Tools {
             }
         }
         return "";
+    }
+
+    /** Opens a local HTML file Maya made or saved in this chat via FilesProvider with read permission for that file only. */
+    private String openLocalHtml(String rawUrl) throws Exception {
+        String chat = McpServer.CALLER_CHAT.get();
+        Uri uri = null;
+        String fileName = null;
+        String dlName = LocalHtmlOpen.downloadsMayaName(rawUrl);
+        if (dlName != null) {
+            File copy = LocalHtmlOpen.savedCopy(chat, dlName);
+            if (copy != null) {
+                uri = FilesProvider.shareUri(chat, copy.getName());
+                fileName = dlName;
+            }
+        } else {
+            Sessions.Session ses = chat == null ? null : ChatHub.get(svc).sessions.find(chat);
+            if (ses != null && !ses.parent.isEmpty()) ses = ChatHub.get(svc).sessions.find(ses.parent);
+            String folder = ses == null ? null : ses.folder;
+            boolean own = ses != null && ses.ownFolder;
+            File f = LocalHtmlOpen.resolveWorkHtml(Linux.root(svc), chat, folder, own, rawUrl);
+            if (f != null) {
+                uri = FilesProvider.linuxUri(f, chat);
+                fileName = f.getName();
+            }
+        }
+        if (uri == null || fileName == null) {
+            return "Not opened: open_url can only open HTML files Maya made or saved in this chat "
+                    + "(in your work folder or Download/Maya).";
+        }
+        String before = beforeAction();
+        String err = launchHtmlUri(svc, uri, fileName, background());
+        if (err != null) return err;
+        settle(before, true, Settle.APPEAR_MS, true);
+        return "Opened " + fileName + " in the browser. Call read_screen to see it.";
+    }
+
+    /** Opens a single-file FilesProvider HTML URI in a real phone browser (not HTML Viewer) with read permission for that file only. */
+    static String launchHtmlUri(MayaService svc, Uri uri, String fileName, boolean inBackground) {
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(uri, "text/html");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.setClipData(ClipData.newRawUri(fileName, uri));
+        String browserPkg = resolveHtmlBrowserPackage(svc, uri);
+        if (browserPkg != null) {
+            i.setPackage(browserPkg);
+            try {
+                svc.grantUriPermission(browserPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+        } else {
+            // Grant only to resolved browser-like handlers, never HTML Viewer when avoidable
+            ResolveInfo to = svc.getPackageManager().resolveActivity(i, 0);
+            if (to != null && to.activityInfo != null && svc.getPackageName().equals(to.activityInfo.packageName)) {
+                return "Not opened: no browser is available to open " + fileName + ".";
+            }
+        }
+        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        HandBack.act();
+        try {
+            if (inBackground) Background.startOnUserScreen(svc, i);
+            else svc.startActivity(i);
+            return null;
+        } catch (Exception e) {
+            return "Could not open " + fileName + " in the browser.";
+        }
+    }
+
+    /** Picks a real browser package (so JS, buttons and Web Audio work — never Android HTML Viewer or Maya). */
+    private static String resolveHtmlBrowserPackage(MayaService svc, Uri htmlUri) {
+        PackageManager pm = svc.getPackageManager();
+        String mayaPkg = svc.getPackageName();
+        Intent webProbe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"))
+                .addCategory(Intent.CATEGORY_BROWSABLE);
+        java.util.LinkedHashSet<String> browsers = new java.util.LinkedHashSet<>();
+        ResolveInfo def = pm.resolveActivity(webProbe, PackageManager.MATCH_DEFAULT_ONLY);
+        if (def != null && def.activityInfo != null && LocalHtmlOpen.isRealBrowserPackage(def.activityInfo.packageName, mayaPkg)) {
+            browsers.add(def.activityInfo.packageName);
+        }
+        List<ResolveInfo> all = pm.queryIntentActivities(webProbe, 0);
+        if (all != null) {
+            for (ResolveInfo ri : all) {
+                if (ri.activityInfo != null && LocalHtmlOpen.isRealBrowserPackage(ri.activityInfo.packageName, mayaPkg)) {
+                    browsers.add(ri.activityInfo.packageName);
+                }
+            }
+        }
+        for (String pkg : browsers) {
+            Intent test = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(htmlUri, "text/html")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .setPackage(pkg);
+            if (test.resolveActivity(pm) != null) return pkg;
+        }
+        return null;
     }
 
     /** An http(s) link opened in the user's browser, kept in Maya's own tabs (never the person's own tabs). */

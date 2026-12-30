@@ -190,13 +190,13 @@
   },
   {
     "name": "open_url",
-    "description": "Open a link on the phone the way tapping it would: https:// pages open in the user's browser or in the app that handles them (a YouTube link in YouTube), and deep links open their app (mailto: an email draft, tel: the dialer with the number, geo: or a maps link a map, market:// the Play Store). Nothing is sent or called by opening a link. For public web pages you only need to read, the browser_* tools work without taking over the screen. Returns \"Opened\"; call read_screen to see it.",
+    "description": "Open a link on the phone the way tapping it would: https:// pages open in the user's browser or in the app that handles them (a YouTube link in YouTube), and deep links open their app (mailto: an email draft, tel: the dialer with the number, geo: or a maps link a map, market:// the Play Store). You can also pass an .html file path Maya made in your work folder or saved to Download/Maya in this chat to open it directly in the phone browser in one step. Nothing is sent or called by opening a link. For public web pages you only need to read, the browser_* tools work without taking over the screen. Returns \"Opened\"; call read_screen to see it.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "url": {
           "type": "string",
-          "description": "The URL or deep link, e.g. https://example.com or tel:+491234"
+          "description": "The URL, deep link, or path to an .html file Maya made in this chat"
         }
       },
       "required": [
@@ -1177,7 +1177,7 @@
   },
   {
     "name": "save_to_downloads",
-    "description": "Copy a file from Maya's Linux into the phone's Downloads folder (Downloads/Maya), where the user and their apps can open it. The file must be in your work folder (/root/.maya/work) or this chat's files.",
+    "description": "Copy a file from Maya's Linux into the phone's Downloads folder (Downloads/Maya), where the user and their apps can open it. The file must be in your work folder (/root/.maya/work) or this chat's files. For an .html file, set open=true (or call open_url with the path) to open it directly in the phone browser in one step.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1188,10 +1188,34 @@
         "name": {
           "type": "string",
           "description": "Optional: the file's name in Downloads"
+        },
+        "open": {
+          "type": "boolean",
+          "description": "Optional: for an .html file, open it right away in the phone browser"
         }
       },
       "required": [
         "path"
+      ]
+    }
+  },
+  {
+    "name": "save_note",
+    "description": "Save a quick note right away without Linux tools or opening any app: appends a dated line to Download/Maya/notes.txt where the user can open and read it. Use this when the user asks to note or jot something down without naming a specific notes app.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The note text to save"
+        },
+        "title": {
+          "type": "string",
+          "description": "Optional short heading"
+        }
+      },
+      "required": [
+        "text"
       ]
     }
   },

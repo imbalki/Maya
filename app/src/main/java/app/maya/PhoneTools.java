@@ -42,13 +42,14 @@ import org.json.JSONObject;
  */
 final class PhoneTools {
     static final java.util.Set<String> NAMES = new java.util.HashSet<>(java.util.Arrays.asList(
-            "clipboard_read", "clipboard_write", "set_alarm", "set_timer", "share", "save_to_downloads", "device_status",
-            "take_photo", "location", "notifications", "media", "calendar_events", "add_calendar_event", "call_log",
-            "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, OtpCopy.NAME));
+            "clipboard_read", "clipboard_write", "set_alarm", "set_timer", "share", "save_to_downloads", QuickNotes.NAME,
+            "device_status", "take_photo", "location", "notifications", "media", "calendar_events", "add_calendar_event",
+            "call_log", "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, OtpCopy.NAME));
     /** Not in a notification rule's run: they read the user's things or send something out. */
     private static final java.util.Set<String> NOT_IN_RULES = new java.util.HashSet<>(java.util.Arrays.asList(
-            "clipboard_read", "share", "save_to_downloads", "take_photo", "location", "notifications", "calendar_events",
-            "call_log", "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL, DirectPhone.SEARCH, OtpCopy.NAME));
+            "clipboard_read", "share", "save_to_downloads", QuickNotes.NAME, "take_photo", "location", "notifications",
+            "calendar_events", "call_log", "sms_list", GalleryAttach.NAME, DirectPhone.TEXT, DirectPhone.CALL,
+            DirectPhone.SEARCH, OtpCopy.NAME));
 
     private final MayaService svc;
 
@@ -86,10 +87,18 @@ final class PhoneTools {
                         .put("title", Tools.strProp("Optional: the share sheet's title, or the note's"))));
         t.put(Tools.tool("save_to_downloads", "Copy a file from Maya's Linux into the phone's Downloads folder "
                 + "(Downloads/Maya), where the user and their apps can open it. The file must be in your work folder "
-                + "(/root/.maya/work) or this chat's files.",
+                + "(/root/.maya/work) or this chat's files. For an .html file, set open=true (or call open_url with the path) "
+                + "to open it directly in the phone browser in one step.",
                 Tools.props().put("path", Tools.strProp("Full path of the file in Maya's Linux"))
-                        .put("name", Tools.strProp("Optional: the file's name in Downloads")),
+                        .put("name", Tools.strProp("Optional: the file's name in Downloads"))
+                        .put("open", Tools.boolProp("Optional: for an .html file, open it right away in the phone browser")),
                 "path"));
+        t.put(Tools.tool(QuickNotes.NAME, "Save a quick note right away without Linux tools or opening any app: "
+                + "appends a dated line to Download/Maya/notes.txt where the user can open and read it. Use this when "
+                + "the user asks to note or jot something down without naming a specific notes app.",
+                Tools.props().put("text", Tools.strProp("The note text to save"))
+                        .put("title", Tools.strProp("Optional short heading")),
+                "text"));
         t.put(Tools.tool("device_status", "The phone's battery, charging, network, local date and time with time zone, "
                 + "free storage, ringer mode, and the phone's name, model and Android version.", Tools.props()));
         t.put(Tools.tool("take_photo", "Open the camera so the user takes a photo; returns the picture (and where it's "
@@ -159,6 +168,7 @@ final class PhoneTools {
                 }
             }
             case "save_to_downloads": return text(saveToDownloads(a));
+            case QuickNotes.NAME: return text(saveNote(a));
             case "device_status": return text(deviceStatus());
             case "location": return text(location());
             case "notifications": return text(notifications(a.optString("app")));
@@ -404,8 +414,93 @@ final class PhoneTools {
             } catch (java.io.IOException tooBig) { // (over the attachments' 25 MB: it's in Downloads all the same)
             }
         }
+        String openedNote = "";
+        if (chat != null && LocalHtmlOpen.isHtmlName(name)) {
+            File copy = FilesProvider.shareFile(svc, chat, name);
+            if (copy != null) {
+                copy(new FileInputStream(f), new java.io.FileOutputStream(copy));
+                LocalHtmlOpen.recordSaved(chat, name, copy);
+                if (a.optBoolean("open", false)) {
+                    String bgBlocked = Tools.backgroundScreenBlockMessage(svc, "the browser");
+                    if (bgBlocked != null) {
+                        openedNote = " " + bgBlocked;
+                    } else {
+                        Uri shareUri = FilesProvider.shareUri(chat, copy.getName());
+                        String err = shareUri == null ? "Could not open " + name + "."
+                                : Tools.launchHtmlUri(svc, shareUri, name, Background.onFor(svc, chat));
+                        openedNote = err == null ? " Opened " + name + " in the browser." : " " + err;
+                    }
+                }
+            }
+        }
         return "Saved to Downloads/Maya/" + name + "."
-                + (chip ? " The chat shows it under your reply for the user to open." : "");
+                + (chip ? " The chat shows it under your reply for the user to open." : "")
+                + openedNote;
+    }
+
+    private String saveNote(JSONObject a) throws Exception {
+        String text = a.optString("text", "");
+        String title = a.optString("title", "");
+        long now = System.currentTimeMillis();
+        String line = QuickNotes.formatLine(title, text, now, java.util.TimeZone.getDefault());
+        if (line == null) return "Give the note text to save.";
+        byte[] bytes = (line + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            Uri existing = findDownloadsNoteUri(svc);
+            if (existing != null) {
+                try (OutputStream o = svc.getContentResolver().openOutputStream(existing, "wa")) {
+                    if (o != null) {
+                        o.write(bytes);
+                        return "Saved note to Download/Maya/notes.txt: " + line;
+                    }
+                }
+            }
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, QuickNotes.FILE_NAME);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, QuickNotes.RELATIVE_DIR);
+            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri created = svc.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (created != null) {
+                try (OutputStream o = svc.getContentResolver().openOutputStream(created)) {
+                    if (o == null) throw new java.io.IOException("Could not open Download/Maya/notes.txt");
+                    o.write(bytes);
+                } catch (Exception e) {
+                    svc.getContentResolver().delete(created, null, null);
+                    throw e;
+                }
+                v.clear();
+                v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                svc.getContentResolver().update(created, v, null, null);
+                return "Saved note to Download/Maya/notes.txt: " + line;
+            }
+        } catch (Exception ignored) {
+            // Fall back to Maya's own notes file if MediaStore refused (e.g. file owned by another app).
+        }
+        File own = new File(svc.getFilesDir(), QuickNotes.FILE_NAME);
+        QuickNotes.appendToFile(own, title, text, now, java.util.TimeZone.getDefault());
+        return "Saved note to Maya's notes (" + QuickNotes.FILE_NAME + "): " + line;
+    }
+
+    private static Uri findDownloadsNoteUri(Context c) {
+        String[] proj = {android.provider.BaseColumns._ID, MediaStore.MediaColumns.RELATIVE_PATH};
+        String sel = MediaStore.MediaColumns.DISPLAY_NAME + "=?";
+        String[] args = {QuickNotes.FILE_NAME};
+        try (android.database.Cursor cur = c.getContentResolver().query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, proj, sel, args,
+                MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            if (cur == null) return null;
+            while (cur.moveToNext()) {
+                String rel = cur.getString(1);
+                if (rel != null && (rel.equalsIgnoreCase(QuickNotes.RELATIVE_DIR)
+                        || rel.equalsIgnoreCase(QuickNotes.RELATIVE_DIR + "/"))) {
+                    return android.content.ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, cur.getLong(0));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     /**

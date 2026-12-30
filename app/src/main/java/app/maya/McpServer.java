@@ -228,6 +228,7 @@ final class McpServer {
         RUNS.remove(runToken);
         BEFORE.remove(runToken);
         PENDING.values().remove(runToken);
+        AccountGuard.forgetRun(runToken);
         if (kept != null) kept.edit().remove(runToken).apply();
     }
 
@@ -563,11 +564,15 @@ final class McpServer {
                 // between its steps by Claude Code's hook (linux/maya-claude-notes) and OpenCode's plugin
                 // (linux/maya-opencode-notes.js), then said to be handed over (?ack=id). Only the chat's latest run asks:
                 // a token kept from before a restart isn't that run's
-                String ack = q >= 0 && rawPath.substring(q + 1).startsWith("ack=") ? rawPath.substring(q + 5) : null;
+                String query = q >= 0 ? rawPath.substring(q + 1) : "";
+                String ack = query.startsWith("ack=") ? query.substring(4) : null;
                 boolean current = chat != null && shown != null && shown.equals(LATEST.get(chat));
-                if (q >= 0 && "reads".equals(rawPath.substring(q + 1))) { // (has "keep looking" lifted the page reads?)
+                if ("reads".equals(query)) { // (has "keep looking" lifted the page reads?)
                     send(out, 200, "text/plain",
                             current && ChatHub.get(MayaApp.context()).wantsAllResults(chat) ? "lifted" : "");
+                } else if ("account".equals(query)) { // (one-shot explicit account confirm for this run)
+                    send(out, 200, "text/plain",
+                            current && AccountGuard.consumeOnce(shown) ? "ok" : "");
                 } else
                 // (409 to any take that isn't this run's to make: the hook then says nothing)
                 if ("POST".equals(method))
