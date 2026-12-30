@@ -27,25 +27,28 @@ usage() {
   exit 2
 }
 
-# Resolve a filesystem path to a canonical forward-slash path (no trailing slash unless "/").
+# Resolve a filesystem path (following symlinks) to a canonical forward-slash path (no trailing slash unless "/").
 resolve_path() {
   local p=$1 out=""
-  if [ -d "$p" ]; then
-    out=$(cd -P "$p" 2>/dev/null && pwd -P) || out=""
-  elif [ -e "$p" ]; then
-    local d b
-    d=$(dirname "$p")
-    b=$(basename "$p")
-    d=$(cd -P "$d" 2>/dev/null && pwd -P) || d=""
-    [ -n "$d" ] && out="${d%/}/$b"
-  fi
-  if [ -z "$out" ] && command -v realpath >/dev/null 2>&1; then
+  if command -v realpath >/dev/null 2>&1; then
     out=$(realpath "$p" 2>/dev/null) || out=""
   fi
   if [ -z "$out" ] && command -v readlink >/dev/null 2>&1; then
     out=$(readlink -f "$p" 2>/dev/null) || out=""
   fi
-  [ -n "$out" ] || out=$p
+  if [ -z "$out" ]; then
+    if [ -d "$p" ]; then
+      out=$(cd -P "$p" 2>/dev/null && pwd -P) || out=""
+    elif [ -e "$p" ]; then
+      [ -L "$p" ] && return 1
+      local d b
+      d=$(dirname "$p")
+      b=$(basename "$p")
+      d=$(cd -P "$d" 2>/dev/null && pwd -P) || d=""
+      [ -n "$d" ] && out="${d%/}/$b"
+    fi
+  fi
+  [ -n "$out" ] || return 1
   out=${out//\\//}
   while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do
     out=${out%/}
@@ -56,11 +59,11 @@ resolve_path() {
 # Refuse broad/system folders (/, home, Maya's own work root, Download itself).
 check_safe_folder() {
   local target=$1 real home_real work_real base low_base
-  real=$(resolve_path "$target")
+  real=$(resolve_path "$target") || real=${target//\\//}
   home_real=""
-  [ -n "${HOME:-}" ] && [ -e "$HOME" ] && home_real=$(resolve_path "$HOME")
+  [ -n "${HOME:-}" ] && [ -e "$HOME" ] && home_real=$(resolve_path "$HOME" || true)
   work_real=""
-  [ -n "${MAYA_WORK:-}" ] && [ -e "$MAYA_WORK" ] && work_real=$(resolve_path "$MAYA_WORK")
+  [ -n "${MAYA_WORK:-}" ] && [ -e "$MAYA_WORK" ] && work_real=$(resolve_path "$MAYA_WORK" || true)
 
   if [ "$real" = "/" ] || printf '%s' "$real" | grep -Eq '^(/[a-zA-Z]|[a-zA-Z]:)$'; then
     fail "refusing to upload $target (root folder); give the page's own folder"
@@ -205,7 +208,7 @@ pack_or_list_zip_cli() {
         rel=${rel_base:+$rel_base/}$item
         if [ -L "$full" ]; then
           [ -e "$full" ] || continue
-          target_real=$(resolve_path "$full")
+          target_real=$(resolve_path "$full") || continue
           case "$target_real" in
             "$root_real"/*) ;;
             *) continue ;;
