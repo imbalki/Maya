@@ -164,17 +164,23 @@ final class OtpCopy {
     }
 
     static String cardText(Hit h) {
-        String head = h.service + ": copy to the clipboard.";
-        return h.payment == null || h.payment.isEmpty() ? head : head + " Payment of " + h.payment + ".";
+        String service = h == null ? null : Guard.cleanText(h.service);
+        String payment = h == null ? null : Guard.cleanText(h.payment);
+        String head = service == null ? "Copy to the clipboard." : service + ": copy to the clipboard.";
+        return payment == null ? head : head + " Payment of " + payment + ".";
     }
 
     static String whichQuestion(List<String> labels) {
         StringBuilder b = new StringBuilder("Which code should Maya copy?");
+        boolean any = false;
         if (labels != null) {
-            for (int i = 0; i < labels.size(); i++) {
-                b.append(i == 0 ? " " : ", ").append(labels.get(i));
+            for (String label : labels) {
+                String clean = Guard.cleanText(label);
+                if (clean == null) continue;
+                b.append(any ? ", " : " ").append(clean);
+                any = true;
             }
-            if (!labels.isEmpty()) b.append('?');
+            if (any) b.append('?');
         }
         return b.toString();
     }
@@ -448,16 +454,22 @@ final class OtpCopy {
         }
     }
 
+    private static String hitService(Hit h) {
+        String s = h == null ? null : Guard.cleanText(h.service);
+        return s == null ? "a message" : s;
+    }
+
     private static List<Choice> choices(List<Hit> hits) {
         Map<String, Integer> n = new LinkedHashMap<>();
-        for (Hit h : hits) n.merge(h.service, 1, Integer::sum);
+        for (Hit h : hits) n.merge(hitService(h), 1, Integer::sum);
         List<Choice> out = new ArrayList<>();
         Map<String, Integer> seen = new LinkedHashMap<>();
         for (Hit h : hits) {
-            int c = n.get(h.service);
-            int k = seen.getOrDefault(h.service, 0);
-            String label = c <= 1 ? h.service : h.service + (k == 0 ? ", newer" : ", older");
-            seen.put(h.service, k + 1);
+            String svcName = hitService(h);
+            int c = n.get(svcName);
+            int k = seen.getOrDefault(svcName, 0);
+            String label = c <= 1 ? svcName : svcName + (k == 0 ? ", newer" : ", older");
+            seen.put(svcName, k + 1);
             boolean dup = false;
             for (Choice x : out) if (x.label.equals(label)) dup = true;
             if (dup) continue;

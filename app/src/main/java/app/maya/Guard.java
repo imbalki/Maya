@@ -628,7 +628,10 @@ final class Guard {
                     if (h != null) return h;
                 }
                 String id = cur.getViewIdResourceName();
-                if (id != null) return id.substring(id.lastIndexOf('/') + 1).replace('_', ' ');
+                if (id != null) {
+                    String tail = cleanText(id.substring(id.lastIndexOf('/') + 1).replace('_', ' '));
+                    if (tail != null) return tail;
+                }
                 break;
             }
             cur = cur.getParent();
@@ -1048,7 +1051,7 @@ final class Guard {
         }
 
         private static String blankToNull(String s) {
-            return s == null || s.trim().isEmpty() ? null : s.trim();
+            return cleanText(s);
         }
 
         /** A missing field does not match a value; two missing fields are the same screen. */
@@ -1057,6 +1060,37 @@ final class Guard {
             if (a == null || b == null) return false;
             return a.equals(b);
         }
+    }
+
+    /** Trims s and turns empty or blank text into null so card lines never print "null" or blanks. */
+    static String cleanText(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    /**
+     * Text for a send approval card: app or site once (omitted when missing), receiver (or unknownWho when
+     * missing or identical to place), quoted text (omitted when missing), and attachment line.
+     */
+    static String sendCardText(String place, ScreenSnap s, String quote,
+                               String unknownWho, String withAttach, String unknownAttach) {
+        String app = cleanText(place);
+        String title = s == null ? null : cleanText(s.title);
+        if (app != null && title != null && title.equalsIgnoreCase(app)) title = null;
+        String who = title != null ? title : unknownWho;
+        StringBuilder b = new StringBuilder();
+        if (app != null) b.append(app).append('\n');
+        b.append(who);
+        String q = cleanText(quote);
+        if (q != null) b.append('\n').append(q);
+        if (s != null && Boolean.TRUE.equals(s.attach)) {
+            String att = cleanText(s.attachName);
+            b.append('\n').append(att != null ? "with " + att : withAttach);
+        } else if (s == null || s.attach == null) {
+            b.append('\n').append(unknownAttach);
+        }
+        return b.toString();
     }
 
     /** For comparing what was approved with what's sent: case, spacing and quote styles don't matter. */

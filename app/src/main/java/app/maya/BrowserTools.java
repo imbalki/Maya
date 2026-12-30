@@ -240,7 +240,7 @@ final class BrowserTools {
         Object o = Browser.eval(key, "__maya.target(" + ref + ")");
         if (!(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) return stale(ref);
         JSONObject t = (JSONObject) o;
-        String label = t.optString("label", "").trim();
+        String label = jsonStr(t, "label");
         if (OtpCopy.held() && OtpCopy.pasteMenu(label)) return OtpCopy.LEAVE_IT;
         if (!t.isNull("covered") && !t.optString("covered").isEmpty()) {
             return "Not tapped: [" + ref + "] is covered by " + t.optString("covered") + ". Close or tap that first (a cookie "
@@ -255,9 +255,14 @@ final class BrowserTools {
         allow &= must == null || must == Guard.Must.DELETE;
         if (!allow && (must != null || Guard.listed(svc, "ask", label, null)
                 || (Prefs.guardBuiltin(svc) && risky != null))) {
-            String name = !label.isEmpty() ? label : risky != null ? risky : ChatHub.clip(t.optString("ids"), 30);
-            String blocked = approve("Tap “" + name + "”", svc.getString(R.string.browser_card_tap, name, host),
-                    t.optString("draft", ""), must == Guard.Must.SEND || must == null && Guard.sendsText(name), must);
+            String name = buttonName(label, risky, jsonStr(t, "ids"));
+            String card = tapCardText(name, host,
+                    (n, s) -> svc.getString(R.string.browser_card_tap, n, s),
+                    s -> svc.getString(R.string.tools_card_tap_this_in, s),
+                    n -> svc.getString(R.string.tools_card_tap, n),
+                    () -> svc.getString(R.string.tools_card_tap_this));
+            String blocked = approve("Tap “" + (name == null ? "this" : name) + "”", card,
+                    jsonRaw(t, "draft"), must == Guard.Must.SEND || must == null && name != null && Guard.sendsText(name), must);
             if (blocked != null) return blocked;
             approved = true;
         }
@@ -374,7 +379,10 @@ final class BrowserTools {
         if (must == null && risky && f.optBoolean("multiline")) must = Guard.Must.SEND;
         boolean ask = must != null || risky && Prefs.guardBuiltin(svc);
         if (ask) {
-            String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text,
+            String card = enterCardText(host(key),
+                    s -> svc.getString(R.string.browser_card_enter, s),
+                    () -> svc.getString(R.string.tools_card_enter));
+            String blocked = approve("Press Enter to send", card, text,
                     must == null || must == Guard.Must.SEND, must);
             if (blocked != null) return result + " Not sent: " + blocked;
         }
@@ -511,22 +519,14 @@ final class BrowserTools {
         Guard.ScreenSnap before = send || must == Guard.Must.PAY || must == Guard.Must.DELETE
                 ? browserSnap(draft, what) : null;
         String summary;
+        String cleanDraft = Guard.cleanText(draft);
         if (send) {
-            String who = before == null || before.title == null ? "Maya can't see who this goes to" : before.title;
-            StringBuilder b = new StringBuilder();
-            b.append(host(Browser.key(McpServer.CALLER_CHAT.get()))).append('\n').append(who);
-            if (before != null && before.text != null) {
-                b.append('\n').append(svc.getString(R.string.tools_card_quote, ChatHub.clip(before.text, 300)));
-            }
-            if (before != null && Boolean.TRUE.equals(before.attach)) {
-                b.append('\n').append(before.attachName != null ? "with " + before.attachName : "with an attachment");
-            } else {
-                b.append('\n').append("Maya can't tell if something is attached");
-            }
-            summary = b.toString();
+            String quote = before != null && before.text != null
+                    ? svc.getString(R.string.tools_card_quote, ChatHub.clip(before.text, 300)) : null;
+            summary = sendCardText(host(Browser.key(McpServer.CALLER_CHAT.get())), before, quote);
         } else {
-            summary = draft == null || draft.trim().isEmpty() ? card
-                    : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
+            summary = cleanDraft == null ? card
+                    : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(cleanDraft, 300)));
         }
         MayaCards.next(Guard.cardKind(must));
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
@@ -577,12 +577,68 @@ final class BrowserTools {
         }
         boolean ok = approved || !RISKY_DIALOG.matcher(msg).find();
         if (!ok) {
-            String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
+            String ask = dialogCardText(host(key), msg,
+                    (s, m) -> svc.getString(R.string.browser_card_dialog, s, m),
+                    m -> svc.getString(R.string.tools_card_quote, m));
             if (WebDevices.money(msg)) MayaCards.next(MayaCards.Action.PAYMENT);
             String answer = WebDevices.money(msg) ? WebDevices.askOnPhone(svc, ask) : svc.askConfirm(ask, false);
             ok = answer.startsWith("APPROVED");
         }
         Browser.answerDialog(key, ok);
         return "The page asked “" + msg + "”: Maya answered " + (ok ? "OK" : "Cancel (the user didn't approve)") + ".";
+    }
+
+    static String jsonStr(JSONObject o, String key) {
+        return jsonRaw(o, key).trim();
+    }
+
+    static String jsonRaw(JSONObject o, String key) {
+        return o == null || o.isNull(key) ? "" : o.optString(key, "");
+    }
+
+    static String cleanSite(String site) {
+        String s = Guard.cleanText(site);
+        return s == null || "?".equals(s) ? null : s;
+    }
+
+    static String buttonName(String label, String risky, String ids) {
+        String n = Guard.cleanText(label);
+        if (n != null) return n;
+        n = Guard.cleanText(risky);
+        if (n != null) return n;
+        String id = Guard.cleanText(ids);
+        return id == null ? null : Guard.cleanText(ChatHub.clip(id, 30));
+    }
+
+    static String tapCardText(String name, String site,
+                              java.util.function.BiFunction<String, String, String> tapOnSite,
+                              java.util.function.Function<String, String> tapThisInSite,
+                              java.util.function.Function<String, String> tapPlain,
+                              java.util.function.Supplier<String> tapThis) {
+        String n = Guard.cleanText(name);
+        String s = cleanSite(site);
+        if (s != null) return n != null ? tapOnSite.apply(n, s) : tapThisInSite.apply(s);
+        return n != null ? tapPlain.apply(n) : tapThis.get();
+    }
+
+    static String enterCardText(String site,
+                                java.util.function.Function<String, String> enterOnSite,
+                                java.util.function.Supplier<String> enterPlain) {
+        String s = cleanSite(site);
+        return s != null ? enterOnSite.apply(s) : enterPlain.get();
+    }
+
+    static String dialogCardText(String site, String msg,
+                                 java.util.function.BiFunction<String, String, String> dialogOnSite,
+                                 java.util.function.Function<String, String> quoteMsg) {
+        String s = cleanSite(site);
+        String m = Guard.cleanText(msg);
+        if (s != null) return dialogOnSite.apply(s, m == null ? "" : m);
+        return m == null ? "Answer OK?" : quoteMsg.apply(m);
+    }
+
+    static String sendCardText(String site, Guard.ScreenSnap before, String quote) {
+        return Guard.sendCardText(cleanSite(site), before, quote, "Maya can't see who this goes to",
+                "with an attachment", "Maya can't tell if something is attached");
     }
 }
