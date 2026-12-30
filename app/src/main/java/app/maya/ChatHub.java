@@ -4919,10 +4919,11 @@ final class ChatHub {
     }
 
     /** The person's last message in this chat, for a retry when the failed run has no saved prompt. */
-    /** maya-run's page reads argument: the limit of a watched look-up, else "". */
+    /** maya-run's page reads argument: the limit of a watched look-up, with s when it is shopping, else "". */
     private static String pageReads(Sessions.Session ses, String request) {
         int n = ses.parent.isEmpty() && ses.member.isEmpty() ? SearchWatch.pageReads(request) : 0;
-        return n > 0 ? String.valueOf(n) : "";
+        if (n <= 0) return "";
+        return SearchWatch.shoppingLookUp(request) ? n + "s" : String.valueOf(n);
     }
 
     private static String lastUserPrompt(Sessions.Session ses) {
@@ -4993,13 +4994,7 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
             if (ses.search != null) {
-                String nudge = ses.search.takeNudge(text);
-                if (nudge != null) {
-                    synchronized (ses.notes) {
-                        ses.notes.add(nudge);
-                    }
-                    return;
-                }
+                text = ses.search.markUnconfirmed(text);
                 ses.search.answered(text);
             }
         }

@@ -96,7 +96,7 @@ const freshRun = async (tag) => {
     + "giving a price. If webfetch fails, open it on the phone.";
   const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
     + "or say which could not be read and why.";
-  const env = ["MAYA_PAGE_READS", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
+  const env = ["MAYA_PAGE_READS", "MAYA_SHOPPING", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
   delete process.env.MAYA_NOTES_URL;
   delete process.env.MAYA_NOTES_TOKEN;
   const loadAfter = async (tag) => {
@@ -106,12 +106,19 @@ const freshRun = async (tag) => {
     return fn;
   };
   delete process.env.MAYA_PAGE_READS;
+  delete process.env.MAYA_SHOPPING;
   let afterFn = await loadAfter("hint-free");
   let ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
   await afterFn(ev);
   check("no search hint without the variable", ev.result.content === "₹1,15,990 Flipkart");
 
   process.env.MAYA_PAGE_READS = "5";
+  afterFn = await loadAfter("hint-reads");
+  ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
+  await afterFn(ev);
+  check("a non-shopping look-up does not get the shop-page hint", ev.result.content === "₹1,15,990 Flipkart");
+
+  process.env.MAYA_SHOPPING = "1";
   afterFn = await loadAfter("hint-on");
   ev = { tool: "websearch", sessionID: "main", status: "completed", result: { content: "₹1,15,990 Flipkart" } };
   await afterFn(ev);

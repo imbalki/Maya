@@ -113,6 +113,11 @@ function watchedLookUp() {
   return limit > 0;
 }
 
+function shoppingLookUp() {
+  const shop = typeof process !== "undefined" && process.env && process.env.MAYA_SHOPPING;
+  return watchedLookUp() && !!shop;
+}
+
 function resultText(result) {
   if (!result || typeof result !== "object") return "";
   if (typeof result.content === "string") return result.content;
@@ -136,7 +141,7 @@ function hostOf(url) {
 }
 
 function hintAfter(event) {
-  if (!event || event.status !== "completed" || !event.result || !watchedLookUp()) return;
+  if (!event || event.status !== "completed" || !event.result || !shoppingLookUp()) return;
   const tool = event.tool;
   if (tool === "websearch" || tool === "web_search") {
     append(event.result, SEARCH_TEXT);

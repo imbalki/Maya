@@ -386,28 +386,55 @@ public class SearchWatchTest {
     }
 
     @Test
-    public void aPriceMustComeFromAShopPageAndTheFirstShopIsSaidAtOnce() {
+    public void aShoppingPriceWithoutAShopPageGetsALineAndEveryAnswerIsSaved() {
         assertTrue(SearchWatch.hasPrice("₹1,41,999"));
         assertTrue(SearchWatch.hasPrice("Rs. 12,999"));
         assertTrue(SearchWatch.hasPrice("the printer is 12,999 at the shop"));
         assertFalse(SearchWatch.hasPrice("no number here"));
-        assertTrue(SearchWatch.subtractsExchange("as low as 70,000 after exchange"));
-        assertTrue(SearchWatch.subtractsExchange("minus the exchange"));
-        assertFalse(SearchWatch.subtractsExchange("exchange available, up to ₹70,150"));
+        assertTrue(SearchWatch.hasCurrencyPrice("It's ₹1,15,990 on Flipkart."));
+        assertTrue(SearchWatch.hasCurrencyPrice("Rs. 12,999"));
+        assertFalse("a comma number is not a currency price", SearchWatch.hasCurrencyPrice("Mumbai has 12,442,373 people."));
+        assertTrue(SearchWatch.shoppingLookUp("Find the S25 Ultra price"));
+        assertFalse(SearchWatch.shoppingLookUp("Look up the population of Mumbai"));
+        assertFalse(SearchWatch.shoppingLookUp("Find a train to Beta"));
+        assertFalse(SearchWatch.shoppingLookUp("Search for the news about the $1 billion fine"));
+
+        SearchWatch pop = new SearchWatch("Look up the population of Mumbai", T0);
+        pop.sawSearch();
+        String popAns = "Mumbai has 12,442,373 people.";
+        assertEquals(popAns, pop.markUnconfirmed(popAns));
+        pop.answered(pop.markUnconfirmed(popAns));
+        assertFalse("population answer is saved", pop.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch train = new SearchWatch("Find a train to Beta", T0);
+        train.sawSearch();
+        String fare = "The 10:00 train is ₹905.";
+        assertEquals("train fare is not a shop price", fare, train.markUnconfirmed(fare));
+        train.answered(train.markUnconfirmed(fare));
+        assertFalse("train answer is saved", train.due(T0 + SearchWatch.LIMIT_MS));
+
+        SearchWatch news = new SearchWatch("Search for the news about the $1 billion fine", T0);
+        news.sawSearch();
+        String newsAns = "The fine is $1 billion.";
+        assertEquals(newsAns, news.markUnconfirmed(newsAns));
+        news.answered(news.markUnconfirmed(newsAns));
+        assertFalse("news answer is saved", news.due(T0 + SearchWatch.LIMIT_MS));
 
         SearchWatch unread = new SearchWatch("Find the S25 Ultra price", T0);
         unread.sawSearch();
-        assertEquals(SearchWatch.READ_SHOP, unread.takeNudge("It's ₹1,15,990 on Flipkart."));
-        assertNull("send back once", unread.takeNudge("It's ₹1,15,990 on Flipkart."));
+        String price = "It's ₹1,15,990 on Flipkart.";
+        assertEquals(price + "\n" + SearchWatch.UNCONFIRMED, unread.markUnconfirmed(price));
+        unread.answered(unread.markUnconfirmed(price));
+        assertFalse("priced answer is saved with the line", unread.due(T0 + SearchWatch.LIMIT_MS));
 
         SearchWatch shop = new SearchWatch("Find the S25 Ultra price", T0);
         shop.pageReading("a", "https://www.flipkart.com/item");
         shop.pageResult("a", false);
         assertEquals(SearchWatch.FIRST_LINE, shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
         assertNull("first shop once", shop.firstShopLine("Samsung S25 Ultra ₹1,41,999"));
-        assertNull("a shop was read, so a priced answer may stand",
-                shop.takeNudge("Flipkart has it at ₹1,41,999."));
-        assertEquals(SearchWatch.EXCHANGE_LINE, shop.takeNudge("as low as ₹70,000 after exchange"));
-        assertNull("exchange once", shop.takeNudge("as low as ₹70,000 after exchange"));
+        String confirmed = "Flipkart has it at ₹1,41,999.";
+        assertEquals("a shop was read, so the answer stands", confirmed, shop.markUnconfirmed(confirmed));
+        shop.answered(shop.markUnconfirmed(confirmed));
+        assertFalse("confirmed shop answer is saved", shop.due(T0 + SearchWatch.LIMIT_MS));
     }
 }

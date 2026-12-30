@@ -35,19 +35,17 @@ final class SearchWatch {
     /** Search snippets are not a shop page. */
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
             + "giving a price. If webfetch fails, open it on the phone.";
-    /** A price in the answer with no shop page read in this job. */
-    static final String READ_SHOP = "A price must come from a shop's own page read in this job. Webfetch that page "
-            + "(or open it on the phone if webfetch fails). Search text is only to find the page. Do not give this "
-            + "price as fact yet.";
-    /** Exchange is never subtracted from the price. */
-    static final String EXCHANGE_LINE = "Exchange is only \"available, up to X\". Never subtract it, never \"as low as\". "
-            + "Say the price and the exchange up to amount separately.";
+    /** One line under a shopping answer whose price was not read on a shop page. */
+    static final String UNCONFIRMED = "This price is from search results. I could not confirm it on the shop's page.";
     private static final Pattern PRICE = Pattern.compile(
             "(?iu)(?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s?\\d[\\d,]*(?:\\.\\d+)?|\\b\\d{1,3}(?:,\\d{3})+\\b|\\b\\d{1,2}(?:,\\d{2}){2,}\\b");
-    private static final Pattern AS_LOW = Pattern.compile("(?iu)\\bas low as\\b|after exchange|minus (?:the )?exchange");
+    private static final Pattern CURRENCY = Pattern.compile("(?iu)(?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s?\\d");
 
     private static final Pattern LOOK_UP = Pattern.compile("(?iu)\\b(search|look\\s*up|lookup|find|compare|price|prices|"
             + "pricing|cost|cheapest|deals?|shops?|stores?|where\\s+to\\s+buy|how\\s+much|best\\s+(?:price|deal|option|phone|laptop))\\b");
+    /** Shop look-ups: a price, a shop, or buying words. Travel and other facts stay look-ups without this. */
+    private static final Pattern SHOP = Pattern.compile("(?iu)\\b(price|prices|pricing|cost|cheapest|cheap|deals?|"
+            + "shops?|stores?|where\\s+to\\s+buy|how\\s+much|buy|buying)\\b");
     /** Look-up verbs (not only "shop" or a travel noun) so a mixed find-and-send is still watched. */
     private static final Pattern FIND = Pattern.compile("(?iu)\\b(search|look\\s*up|lookup|find|compare|price|prices|"
             + "pricing|cost|cheapest|how\\s+much|where\\s+to\\s+buy)\\b");
@@ -93,11 +91,11 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll, compare, basket, skipEarly;
+    private final boolean watch, wantsAll, compare, basket, skipEarly, shop;
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
-    private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, nudged;
+    private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
     /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
@@ -115,6 +113,7 @@ final class SearchWatch {
         this.skipEarly = MORE_SHOPS.matcher(q).find() || EXCHANGE.matcher(q).find()
                 || SCREENSHOT.matcher(q).find() || DELIVERY.matcher(q).find();
         this.watch = !keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q));
+        this.shop = watch && SHOP.matcher(q).find() && !travel(q);
     }
 
     /** Look-up plus send/open/etc: the look-up part is watched. A command that is only open/set is not. */
@@ -127,6 +126,11 @@ final class SearchWatch {
     static int pageReads(String request) {
         SearchWatch w = new SearchWatch(request, 0);
         return w.watch && !w.basket ? PAGE_READS : 0;
+    }
+
+    /** A shopping look-up: search-snippet prices need a shop page. */
+    static boolean shoppingLookUp(String request) {
+        return new SearchWatch(request, 0).shop;
     }
 
     boolean comparing() {
@@ -380,9 +384,9 @@ final class SearchWatch {
         return sites.size() + (pageRead ? 1 : 0);
     }
 
-    /** A shopping or look-up search request (used for the plain wording of grouped web checks). */
+    /** A shopping look-up (used for the plain wording of grouped web checks, and the unconfirmed-price line). */
     boolean shopping() {
-        return watch;
+        return shop;
     }
 
     /** A price as written in shops and answers (₹, Rs, a thousands comma). */
@@ -390,35 +394,28 @@ final class SearchWatch {
         return s != null && PRICE.matcher(s).find();
     }
 
-    /** Subtracted exchange or "as low as". */
-    static boolean subtractsExchange(String s) {
-        return s != null && AS_LOW.matcher(s).find();
+    /** A price with a currency sign or word (₹, Rs, INR, $, €, £). */
+    static boolean hasCurrencyPrice(String s) {
+        return s != null && CURRENCY.matcher(s).find();
     }
 
     /**
      * The first shop page in this job that has a price: say that result now, then a second shop. Once.
      */
     String firstShopLine(String page) {
-        if (!watch || saidFirst || found.isEmpty() || !hasPrice(page)) return null;
+        if (!shop || saidFirst || found.isEmpty() || !hasPrice(page)) return null;
         saidFirst = true;
         return FIRST_LINE;
     }
 
     /**
-     * Once, when the agent answers with a price and no shop page was read, or subtracts exchange: the words to send
-     * back. Null when the answer may stand.
+     * The answer, with one line under it when this is a shopping look-up, the answer has a currency price, and no
+     * shop page was read. The answer itself is unchanged.
      */
-    String takeNudge(String answer) {
-        if (!watch || nudged || answer == null) return null;
-        if (hasPrice(answer) && found.isEmpty()) {
-            nudged = true;
-            return READ_SHOP;
-        }
-        if (subtractsExchange(answer)) {
-            nudged = true;
-            return EXCHANGE_LINE;
-        }
-        return null;
+    String markUnconfirmed(String answer) {
+        if (answer == null || !shop || !found.isEmpty() || !hasCurrencyPrice(answer)) return answer;
+        if (answer.contains(UNCONFIRMED)) return answer;
+        return answer + "\n" + UNCONFIRMED;
     }
 
     /** A URL's site name (host without www/m or its port), or "" for links that aren't a public web site. */
