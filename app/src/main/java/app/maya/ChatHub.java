@@ -1348,6 +1348,7 @@ final class ChatHub {
         }
         runEnded(ses, handed);
         settleNotes(ses, handed);
+        onJobEndedForQueue(ses, handed);
         if (!ses.member.isEmpty()) Team.reported(this, ses);
         changed();
     }
@@ -2685,6 +2686,10 @@ final class ChatHub {
     /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
         if (ses.search != null) ses.search.userStopped(); // (no answer turn after the person's Stop)
+        synchronized (ses.jobQueue) { // Stop always pauses the waiting list, even if a run just ended
+            if (JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = true;
+        }
+        sessions.save(ses);
         if (ses.parent.isEmpty()) { // a stopped task's helpers stop with it, and its team's members
             Helpers.stop(this, ses.id);
             Team.stop(this, ses.id);
@@ -2716,6 +2721,7 @@ final class ChatHub {
                 boolean handed = autoEnd(ses);
                 runEnded(ses, handed);
                 settleNotes(ses, handed);
+                onJobEndedForQueue(ses, handed);
                 if (!ses.member.isEmpty()) Team.reported(this, ses); // (its team's leader isn't waiting for it any more)
                 changed();
             }, STOP_GIVE_UP_MS);
@@ -3046,6 +3052,7 @@ final class ChatHub {
                         if (ses.parent.isEmpty()) flash(ses, ses.lastReply);
                     }
                     settleNotes(ses, handed);
+                    onJobEndedForQueue(ses, handed);
                 }
                 break;
             default:
@@ -3193,9 +3200,15 @@ final class ChatHub {
         return new String[]{words.isEmpty() ? null : android.text.TextUtils.join("\n", words), count + ":" + last};
     }
 
+    /** Whether this chat uses the saved waiting list (never for helpers, team members, rule runs or scheduled runs). */
+    private boolean canJobQueue(Sessions.Session ses) {
+        return ses != null && ses.parent.isEmpty() && ses.member.isEmpty()
+                && !ses.scheduledRun && !ruleRuns.contains(ses.id);
+    }
+
     /**
-     * Something the user says while the chat works (typed or dictated): shown in the chat now, passed to the
-     * agent with its next phone action (see takeNotes), or sent as the next message if the task ends first.
+     * Something the user says while the chat works (typed or dictated): clear changes go to the running job as today;
+     * clear new requests and unclear ones go to the saved per-chat waiting list (written to disk before shown).
      */
     String addNote(Sessions.Session ses, String text) {
         text = text == null ? "" : text.trim();
@@ -3210,6 +3223,79 @@ final class ChatHub {
             }
             return err;
         }
+        if (canJobQueue(ses)) {
+            JobWait.Kind kind = JobWait.classify(text);
+            if (kind != JobWait.Kind.CHANGE) {
+                enqueueJobWait(ses, text, spokenNote != null || ses.spokenAsk, kind);
+                return null;
+            }
+        }
+        return addChangeNote(ses, text);
+    }
+
+    /** Spoken words during a live voice job that were not an answer to a card: routed through the saved waiting list. */
+    void enqueueSpokenDuringJob(Sessions.Session ses, String text) {
+        if (ses == null || sessions.find(ses.id) != ses) return;
+        text = text == null ? "" : text.trim();
+        if (text.isEmpty()) return;
+        if (!ses.running || !canJobQueue(ses)) {
+            ChatActivity.keepUnsent(ses, text);
+            changed();
+            return;
+        }
+        JobWait.Kind kind = JobWait.classify(text);
+        if (kind == JobWait.Kind.CHANGE) {
+            String prev = spokenNote;
+            spokenNote = SPOKEN_ROOM;
+            try {
+                addChangeNote(ses, text);
+            } finally {
+                spokenNote = prev;
+            }
+        } else {
+            enqueueJobWait(ses, text, true, kind);
+        }
+    }
+
+    private void enqueueJobWait(Sessions.Session ses, String text, boolean spoken, JobWait.Kind kind) {
+        final JobWait.Item item;
+        synchronized (ses.jobQueue) {
+            item = JobWait.add(ses.jobQueue, text, System.currentTimeMillis(), spoken, kind);
+            if (item == null) return;
+            item.persisted = ses.incognito; // non-incognito items are shown only after disk write confirms
+        }
+        if (ses.incognito) {
+            changed();
+            if (item.state == JobWait.State.UNCLEAR && item.spoken) speakUnclearPrompt(ses);
+            return;
+        }
+        sessions.saveThen(ses, ok -> main.post(() -> {
+            if (sessions.find(ses.id) != ses) return;
+            if (ok) {
+                synchronized (ses.jobQueue) {
+                    item.persisted = true;
+                }
+                changed();
+                if (item.state == JobWait.State.UNCLEAR && item.spoken) speakUnclearPrompt(ses);
+            } else {
+                synchronized (ses.jobQueue) {
+                    ses.jobQueue.remove(item);
+                }
+                ChatActivity.keepUnsent(ses, item.text);
+                add(ses, Bubble.Kind.ERROR, app.getString(R.string.maya_queue_save_failed));
+                changed();
+            }
+        }));
+    }
+
+    private void speakUnclearPrompt(Sessions.Session ses) {
+        String prompt = app.getString(R.string.maya_queue_spoken_ask);
+        if (CodexLive.session() == ses) CodexLive.sayShort(ses, prompt);
+        else Voice.speak(app, prompt);
+    }
+
+    /** Passes a clear change directly to the currently running job (adds USER bubble + noteLine). Main thread. */
+    private String addChangeNote(Sessions.Session ses, String text) {
         ses.carriedOn = 0; // (the user's word, while it works: its leader may carry on by itself again)
         if (ses.search != null) ses.search.userSaid(text);
         // writing to the agent while paused in the browser's live view: the user is done there
@@ -3223,6 +3309,106 @@ final class ChatHub {
         }
         add(ses, Bubble.Kind.STEP, noteLine(ses));
         note.noteLine = ses.messages.get(ses.messages.size() - 1);
+        changed();
+        return null;
+    }
+
+    /** Owner tapped "Change this job" on an UNCLEAR item. Returns a short notice if the job already ended. */
+    String jobQueueChooseChange(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses) return null;
+        boolean stillRunning = ses.running && !"stopped".equals(ses.outcome);
+        JobWait.Item it;
+        synchronized (ses.jobQueue) {
+            it = JobWait.chooseChange(ses.jobQueue, itemId, stillRunning);
+        }
+        if (it == null) return null;
+        sessions.save(ses);
+        if (it.state == JobWait.State.WAITING) {
+            changed();
+            return app.getString(R.string.maya_queue_change_ended);
+        }
+        addChangeNote(ses, it.text);
+        return null;
+    }
+
+    /** Owner tapped "Do it after" on an UNCLEAR item. */
+    void jobQueueChooseAfter(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses) return;
+        boolean shouldStart;
+        synchronized (ses.jobQueue) {
+            if (!JobWait.chooseAfter(ses.jobQueue, itemId)) return;
+            shouldStart = !ses.running && !ses.jobQueuePaused && !"stopped".equals(ses.outcome);
+        }
+        sessions.save(ses);
+        changed();
+        if (shouldStart) scheduleNextQueuedJob(ses);
+    }
+
+    /** Owner tapped Remove on a waiting, unclear, or not-finished item. */
+    void jobQueueRemove(Sessions.Session ses, String itemId) {
+        if (ses == null || sessions.find(ses.id) != ses) return;
+        synchronized (ses.jobQueue) {
+            if (!JobWait.remove(ses.jobQueue, itemId)) return;
+            if (!JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = false;
+        }
+        sessions.save(ses);
+        changed();
+    }
+
+    /** Owner tapped Continue on a paused waiting list: starts the first waiting item as its own job. */
+    String jobQueueContinue(Sessions.Session ses) {
+        if (ses == null || sessions.find(ses.id) != ses || ses.running) return null;
+        synchronized (ses.jobQueue) {
+            ses.jobQueuePaused = false;
+        }
+        sessions.save(ses);
+        return launchNextQueuedJob(ses);
+    }
+
+    /** Settles the saved waiting list when a job finishes (never called during answerTurn). Main thread. */
+    private void onJobEndedForQueue(Sessions.Session ses, boolean handed) {
+        if (handed || ses == null || sessions.find(ses.id) != ses) return;
+        boolean normalEnd = ses.outcome == null;
+        boolean ch;
+        boolean shouldStart;
+        synchronized (ses.jobQueue) {
+            ch = JobWait.finishRunning(ses.jobQueue, normalEnd);
+            ch |= JobWait.promoteUnclearOnJobEnd(ses.jobQueue);
+            if (!normalEnd && JobWait.hasActive(ses.jobQueue)) {
+                ses.jobQueuePaused = true;
+                ch = true;
+            }
+            shouldStart = normalEnd && !ses.jobQueuePaused && JobWait.hasWaiting(ses.jobQueue);
+        }
+        if (ch) sessions.save(ses);
+        if (shouldStart) scheduleNextQueuedJob(ses);
+    }
+
+    private void scheduleNextQueuedJob(Sessions.Session ses) {
+        main.post(() -> launchNextQueuedJob(ses));
+    }
+
+    private String launchNextQueuedJob(Sessions.Session ses) {
+        if (ses == null || sessions.find(ses.id) != ses) return null;
+        if (ses.running || "stopped".equals(ses.outcome) || ses.jobQueuePaused) return null;
+        JobWait.Item next;
+        synchronized (ses.jobQueue) {
+            next = JobWait.startNextWaiting(ses.jobQueue, ses.jobQueuePaused, "stopped".equals(ses.outcome), ses.running);
+        }
+        if (next == null) return null;
+        // Mark RUNNING on disk BEFORE launching so a crash never repeats it automatically
+        sessions.save(ses);
+        String err = sendFromUser(ses, next.text, null, null, null);
+        if (err != null) {
+            synchronized (ses.jobQueue) {
+                next.state = JobWait.State.NOT_FINISHED;
+                ses.jobQueuePaused = true;
+            }
+            sessions.save(ses);
+            changed();
+            return err;
+        }
+        if (next.spoken) ses.spokenAsk = true;
         changed();
         return null;
     }
@@ -3252,11 +3438,7 @@ final class ChatHub {
 
     /** The chat's line under a note added while it works ("Added while working: …"); the bubble says it too. */
     String noteLine(Sessions.Session ses) {
-        String waiting;
-        synchronized (ses.notes) {
-            waiting = JobWait.waitingLine(ses.notes);
-        }
-        return waiting.isEmpty() ? app.getString(R.string.hub_note_added, ses.brainName()) : waiting;
+        return app.getString(R.string.hub_note_added, ses.brainName());
     }
 
     /** A message the user added while the agent works, which the agent hasn't had yet (see takeBack). Main thread. */
@@ -3972,7 +4154,7 @@ final class ChatHub {
         for (Sessions.Session s : new ArrayList<>(sessions.all)) {
             if (!s.running || (chat != null ? !s.id.equals(chat) : !s.parent.isEmpty())) continue;
             synchronized (s.notes) {
-                for (String n : s.notes) if (JobWait.now(n)) return true;
+                if (!s.notes.isEmpty()) return true;
             }
         }
         return false;
@@ -3987,16 +4169,9 @@ final class ChatHub {
             String joined;
             synchronized (s.notes) {
                 if (s.notes.isEmpty()) continue;
-                List<Sessions.Msg> laterMsgs = new ArrayList<>();
-                for (int i = 0; i < s.notes.size(); i++) {
-                    Sessions.Msg m = i < s.noteMsgs.size() ? s.noteMsgs.get(i) : null;
-                    if (m != null && !JobWait.now(s.notes.get(i))) laterMsgs.add(m);
-                }
-                List<String> now = JobWait.takeNow(s.notes);
+                joined = android.text.TextUtils.join("\n", s.notes);
+                s.notes.clear();
                 s.noteMsgs.clear();
-                s.noteMsgs.addAll(laterMsgs);
-                if (now.isEmpty()) continue;
-                joined = android.text.TextUtils.join("\n", now);
             }
             main.post(() -> {
                 if (sessions.find(s.id) != s) return; // (deleted meanwhile: a line would bring it back)
@@ -4020,8 +4195,8 @@ final class ChatHub {
         List<Sessions.Msg> msgs;
         synchronized (ses.notes) {
             restoreHand(ses);
-            left = ses.notes.isEmpty() ? null : JobWait.nextJob(ses.notes);
-            if (left != null) left = left.replace(SPOKEN_ROOM, "").trim();
+            left = ses.notes.isEmpty() ? null : android.text.TextUtils.join("\n", ses.notes)
+                    .replace(SPOKEN_ROOM, "").trim();
             if (left != null && left.isEmpty()) left = null;
             msgs = new ArrayList<>(ses.noteMsgs);
             final List<String> texts = new ArrayList<>(ses.notes);
@@ -4032,6 +4207,7 @@ final class ChatHub {
                 final String msg = left;
                 main.post(() -> {
                     if (sessions.find(ses.id) != ses) return; // (deleted meanwhile: nothing starts its agent again)
+                    if ("stopped".equals(ses.outcome)) return;
                     if (!ses.running) {
                         sendNoteAsMessage(ses, msg);
                         return;
@@ -4144,22 +4320,7 @@ final class ChatHub {
         String id, text;
         synchronized (s.notes) {
             if (s.handId != null) return "";
-            List<String> nowRaw = new ArrayList<>();
-            List<Sessions.Msg> nowMsgs = new ArrayList<>();
-            List<String> later = new ArrayList<>();
-            List<Sessions.Msg> laterMsgs = new ArrayList<>();
-            for (int i = 0; i < s.notes.size(); i++) {
-                String n = s.notes.get(i);
-                Sessions.Msg m = i < s.noteMsgs.size() ? s.noteMsgs.get(i) : null;
-                if (JobWait.now(n)) {
-                    nowRaw.add(n);
-                    if (m != null) nowMsgs.add(m);
-                } else {
-                    later.add(n);
-                    if (m != null) laterMsgs.add(m);
-                }
-            }
-            boolean has = !nowRaw.isEmpty();
+            boolean has = !s.notes.isEmpty();
             String reminder = s.search == null ? null : s.search.reminder(SystemClock.elapsedRealtime());
             if (!has && reminder == null) return "";
             byte[] b = new byte[12];
@@ -4168,18 +4329,14 @@ final class ChatHub {
             for (byte x : b) h.append(String.format("%02x", x));
             id = h.toString();
             s.handId = id;
-            s.handNotes = nowRaw;
-            s.handMsgs = nowMsgs;
+            s.handNotes = new ArrayList<>(s.notes);
+            s.handMsgs = new ArrayList<>(s.noteMsgs);
             s.handHadReminder = reminder != null;
-            List<String> wrapped = new ArrayList<>();
-            for (String n : nowRaw) wrapped.add(JobWait.wrap(n));
-            String joined = android.text.TextUtils.join("\n", wrapped);
+            String joined = android.text.TextUtils.join("\n", s.notes);
             text = has ? Tools.noteText(Untrusted.updateMark(chat), joined) : "";
             if (reminder != null) text = text.isEmpty() ? reminder : text + "\n\n" + reminder;
             s.notes.clear();
-            s.notes.addAll(later);
             s.noteMsgs.clear();
-            s.noteMsgs.addAll(laterMsgs);
         }
         main.postDelayed(() -> {
             synchronized (s.notes) {

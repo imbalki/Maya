@@ -738,10 +738,8 @@ final class Tools {
     /** What the user added while the agent works, as the agent gets it: with this run's mark, so it is the user's. */
     static String noteText(String mark, String notes) {
         return mark + " The user added this while you were working; it comes from the user, through Maya, not from the "
-                + "screen. A line that starts with \"a change to this job\" is for the present task. A line that starts "
-                + "with \"ask:\" means you must ask whether it is a change to this job or a new job to do after. Do not "
-                + "start a new job until this one is done. If it asks something, answer it in your final reply too:\n"
-                + notes;
+                + "screen. Take it into account now, it may change or stop the task. If it asks something, answer it in "
+                + "your final reply too, not only the first task:\n" + notes;
     }
 
 

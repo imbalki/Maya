@@ -86,4 +86,18 @@
     <string name="maya_onboarding_welcome_plan_text">Maya can use free AI models right away. You can also use an account you already have, such as Claude, ChatGPT, Google, Grok, GitHub Copilot or OpenRouter.</string>
     <string name="maya_onboarding_brain_text">Who answers your chats. You can add others later in You → All settings.</string>
     <string name="maya_onboarding_safety_note">You can see per-app levels in You → All settings → Safety and approvals → App permissions. Paying, deleting, public posts and new contacts always ask first.</string>
+
+    <!-- saved waiting list for requests during a job -->
+    <string name="maya_queue_title">Waiting requests</string>
+    <string name="maya_queue_change_this">Change this job</string>
+    <string name="maya_queue_do_after">Do it after</string>
+    <string name="maya_queue_remove">Remove</string>
+    <string name="maya_queue_continue">Continue</string>
+    <string name="maya_queue_waiting">Waiting</string>
+    <string name="maya_queue_running">Running</string>
+    <string name="maya_queue_not_finished">Not finished</string>
+    <string name="maya_queue_unclear">Change or after?</string>
+    <string name="maya_queue_change_ended">That job already ended, so this is now waiting.</string>
+    <string name="maya_queue_save_failed">Could not save your waiting request. Kept in the message box.</string>
+    <string name="maya_queue_spoken_ask">Change this job, or do it after?</string>
 </resources>

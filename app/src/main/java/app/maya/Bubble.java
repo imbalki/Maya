@@ -2041,12 +2041,12 @@ final class Bubble implements ChatHub.Listener {
                 if (sessions.find(ses.id) != ses) return; // (its chat was deleted meanwhile: nothing brings it back)
                 if (Voice.takeInterrupted()) { // (cut off: kept in the box, not added)
                     if (sessions.current == ses) keepInBox(text);
-                    else hub.addNote(ses, text);
+                    else ChatActivity.keepUnsent(ses, text);
                     return;
                 }
                 if (Voice.doubt() != null) { // words may be missing: kept, not added
                     if (sessions.current == ses) keepUnsure(text);
-                    else hub.addNote(ses, text);
+                    else ChatActivity.keepUnsent(ses, text);
                     return;
                 }
                 boolean note = ses.running; // (over by now: the words go as a message, which the chat shows)

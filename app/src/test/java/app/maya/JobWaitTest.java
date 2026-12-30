@@ -192,4 +192,69 @@ public class JobWaitTest {
         assertTrue(sessions.contains("JobWait.fromJson("));
         assertTrue(sessions.contains("\"job_queue\""));
     }
+
+    @Test
+    public void wiringCoversAnswerTurnLiteBubbleCodexLiveStopAndSaveBeforeShow() throws Exception {
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+
+        // Blocker 4: answerTurn must never touch jobQueue
+        int atStart = hub.indexOf("private boolean answerTurn(Sessions.Session ses)");
+        int atEnd = hub.indexOf("private void wrapUpFinds(", atStart);
+        assertTrue(atStart >= 0 && atEnd > atStart);
+        assertFalse("answerTurn must not touch jobQueue", hub.substring(atStart, atEnd).contains("jobQueue"));
+
+        // Blocker 5 + Point 1: noteLine matches hub_note_added; enqueueJobWait does not add USER bubble before running
+        int nlStart = hub.indexOf("String noteLine(Sessions.Session ses)");
+        int nlEnd = hub.indexOf("boolean notePending(", nlStart);
+        assertTrue(nlStart >= 0 && nlEnd > nlStart);
+        assertTrue(hub.substring(nlStart, nlEnd).contains("R.string.hub_note_added"));
+        int eqStart = hub.indexOf("private void enqueueJobWait(");
+        int eqEnd = hub.indexOf("private void speakUnclearPrompt(", eqStart);
+        assertTrue(eqStart >= 0 && eqEnd > eqStart);
+        String eqBody = hub.substring(eqStart, eqEnd);
+        assertFalse("waiting/unclear item must not enter chat history before running", eqBody.contains("Bubble.Kind.USER"));
+        assertTrue("written before shown via saveThen", eqBody.contains("sessions.saveThen("));
+        assertTrue("failed save keeps text in box", eqBody.contains("ChatActivity.keepUnsent("));
+
+        // Blocker 9: stop() pauses jobQueue before checking !ses.running; launchNextQueuedJob re-checks Stop
+        int stStart = hub.indexOf("void stop(Sessions.Session ses)");
+        int stRun = hub.indexOf("if (!ses.running) return;", stStart);
+        assertTrue(stStart >= 0 && stRun > stStart);
+        assertTrue("stop pauses jobQueue before !ses.running return",
+                hub.substring(stStart, stRun).contains("jobQueuePaused = true"));
+        int lnStart = hub.indexOf("private String launchNextQueuedJob(");
+        int lnEnd = hub.indexOf("/** The chat's line under a note", lnStart);
+        assertTrue(lnStart >= 0 && lnEnd > lnStart);
+        String lnBody = hub.substring(lnStart, lnEnd);
+        assertTrue(lnBody.contains("\"stopped\".equals(ses.outcome)"));
+        assertTrue(lnBody.contains("ses.jobQueuePaused"));
+        assertTrue("runs as normal user send through approval cards", lnBody.contains("sendFromUser("));
+
+        // Point 7: rule runs and scheduled/autonomous jobs have no list
+        int cqStart = hub.indexOf("private boolean canJobQueue(");
+        int cqEnd = hub.indexOf("String addNote(", cqStart);
+        String cqBody = hub.substring(cqStart, cqEnd);
+        assertTrue(cqBody.contains("scheduledRun") && cqBody.contains("ruleRuns"));
+
+        // Blocker 7: Bubble never calls hub.addNote on interrupted or doubtful voice dictation
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        int cut = bubble.indexOf("if (Voice.takeInterrupted())");
+        assertTrue(cut >= 0);
+        String dict = bubble.substring(cut, cut + 450);
+        assertFalse("interrupted/doubtful dictation must not call addNote", dict.contains("addNote("));
+        assertTrue(dict.contains("keepUnsent("));
+
+        // Blocker 10: CodexLive routes pre-card spoken words while running into enqueueSpokenDuringJob
+        String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
+        int q = live.indexOf("voice words began before the question: not an answer");
+        assertTrue(q >= 0);
+        assertTrue(live.substring(q, q + 250).contains("enqueueSpokenDuringJob("));
+
+        // Live block UI in ChatCards
+        String cards = TestFiles.read("src/main/java/app/maya/ChatCards.java");
+        assertTrue(cards.contains("maya_queue_change_this"));
+        assertTrue(cards.contains("maya_queue_do_after"));
+        assertTrue(cards.contains("maya_queue_remove"));
+        assertTrue(cards.contains("maya_queue_continue"));
+    }
 }
