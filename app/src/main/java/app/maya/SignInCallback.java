@@ -73,8 +73,10 @@ final class SignInCallback {
 
     private void serve(Socket s) {
         try (Socket c = s) {
+            if (closed) return;
             c.setSoTimeout(10_000);
             String line = firstLine(c.getInputStream());
+            if (closed) return;
             String[] p = line.split(" ");
             String target = p.length == 3 && "GET".equals(p[0]) ? p[1] : "";
             int q = target.indexOf('?');

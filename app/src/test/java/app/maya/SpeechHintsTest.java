@@ -33,6 +33,8 @@ public class SpeechHintsTest {
                 100);
         assertTrue(hints.containsAll(Arrays.asList("Maya", "OpenCode", "OpenRouter", "Claude", "Gemini", "ChatGPT", "YouTube")));
         assertTrue("general shop names", hints.containsAll(Arrays.asList("Amazon", "Flipkart", "Walmart", "eBay")));
+        assertTrue("Indian shop names", hints.containsAll(Arrays.asList("Myntra", "Nykaa", "Zepto", "Blinkit", "Swiggy", "Zomato", "Decathlon", "BigBasket")));
+        assertTrue("product brand names", hints.containsAll(Arrays.asList("Samsung", "Galaxy", "iPhone", "OnePlus", "Puma", "Nike", "Sony")));
         assertTrue("general product words", hints.contains("grocery") || hints.contains("supermarket"));
         assertFalse("none of the owner's shops", hints.contains("Anna") || hints.contains("Carl"));
         assertTrue(hints.contains("WhatsApp"));
@@ -93,6 +95,9 @@ public class SpeechHintsTest {
                         && prompt.contains("shop") && prompt.contains("ask"));
         String ask = source("app/src/main/java/app/maya/Tools.java");
         assertTrue(ask.contains("odd shop or product"));
+        String lite = source("linux/lite-prompt.md");
+        assertTrue("lite prompt confirms odd shop or product word",
+                lite.contains("odd shop or product"));
     }
 
     private static int count(String s, String needle) {

@@ -97,4 +97,13 @@ public class SignInCallbackTest {
         if (refused == null) fail("still open");
         assertTrue(got.isEmpty());
     }
+
+    @Test
+    public void serveChecksClosedBeforeCallingHandler() throws Exception {
+        String src = TestFiles.read("src/main/java/app/maya/SignInCallback.java");
+        int serve = src.indexOf("private void serve(Socket s)");
+        int call = src.indexOf("handler.page(", serve);
+        assertTrue(serve >= 0 && call > serve);
+        assertTrue(src.substring(serve, call).contains("if (closed) return;"));
+    }
 }
