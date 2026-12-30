@@ -203,6 +203,8 @@ final class MailFlow {
     static final class Draft {
         final List<String> to, cc, bcc;
         final boolean receiversHidden;
+        /** Both the Cc and the Bcc field were open and read (empty or not); false: folded in, or not found. */
+        final boolean ccBccSeen;
         final String subject, body;
         /** null: Maya can't tell; true: an attachment is visible; false: none visible. */
         final Boolean attach;
@@ -210,10 +212,16 @@ final class MailFlow {
 
         Draft(List<String> to, List<String> cc, List<String> bcc, boolean receiversHidden,
               String subject, String body, Boolean attach, List<String> attachNames) {
+            this(to, cc, bcc, receiversHidden, false, subject, body, attach, attachNames);
+        }
+
+        Draft(List<String> to, List<String> cc, List<String> bcc, boolean receiversHidden, boolean ccBccSeen,
+              String subject, String body, Boolean attach, List<String> attachNames) {
             this.to = cleanList(to);
             this.cc = cleanList(cc);
             this.bcc = cleanList(bcc);
             this.receiversHidden = receiversHidden;
+            this.ccBccSeen = ccBccSeen;
             this.subject = Guard.cleanText(subject);
             this.body = Guard.cleanText(body);
             this.attach = attach;
@@ -231,6 +239,7 @@ final class MailFlow {
                     && a.cc.equals(b.cc)
                     && a.bcc.equals(b.bcc)
                     && a.receiversHidden == b.receiversHidden
+                    && a.ccBccSeen == b.ccBccSeen
                     && java.util.Objects.equals(a.subject, b.subject)
                     && java.util.Objects.equals(a.body, b.body)
                     && java.util.Objects.equals(a.attach, b.attach)
@@ -264,7 +273,15 @@ final class MailFlow {
      * Body text never overrides receiver or subject fields, even if the body contains "To:" or "Subject:".
      */
     static Draft extractDraft(List<Node> nodes) {
+        return extractDraft(nodes, false);
+    }
+
+    /**
+     * cut: the screen had more nodes than Maya reads (its node limit), so receivers may be missing: said on the card.
+     */
+    static Draft extractDraft(List<Node> nodes, boolean cut) {
         if (nodes == null || nodes.isEmpty()) return Draft.unreadable();
+        boolean sawCc = false, sawBcc = false;
         List<String> to = new ArrayList<>(), cc = new ArrayList<>(), bcc = new ArrayList<>();
         List<String> attachNames = new ArrayList<>(), bodyParts = new ArrayList<>();
         String subject = null;
@@ -302,6 +319,8 @@ final class MailFlow {
             }
 
             Section explicit = explicitSection(id, pid, hint, desc, n.parentDesc, text, n.editable, cls);
+            if (explicit == Section.CC) sawCc = true;
+            if (explicit == Section.BCC) sawBcc = true;
             if (explicit != Section.NONE) {
                 section = explicit;
                 if (section == Section.BODY && bodyDepth < 0) bodyDepth = n.depth;
@@ -332,10 +351,23 @@ final class MailFlow {
             }
         }
 
-        if (canScrollUp) receiversHidden = true;
+        if (canScrollUp || cut) receiversHidden = true;
         Boolean attach = hasAttach ? Boolean.TRUE : canScrollDown ? null : Boolean.FALSE;
         String body = bodyParts.isEmpty() ? null : joinLines(bodyParts);
-        return new Draft(to, cc, bcc, receiversHidden, subject, body, attach, attachNames);
+        return new Draft(to, cc, bcc, receiversHidden, sawCc && sawBcc, subject, body, attach, attachNames);
+    }
+
+    private static final Pattern LABEL_CC_BCC_TOGGLE = Pattern.compile(
+            "(?i)^(?:(?:add|show|expand|open)\\s+)?cc\\s*(?:/|and|&)?\\s*bcc(?:\\s+fields?)?$");
+
+    /** The control that unfolds the Cc and Bcc fields (Maya opens them itself before a mail Send card). */
+    static boolean isCcBccToggle(String viewId, String desc, String text) {
+        if (ID_CC_BCC_TOGGLE.matcher(idTail(viewId)).find()) return true;
+        for (String s : new String[]{desc, text}) {
+            String c = Guard.cleanText(s);
+            if (c != null && LABEL_CC_BCC_TOGGLE.matcher(c).matches()) return true;
+        }
+        return false;
     }
 
     private static Section explicitSection(String id, String pid, String hint, String desc, String parentDesc,
@@ -492,6 +524,7 @@ final class MailFlow {
 
     static final String UNKNOWN_RECEIVER = "Maya can't see who this goes to";
     static final String HIDDEN_RECEIVERS = "Some receivers can't be seen";
+    static final String UNKNOWN_CC_BCC = "Maya can't see whether there are Cc or Bcc receivers";
     static final String UNKNOWN_ATTACH = "Maya can't tell if something is attached";
     static final String NOTIFY_OTHER_RECEIVERS = "Other receivers (Cc, Bcc) can't be seen from a notification";
 
@@ -508,20 +541,17 @@ final class MailFlow {
             return b.toString();
         }
         boolean anyReceiver = !d.to.isEmpty() || !d.cc.isEmpty() || !d.bcc.isEmpty();
-        if (!d.to.isEmpty()) b.append("To: ").append(joinCsv(d.to));
-        if (!d.cc.isEmpty()) {
-            if (b.length() > 0 && b.charAt(b.length() - 1) != '\n') b.append('\n');
-            b.append("Cc: ").append(joinCsv(d.cc));
-        }
-        if (!d.bcc.isEmpty()) {
-            if (b.length() > 0 && b.charAt(b.length() - 1) != '\n') b.append('\n');
-            b.append("Bcc: ").append(joinCsv(d.bcc));
-        }
-        if (!anyReceiver) {
-            b.append(UNKNOWN_RECEIVER);
-        } else if (d.receiversHidden || d.to.isEmpty()) {
-            b.append('\n').append(HIDDEN_RECEIVERS);
-        }
+        List<String> lines = new ArrayList<>();
+        if (!d.to.isEmpty()) lines.add("To: " + joinCsv(d.to));
+        // Cc and Bcc are always accounted for: what was read ("none" when the open field is empty), or said unseen
+        if (!d.cc.isEmpty()) lines.add("Cc: " + joinCsv(d.cc));
+        else if (d.ccBccSeen) lines.add("Cc: none");
+        if (!d.bcc.isEmpty()) lines.add("Bcc: " + joinCsv(d.bcc));
+        else if (d.ccBccSeen) lines.add("Bcc: none");
+        if (!anyReceiver) lines.add(UNKNOWN_RECEIVER);
+        else if (d.receiversHidden || d.to.isEmpty()) lines.add(HIDDEN_RECEIVERS);
+        if (!d.ccBccSeen) lines.add(UNKNOWN_CC_BCC);
+        b.append(joinLines(lines));
         if (d.subject != null) b.append('\n').append("Subject: ").append(d.subject);
         String q = Guard.cleanText(quote);
         if (q == null && d.body != null) q = "\u201c" + d.body + "\u201d";

@@ -3963,29 +3963,68 @@ final class Tools {
         return new Guard.ScreenSnap(pkg, title, draft(), button, att.present, att.name);
     }
 
-    /** Reads visible To, Cc, Bcc, Subject, Body and attachments from the active mail app window. */
+    /**
+     * Reads visible To, Cc, Bcc, Subject, Body and attachments from the active mail app window. With Cc and Bcc
+     * folded in, Maya first opens them itself (their toggle) and reads again, so a hidden Bcc is on the card; if they
+     * still can't be read, the card says so (see MailFlow.cardText).
+     */
     private MailFlow.Draft mailDraft(String pkg) {
         try {
-            AccessibilityNodeInfo root = null;
-            for (AccessibilityWindowInfo w : windows()) {
-                if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
-                        || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
-                AccessibilityNodeInfo r = FreshTree.root(w);
-                if (r == null) continue;
-                if (pkg != null && pkg.equals(str(r.getPackageName()))) {
-                    root = r;
-                    if (w.isActive()) break;
-                } else if (root == null && w.isActive()) {
-                    root = r;
-                }
-            }
+            AccessibilityNodeInfo root = mailRoot(pkg);
             if (root == null) return MailFlow.Draft.unreadable();
-            java.util.List<MailFlow.Node> nodes = new java.util.ArrayList<>();
-            walkMailNodes(root, 0, null, null, nodes, new int[]{500});
-            return MailFlow.extractDraft(nodes);
+            MailFlow.Draft d = readMail(root);
+            if (d.ccBccSeen) return d;
+            AccessibilityNodeInfo toggle = ccBccToggle(root, new int[]{500});
+            if (toggle == null || !toggle.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return d;
+            Thread.sleep(600); // (the fields unfold)
+            root = mailRoot(pkg);
+            return root == null ? d : readMail(root);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return MailFlow.Draft.unreadable();
         } catch (Exception e) {
             return MailFlow.Draft.unreadable();
         }
+    }
+
+    private AccessibilityNodeInfo mailRoot(String pkg) {
+        AccessibilityNodeInfo root = null;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+            AccessibilityNodeInfo r = FreshTree.root(w);
+            if (r == null) continue;
+            if (pkg != null && pkg.equals(str(r.getPackageName()))) {
+                root = r;
+                if (w.isActive()) break;
+            } else if (root == null && w.isActive()) {
+                root = r;
+            }
+        }
+        return root;
+    }
+
+    /** One read of the compose screen; more nodes than Maya reads (500) is said on the card as unseen receivers. */
+    private static MailFlow.Draft readMail(AccessibilityNodeInfo root) {
+        java.util.List<MailFlow.Node> nodes = new java.util.ArrayList<>();
+        int[] left = {500};
+        walkMailNodes(root, 0, null, null, nodes, left);
+        return MailFlow.extractDraft(nodes, left[0] < 0);
+    }
+
+    /** The visible control that unfolds Cc and Bcc, or null. */
+    private static AccessibilityNodeInfo ccBccToggle(AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return null;
+        if (MailFlow.isCcBccToggle(n.getViewIdResourceName(), str(n.getContentDescription()), str(n.getText()))) {
+            AccessibilityNodeInfo c = n;
+            for (int i = 0; c != null && !c.isClickable() && i < 3; i++) c = c.getParent();
+            if (c != null && c.isClickable()) return c;
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            AccessibilityNodeInfo t = ccBccToggle(c, left);
+            if (t != null) return t;
+        }
+        return null;
     }
 
     private static void walkMailNodes(AccessibilityNodeInfo n, int depth, String parentId, String parentDesc,
