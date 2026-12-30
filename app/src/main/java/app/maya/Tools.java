@@ -5306,11 +5306,12 @@ final class Tools {
         if (ruleRun()) return "Could not be read: a notification rule's run does not read web pages.";
         String host = Uri.parse(url == null ? "" : url).getHost();
         svc.showActivity(svc.getString(R.string.hub_tool_web_fetch, host == null || host.isEmpty() ? String.valueOf(url) : host), null);
-        ShopPage.Result res = ShopPage.read(url, this::readShopPageInBrowser);
         String caller = McpServer.CALLER_CHAT.get();
         ChatHub hub = ChatHub.get(svc);
+        boolean browserAllowedOnce = hub.consumeShopBrowserAllow(caller, SearchWatch.site(url));
+        ShopPage.Result res = ShopPage.read(url, (u, timeoutMs) -> readShopPageInBrowser(u, timeoutMs, browserAllowedOnce));
+        hub.noteShopPage(caller, res);
         if (res.ok) {
-            hub.noteShopPage(caller, res);
             String first = hub.takeFirstShopPage(caller, res);
             if (first != null) return res.text + "\n\n" + first;
         }
@@ -5318,22 +5319,22 @@ final class Tools {
     }
 
     /** Phone-browser fallback for {@link ShopPage}: skipped if background/without-apps, user active, card open, or locked. */
-    private ShopPage.PhoneReply readShopPageInBrowser(String url, int timeoutMs) {
+    private ShopPage.PhoneReply readShopPageInBrowser(String url, int timeoutMs, boolean browserAllowedOnce) {
         String caller = McpServer.CALLER_CHAT.get();
         String req = ChatHub.get(svc).currentRequest();
-        if (ShopPage.backgroundOnly(req)) {
-            return ShopPage.PhoneReply.fail("skipped because you asked to work in the background or without apps");
+        if (!browserAllowedOnce && ShopPage.backgroundOnly(req)) {
+            return ShopPage.PhoneReply.skipped("skipped because you asked to work in the background or without apps");
         }
         if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
         if (HandBack.taken() || svc.paused() || TakeOver.active(caller)) {
-            return ShopPage.PhoneReply.fail("skipped because you are using the phone");
+            return ShopPage.PhoneReply.skipped("skipped because you are using the phone");
         }
         if (MayaService.cardWaiting(caller) || (svc.bubble() != null && svc.bubble().confirming())) {
-            return ShopPage.PhoneReply.fail("skipped because a card is open");
+            return ShopPage.PhoneReply.skipped("skipped because a card is open");
         }
-        if (Triggers.locked(svc)) return ShopPage.PhoneReply.fail("skipped because the phone is locked");
+        if (Triggers.locked(svc)) return ShopPage.PhoneReply.skipped("skipped because the phone is locked");
         if (!ToolSwitch.onForCaller(svc, "read_screen")) {
-            return ShopPage.PhoneReply.fail("skipped because read_screen is off");
+            return ShopPage.PhoneReply.skipped("skipped because read_screen is off");
         }
         String browserPkg = resolveBrowserPackage();
         if (browserPkg == null) return ShopPage.PhoneReply.fail("no phone browser available");
@@ -5363,7 +5364,7 @@ final class Tools {
                 if (HandBack.taken() || svc.paused() || TakeOver.active(caller)
                         || MayaService.cardWaiting(caller)
                         || (svc.bubble() != null && svc.bubble().confirming())) {
-                    return ShopPage.PhoneReply.fail("skipped because you took over or a card opened");
+                    return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                 }
                 boolean[] seen = new boolean[5];
                 String print = screenPrint(seen);
@@ -5374,7 +5375,7 @@ final class Tools {
                     Thread.sleep(800);
                     if (stoppedNow() != null || HandBack.taken() || svc.paused() || TakeOver.active(caller)
                             || MayaService.cardWaiting(caller)) {
-                        return ShopPage.PhoneReply.fail("skipped because you took over or a card opened");
+                        return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                     }
                     bestUrl = browserUrlBar(front);
                     bestScreen = readScreen();

@@ -2840,7 +2840,8 @@ final class ChatHub {
                                 ses.lastReply = saved;
                                 ses.gotText = true;
                                 if (ses.running) ses.status = ""; // (an answer replaced the short starting line)
-                                CodexLive.agentSaid(ses, saved); // a live voice call in this chat tells the user
+                                String spoken = ses.search != null ? ses.search.spokenShopAnswer(saved) : saved;
+                                CodexLive.agentSaid(ses, spoken); // a live voice call in this chat tells the user
                             }
                         }
                     } else if ("tool_use".equals(c.optString("type"))) {
@@ -2959,7 +2960,8 @@ final class ChatHub {
                     String saved = add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
                     if (!saved.isEmpty()) {
                         ses.lastReply = saved;
-                        CodexLive.agentSaid(ses, saved);
+                        String spoken = ses.search != null ? ses.search.spokenShopAnswer(saved) : saved;
+                        CodexLive.agentSaid(ses, spoken);
                     }
                 }
                 break;
@@ -4315,11 +4317,41 @@ final class ChatHub {
         return s.search.firstShopLine(screen);
     }
 
-    /** Records a successful {@code read_shop_page} result on this chat's search watch (any thread). */
+    /** Records a {@code read_shop_page} result (success or failure) on this chat's search watch (any thread). */
     void noteShopPage(String chat, ShopPage.Result res) {
         Sessions.Session s = byId(chat);
-        if (s == null || !s.running || s.search == null || res == null || !res.ok) return;
+        if (s == null || !s.running || s.search == null || res == null) return;
         s.search.recordShopPage(res);
+    }
+
+    /** Consumes the one-shop, one-job browser allow when the owner tapped "Open it now" or after "Do it when I'm done". */
+    boolean consumeShopBrowserAllow(String chat, String site) {
+        Sessions.Session s = byId(chat);
+        if (s == null || site == null || site.isEmpty() || !site.equals(s.shopBrowserOnceSite)) return false;
+        s.shopBrowserOnceSite = null;
+        return true;
+    }
+
+    /** Runs a follow-up turn allowing the browser once for this shop and job only, preserving earlier shop links/prices. */
+    void runShopBrowserOnce(Sessions.Session ses, ShopPage.Choice choice) {
+        if (ses == null || choice == null) return;
+        main.post(() -> {
+            if (!sessions.all.contains(ses) || ses.running) return;
+            ses.shopBrowserOnceSite = choice.site;
+            ses.carrySearch = ses.search;
+            send(ses, "Check " + choice.shopName + " now with read_shop_page (" + choice.url
+                    + ") and update the price list.");
+        });
+    }
+
+    /** Runs a follow-up turn to check one other shop, preserving earlier shop links/prices. */
+    void tryAnotherShop(Sessions.Session ses, ShopPage.Choice choice) {
+        if (ses == null || choice == null) return;
+        main.post(() -> {
+            if (!sessions.all.contains(ses) || ses.running) return;
+            ses.carrySearch = ses.search;
+            send(ses, "Try one other shop instead of " + choice.shopName + " and update the price list.");
+        });
     }
 
     /** First priced shop page from {@code read_shop_page}: say that result now, once. */
@@ -4513,6 +4545,10 @@ final class ChatHub {
         ses.handHadReminder = false;
         ses.search = ses.parent.isEmpty() && ses.member.isEmpty()
                 ? new SearchWatch(lastUserPrompt(ses), ses.runFrom) : null;
+        if (ses.search != null && ses.carrySearch != null) {
+            ses.search.carryShopState(ses.carrySearch);
+            ses.carrySearch = null;
+        }
         Tools.runStarted(ses.id);
         StepLog.runStarted(app, ses);
         Prefs.setBusy(app, ses.id, true);
@@ -4690,9 +4726,17 @@ final class ChatHub {
             }, BACKGROUND_RELEASE_MS);
         }
         if (ses.schedule == null && !handed) ses.allowed.clear(); // a scheduled chat keeps them for its next scheduled run
+        if (!handed) ses.shopBrowserOnceSite = null;
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
         if (!handed) CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
+        if (!handed && !"stopped".equals(ses.outcome) && ses.search != null && ses.parent.isEmpty()) {
+            ShopPage.Choice choice = ses.search.takePendingChoice();
+            if (choice != null) {
+                MayaService svc = MayaService.get();
+                if (svc != null) svc.offerShopChoice(ses, choice);
+            }
+        }
         if (!handed) switchSoon(ses);
         // a repeating quiet scheduled run that found nothing new ends without a notification (a failed one, or a
         // one-time check, always says so)
@@ -5213,7 +5257,7 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
             if (ses.search != null) {
-                text = ses.search.scrubExchange(text);
+                text = ses.search.cleanShopAnswer(text);
                 if (text.isEmpty() && (files == null || files.isEmpty())) return "";
                 text = ses.search.markUnconfirmed(text);
                 ses.search.answered(text);
@@ -5241,8 +5285,10 @@ final class ChatHub {
         }
         if (kind == Bubble.Kind.MAYA && !viewing.contains(ses) && ses.parent.isEmpty()) ses.unread = true;
         // not during a live voice call: the voice tells the user itself (nor a helper's report, which is for its parent)
-        if (kind == Bubble.Kind.MAYA && !text.isEmpty() && SpokenAsk.aloud(app, ses) && !CodexLive.on() && ses.parent.isEmpty())
-            Voice.speakFor(app, ses.id, text); // (a newer reply of this chat drops what is still queued from the old one)
+        if (kind == Bubble.Kind.MAYA && !text.isEmpty() && SpokenAsk.aloud(app, ses) && !CodexLive.on() && ses.parent.isEmpty()) {
+            String spoken = ses.search != null ? ses.search.spokenShopAnswer(text) : text;
+            Voice.speakFor(app, ses.id, spoken); // (a newer reply of this chat drops what is still queued from the old one)
+        }
         Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
         return text;

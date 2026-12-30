@@ -199,4 +199,28 @@ public class ShopChoiceAndListTest {
         assertTrue(spoken.contains("₹1,24,999") && spoken.contains("Amazon") && spoken.endsWith("The list is on the screen."));
         assertFalse(spoken.contains("1,41,999"));
     }
+
+    @Test
+    public void nonBlockingShopChoicesAndQuietWaitAreWiredInServiceHubAndTools() throws Exception {
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        assertTrue("non-blocking shop choice uses existing askQuestion card",
+                svc.contains("void offerShopChoice(") && svc.contains("bubble.askQuestion("));
+        assertTrue("Do it when I'm done uses existing HandBackQuiet + AutoPause.lastTouch",
+                svc.contains("new HandBackQuiet()") && svc.contains("autoPause.lastTouch()")
+                        && svc.contains("quiet.due(now, lastTouch, busy)"));
+        assertTrue("Open the page checks URL safety and opens ACTION_VIEW without pressing anything",
+                svc.contains("ShopPage.checkUrl(url, null)") && svc.contains("Intent.ACTION_VIEW"));
+
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("pending shop choice offered after results at run end",
+                hub.contains("ses.search.takePendingChoice()") && hub.contains("svc.offerShopChoice(ses, choice)"));
+        assertTrue("Open it now grants browser allow for one shop and one job only",
+                hub.contains("consumeShopBrowserAllow(") && hub.contains("ses.shopBrowserOnceSite = null;"));
+        assertTrue("follow-up turn carries earlier shop links and numbers",
+                hub.contains("ses.search.carryShopState(ses.carrySearch)"));
+
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("Tools consumes one-shop browser allow and marks skipped vs failed",
+                tools.contains("hub.consumeShopBrowserAllow(") && tools.contains("ShopPage.PhoneReply.skipped("));
+    }
 }

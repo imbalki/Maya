@@ -108,19 +108,22 @@ public class ExchangeGuardTest {
     @Test
     public void chatHubScrubsSavedChatLastReplyVoiceAndLiveVoiceUniformly() throws Exception {
         String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
-        int scrub = hub.indexOf("text = ses.search.scrubExchange(text);");
+        int clean = hub.indexOf("text = ses.search.cleanShopAnswer(text);");
         int unconf = hub.indexOf("text = ses.search.markUnconfirmed(text);");
         int saved = hub.indexOf("sessions.add(ses, kind, text, files);");
-        int speak = hub.indexOf("Voice.speakFor(app, ses.id, text);");
-        assertTrue("scrubExchange runs inside ChatHub.add", scrub > 0);
-        assertTrue("scrubExchange runs before markUnconfirmed", scrub < unconf);
-        assertTrue("scrubExchange runs before saving to chat", scrub < saved);
-        assertTrue("scrubExchange runs before speaking aloud", scrub < speak);
-        assertTrue("assistant reply uses saved cleaned text for lastReply and CodexLive",
+        int speak = hub.indexOf("Voice.speakFor(app, ses.id, spoken);");
+        assertTrue("cleanShopAnswer runs inside ChatHub.add", clean > 0);
+        assertTrue("cleanShopAnswer runs before markUnconfirmed", clean < unconf);
+        assertTrue("cleanShopAnswer runs before saving to chat", clean < saved);
+        assertTrue("cleanShopAnswer runs before speaking aloud", clean < speak);
+        assertTrue("spoken answer uses spokenShopAnswer for Voice and CodexLive",
+                hub.contains("ses.search.spokenShopAnswer(text)")
+                        && hub.contains("ses.search.spokenShopAnswer(saved)")
+                        && hub.contains("CodexLive.agentSaid(ses, spoken);"));
+        assertTrue("assistant reply uses saved cleaned text for lastReply",
                 hub.contains("String saved = add(ses, Bubble.Kind.MAYA, t, replyFiles(ses, t));")
-                        && hub.contains("ses.lastReply = saved;")
-                        && hub.contains("CodexLive.agentSaid(ses, saved);"));
-        assertTrue("result fallback reply uses saved cleaned text for lastReply and CodexLive",
+                        && hub.contains("ses.lastReply = saved;"));
+        assertTrue("result fallback reply uses saved cleaned text for lastReply",
                 hub.contains("String saved = add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));"));
         assertTrue("live scrub helper exposed on ChatHub", hub.contains("static String scrubLive("));
     }

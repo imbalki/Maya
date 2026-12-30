@@ -1776,4 +1776,104 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 ? "ANSWER: \u201c" + answer.get() + "\u201d"
                 : "ANSWER (typed by the user): \u201c" + answer.get() + "\u201d") + then, origin.get());
     }
+
+    /** Pending quiet-spell watcher for "Do it when I'm done" on a shop choice card (main thread). */
+    private Runnable shopWhenDone;
+
+    private void cancelShopWhenDone() {
+        if (shopWhenDone == null) return;
+        main.removeCallbacks(shopWhenDone);
+        shopWhenDone = null;
+        if (autoPause != null) autoPause.questionWaits(false);
+    }
+
+    /**
+     * Non-blocking shop choice card shown under already-displayed results using the existing question-with-options
+     * card. Never blocks results; no answer leaves the results as they are.
+     */
+    void offerShopChoice(final Sessions.Session ses, final ShopPage.Choice choice) {
+        if (ses == null || choice == null) return;
+        main.post(() -> {
+            if (bubble == null || !ChatHub.get(this).sessions.all.contains(ses)) return;
+            final String cardId = CardAnswer.newCardId();
+            final Bubble.ConfirmCallback cb = ans -> {
+                if (ans == null || !ans.approved || ans.text == null) return;
+                ShopPage.Choice.Action act = choice.actionFor(ans.text);
+                switch (act) {
+                    case OPEN_NOW:
+                        cancelShopWhenDone();
+                        ChatHub.get(this).runShopBrowserOnce(ses, choice);
+                        break;
+                    case WHEN_DONE:
+                        scheduleShopWhenDone(ses, choice);
+                        break;
+                    case OPEN_PAGE:
+                        openShopPageForOwner(choice.url);
+                        break;
+                    case TRY_ANOTHER:
+                        cancelShopWhenDone();
+                        ChatHub.get(this).tryAnotherShop(ses, choice);
+                        break;
+                    case SKIP:
+                    case NONE:
+                    default:
+                        break;
+                }
+            };
+            bubble.askQuestion(cardId, choice.question, choice.options, ses.id, false, cb, null, null,
+                    MayaCards.Action.QUESTION, null, null);
+        });
+    }
+
+    /** Waits until the owner has left the phone alone for {@link HandBackQuiet#QUIET_MS}, then checks that one shop. */
+    private void scheduleShopWhenDone(final Sessions.Session ses, final ShopPage.Choice choice) {
+        cancelShopWhenDone();
+        if (autoPause == null) return;
+        final HandBackQuiet quiet = new HandBackQuiet();
+        final int watchRun = ses.runId;
+        quiet.taken(android.os.SystemClock.uptimeMillis());
+        autoPause.questionWaits(true);
+        shopWhenDone = new Runnable() {
+            @Override
+            public void run() {
+                if (shopWhenDone != this) return;
+                ChatHub hub = ChatHub.get(MayaService.this);
+                if (!hub.sessions.all.contains(ses) || ses.running || ses.runId != watchRun) {
+                    cancelShopWhenDone();
+                    return;
+                }
+                long now = android.os.SystemClock.uptimeMillis();
+                long lastTouch = autoPause.lastTouch();
+                if (quiet.giveUp(now, lastTouch)) {
+                    cancelShopWhenDone();
+                    return;
+                }
+                boolean busy = paused || HandBack.taken() || Triggers.locked(MayaService.this)
+                        || (bubble != null && bubble.confirming()) || MayaService.cardWaiting(ses.id);
+                if (quiet.due(now, lastTouch, busy)) {
+                    quiet.asked();
+                    cancelShopWhenDone();
+                    hub.runShopBrowserOnce(ses, choice);
+                    return;
+                }
+                main.postDelayed(this, 1_000L);
+            }
+        };
+        main.postDelayed(shopWhenDone, 1_000L);
+    }
+
+    /** Opens a validated public shop link for the owner to look at; presses nothing there. */
+    private void openShopPageForOwner(final String url) {
+        if (url == null || url.trim().isEmpty()) return;
+        new Thread(() -> {
+            if (ShopPage.checkUrl(url, null) != null) return;
+            main.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception ignored) {
+                }
+            });
+        }).start();
+    }
 }

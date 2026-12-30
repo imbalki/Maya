@@ -27,6 +27,10 @@ public class ShoppingPromptTest {
         assertTrue(path, p.contains("shop's own page"));
         assertTrue(path, p.contains("sorted search pages first"));
         assertTrue(path, p.contains("Two different prices for one product: give both with their page"));
+        assertTrue(path, p.contains("L1, L2, L3"));
+        assertTrue(path, p.contains("Out of stock is not ranked"));
+        assertTrue(path, p.contains("do not open more shops only to fill L3"));
+        assertTrue(path, p.contains("never make up a link"));
         assertTrue(path, p.contains("say which and why"));
         assertTrue(path, p.contains("at most one other way"));
         assertTrue(path, p.contains("no form"));

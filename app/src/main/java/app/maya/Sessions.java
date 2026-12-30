@@ -332,6 +332,10 @@ final class Sessions {
         transient boolean handHadReminder;
         /** This request's shop/look-up search watch (SearchWatch; not saved). */
         transient SearchWatch search;
+        /** One-shop, one-job browser allow granted when the owner taps "Open it now" or after "Do it when I'm done". */
+        transient String shopBrowserOnceSite;
+        /** Shop readings carried into the follow-up turn triggered by a shop choice card (not saved). */
+        transient SearchWatch carrySearch;
         /** Why Maya is stopping this run itself (its agent stopped answering, ChatHub.giveUp), or null. */
         transient String gaveUp;
         /** The last hand-over the hook took (notesHanded): taking it again is the same answer. */
