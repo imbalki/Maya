@@ -14,7 +14,7 @@ public class ApprovalLimitsTest {
 
     @Test
     public void sendingCardOffersNoAlways() throws Exception {
-        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        assertFalse("shipped: Always for one contact in one app", DirectRules.ASK_EVERY_MESSAGE);
         String phone = TestFiles.read("src/main/java/app/maya/DirectPhone.java");
         String card = phone.substring(phone.indexOf("public DirectRules.Answer card("),
                 phone.indexOf("static boolean asksNewWords"));
@@ -30,14 +30,15 @@ public class ApprovalLimitsTest {
 
     @Test
     public void sendingDoesNotSkipOnOlderAlwaysAndDoesNotStoreIt() throws Exception {
-        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        assertFalse("shipped: Always for one contact in one app", DirectRules.ASK_EVERY_MESSAGE);
         DirectRules.Target t = new DirectRules.Target("Anna Example", "+15550101234");
-        assertFalse("default: an older Always does not skip",
+        assertFalse("true value: an older Always does not skip",
                 DirectRules.skipByAlways(true, null, false, SendRules.Channel.SMS, null, t));
         DirectRules.Answer tap = new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 0, true);
-        assertFalse("default: Always is not stored", DirectRules.keepAlwaysFromTap(true, tap, t, SendRules.Channel.SMS));
+        assertFalse("true value: Always is not stored", DirectRules.keepAlwaysFromTap(true, tap, t, SendRules.Channel.SMS));
         String rules = TestFiles.read("src/main/java/app/maya/DirectRules.java");
-        assertTrue("the switch is one constant", rules.contains("ASK_EVERY_MESSAGE = true"));
+        assertTrue("the switch is one constant", rules.contains("ASK_EVERY_MESSAGE = false"));
+        assertTrue("true value still runs in the helpers", rules.contains("skipByAlways(ASK_EVERY_MESSAGE"));
         assertTrue("Never is still remembered", rules.contains("Pick.NEVER"));
     }
 

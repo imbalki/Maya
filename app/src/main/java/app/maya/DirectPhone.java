@@ -342,6 +342,21 @@ final class DirectPhone implements DirectRules.Phone {
     }
 
     @Override
+    public void notedAlways(SendRules.Channel ch, DirectRules.Target t, String text) {
+        if (chat == null) return;
+        String who = DirectRules.alwaysWho(t);
+        String app = svc.getString(ch == SendRules.Channel.CALL ? R.string.maya_saved_calls : R.string.maya_saved_texts);
+        final String line = ch == SendRules.Channel.CALL
+                ? svc.getString(R.string.maya_direct_always_called, who, app)
+                : svc.getString(R.string.maya_direct_always_sent, who, app, text == null ? "" : text);
+        svc.runOnMain(() -> {
+            ChatHub hub = ChatHub.get(svc);
+            Sessions.Session s = hub.sessions.find(chat);
+            if (s != null) hub.note(s, Bubble.Kind.STEP, line);
+        });
+    }
+
+    @Override
     public DirectRules.Went go(SendRules.Channel ch, String number, String text, java.util.function.BooleanSupplier still)
             throws InterruptedException {
         final DirectRules.Went[] how = {DirectRules.Went.FAILED}; // nothing was handed to the phone yet

@@ -39,7 +39,7 @@ public class DirectRulesTest {
         String chat = "c", mark = "1", words = "text Anna Example: hi", unready;
         DirectRules.Went went = DirectRules.Went.OUT;
         final Deque<DirectRules.Answer> answers = new ArrayDeque<>();
-        final List<String> cards = new ArrayList<>(), out = new ArrayList<>();
+        final List<String> cards = new ArrayList<>(), out = new ArrayList<>(), notes = new ArrayList<>();
         /** What happens between the OK and the send. */
         Runnable meanwhile = () -> { };
 
@@ -91,6 +91,9 @@ public class DirectRulesTest {
             if (!still.getAsBoolean()) return DirectRules.Went.CHANGED;
             out.add(number + "/" + text);
             return went;
+        }
+        public void notedAlways(SendRules.Channel ch, DirectRules.Target t, String text) {
+            notes.add(DirectRules.alwaysNote(ch, DirectRules.alwaysWho(t), text));
         }
     }
 
@@ -500,13 +503,15 @@ public class DirectRulesTest {
 
     @Test
     public void bothSwitchValuesForAlways() throws Exception {
-        assertTrue("shipped default: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        assertFalse("shipped: Always for one contact in one app", DirectRules.ASK_EVERY_MESSAGE);
         DirectRules.Target t = new DirectRules.Target("Anna Example", ANNA);
         rules.putAlways(SMS, "Anna Example", ANNA);
-        assertFalse("default: every message asks",
+        assertFalse("true value: every message asks",
                 DirectRules.skipByAlways(true, null, false, SMS, rules, t));
-        assertTrue("other value: exact name, number and app skip a new text",
+        assertTrue("false value: exact name, number and app skip a new text",
                 DirectRules.skipByAlways(false, null, false, SMS, rules, t));
+        assertTrue("shipped value uses Always",
+                DirectRules.skipByAlways(DirectRules.ASK_EVERY_MESSAGE, null, false, SMS, rules, t));
         assertFalse("Always for texts does not cover a call",
                 DirectRules.skipByAlways(false, null, false, CALL, rules, t));
         assertFalse("the same text again still asks",
@@ -557,7 +562,7 @@ public class DirectRulesTest {
     public void alwaysIsNameNumberAndApp() throws Exception {
         DirectRules.Target t = new DirectRules.Target("Anna Example", ANNA);
         DirectRules.Answer tap = new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 0, true);
-        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        assertFalse("shipped: Always for one contact in one app", DirectRules.ASK_EVERY_MESSAGE);
         assertFalse(DirectRules.offersAlways(true, SMS, t));
         assertTrue("other value: Always is offered when all three can be kept",
                 DirectRules.offersAlways(false, SMS, t));
@@ -603,7 +608,8 @@ public class DirectRulesTest {
         assertTrue("Always is offered only where the three can be kept", card.contains("offersAlways"));
         String src = TestFiles.read("src/main/java/app/maya/DirectRules.java");
         assertTrue(src.contains("putAlways(ch, t.name, t.number)"));
-        assertTrue(src.contains("ASK_EVERY_MESSAGE = true"));
+        assertTrue(src.contains("ASK_EVERY_MESSAGE = false"));
+        assertTrue("true value still in the helpers", src.contains("skipByAlways(ASK_EVERY_MESSAGE"));
         String setup = TestFiles.read("src/main/java/app/maya/SetupActivity.java");
         String sheet = setup.substring(setup.indexOf("private void contactRulesSheet"));
         assertFalse("Always on Saved/setup is this channel, not texts and calls together",
@@ -631,43 +637,50 @@ public class DirectRulesTest {
     }
 
     @Test
-    public void olderAlwaysStillAsksEveryTime() throws Exception {
+    public void savedAlwaysSkipsANewTextAndNotesTheChat() throws Exception {
         rules.putAlways(SMS, "Anna Example", ANNA);
-        phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue(text("Anna Example", "hi").startsWith("Sent."));
-        assertEquals(1, phone.cards.size());
+        assertEquals("Always skips the card for a new text", 0, phone.cards.size());
+        assertEquals(Collections.singletonList(ANNA + "/hi"), phone.out);
+        assertEquals(DirectRules.alwaysNote(SMS, "Anna Example", "hi"), phone.notes.get(0));
+        assertTrue(phone.notes.get(0).contains("Anna Example") && phone.notes.get(0).contains("Texts")
+                && phone.notes.get(0).contains("hi"));
 
         phone.says(DirectRules.Pick.NO);
         text("Anna Example", "hi");
-        assertEquals("the very same text again", 2, phone.cards.size());
+        assertEquals("the very same text again still asks", 1, phone.cards.size());
 
         phone.people = new ArrayList<>(Collections.singletonList(person("Anna Example", ANNA2)));
         phone.says(DirectRules.Pick.NO);
         text("Anna Example", "new number");
-        assertEquals(3, phone.cards.size());
+        assertEquals(2, phone.cards.size());
 
         phone.people = new ArrayList<>(Collections.singletonList(person("Bob Sample", ANNA)));
         phone.mark = "2";
         phone.says(DirectRules.Pick.NO);
         text("Bob Sample", "the number is someone else's now");
-        assertEquals(4, phone.cards.size());
+        assertEquals(3, phone.cards.size());
 
         phone.people = new ArrayList<>(Collections.singletonList(person("Anna Example", ANNA)));
         phone.mark = "3";
         rules.remove(SMS, rules.all().get(0).key);
         phone.says(DirectRules.Pick.NEVER);
         text("Anna Example", "taken back");
-        assertEquals(5, phone.cards.size());
+        assertEquals(4, phone.cards.size());
         assertFalse(rules.always(SMS, "Anna Example", ANNA));
+        assertFalse("true value still asks every time",
+                DirectRules.skipByAlways(true, null, false, SMS, rules, new DirectRules.Target("Anna Example", ANNA)));
     }
 
     @Test
-    public void neverEndsAnEarlierAlways() throws Exception {
+    public void neverOnTheRepeatCardEndsAlways() throws Exception {
         rules.putAlways(SMS, "Anna Example", ANNA);
+        assertTrue(text("Anna Example", "hi").startsWith("Sent."));
+        assertEquals(0, phone.cards.size());
         phone.says(DirectRules.Pick.NEVER);
         assertEquals(DirectRules.no(SMS), text("Anna Example", "hi"));
         assertEquals(1, phone.cards.size());
-        assertTrue(phone.out.isEmpty());
+        assertEquals(1, phone.out.size());
         assertFalse(rules.always(SMS, "Anna Example", ANNA));
         assertTrue(rules.never(SMS, ANNA));
         text("Anna Example", "hi");
@@ -678,13 +691,13 @@ public class DirectRulesTest {
     public void whatTheNetworkDidNotTakeIsSaidAndAskedAgain() throws Exception {
         rules.putAlways(SMS, "Anna Example", ANNA);
         phone.went = DirectRules.Went.NOT_TAKEN;
-        phone.says(DirectRules.Pick.THIS_TIME);
         String told = text("Anna Example", "hi");
         assertTrue(told, told.startsWith("Not sent: the mobile network didn't take it.") && told.contains("Don't send it again by yourself"));
+        assertEquals("a send that did not go is not a chat line", 0, phone.notes.size());
         phone.went = DirectRules.Went.OUT;
         phone.says(DirectRules.Pick.THIS_TIME);
         assertTrue(text("Anna Example", "hi").startsWith("Sent."));
-        assertEquals("an older Always still shows a card, and a second try does too", 2, phone.cards.size());
+        assertEquals("the same text again shows a card", 1, phone.cards.size());
 
         assertEquals(DirectRules.Went.OUT, DirectRules.listed(2));
         assertEquals(DirectRules.Went.NOT_TAKEN, DirectRules.listed(5));
@@ -692,12 +705,23 @@ public class DirectRulesTest {
     }
 
     @Test
-    public void changedWordsShowACardEvenWithAlways() throws Exception {
+    public void alwaysSendsTheWordsWithoutACard() throws Exception {
         rules.putAlways(SMS, "Anna Example", ANNA);
-        phone.says(DirectRules.Pick.CHANGE).says(DirectRules.Pick.WORDS, "hello there").says(DirectRules.Pick.NO);
-        text("Anna Example", "hi");
-        assertEquals("the first card, the new words, and their own card", 3, phone.cards.size());
-        assertTrue(phone.out.isEmpty());
-        assertTrue(TestFiles.read("src/main/res/values/strings_maya.xml").contains(">Always for this contact here<"));
+        assertTrue(text("Anna Example", "hi").startsWith("Sent."));
+        assertEquals(0, phone.cards.size());
+        assertEquals(Collections.singletonList(ANNA + "/hi"), phone.out);
+        assertEquals(DirectRules.alwaysNote(SMS, "Anna Example", "hi"), phone.notes.get(0));
+        assertEquals("Called Anna Example by Calls without a card.",
+                DirectRules.alwaysNote(CALL, "Anna Example", null));
+        String xml = TestFiles.read("src/main/res/values/strings_maya.xml");
+        assertTrue(xml.contains(">Always for this contact here<"));
+        assertTrue(xml.contains("Sent to %1$s by %2$s without a card: %3$s"));
+        String phoneSrc = TestFiles.read("src/main/java/app/maya/DirectPhone.java");
+        assertTrue(phoneSrc.contains("notedAlways") && phoneSrc.contains("maya_direct_always_sent"));
+        String rulesSrc = TestFiles.read("src/main/java/app/maya/DirectRules.java");
+        assertTrue(rulesSrc.contains("usedAlways && w == Went.OUT"));
+        assertTrue("Saved row still names the contact and the app",
+                TestFiles.read("src/main/java/app/maya/MayaSavedActivity.java")
+                        .contains("savedRowLabelRes(item)"));
     }
 }

@@ -192,10 +192,10 @@ final class DirectRules {
     // ------------------------------------------------------------------ the way from the request to the phone
 
     /**
-     * Shipped: every message asks. False: Always for one exact contact in one app, from a tap only.
+     * Shipped: Always for one exact contact in one app, from a tap only. True: every message asks.
      * Tests cover both values. Pay, order, delete and security ask every time either way.
      */
-    static final boolean ASK_EVERY_MESSAGE = true;
+    static final boolean ASK_EVERY_MESSAGE = false;
 
     enum Pick { THIS_TIME, ALWAYS, NEVER, CHANGE, ONE, WORDS, NO }
 
@@ -267,6 +267,9 @@ final class DirectRules {
 
         /** Only asks the phone, never twice, and only if still says so in that very step. */
         Went go(SendRules.Channel ch, String number, String text, BooleanSupplier still) throws InterruptedException;
+
+        /** A line in the chat when a message or call went without a card, so the owner sees it. */
+        void notedAlways(SendRules.Channel ch, Target t, String text);
     }
 
     /** One text or call at a time: a second one asked for meanwhile first hears what the user said to this one. */
@@ -362,6 +365,7 @@ final class DirectRules {
         memory.tried(chat, what, Went.UNSURE); // until it is known better
         final boolean skipAlways = usedAlways;
         Went w = p.go(ch, t.number, now, () -> still(p, rules, memory, ch, t, mark, skipAlways));
+        if (usedAlways && w == Went.OUT) p.notedAlways(ch, t, now);
         boolean nothing = w == Went.FAILED || w == Went.NOT_TAKEN || w == Went.CHANGED || w == Went.ALTERED;
         memory.tried(chat, what, nothing && earlier != null ? earlier : nothing ? Went.FAILED : w);
         return went(ch, w, !call && !now.equals(text)) + past(ch, earlier);
@@ -419,6 +423,21 @@ final class DirectRules {
                                  SendRules.Channel ch) {
         if (askEvery || !usedAlways) return true;
         return t != null && rules != null && rules.always(ch, t.name, t.number);
+    }
+
+    /** Who the Always line names: the contact, or the number when the name is missing. */
+    static String alwaysWho(Target t) {
+        if (t == null) return "";
+        if (t.name != null && !t.name.isEmpty()) return t.name;
+        return t.number == null ? "" : t.number;
+    }
+
+    /** The chat line when Always sent or called without a card (to whom, which app, the text). */
+    static String alwaysNote(SendRules.Channel ch, String who, String text) {
+        String app = ch == SendRules.Channel.CALL ? "Calls" : "Texts";
+        String name = who == null ? "" : who;
+        if (ch == SendRules.Channel.CALL) return "Called " + name + " by " + app + " without a card.";
+        return "Sent to " + name + " by " + app + " without a card: " + (text == null ? "" : text);
     }
 
     private static boolean never(SendRules.Store rules, SendRules.Channel ch, Target t) {

@@ -232,7 +232,7 @@ public class GuardOrdinaryTest {
 
     @Test
     public void sendingStaysEveryMessageAsks() throws Exception {
-        assertTrue("shipped: every message asks", DirectRules.ASK_EVERY_MESSAGE);
+        assertFalse("shipped: Always for one contact in one app", DirectRules.ASK_EVERY_MESSAGE);
         String phone = src("DirectPhone.java");
         String card = phone.substring(phone.indexOf("public DirectRules.Answer card("),
                 phone.indexOf("static boolean asksNewWords"));
