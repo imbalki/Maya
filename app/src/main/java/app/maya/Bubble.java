@@ -874,10 +874,8 @@ final class Bubble implements ChatHub.Listener {
             updatePaste();
         });
         input.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
-                CodexLive.stopSpeech();
-                if (!changing) cardFold.ownerInteracted();
-            }
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && !changing) cardFold.ownerInteracted();
             return false;
         });
         root.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
@@ -961,10 +959,8 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void afterTextChanged(android.text.Editable e) {
                 // the person's own typing (not Maya's restored draft, dictated words or dots)
-                if (!settingInput && !manualMic.mayaWriting()) {
-                    CodexLive.stopSpeech();
-                    if (!changing && !e.toString().trim().isEmpty()) cardFold.ownerInteracted();
-                }
+                if (!settingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech();
+                if (!settingInput && !manualMic.mayaWriting() && !changing && !e.toString().trim().isEmpty()) cardFold.ownerInteracted();
                 showUnsent(); // (another chat's box shown, or words set aside)
                 paintSend.run();
             }
