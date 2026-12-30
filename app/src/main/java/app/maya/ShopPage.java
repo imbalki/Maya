@@ -848,7 +848,7 @@ final class ShopPage {
 
     static long parseMoney(String raw) {
         if (raw == null) return -1;
-        String s = raw.replaceAll("[^0-9.]", "");
+        String s = raw.replaceFirst("(?iu)^(?:[a-z]+\\.|[^0-9.]|\\.(?!\\d))+", "").replaceAll("[^0-9.]", "");
         if (s.isEmpty()) return -1;
         int dot = s.indexOf('.');
         if (dot >= 0) { if (s.indexOf('.', dot + 1) >= 0 || s.length() - dot - 1 > 2) return -1; s = s.substring(0, dot); }
