@@ -3955,7 +3955,8 @@ final class Tools {
         }
     }
 
-    static final long APPROVE_RETURN_MAX_MS = 1500;
+    static final long APPROVE_RETURN_MAX_MS = 5000;
+    static final long APPROVE_OTHER_STEADY_MS = 600;
     static final long APPROVE_SETTLE_MAX_MS = 1200;
     static final long APPROVE_SETTLE_STEP_MS = 100;
     static final String RETURN_CHANGED_NOTE = "The app's screen changed.";
@@ -4052,9 +4053,11 @@ final class Tools {
 
     /**
      * After APPROVED: if Maya's own screen (ChatActivity, Home, Saved, etc.) is in front, move Maya to back and wait
-     * up to maxReturnMs (1500 ms) for the card's app before anything else. Only when another app or the launcher is
-     * steadily in front (two consecutive readings), call resumeApp — at most once per action (allowResumeApp). Once
-     * the card's app is active in front, start the ~1.2 s settle clock and compare with what the card showed.
+     * up to maxReturnMs (5000 ms) for the card's app before anything else. An empty or unreadable window list during
+     * the switch counts as "not there yet", never "changed". Only when the same other app or the launcher stays in
+     * front for APPROVE_OTHER_STEADY_MS (~600 ms), call resumeApp — at most once per action (allowResumeApp). Once
+     * the card's app is active and readable in front, start the ~1.2 s settle clock and compare with what the card
+     * showed. Stop at any point aborts with no press.
      */
     static ApproveCheck returnAndSettleAfterApprove(Guard.ScreenSnap before,
                                                     java.util.function.Supplier<SnapRead> reader,
@@ -4074,7 +4077,8 @@ final class Tools {
         boolean needsReturn = returner != null && first != null && !first.splitScreen && (
                 first.mayaAppInFront
                         || (first.snap != null && first.snap.readable && !before.app.equals(first.snap.app))
-                        || (!first.mayaOverlayInFront && (first.snap == null || !first.snap.readable))
+                        || first.snap == null
+                        || !first.snap.readable
         );
         if (!needsReturn) {
             return settleAfterApprove(before, reader, stopCheck, clock, maxSettleMs, stepMs, sleeper, first);
@@ -4084,7 +4088,7 @@ final class Tools {
         boolean movedMaya = false;
         boolean resumedApp = false;
         String steadyOtherApp = null;
-        int steadyOtherCount = 0;
+        long steadyOtherSince = 0;
         SnapRead cur = first;
         while (true) {
             stop = stopCheck.get();
@@ -4099,28 +4103,30 @@ final class Tools {
                 return new ApproveCheck(settled.outcome, settled.after, settled.stopReason,
                         resumedApp, settled.outcome == ApproveOutcome.REASK);
             }
-            if (cur != null && !cur.mayaOverlayInFront && !cur.mayaAppInFront && cur.targetActive
-                    && cur.snap != null && cur.snap.readable && !before.app.equals(cur.snap.app)) {
-                if (cur.snap.app.equals(steadyOtherApp)) steadyOtherCount++;
-                else {
+            long now = clock.getAsLong();
+            boolean steadyOther = false;
+            if (cur != null && !cur.splitScreen && !cur.mayaOverlayInFront && !cur.mayaAppInFront && cur.targetActive
+                    && cur.snap != null && cur.snap.readable && cur.snap.app != null && !before.app.equals(cur.snap.app)) {
+                if (!cur.snap.app.equals(steadyOtherApp)) {
                     steadyOtherApp = cur.snap.app;
-                    steadyOtherCount = 1;
+                    steadyOtherSince = now;
                 }
+                steadyOther = now - steadyOtherSince >= APPROVE_OTHER_STEADY_MS;
             } else {
                 steadyOtherApp = null;
-                steadyOtherCount = 0;
+                steadyOtherSince = 0;
             }
             if (cur != null && cur.mayaAppInFront && !movedMaya) {
                 movedMaya = true;
                 returner.moveMayaToBack();
                 returnDeadline = clock.getAsLong() + maxReturnMs;
-            } else if (steadyOtherCount >= 2 && !resumedApp) {
+            } else if (steadyOther && !resumedApp) {
                 if (!allowResumeApp) {
                     return new ApproveCheck(ApproveOutcome.REASK, cur.snap, null, false, true);
                 }
                 resumedApp = true;
                 steadyOtherApp = null;
-                steadyOtherCount = 0;
+                steadyOtherSince = 0;
                 if (!returner.resumeApp(before.app)) {
                     return new ApproveCheck(ApproveOutcome.REASK, cur.snap, null, true, true);
                 }
@@ -4133,6 +4139,12 @@ final class Tools {
                         null, resumedApp, true);
             }
             sleeper.sleep(Math.min(stepMs, left));
+            stop = stopCheck.get();
+            if (stop != null) {
+                return new ApproveCheck(ApproveOutcome.STOPPED,
+                        cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap,
+                        stop, resumedApp, false);
+            }
             cur = reader.get();
         }
     }

@@ -460,12 +460,16 @@ public class ApproveOneCardTest {
         assertTrue("A's re-ask takes priority ahead of B", fold.showNowOrQueue("card-A", 2400L));
         assertFalse("hold cleared when A's re-ask takes over", fold.holdingForPress(2400L));
 
-        // B is never lost if A takes longer than the 10 s safety net without releasing (and still held at 5 s during return+settle+press).
-        assertEquals(10_000L, Bubble.PRESS_HOLD_MS);
+        // B is never lost if A takes longer than the 15 s safety net without releasing
+        // (and stays held through worst-case return + one resumeApp wait + settle + press).
+        assertEquals(15_000L, Bubble.PRESS_HOLD_MS);
+        assertTrue("PRESS_HOLD_MS must exceed return + resumeApp wait + settle",
+                Bubble.PRESS_HOLD_MS > 2 * Tools.APPROVE_RETURN_MAX_MS + Tools.APPROVE_SETTLE_MAX_MS);
         fold.startPressHold("card-A2", null, 5000L);
-        assertTrue("still held at 5 s during return + settle + press", fold.holdingForPress(10_000L));
+        assertTrue("still held through worst-case return + resumeApp wait + settle",
+                fold.holdingForPress(5000L + 2 * Tools.APPROVE_RETURN_MAX_MS + Tools.APPROVE_SETTLE_MAX_MS));
         assertTrue(fold.holdingForPress(5000L + Bubble.PRESS_HOLD_MS - 1));
-        assertFalse("hold expires at 10 s safety net so B is never lost", fold.holdingForPress(5000L + Bubble.PRESS_HOLD_MS));
+        assertFalse("hold expires at 15 s safety net so B is never lost", fold.holdingForPress(5000L + Bubble.PRESS_HOLD_MS));
         assertTrue(fold.showNowOrQueue(null, 5000L + Bubble.PRESS_HOLD_MS));
 
         // Stopping an outside session releases its press hold immediately.
@@ -520,13 +524,228 @@ public class ApproveOneCardTest {
 
         assertEquals(Tools.ApproveOutcome.PRESS, check.outcome);
         assertEquals("moved Maya task to back once", 1, moves.get());
-        assertEquals("waited up to 1500 ms without calling resumeApp", 0, resumes.get());
+        assertEquals("waited without calling resumeApp", 0, resumes.get());
         assertFalse(check.usedResumeApp);
         assertEquals("1000 ms return + 100 ms settle", 1100L, now.get());
     }
 
     @Test
-    public void yesFromHomeOrSavedUsesResumeAppOnlyAfterTwoSteadyReadingsOfOtherAppAndUsesLauncherIntent() throws Exception {
+    public void unreadableForTwoPointFourSecondsThenSameScreenPressesOnceWithNoSecondCard() throws Exception {
+        assertEquals(5000L, Tools.APPROVE_RETURN_MAX_MS);
+        assertEquals(600L, Tools.APPROVE_OTHER_STEADY_MS);
+        assertEquals(1200L, Tools.APPROVE_SETTLE_MAX_MS);
+
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+        StubNode pageInput = editBox("com.android.chrome", null, "hello alice", false);
+        StubNode chromeRoot = chromeRoot("Alice", "127.0.0.1:18991", false, pageInput);
+        StubNode mayaRoot = new StubNode();
+        mayaRoot.pkg = "app.maya";
+
+        Tools.SnapWin mayaActive = win(AccessibilityWindowInfo.TYPE_APPLICATION, 1, true, "Maya", mayaRoot);
+        Tools.SnapWin chromeNotReadable = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Chrome", null);
+        Tools.SnapWin chromeActive = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Chrome", chromeRoot);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicInteger resumes = new AtomicInteger();
+        AtomicLong now = new AtomicLong(0);
+
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> {
+                    long t = now.get();
+                    if (t == 0) {
+                        return Tools.readSnap(Collections.singletonList(mayaActive),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals);
+                    }
+                    if (t < 1200) {
+                        // In between Maya and Chrome: window list shows no readable app at all.
+                        return Tools.readSnap(Collections.emptyList(),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals);
+                    }
+                    if (t < 2400) {
+                        // Chrome in front, window root not readable yet until 2.4 s.
+                        return Tools.readSnap(Collections.singletonList(chromeNotReadable),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals);
+                    }
+                    return Tools.readSnap(Collections.singletonList(chromeActive),
+                            "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals);
+                },
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+                    @Override public boolean resumeApp(String targetPkg) { resumes.incrementAndGet(); return true; }
+                },
+                true,
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals(Tools.ApproveOutcome.PRESS, check.outcome);
+        assertEquals(1, moves.get());
+        assertEquals(0, resumes.get());
+        assertFalse(check.usedResumeApp);
+        assertFalse(check.returnFailed);
+        assertEquals("2400 ms return + 100 ms settle, ends at once when readable", 2500L, now.get());
+        assertTrue(before.same(check.after));
+    }
+
+    @Test
+    public void unreadableForWholeReturnWaitReasksOnceWithNoPress() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+        StubNode mayaRoot = new StubNode();
+        mayaRoot.pkg = "app.maya";
+        Tools.SnapWin mayaActive = win(AccessibilityWindowInfo.TYPE_APPLICATION, 1, true, "Maya", mayaRoot);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicInteger resumes = new AtomicInteger();
+        AtomicLong now = new AtomicLong(0);
+
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> now.get() == 0
+                        ? Tools.readSnap(Collections.singletonList(mayaActive),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals)
+                        : Tools.readSnap(Collections.emptyList(),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals),
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+                    @Override public boolean resumeApp(String targetPkg) { resumes.incrementAndGet(); return true; }
+                },
+                true,
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals(Tools.ApproveOutcome.REASK, check.outcome);
+        assertEquals(1, moves.get());
+        assertEquals(0, resumes.get());
+        assertFalse(check.usedResumeApp);
+        assertTrue(check.returnFailed);
+        assertFalse(check.after.readable);
+        assertEquals(Tools.APPROVE_RETURN_MAX_MS, now.get());
+    }
+
+    @Test
+    public void launcherSeenFor300MsThenAppDoesNotCallResumeApp() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+        Guard.ScreenSnap launcher = new Guard.ScreenSnap("com.android.launcher", "Home", null,
+                "Tap \u201cSend\u201d", null, null, true, false, false);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicInteger resumes = new AtomicInteger();
+        AtomicLong now = new AtomicLong(0);
+
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> {
+                    long t = now.get();
+                    if (t == 0) return new Tools.SnapRead(false, true, false, false, Guard.ScreenSnap.unreadable(before.button));
+                    if (t <= 400) return new Tools.SnapRead(false, false, true, false, launcher); // seen for 300 ms (t=100..400)
+                    return new Tools.SnapRead(false, false, true, false, before);
+                },
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+                    @Override public boolean resumeApp(String targetPkg) { resumes.incrementAndGet(); return true; }
+                },
+                true,
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals(Tools.ApproveOutcome.PRESS, check.outcome);
+        assertEquals(1, moves.get());
+        assertEquals("launcher seen for 300 ms must not call resumeApp", 0, resumes.get());
+        assertFalse(check.usedResumeApp);
+        assertEquals(600L, now.get());
+    }
+
+    @Test
+    public void stopDuringLongReturnWaitPressesNothingAndDoesNotReask() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicInteger resumes = new AtomicInteger();
+        AtomicLong now = new AtomicLong(0);
+
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> now.get() == 0
+                        ? new Tools.SnapRead(false, true, false, false, Guard.ScreenSnap.unreadable(before.button))
+                        : new Tools.SnapRead(false, false, false, false, Guard.ScreenSnap.unreadable(before.button)),
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+                    @Override public boolean resumeApp(String targetPkg) { resumes.incrementAndGet(); return true; }
+                },
+                true,
+                () -> now.get() >= 2000 ? "The user tapped Stop." : null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals(Tools.ApproveOutcome.STOPPED, check.outcome);
+        assertEquals("The user tapped Stop.", check.stopReason);
+        assertEquals(1, moves.get());
+        assertEquals(0, resumes.get());
+        assertEquals("ends at once on Stop during the 5 s return wait", 2000L, now.get());
+    }
+
+    @Test
+    public void pageReallyChangedAfterTwoPointFourSecondsReasksWithNoPress() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+        Guard.ScreenSnap changed = new Guard.ScreenSnap("com.android.chrome", "Alice", "send 500 instead",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicInteger resumes = new AtomicInteger();
+        AtomicLong now = new AtomicLong(0);
+
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> {
+                    long t = now.get();
+                    if (t == 0) return new Tools.SnapRead(false, true, false, false, Guard.ScreenSnap.unreadable(before.button));
+                    if (t < 2400) return new Tools.SnapRead(false, false, false, false, Guard.ScreenSnap.unreadable(before.button));
+                    return new Tools.SnapRead(false, false, true, false, changed);
+                },
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+                    @Override public boolean resumeApp(String targetPkg) { resumes.incrementAndGet(); return true; }
+                },
+                true,
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals(Tools.ApproveOutcome.REASK, check.outcome);
+        assertEquals(1, moves.get());
+        assertEquals(0, resumes.get());
+        assertFalse(check.usedResumeApp);
+        assertTrue(check.returnFailed);
+        assertTrue(check.after.readable);
+        assertFalse(before.same(check.after));
+        assertEquals(2500L, now.get());
+    }
+
+    @Test
+    public void yesFromHomeOrSavedUsesResumeAppOnlyAfterSteadyOtherAppAndUsesLauncherIntent() throws Exception {
         Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
                 "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
         Guard.ScreenSnap launcher = new Guard.ScreenSnap("com.android.launcher", "Home", null,
@@ -548,7 +767,7 @@ public class ApproveOneCardTest {
             }
         };
 
-        // t=0: Maya Home/Saved in front; t=100 & t=200: Launcher steadily in front (two readings!) -> resumeApp at t=200;
+        // t=0: Maya Home/Saved in front; t=100..700: Launcher steadily in front (600 ms) -> resumeApp at t=700;
         // t=900: Chrome returns; t=900..1300: Chrome still rendering; t=1400..1500: two matching readings -> PRESS!
         Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
                 before,
@@ -575,7 +794,7 @@ public class ApproveOneCardTest {
         assertEquals(Tools.ApproveOutcome.PRESS, check.outcome);
         assertEquals(1, moves.get());
         assertEquals("resumeApp called exactly once", 1, resumeCalls.get());
-        assertEquals("called only on second steady launcher reading", 200L, resumedAt.get());
+        assertEquals("called only after launcher is steady for 600 ms", 700L, resumedAt.get());
         assertEquals("com.android.chrome", resumed.get());
         assertTrue(check.usedResumeApp);
         assertEquals(1500L, now.get());
@@ -624,14 +843,14 @@ public class ApproveOneCardTest {
         Guard.ScreenSnap telegram = new Guard.ScreenSnap("org.telegram.messenger", "Bob", "yo",
                 "Tap \u201cSend\u201d", Boolean.FALSE, null, true, false, true);
 
-        // Case 1: Telegram steadily in front (2 readings) -> skips moveMayaToBack, resumes WhatsApp once -> settles -> PRESS.
+        // Case 1: Telegram steadily in front (600 ms) -> skips moveMayaToBack, resumes WhatsApp once -> settles -> PRESS.
         AtomicInteger moves = new AtomicInteger();
         AtomicInteger resumes = new AtomicInteger();
         AtomicReference<String> resumed = new AtomicReference<>();
         AtomicLong now = new AtomicLong(0);
         Tools.ApproveCheck ok = Tools.returnAndSettleAfterApprove(
                 before,
-                () -> now.get() < 300
+                () -> now.get() < 700
                         ? new Tools.SnapRead(false, false, true, false, telegram)
                         : new Tools.SnapRead(false, false, true, false, before),
                 new Tools.AppReturner() {
@@ -708,7 +927,7 @@ public class ApproveOneCardTest {
         AtomicLong now3 = new AtomicLong(0);
         Tools.ApproveCheck differed = Tools.returnAndSettleAfterApprove(
                 before,
-                () -> now3.get() < 300
+                () -> now3.get() < 700
                         ? new Tools.SnapRead(false, false, true, false, telegram)
                         : new Tools.SnapRead(false, false, true, false, updated),
                 new Tools.AppReturner() {
