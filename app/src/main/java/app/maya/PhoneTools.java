@@ -320,7 +320,7 @@ final class PhoneTools {
         }
         Intent send = new Intent(Intent.ACTION_SEND);
         if (!path.isEmpty()) {
-            File f = agentFile(path);
+            File f = resolveChatFile(path);
             String chat = McpServer.CALLER_CHAT.get();
             File out = FilesProvider.shareFile(svc, chat, f.getName());
             if (out == null) return "Could not share that file from this chat.";

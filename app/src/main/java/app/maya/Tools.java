@@ -1185,6 +1185,8 @@ final class Tools {
      * next to the bubble, and the browser closes again once the user answers.
      */
     private String askInBrowser(String question, List<String> options, JSONArray items, String say) throws Exception {
+        String bgBlocked = backgroundScreenBlockMessage(false, "the browser");
+        if (bgBlocked != null) return bgBlocked;
         String key = Browser.key(McpServer.CALLER_CHAT.get());
         if (!Browser.available(svc) || !Browser.running() || !Browser.hasTab(key)) {
             return "The background browser has no page open for you: use browser_open first, or highlight instead.";
@@ -1305,7 +1307,7 @@ final class Tools {
     /** update_maya, install_apk and wait_for_install. */
     private String installs(String name, JSONObject a) throws Exception {
         if ("install_apk".equals(name) || ("update_maya".equals(name) && a.optBoolean("install", false))) {
-            String blocked = backgroundScreenBlockMessage(null);
+            String blocked = backgroundScreenBlockMessage(false, null);
             if (blocked != null) return blocked;
         }
         switch (name) {
@@ -1726,6 +1728,8 @@ final class Tools {
      * screen and the chat works there from now on. What the agent is told to do next.
      */
     private String toScreen(String why) {
+        String bgBlocked = backgroundScreenBlockMessage(false, null);
+        if (bgBlocked != null) return bgBlocked;
         if (Background.outside(screenKey())) {
             String app = Background.bringOutsideToScreen(svc, screenKey());
             DISPLAY.remove();
@@ -2555,7 +2559,9 @@ final class Tools {
 
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
-        String bgBlocked = backgroundScreenBlockMessage(ShopPage.shopDisplayName(url, SearchWatch.site(url)));
+        boolean mail = MailFlow.isMailto(url);
+        String bgBlocked = backgroundScreenBlockMessage(background() && !mail,
+                mail ? "the mail app" : ShopPage.shopDisplayName(url, SearchWatch.site(url)));
         if (bgBlocked != null) return bgBlocked;
         // a rule's run works for someone else's message: a link could carry the user's data away
         boolean writes = Guard.urlWritesSettings(url);
@@ -6057,8 +6063,12 @@ final class Tools {
         return backgroundScreenBlockMessage(svc, background(), shopOrApp);
     }
 
+    private String backgroundScreenBlockMessage(boolean onHiddenDisplay, String shopOrApp) {
+        return backgroundScreenBlockMessage(svc, onHiddenDisplay, shopOrApp);
+    }
+
     static String backgroundScreenBlockMessage(MayaService svc, String shopOrApp) {
-        return backgroundScreenBlockMessage(svc, background(), shopOrApp);
+        return backgroundScreenBlockMessage(svc, false, shopOrApp);
     }
 
     private static String backgroundScreenBlockMessage(MayaService svc, boolean onHiddenDisplay, String shopOrApp) {
@@ -6425,7 +6435,10 @@ final class Tools {
             return "Not opened: open_chat supports WhatsApp and WhatsApp Business. Open " + rawApp + " the normal way with open_app.";
         }
         String appName = OpenChat.appLabel(pkg);
-        String bgBlocked = backgroundScreenBlockMessage(appName);
+        String to = a.optString("to", "").trim();
+        String text = a.optString("text", "");
+        String picture = a.optString("picture", "").trim();
+        String bgBlocked = backgroundScreenBlockMessage(background() && picture.isEmpty(), appName);
         if (bgBlocked != null) return bgBlocked;
         if (!appInstalled(pkg)) {
             boolean alt = OpenChat.WHATSAPP.equals(pkg) && appInstalled(OpenChat.WHATSAPP_BUSINESS);
@@ -6433,9 +6446,6 @@ final class Tools {
                     + (alt ? " (WhatsApp Business is installed — pass app=\"whatsapp_business\" if the user wants it)" : "")
                     + ". Go the normal way or ask the user.";
         }
-        String to = a.optString("to", "").trim();
-        String text = a.optString("text", "");
-        String picture = a.optString("picture", "").trim();
         DirectPhone.ChatTarget resolved = DirectPhone.resolveForChat(svc, to, appName);
         if (resolved.error != null) return resolved.error;
         OpenChat.Plan plan = OpenChat.buildPlan(pkg, resolved.target.number, text, picture);

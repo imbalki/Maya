@@ -84,6 +84,14 @@ public class OwnerFaultsFixTest {
         assertTrue(okPic.ok);
         assertTrue(okPic.message.contains("Nothing has been sent"));
 
+        OpenChat.Check picker = OpenChat.verifyOpened(OpenChat.WHATSAPP, OpenChat.WHATSAPP,
+                "Send to...\nFrequently contacted\nRecent chats\nNora Example", true, false);
+        assertFalse("recipient picker is not a ready picture send screen", picker.ok);
+
+        OpenChat.Check prefilledText = OpenChat.verifyOpened(OpenChat.WHATSAPP, OpenChat.WHATSAPP,
+                "Nora Example\nEmoji\nOn my way\nSend", false, true);
+        assertTrue("pre-filled text chat with emoji and send is open", prefilledText.ok);
+
         OpenChat.Check wrongApp = OpenChat.verifyOpened("com.example.other", OpenChat.WHATSAPP,
                 "Message\nSend", false, false);
         assertFalse(wrongApp.ok);
@@ -197,6 +205,7 @@ public class OwnerFaultsFixTest {
         assertTrue(ShopPage.backgroundOnly("Just tell me the price of a toaster"));
         assertTrue(ShopPage.backgroundOnly("Find prices, do not open apps"));
         assertTrue(ShopPage.backgroundOnly("Check flights, don't open any app"));
+        assertTrue(ShopPage.backgroundOnly("Check Amazon, do not open anything"));
         assertTrue(ShopPage.backgroundOnly("Compare SSDs without apps"));
         assertFalse(ShopPage.backgroundOnly("Find prices for a kettle"));
         assertFalse("wallpaper background is not a background-only instruction",
@@ -254,6 +263,10 @@ public class OwnerFaultsFixTest {
         assertTrue(openUrl.contains("backgroundScreenBlockMessage("));
         String openChat = tools.substring(tools.indexOf("private String openChat("), tools.indexOf("private boolean appInstalled("));
         assertTrue(openChat.contains("backgroundScreenBlockMessage("));
+        String inBrowser = tools.substring(tools.indexOf("private String askInBrowser("), tools.indexOf("private String fdroidUpdates("));
+        assertTrue(inBrowser.contains("backgroundScreenBlockMessage("));
+        String toScreen = tools.substring(tools.indexOf("private String toScreen("), tools.indexOf("private String lastFor;"));
+        assertTrue(toScreen.contains("backgroundScreenBlockMessage("));
         String phoneTools = TestFiles.read("src/main/java/app/maya/PhoneTools.java");
         assertTrue(phoneTools.contains("Tools.backgroundScreenBlockMessage("));
     }
@@ -271,6 +284,10 @@ public class OwnerFaultsFixTest {
         assertNull("hands-on highlight questions are never blocked", shop.claimPreSearchAsk(true));
         shop.sawSearch();
         assertNull("post-search questions are allowed once searching started", shop.claimPreSearchAsk(false));
+
+        SearchWatch broadFind = new SearchWatch("Find me a 2 TB SSD", 10_000L);
+        assertNull("broad product find without price keyword gets one pre-search ask", broadFind.claimPreSearchAsk(false));
+        assertNotNull("second pre-search ask on broad product find is refused", broadFind.claimPreSearchAsk(false));
 
         SearchWatch travel = new SearchWatch("Find flights from Delhi to Mumbai", 10_000L);
         assertNull("travel is not restricted by shopping pre-search guard", travel.claimPreSearchAsk(false));
@@ -307,6 +324,12 @@ public class OwnerFaultsFixTest {
         String hotelOut = hotel.formatShopAnswer("Cheapest hotel option is 4,200 per night.");
         assertFalse(hotelOut.toLowerCase().contains("cheapest"));
         assertTrue(hotelOut.contains(SearchWatch.UNCONFIRMED));
+
+        // Already-labelled capitalized search-only answer does not append duplicate UNCONFIRMED line.
+        SearchWatch labelled = new SearchWatch("Find hotels in Jaipur", 10_000L);
+        labelled.sawSearch();
+        String alreadyLabelled = "Seen in search results, not checked: ₹4,200 per night.";
+        assertEquals(alreadyLabelled, labelled.formatShopAnswer(alreadyLabelled));
 
         // Confirmed flight page keeps wording untouched.
         SearchWatch confirmedFlight = new SearchWatch("Find flights from Delhi to Mumbai", 10_000L);
@@ -388,5 +411,16 @@ public class OwnerFaultsFixTest {
         String settle = tools.substring(tools.indexOf("private void settle(String before, boolean open, long appear, boolean page)"),
                 tools.indexOf("private static final ThreadLocal<String> NEXT"));
         assertTrue("card or wait disables fast settle", settle.contains("!WAITED.get() && !CARD_SHOWN.get()"));
+    }
+
+    @Test
+    public void modernAppLookRulePresentInSystemAndLitePrompts() throws Exception {
+        String sys = TestFiles.read("linux/system-prompt.md");
+        assertTrue(sys.contains("modern phone app"));
+        assertTrue(sys.contains("grey bevelled buttons"));
+        assertTrue(sys.contains("sound only after a tap"));
+        String lite = TestFiles.read("linux/lite-prompt.md");
+        assertTrue(lite.contains("modern phone-app look"));
+        assertTrue(lite.contains("sound only after a tap"));
     }
 }

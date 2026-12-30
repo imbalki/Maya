@@ -234,7 +234,7 @@ final class ShopPage {
     private static final Pattern BACKGROUND_ONLY = Pattern.compile(
             "(?iu)(?:\\b(?:in\\s+(?:the\\s+)?background|from\\s+(?:the\\s+)?background|background\\s+(?:only|mode)|"
                     + "just\\s+tell\\s+me|without\\s+(?:opening\\s+)?(?:any\\s+)?apps?|no\\s+apps?|"
-                    + "(?:do\\s+not|don['\u2019]?t|never)\\s+open\\s+(?:any\\s+)?(?:apps?|pages?|the\\s+(?:app|phone|browser|screen)|it\\s+on\\s+(?:the\\s+)?phone)|"
+                    + "(?:do\\s+not|don['\u2019]?t|never)\\s+open\\s+(?:any\\s+)?(?:apps?|pages?|shops?|sites?|websites?|links?|anything|the\\s+(?:app|phone|browser|screen|shop|site)|it\\s+on\\s+(?:the\\s+)?phone)|"
                     + "(?:stay|keep)\\s+off\\s+(?:the\\s+|my\\s+)?screen|"
                     + "without\\s+(?:using|touching|opening)\\s+(?:the\\s+|my\\s+)?(?:phone(?:'s)?\\s+)?screen)\\b"
                     + "|^\\s*background\\b"

@@ -130,7 +130,9 @@ final class OpenChat {
                     + ". Check the screen below and tell the user.");
         }
         if (withPicture) {
-            boolean mediaScreen = low.contains("send") || low.contains("caption");
+            boolean looksLikePicker = (low.contains("send to") || low.contains("frequently contacted")
+                    || low.contains("recent chats")) && !low.contains("caption");
+            boolean mediaScreen = !looksLikePicker && (low.contains("send") || low.contains("caption"));
             if (!mediaScreen) {
                 return new Check(false, appName + " opened, but the picture send screen did not appear. Check the screen below and go the normal way.");
             }
@@ -138,6 +140,7 @@ final class OpenChat {
         }
         boolean hasChatControls = low.contains("type a message") || low.contains("voice message")
                 || low.contains("video call") || low.contains("voice call") || low.contains("attach")
+                || (low.contains("emoji") && low.contains("send"))
                 || (low.contains("message") && (low.contains("send") || low.contains("emoji") || low.contains("camera")));
         boolean looksLikeHomeList = low.contains("chats") && (low.contains("updates") || low.contains("status"))
                 && low.contains("calls") && !hasChatControls;

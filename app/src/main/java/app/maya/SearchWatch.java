@@ -334,7 +334,7 @@ final class SearchWatch {
      * is allowed; a second pre-search question before any search runs is refused so the agent starts searching.
      */
     synchronized String claimPreSearchAsk(boolean handsOn) {
-        if (!shop || searching || handsOn) return null;
+        if (!(shop || (watch && !travel)) || searching || handsOn) return null;
         if (preSearchAsked) {
             return "You already asked one question before searching. Never ask a second question; start searching now with what the user answered.";
         }
@@ -654,7 +654,7 @@ final class SearchWatch {
         boolean priced = hasCurrencyPrice(answer) || (travel && hasPrice(answer));
         if (answer == null || !(usedShopTools || ((shop || travel) && searching)) || !found.isEmpty() || !priced) return answer;
         String clean = softenCheapest(answer);
-        if (clean.contains(UNCONFIRMED) || clean.contains(ShopPage.SEARCH_ONLY_NOTE)) return clean;
+        if (clean.contains(UNCONFIRMED) || clean.toLowerCase(Locale.ROOT).contains(ShopPage.SEARCH_ONLY_NOTE)) return clean;
         return clean + "\n" + UNCONFIRMED;
     }
 
