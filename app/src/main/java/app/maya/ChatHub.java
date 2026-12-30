@@ -5337,6 +5337,7 @@ final class ChatHub {
             case "calendar_events": return MayaApp.str(R.string.hub_tool_calendar_events);
             case "call_log": return MayaApp.str(R.string.hub_tool_call_log);
             case "sms_list": return MayaApp.str(R.string.hub_tool_sms_list);
+            case OtpCopy.NAME: return MayaApp.str(R.string.hub_tool_copy_code);
             case "add_calendar_event": return MayaApp.str(R.string.hub_tool_add_event, said(full, in.optString("title"), 40));
             case "wait_for": return MayaApp.str(R.string.hub_tool_wait_for);
             case "do_steps": {

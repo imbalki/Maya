@@ -421,6 +421,7 @@
     <string name="card_label_queue">%1$s · 1 OF %2$d</string>
     <!-- Buttons side by side at the bottom of the card: keep them short. -->
     <string name="card_deny">Deny</string>
+    <string name="card_no">No</string>
     <!-- Verb: the user says what the agent should change instead of approving. -->
     <string name="card_change">Change</string>
     <string name="card_approve">Approve</string>
@@ -2791,10 +2792,13 @@
     <string name="tool_call_log_info">Recent calls: who, when, how long; needs background mode</string>
     <string name="tool_sms_list">Read SMS</string>
     <string name="tool_sms_list_info">Recent text messages; needs background mode</string>
+    <string name="tool_copy_code">Copy a one-time code</string>
+    <string name="tool_copy_code_info">Copies the newest SMS code to the clipboard; Maya asks first</string>
     <string name="tools_sms_codes">Show codes in SMS</string>
     <string name="tools_sms_codes_info">One-time codes and PINs in messages show as [code hidden] unless this is on</string>
     <string name="hub_tool_call_log">Reading the call log</string>
     <string name="hub_tool_sms_list">Reading SMS</string>
+    <string name="hub_tool_copy_code">Copying a one-time code</string>
     <string name="setup_face_too_big">That animation is over 16 MB, so the bubble shows it as a still picture.</string>
     <string name="background_older">The helper from before the update still runs, so background chats may still work. Maya needs Wireless debugging once to start the new one: tap Start now.</string>
 

@@ -36,7 +36,7 @@ final class Lite {
             {"info", "the phone's status, its notifications (read them, reply to one), location, calendar events, "
                     + "recent calls and SMS (when the user allowed them), what's playing, the clipboard",
                     "device_status", "notifications", "reply_notification", "location", "calendar_events", "call_log",
-                    "sms_list", "media",
+                    "sms_list", OtpCopy.NAME, "media",
                     "clipboard_read", "clipboard_write"},
             {"quick", "text or call someone, set an alarm or a timer, add a calendar event, share something, take a photo",
                     DirectPhone.TEXT, DirectPhone.CALL,
