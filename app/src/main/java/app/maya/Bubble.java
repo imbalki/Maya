@@ -123,15 +123,21 @@ final class Bubble implements ChatHub.Listener {
     private boolean expanded, running, passThrough, showingList;
     private final CardFold cardFold = new CardFold();
 
+    static final long PRESS_HOLD_MS = 3_000;
+
     /**
-     * Tracks whether the floating panel was opened by a card (not by the owner) so answering folds before waking the
-     * waiting thread, and cancelling/timing out folds only a window opened by the card without closing the owner's
-     * open chat, typed text or a next waiting card.
+     * Tracks whether the floating panel was opened by a card (not by the owner) and holds a queued card while an
+     * approved press card folds and presses (up to ~3 s, or until it presses, stops, fails, or re-asks ahead of B).
+     * Cancelling/timing out folds only a window opened by the card without closing the owner's open chat, typed text
+     * or a next waiting card.
      */
     static final class CardFold {
         boolean expanded;
         boolean openedByCard;
         boolean openUnlockedForCard;
+        String pressHoldId;
+        String pressHoldKey;
+        long pressHoldUntil;
 
         void ownerOpened() {
             expanded = true;
@@ -169,9 +175,65 @@ final class Bubble implements ChatHub.Listener {
             openUnlockedForCard = false;
         }
 
-        /** After a card is answered (after showNext): fold before waking the waiting thread when safe. */
-        boolean shouldFoldOnAnswer(boolean approved, boolean hasNextCard, boolean hasTypedText) {
-            if (!expanded || hasNextCard) return false;
+        void startPressHold(String cardId, String key, long nowMs) {
+            pressHoldId = cardId;
+            pressHoldKey = key;
+            pressHoldUntil = cardId == null ? 0 : nowMs + PRESS_HOLD_MS;
+        }
+
+        boolean holdingForPress(long nowMs) {
+            if (pressHoldId == null) return false;
+            if (nowMs >= pressHoldUntil) {
+                pressHoldId = null;
+                pressHoldKey = null;
+                pressHoldUntil = 0;
+                return false;
+            }
+            return true;
+        }
+
+        /**
+         * When no card is currently shown and a new card arrives: returns true to show now (no hold, or this is
+         * the held card's own re-ask, which takes priority ahead of queued cards); false to queue behind the hold.
+         */
+        boolean showNowOrQueue(String reaskOf, long nowMs) {
+            if (!holdingForPress(nowMs)) return true;
+            if (reaskOf != null && reaskOf.equals(pressHoldId)) {
+                pressHoldId = null;
+                pressHoldKey = null;
+                pressHoldUntil = 0;
+                return true;
+            }
+            return false;
+        }
+
+        boolean releasePressHold(String cardId) {
+            if (pressHoldId == null) return false;
+            if (cardId != null && !cardId.equals(pressHoldId)) return false;
+            pressHoldId = null;
+            pressHoldKey = null;
+            pressHoldUntil = 0;
+            return true;
+        }
+
+        boolean releasePressHoldForKey(String key) {
+            if (pressHoldId == null || key == null || !key.equals(pressHoldKey)) return false;
+            pressHoldId = null;
+            pressHoldKey = null;
+            pressHoldUntil = 0;
+            return true;
+        }
+
+        /**
+         * After a card is answered:
+         * - Approved press card: fold even if another card is queued (the queued card is held until the press ends).
+         * - Approved non-press card (settings, copy, picture, question): fold only when no next card is shown.
+         * - Denied card: fold only when opened by the card, no next card is shown, and no typed text.
+         */
+        boolean shouldFoldOnAnswer(boolean approved, boolean pressAfterApprove, boolean hasNextCard, boolean hasTypedText) {
+            if (!expanded) return false;
+            if (approved && pressAfterApprove) return true;
+            if (hasNextCard) return false;
             if (approved) return true;
             return openedByCard && !hasTypedText;
         }
@@ -181,6 +243,33 @@ final class Bubble implements ChatHub.Listener {
             if (!expanded || hasNextCard || hasTypedText) return false;
             return openedByCard;
         }
+    }
+
+    /** Runs UI dismissal work, guaranteeing wake (cb.onAnswer) still runs even if folding or hub.changed throws. */
+    static void runThenWake(Runnable beforeWake, Runnable wake) {
+        try {
+            if (beforeWake != null) beforeWake.run();
+        } finally {
+            if (wake != null) wake.run();
+        }
+    }
+
+    private final Runnable pressHoldExpire = () -> releasePressHold(null);
+
+    private void startPressHold(String cardId, String key) {
+        cardFold.startPressHold(cardId, key, SystemClock.elapsedRealtime());
+        if (root != null) {
+            root.removeCallbacks(pressHoldExpire);
+            root.postDelayed(pressHoldExpire, PRESS_HOLD_MS);
+        }
+    }
+
+    /** Called when an approved press finished, was stopped, failed, or timed out: show the next waiting card. */
+    void releasePressHold(String cardId) {
+        if (!cardFold.releasePressHold(cardId)) return;
+        if (root != null) root.removeCallbacks(pressHoldExpire);
+        showNext();
+        hub.changed();
     }
 
     private boolean hasTypedText() {
@@ -202,6 +291,10 @@ final class Bubble implements ChatHub.Listener {
         long shownAt;
         /** Not shown any more if this says so when its turn comes (see MayaCards.unless), or null. */
         java.util.function.BooleanSupplier unless;
+        /** True when Approve triggers a screen press, so queued cards wait until the press finishes/re-asks/times out. */
+        boolean pressAfterApprove;
+        /** When non-null, this card is a re-ask of the approved card with this id (takes priority ahead of queued cards). */
+        String reaskOf;
 
         Card(String id, String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open,
              int countdown, MayaCards.Action action, String say) {
@@ -3503,21 +3596,23 @@ final class Bubble implements ChatHub.Listener {
         if (card == null) return false;
         CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
-        pendingConfirm = null;
-        endCountdown();
-        endChange();
-        confirmCard.setVisibility(View.GONE);
-        cardOnly(false);
-        // OpenCode chats show the answer on the approval step itself (it arrives after the answer)
-        if (cardChat != null && !"opencode".equals(cardChat.backend)) {
-            hub.note(cardChat, Kind.STEP, svc.getString(asking ? R.string.card_note_answered : R.string.card_note_change_requested,
-                    clip(DirectRules.noted(card.action, null, change), 80)));
-        }
-        refreshStatus();
-        showNext();
-        if (cardFold.shouldFoldOnAnswer(true, pendingConfirm != null, hasTypedText())) collapse();
-        hub.changed();
-        cb.onAnswer(new CardAnswer.Answer(false, change, origin));
+        final CardAnswer.Answer ans = new CardAnswer.Answer(false, change, origin);
+        runThenWake(() -> {
+            pendingConfirm = null;
+            endCountdown();
+            endChange();
+            confirmCard.setVisibility(View.GONE);
+            cardOnly(false);
+            // OpenCode chats show the answer on the approval step itself (it arrives after the answer)
+            if (cardChat != null && !"opencode".equals(cardChat.backend)) {
+                hub.note(cardChat, Kind.STEP, svc.getString(asking ? R.string.card_note_answered : R.string.card_note_change_requested,
+                        clip(DirectRules.noted(card.action, null, change), 80)));
+            }
+            refreshStatus();
+            showNext();
+            if (cardFold.shouldFoldOnAnswer(true, false, pendingConfirm != null, hasTypedText())) collapse();
+            hub.changed();
+        }, () -> cb.onAnswer(ans));
         return true;
     }
 
@@ -3527,13 +3622,21 @@ final class Bubble implements ChatHub.Listener {
      */
     void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
                     MayaCards.Action action, java.util.function.BooleanSupplier unless) {
-        askConfirm(cardId, summary, chat, countdown, cb, key, from, action, unless, null);
+        askConfirm(cardId, summary, chat, countdown, cb, key, from, action, unless, null, false, null);
     }
 
     void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
                     MayaCards.Action action, java.util.function.BooleanSupplier unless, String say) {
+        askConfirm(cardId, summary, chat, countdown, cb, key, from, action, unless, say, false, null);
+    }
+
+    void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
+                    MayaCards.Action action, java.util.function.BooleanSupplier unless, String say,
+                    boolean pressAfterApprove, String reaskOf) {
         Card c = new Card(cardId, summary, null, chat, cb, true, countdown, action, say);
         c.unless = unless;
+        c.pressAfterApprove = pressAfterApprove;
+        c.reaskOf = reaskOf;
         showFrom(c, key, from);
     }
 
@@ -3567,6 +3670,10 @@ final class Bubble implements ChatHub.Listener {
             ConfirmCallback cb = shownCard.cb;
             cancelConfirm(cb);
             cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.UNKNOWN));
+        }
+        if (cardFold.releasePressHoldForKey(key)) {
+            if (root != null) root.removeCallbacks(pressHoldExpire);
+            showNext();
         }
         hub.changed();
     }
@@ -3622,25 +3729,31 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void autoApprove() {
-        MayaCards.Action action = shownCard == null ? MayaCards.Action.UNCLEAR : shownCard.action;
+        Card card = shownCard;
+        MayaCards.Action action = card == null ? MayaCards.Action.UNCLEAR : card.action;
         if (!VoiceAnswers.originMayApprove(action, CardAnswer.Origin.AUTOMATIC, true)) {
             stopCountdown();
             return;
         }
         ConfirmCallback cb = pendingConfirm;
-        pendingConfirm = null;
-        endCountdown();
-        if (changing) endChange();
-        confirmCard.setVisibility(View.GONE);
-        cardOnly(false);
-        if (cardChat != null && !"opencode".equals(cardChat.backend)) {
-            hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_auto_approved, confirmText.getText().toString().trim()));
-        }
-        refreshStatus();
-        showNext();
-        if (cardFold.shouldFoldOnAnswer(true, pendingConfirm != null, hasTypedText())) collapse();
-        hub.changed();
-        if (cb != null) cb.onAutoApproved();
+        runThenWake(() -> {
+            pendingConfirm = null;
+            endCountdown();
+            if (changing) endChange();
+            confirmCard.setVisibility(View.GONE);
+            cardOnly(false);
+            if (cardChat != null && !"opencode".equals(cardChat.backend)) {
+                hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_auto_approved, confirmText.getText().toString().trim()));
+            }
+            boolean holdForPress = card != null && card.pressAfterApprove;
+            if (holdForPress) startPressHold(card.id, card.key);
+            refreshStatus();
+            if (!holdForPress) showNext();
+            if (cardFold.shouldFoldOnAnswer(true, holdForPress, pendingConfirm != null, hasTypedText())) collapse();
+            hub.changed();
+        }, () -> {
+            if (cb != null) cb.onAutoApproved();
+        });
     }
 
     /**
@@ -3706,14 +3819,15 @@ final class Bubble implements ChatHub.Listener {
         }
     }
 
-    /** Shows the card, or queues it while another one waits for the user. */
+    /** Shows the card, or queues it while another one waits for the user (or an approved press is finishing). */
     private void showCard(Card card) {
-        if (pendingConfirm != null) {
+        if (pendingConfirm != null || !cardFold.showNowOrQueue(card.reaskOf, SystemClock.elapsedRealtime())) {
             queued.add(card);
             paintCardLabel();
             hub.changed();
             return;
         }
+        if (root != null) root.removeCallbacks(pressHoldExpire);
         shownCard = card;
         card.shownAt = SystemClock.elapsedRealtime();
         String text = card.text, chat = card.chat;
@@ -3896,6 +4010,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** The card was answered or taken down: the next waiting one, if any, shows (a deleted chat's is denied). */
     private void showNext() {
+        if (cardFold.holdingForPress(SystemClock.elapsedRealtime())) return;
         while (pendingConfirm == null && !queued.isEmpty()) {
             Card next = queued.poll();
             if (next.chat != null && sessions.find(next.chat) == null || next.unless != null && next.unless.getAsBoolean())
@@ -3923,16 +4038,16 @@ final class Bubble implements ChatHub.Listener {
      */
     java.util.List<String[]> openCards() {
         java.util.List<String[]> out = new java.util.ArrayList<>();
-        if (pendingConfirm == null) return out;
-        if (shownCard != null) out.add(new String[]{shownCard.chat, shownCard.text, shownCard.options != null ? "ask" : "", shownCard.from});
+        if (pendingConfirm == null && queued.isEmpty()) return out;
+        if (pendingConfirm != null && shownCard != null) out.add(new String[]{shownCard.chat, shownCard.text, shownCard.options != null ? "ask" : "", shownCard.from});
         for (Card c : queued) out.add(new String[]{c.chat, c.text, c.options != null ? "ask" : "", c.from});
         return out;
     }
 
     /** A card waits for the user in this chat (shown or queued). */
     boolean waitingIn(Sessions.Session s) {
-        if (pendingConfirm == null || s == null) return false;
-        if (shownCard != null && s.id.equals(shownCard.chat)) return true;
+        if (s == null || (pendingConfirm == null && queued.isEmpty())) return false;
+        if (pendingConfirm != null && shownCard != null && s.id.equals(shownCard.chat)) return true;
         for (Card c : queued) if (s.id.equals(c.chat)) return true;
         return false;
     }
@@ -3961,7 +4076,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** How many cards wait for the user, the shown one included. */
     int cardCount() {
-        return pendingConfirm == null ? 0 : queued.size() + 1;
+        return (pendingConfirm == null ? 0 : 1) + queued.size();
     }
 
     /** An approval card is waiting for the user (the agent must not tap anything meanwhile). */
@@ -4035,19 +4150,21 @@ final class Bubble implements ChatHub.Listener {
         if (card == null) return false;
         CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
-        pendingConfirm = null;
-        endCountdown();
-        if (changing) endChange();
-        confirmCard.setVisibility(View.GONE);
-        cardOnly(false);
-        if (cardChat != null && !"opencode".equals(cardChat.backend)) {
-            hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(DirectRules.noted(card.action, card.options, option), 80)));
-        }
-        refreshStatus();
-        showNext();
-        if (cardFold.shouldFoldOnAnswer(true, pendingConfirm != null, hasTypedText())) collapse();
-        hub.changed();
-        cb.onAnswer(new CardAnswer.Answer(true, option, origin));
+        final CardAnswer.Answer ans = new CardAnswer.Answer(true, option, origin);
+        runThenWake(() -> {
+            pendingConfirm = null;
+            endCountdown();
+            if (changing) endChange();
+            confirmCard.setVisibility(View.GONE);
+            cardOnly(false);
+            if (cardChat != null && !"opencode".equals(cardChat.backend)) {
+                hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(DirectRules.noted(card.action, card.options, option), 80)));
+            }
+            refreshStatus();
+            showNext();
+            if (cardFold.shouldFoldOnAnswer(true, false, pendingConfirm != null, hasTypedText())) collapse();
+            hub.changed();
+        }, () -> cb.onAnswer(ans));
         return true;
     }
 
@@ -4082,21 +4199,25 @@ final class Bubble implements ChatHub.Listener {
         if (!VoiceAnswers.originMayApprove(card.action, origin, approved)) return false;
         CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
-        pendingConfirm = null;
-        endCountdown();
-        if (changing) endChange();
-        confirmCard.setVisibility(View.GONE);
-        cardOnly(false);
-        if (cardChat != null && !"opencode".equals(cardChat.backend)) {
-            hub.note(cardChat, Kind.STEP, asking ? svc.getString(R.string.card_note_skipped)
-                    : approved ? svc.getString(R.string.card_note_approved, confirmText.getText().toString().trim())
-                    : svc.getString(R.string.card_note_denied));
-        }
-        refreshStatus();
-        showNext();
-        if (cardFold.shouldFoldOnAnswer(approved, pendingConfirm != null, hasTypedText())) collapse();
-        hub.changed();
-        cb.onAnswer(new CardAnswer.Answer(approved, null, origin));
+        final CardAnswer.Answer ans = new CardAnswer.Answer(approved, null, origin);
+        runThenWake(() -> {
+            pendingConfirm = null;
+            endCountdown();
+            if (changing) endChange();
+            confirmCard.setVisibility(View.GONE);
+            cardOnly(false);
+            if (cardChat != null && !"opencode".equals(cardChat.backend)) {
+                hub.note(cardChat, Kind.STEP, asking ? svc.getString(R.string.card_note_skipped)
+                        : approved ? svc.getString(R.string.card_note_approved, confirmText.getText().toString().trim())
+                        : svc.getString(R.string.card_note_denied));
+            }
+            boolean holdForPress = approved && card.pressAfterApprove;
+            if (holdForPress) startPressHold(card.id, card.key);
+            refreshStatus();
+            if (!holdForPress) showNext();
+            if (cardFold.shouldFoldOnAnswer(approved, holdForPress, pendingConfirm != null, hasTypedText())) collapse();
+            hub.changed();
+        }, () -> cb.onAnswer(ans));
         return true;
     }
 

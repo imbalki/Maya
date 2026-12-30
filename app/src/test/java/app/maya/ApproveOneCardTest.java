@@ -1,5 +1,6 @@
 package app.maya;
 
+import android.content.Intent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
@@ -9,15 +10,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * Post-Approve settle, single-window ScreenSnap, compose-box selection, browser send/pay/delete card text,
@@ -409,8 +412,8 @@ public class ApproveOneCardTest {
         owner.ownerOpened();
         owner.cardRequestedOpen(true, true, false);
         assertFalse("owner's open chat stays on timeout", owner.shouldFoldOnCancel(false, false));
-        assertFalse("owner's open chat stays on Deny", owner.shouldFoldOnAnswer(false, false, false));
-        assertTrue("Approve folds so Maya can press the app behind", owner.shouldFoldOnAnswer(true, false, false));
+        assertFalse("owner's open chat stays on Deny", owner.shouldFoldOnAnswer(false, false, false, false));
+        assertTrue("Approve folds so Maya can press the app behind", owner.shouldFoldOnAnswer(true, true, false, false));
 
         // Card opened the window, then owner started typing -> timeout does NOT fold.
         Bubble.CardFold typing = new Bubble.CardFold();
@@ -419,13 +422,321 @@ public class ApproveOneCardTest {
         typing.ownerInteracted();
         assertFalse("owner interaction keeps chat open on timeout", typing.shouldFoldOnCancel(false, false));
 
-        // Card 1 opened the window, Card 2 is waiting next -> neither timeout nor answer closes Card 2.
+        // Card 1 opened the window, Card 2 is waiting next:
+        // - timeout/cancel never closes Card 2
+        // - non-press card (settings, copy, picture, question) shows Card 2 at once without folding
+        // - approved press card folds EVEN WHEN Card 2 waits (Card 2 is held until press finishes/stops/re-asks/times out)
         Bubble.CardFold queued = new Bubble.CardFold();
         queued.cardRequestedOpen(false, true, false);
         assertFalse("next waiting card stays on timeout", queued.shouldFoldOnCancel(true, false));
-        assertFalse("next waiting card stays on Approve", queued.shouldFoldOnAnswer(true, true, false));
+        assertFalse("non-press card shows next card at once", queued.shouldFoldOnAnswer(true, false, true, false));
+        assertTrue("approved press card folds even when another card waits",
+                queued.shouldFoldOnAnswer(true, true, true, false));
         // Once Card 2 also times out with nothing left, the window opened by Card 1 folds.
         assertTrue("folds after last card times out", queued.shouldFoldOnCancel(false, false));
+    }
+
+    @Test
+    public void twoCardsWaitingHoldsCardBUntilPressStopReaskOrThreeSecondTimeout() {
+        Bubble.CardFold fold = new Bubble.CardFold();
+        fold.cardRequestedOpen(false, true, false);
+
+        // Card A (press card) approved while Card B is queued: fold now and hold Card B.
+        fold.startPressHold("card-A", null, 1000L);
+        assertTrue(fold.shouldFoldOnAnswer(true, true, true, false));
+        assertTrue(fold.holdingForPress(1500L));
+        // Another card C arriving during A's press stays queued behind the hold.
+        assertFalse("unrelated card C queues during A's press", fold.showNowOrQueue(null, 1500L));
+        assertFalse("other card's re-ask queues during A's press", fold.showNowOrQueue("card-other", 1500L));
+
+        // A finishes pressing (or is stopped / fails) -> release clears hold so Card B shows.
+        assertFalse("wrong id does not clear hold", fold.releasePressHold("card-other"));
+        assertTrue("A's release clears hold for Card B", fold.releasePressHold("card-A"));
+        assertFalse(fold.holdingForPress(1600L));
+        assertTrue(fold.showNowOrQueue(null, 1600L));
+
+        // A needs its own re-ask -> A's re-ask shows FIRST ahead of queued Card B.
+        fold.startPressHold("card-A", null, 2000L);
+        assertTrue("A's re-ask takes priority ahead of B", fold.showNowOrQueue("card-A", 2400L));
+        assertFalse("hold cleared when A's re-ask takes over", fold.holdingForPress(2400L));
+
+        // B is never lost if A takes longer than ~3 s without releasing.
+        fold.startPressHold("card-A2", null, 5000L);
+        assertTrue(fold.holdingForPress(5000L + Bubble.PRESS_HOLD_MS - 1));
+        assertFalse("hold expires at ~3 s so B is never lost", fold.holdingForPress(5000L + Bubble.PRESS_HOLD_MS));
+        assertTrue(fold.showNowOrQueue(null, 5000L + Bubble.PRESS_HOLD_MS));
+
+        // Stopping an outside session releases its press hold immediately.
+        fold.startPressHold("card-out", "outside-1", 9000L);
+        assertTrue(fold.releasePressHoldForKey("outside-1"));
+        assertFalse(fold.holdingForPress(9100L));
+    }
+
+    @Test
+    public void yesFromMayaChatScreenMovesMayaToBackThenSettlesAndPressesOnce() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+        StubNode pageInput = editBox("com.android.chrome", null, "hello alice", false);
+        StubNode chromeRoot = chromeRoot("Alice", "127.0.0.1:18991", false, pageInput);
+        StubNode mayaRoot = new StubNode();
+        mayaRoot.pkg = "app.maya";
+
+        Tools.SnapWin mayaActive = win(AccessibilityWindowInfo.TYPE_APPLICATION, 1, true, "Maya", mayaRoot);
+        Tools.SnapWin chromeActive = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Chrome", chromeRoot);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicInteger resumes = new AtomicInteger();
+        AtomicInteger reads = new AtomicInteger();
+        AtomicLong now = new AtomicLong(0);
+
+        Tools.AppReturner returner = new Tools.AppReturner() {
+            @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+            @Override public boolean resumeApp(String targetPkg) { resumes.incrementAndGet(); return true; }
+        };
+
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> {
+                    int n = reads.getAndIncrement();
+                    if (n == 0) {
+                        // Reading 0: Maya's ChatActivity is in front (by finger or by voice).
+                        return Tools.readSnap(Collections.singletonList(mayaActive),
+                                "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals);
+                    }
+                    // After moveTaskToBack: Chrome is back in front, same page and draft.
+                    return Tools.readSnap(Collections.singletonList(chromeActive),
+                            "app.maya", false, false, "Tap \u201cSend\u201d", "com.android.chrome"::equals);
+                },
+                returner,
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_RETURN_MOVE_WAIT_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals(Tools.ApproveOutcome.PRESS, check.outcome);
+        assertEquals("moved Maya task to back once", 1, moves.get());
+        assertEquals("did not relaunch app when moveTaskToBack revealed it", 0, resumes.get());
+        assertEquals("100 ms return + 100 ms settle", 200L, now.get());
+    }
+
+    @Test
+    public void yesFromHomeOrSavedFallsBackToResumeAppAndStartsSettleClockWhenAppIsInFront() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello alice",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+        Guard.ScreenSnap launcher = new Guard.ScreenSnap("com.android.launcher", "Home", null,
+                "Tap \u201cSend\u201d", null, null, true, false, false);
+        Guard.ScreenSnap settling = new Guard.ScreenSnap("com.android.chrome", "Alice", "hello",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+
+        AtomicInteger moves = new AtomicInteger();
+        AtomicReference<String> resumed = new AtomicReference<>();
+        AtomicLong now = new AtomicLong(0);
+
+        Tools.AppReturner returner = new Tools.AppReturner() {
+            @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+            @Override public boolean resumeApp(String targetPkg) { resumed.set(targetPkg); return true; }
+        };
+
+        // t=0: Maya Home/Saved in front; t=100: Launcher revealed; t=900: Chrome returns;
+        // t=900..1300: Chrome finishes settling; t=1400..1500: two matching readings -> PRESS!
+        // Total elapsed (1500 ms) exceeds 1200 ms, proving the 1.2 s settle timer started at t=900 when Chrome arrived.
+        Tools.ApproveCheck check = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> {
+                    long t = now.get();
+                    if (t < 100) return new Tools.SnapRead(false, true, false, false, Guard.ScreenSnap.unreadable(before.button));
+                    if (t < 900) return new Tools.SnapRead(false, false, true, false, launcher);
+                    if (t < 1400) return new Tools.SnapRead(false, false, true, false, settling);
+                    return new Tools.SnapRead(false, false, true, false, before);
+                },
+                returner,
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_RETURN_MOVE_WAIT_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+
+        assertEquals(Tools.ApproveOutcome.PRESS, check.outcome);
+        assertEquals(1, moves.get());
+        assertEquals("com.android.chrome", resumed.get());
+        assertEquals(1500L, now.get());
+
+        // Verify resumeAppIntent uses FLAG_ACTIVITY_NEW_TASK only (never resets or clears the target app's task).
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, Tools.RESUME_APP_FLAGS);
+        assertEquals(0, Tools.RESUME_APP_FLAGS & (Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        assertNull(Tools.resumeAppIntent(null));
+        assertTrue(TestFiles.read("src/main/java/app/maya/Tools.java").contains("launch.setFlags(RESUME_APP_FLAGS)"));
+    }
+
+    @Test
+    public void yesFromTelegramResumesCardAppAndReasksIfAppCannotReturnOrDiffers() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.whatsapp", "Alice", "hi",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, false, true);
+        Guard.ScreenSnap telegram = new Guard.ScreenSnap("org.telegram.messenger", "Bob", "yo",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, false, true);
+
+        // Case 1: Telegram is in front -> skips moveMayaToBack, resumes WhatsApp directly -> settles -> PRESS.
+        AtomicInteger moves = new AtomicInteger();
+        AtomicReference<String> resumed = new AtomicReference<>();
+        AtomicLong now = new AtomicLong(0);
+        Tools.ApproveCheck ok = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> now.get() < 200
+                        ? new Tools.SnapRead(false, false, true, false, telegram)
+                        : new Tools.SnapRead(false, false, true, false, before),
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { moves.incrementAndGet(); return true; }
+                    @Override public boolean resumeApp(String targetPkg) { resumed.set(targetPkg); return true; }
+                },
+                () -> null,
+                now::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_RETURN_MOVE_WAIT_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now::addAndGet);
+        assertEquals(Tools.ApproveOutcome.PRESS, ok.outcome);
+        assertEquals(0, moves.get());
+        assertEquals("com.whatsapp", resumed.get());
+
+        // Case 2: App cannot be brought back (resumeApp returns false) -> REASK, never presses.
+        AtomicLong now2 = new AtomicLong(0);
+        Tools.ApproveCheck cantReturn = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> new Tools.SnapRead(false, false, true, false, telegram),
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { return false; }
+                    @Override public boolean resumeApp(String targetPkg) { return false; }
+                },
+                () -> null,
+                now2::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_RETURN_MOVE_WAIT_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now2::addAndGet);
+        assertEquals(Tools.ApproveOutcome.REASK, cantReturn.outcome);
+
+        // Case 3: App comes back, but on a different screen (e.g. draft lost) -> REASK, never presses.
+        Guard.ScreenSnap emptyDraft = new Guard.ScreenSnap("com.whatsapp", "Alice", null,
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, false, true);
+        AtomicLong now3 = new AtomicLong(0);
+        Tools.ApproveCheck differed = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> now3.get() < 200
+                        ? new Tools.SnapRead(false, false, true, false, telegram)
+                        : new Tools.SnapRead(false, false, true, false, emptyDraft),
+                new Tools.AppReturner() {
+                    @Override public boolean moveMayaToBack() { return false; }
+                    @Override public boolean resumeApp(String targetPkg) { return true; }
+                },
+                () -> null,
+                now3::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_RETURN_MOVE_WAIT_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now3::addAndGet);
+        assertEquals(Tools.ApproveOutcome.REASK, differed.outcome);
+    }
+
+    @Test
+    public void notificationShadeAndSplitScreenStayAsOneVisibleReaskWithoutMovingApps() throws Exception {
+        Guard.ScreenSnap before = new Guard.ScreenSnap("com.android.chrome", "Alice", "hi",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, true, true);
+        AtomicInteger returnCalls = new AtomicInteger();
+        Tools.AppReturner returner = new Tools.AppReturner() {
+            @Override public boolean moveMayaToBack() { returnCalls.incrementAndGet(); return true; }
+            @Override public boolean resumeApp(String targetPkg) { returnCalls.incrementAndGet(); return true; }
+        };
+
+        // Notification shade over Chrome: targetActive=false, snap.app == before.app -> no app launch, REASK.
+        AtomicLong now1 = new AtomicLong(0);
+        Tools.ApproveCheck shade = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> new Tools.SnapRead(false, false, false, false, before),
+                returner,
+                () -> null,
+                now1::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_RETURN_MOVE_WAIT_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now1::addAndGet);
+        assertEquals(Tools.ApproveOutcome.REASK, shade.outcome);
+        assertEquals(0, returnCalls.get());
+
+        // Split screen with other app active: splitScreen=true -> no app launch, REASK.
+        Guard.ScreenSnap other = new Guard.ScreenSnap("org.telegram.messenger", "Bob", "yo",
+                "Tap \u201cSend\u201d", Boolean.FALSE, null, true, false, true);
+        AtomicLong now2 = new AtomicLong(0);
+        Tools.ApproveCheck split = Tools.returnAndSettleAfterApprove(
+                before,
+                () -> new Tools.SnapRead(false, false, true, true, other),
+                returner,
+                () -> null,
+                now2::get,
+                Tools.APPROVE_RETURN_MAX_MS,
+                Tools.APPROVE_RETURN_MOVE_WAIT_MS,
+                Tools.APPROVE_SETTLE_MAX_MS,
+                Tools.APPROVE_SETTLE_STEP_MS,
+                now2::addAndGet);
+        assertEquals(Tools.ApproveOutcome.REASK, split.outcome);
+        assertEquals(0, returnCalls.get());
+    }
+
+    @Test
+    public void pictureWithoutCaptionOmitsCannotReadTextWhenBoxWasFoundAndEmpty() {
+        StubNode root = new StubNode();
+        root.pkg = "com.whatsapp";
+        StubNode captionBox = editBox("com.whatsapp", "com.whatsapp:id/caption", "Add a caption...", false);
+        captionBox.showingHint = true;
+        StubNode att = new StubNode();
+        att.pkg = "com.whatsapp";
+        att.text = "Attached: photo.jpg";
+        root.add(captionBox).add(att);
+
+        Tools.SnapWin waWin = win(AccessibilityWindowInfo.TYPE_APPLICATION, 0, true, "Alice", root);
+        Tools.SnapRead read = Tools.readSnap(Collections.singletonList(waWin),
+                "app.maya", false, false, "Tap \u201cSend\u201d", p -> false);
+        assertTrue(read.snap.readable);
+        assertTrue("empty caption box was found and read", read.snap.textReadable);
+        assertNull(read.snap.text);
+        assertEquals(Boolean.TRUE, read.snap.attach);
+
+        String card = Tools.sendCardText("WhatsApp", read.snap, null);
+        assertEquals("WhatsApp\nAlice\nwith Attached: photo.jpg", card);
+        assertFalse("empty readable box must not say cannot read text", card.contains("Maya can't read the text"));
+    }
+
+    @Test
+    public void onAnswerRunsEvenIfFoldingOrHubChangedThrowsAndTypedTextIsNotCleared() throws Exception {
+        AtomicBoolean woke = new AtomicBoolean();
+        try {
+            Bubble.runThenWake(() -> {
+                throw new RuntimeException("wm relayout failed");
+            }, () -> woke.set(true));
+            fail("expected exception from beforeWake");
+        } catch (RuntimeException expected) {
+            assertEquals("wm relayout failed", expected.getMessage());
+        }
+        assertTrue("onAnswer must run in finally even when folding or hub.changed throws", woke.get());
+
+        // Collapse, expand, answerConfirm and cancelConfirm never clear the owner's chat input box.
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        for (String sig : new String[]{"void collapse() {", "void expand() {", "void cancelConfirm(",
+                "private boolean answerConfirm("}) {
+            int start = bubble.indexOf(sig);
+            int end = bubble.indexOf("\n    }", start);
+            String body = bubble.substring(start, end);
+            assertFalse(sig + " must not clear typed chat text", body.contains("putInput(\"\")") || body.contains("input.setText(\"\")"));
+        }
     }
 
     @Test
@@ -437,6 +748,7 @@ public class ApproveOneCardTest {
         int collapseAt = ac.indexOf("collapse()");
         int wakeAt = ac.indexOf("cb.onAnswer(");
         assertTrue("answerConfirm must collapse before waking waiting thread", collapseAt > 0 && wakeAt > collapseAt);
+        assertTrue("answerConfirm must use runThenWake try/finally", ac.contains("runThenWake("));
 
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         int ffi = tools.indexOf("private AccessibilityNodeInfo findFocusedInput() {");

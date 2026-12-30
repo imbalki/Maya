@@ -1031,6 +1031,8 @@ final class Guard {
         final boolean readable;
         /** True when the title came from a browser web page (never proof of a receiver). */
         final boolean pageTitle;
+        /** True when the compose/message text box was found and read (even if empty, e.g. picture without caption). */
+        final boolean textReadable;
 
         ScreenSnap(String app, String title, String text, String button, boolean attach) {
             this(app, title, text, button, Boolean.valueOf(attach), null);
@@ -1042,6 +1044,11 @@ final class Guard {
 
         ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
                    boolean readable, boolean pageTitle) {
+            this(app, title, text, button, attach, attachName, readable, pageTitle, cleanText(text) != null);
+        }
+
+        ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
+                   boolean readable, boolean pageTitle, boolean textReadable) {
             this.app = blankToNull(app);
             this.title = blankToNull(title);
             this.text = blankToNull(text);
@@ -1050,16 +1057,18 @@ final class Guard {
             this.attachName = blankToNull(attachName);
             this.readable = readable && this.app != null;
             this.pageTitle = pageTitle;
+            this.textReadable = textReadable || this.text != null;
         }
 
         static ScreenSnap unreadable(String button) {
-            return new ScreenSnap(null, null, null, button, null, null, false, false);
+            return new ScreenSnap(null, null, null, button, null, null, false, false, false);
         }
 
         boolean same(ScreenSnap o) {
             if (!readable || o == null || !o.readable || app == null || o.app == null) return false;
             return fieldEq(app, o.app) && fieldEq(title, o.title) && pageTitle == o.pageTitle
-                    && fieldEq(text, o.text) && fieldEq(button, o.button)
+                    && fieldEq(text, o.text) && textReadable == o.textReadable
+                    && fieldEq(button, o.button)
                     && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName);
         }
 
@@ -1068,7 +1077,7 @@ final class Guard {
             boolean afterReadable = o != null && o.readable;
             boolean appDiff = o == null || !fieldEq(app, o.app);
             boolean titleDiff = o == null || !fieldEq(title, o.title) || pageTitle != o.pageTitle;
-            boolean textDiff = o == null || !fieldEq(text, o.text);
+            boolean textDiff = o == null || !fieldEq(text, o.text) || textReadable != o.textReadable;
             boolean buttonDiff = o == null || !fieldEq(button, o.button);
             boolean attachDiff = o == null || !java.util.Objects.equals(attach, o.attach);
             boolean attachNameDiff = o == null || !fieldEq(attachName, o.attachName);
@@ -1108,7 +1117,8 @@ final class Guard {
     /**
      * Text for a send approval card: app or site once (omitted when missing), page title (in a browser, never
      * proof of a receiver) and receiver (or unknownWho when missing, identical to place, or only a web page title),
-     * quoted text (or unknownText when unreadable), and attachment line.
+     * quoted text (or unknownText when the box could not be read; omitted when the box was found and is empty),
+     * and attachment line.
      */
     static String sendCardText(String place, ScreenSnap s, String quote,
                                String unknownWho, String withAttach, String unknownAttach) {
@@ -1131,7 +1141,7 @@ final class Guard {
         }
         String q = cleanText(quote);
         if (q != null) b.append('\n').append(q);
-        else if (unknownText != null) b.append('\n').append(unknownText);
+        else if (unknownText != null && (s == null || !s.textReadable)) b.append('\n').append(unknownText);
         if (s != null && Boolean.TRUE.equals(s.attach)) {
             String att = cleanText(s.attachName);
             b.append('\n').append(att != null ? "with " + att : withAttach);

@@ -3229,6 +3229,7 @@ final class Tools {
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
             return tapPoint(a.getInt("x"), a.getInt("y"), longPress);
         } finally {
+            releasePressHold();
             passThrough(false);
         }
     }
@@ -3290,6 +3291,7 @@ final class Tools {
         tapping(hit);
         String beforeDraft = sendDraft();
         boolean ok = gesture(at(x, y), longPress ? 700 : 60);
+        releasePressHold();
         Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
         return tapped(ok, longPress, x, y, was, key, cx, cy, screen);
     }
@@ -3403,6 +3405,7 @@ final class Tools {
             String beforeDraft = sendDraft();
             long from = android.os.SystemClock.elapsedRealtime();
             boolean ok = aim.own.performAction(longPress ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
+            releasePressHold();
             pace(PRESS, from);
             if (!ok) return "Not tapped: this element doesn't take a direct click" + (aim.cover == null ? "" : ", and something lies over it")
                     + ". Scroll it to the middle of the screen, or try another route.";
@@ -3419,6 +3422,7 @@ final class Tools {
         }
         String beforeDraft = sendDraft();
         boolean ok = gesture(at(aim.x, aim.y), longPress ? 700 : 60);
+        releasePressHold();
         Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
         return tapped(ok, longPress, aim.x, aim.y, print, key, aim.x, aim.y, screen);
     }
@@ -3941,16 +3945,47 @@ final class Tools {
         }
     }
 
+    static final long APPROVE_RETURN_MAX_MS = 1500;
+    static final long APPROVE_RETURN_MOVE_WAIT_MS = 400;
     static final long APPROVE_SETTLE_MAX_MS = 1200;
     static final long APPROVE_SETTLE_STEP_MS = 100;
 
-    /** One look at windows: whether Maya's window (or focus block) is still in front, and the target app's ScreenSnap. */
+    /** Approved press card holding the next queued card on this thread until the press finishes/stops/re-asks. */
+    private static final ThreadLocal<String> PRESS_HOLD = new ThreadLocal<>();
+    /** Next recursive guardAction card is a re-ask of this approved card id (takes priority ahead of queued cards). */
+    private static final ThreadLocal<String> NEXT_REASK = new ThreadLocal<>();
+
+    private void releasePressHold() {
+        NEXT_REASK.remove();
+        String holdId = PRESS_HOLD.get();
+        PRESS_HOLD.remove();
+        if (holdId != null && svc != null) {
+            svc.runOnMain(() -> {
+                if (svc.bubble() != null) svc.bubble().releasePressHold(holdId);
+            });
+        }
+    }
+
+    /** One look at windows: whether Maya's overlay/app or focus block is in front, and the target app's ScreenSnap. */
     static final class SnapRead {
+        final boolean mayaOverlayInFront;
+        final boolean mayaAppInFront;
+        final boolean targetActive;
+        final boolean splitScreen;
         final boolean mayaInFront;
         final Guard.ScreenSnap snap;
 
         SnapRead(boolean mayaInFront, Guard.ScreenSnap snap) {
-            this.mayaInFront = mayaInFront;
+            this(mayaInFront, false, !mayaInFront, false, snap);
+        }
+
+        SnapRead(boolean mayaOverlayInFront, boolean mayaAppInFront, boolean targetActive, boolean splitScreen,
+                 Guard.ScreenSnap snap) {
+            this.mayaOverlayInFront = mayaOverlayInFront;
+            this.mayaAppInFront = mayaAppInFront;
+            this.targetActive = targetActive;
+            this.splitScreen = splitScreen;
+            this.mayaInFront = mayaOverlayInFront || mayaAppInFront || !targetActive;
             this.snap = snap;
         }
     }
@@ -3973,6 +4008,89 @@ final class Tools {
         void sleep(long ms) throws InterruptedException;
     }
 
+    /** Brings the card's app back to front when Maya's screen or another app is up, without starting it anew. */
+    interface AppReturner {
+        boolean moveMayaToBack();
+        boolean resumeApp(String targetPkg);
+    }
+
+    /**
+     * After APPROVED: if Maya's own screen (ChatActivity, Home, Saved, etc.) or another app (e.g. Telegram) is in
+     * front, bring the card's app back to front in place within maxReturnMs; once that app is in front, start the
+     * ~1.2 s settle clock and compare with what the card showed. Stop at any point aborts with no press.
+     */
+    static ApproveCheck returnAndSettleAfterApprove(Guard.ScreenSnap before,
+                                                    java.util.function.Supplier<SnapRead> reader,
+                                                    AppReturner returner,
+                                                    java.util.function.Supplier<String> stopCheck,
+                                                    java.util.function.LongSupplier clock,
+                                                    long maxReturnMs, long moveWaitMs,
+                                                    long maxSettleMs, long stepMs,
+                                                    Sleeper sleeper) throws InterruptedException {
+        if (before == null || !before.readable || before.app == null) {
+            return settleAfterApprove(before, reader, stopCheck, clock, maxSettleMs, stepMs, sleeper);
+        }
+        String stop = stopCheck.get();
+        if (stop != null) return new ApproveCheck(ApproveOutcome.STOPPED, Guard.ScreenSnap.unreadable(before.button), stop);
+
+        SnapRead first = reader.get();
+        boolean needsReturn = returner != null && first != null && !first.splitScreen && (
+                first.mayaAppInFront
+                        || (first.snap != null && first.snap.readable && !before.app.equals(first.snap.app))
+                        || (!first.mayaOverlayInFront && (first.snap == null || !first.snap.readable))
+        );
+        if (!needsReturn) {
+            return settleAfterApprove(before, reader, stopCheck, clock, maxSettleMs, stepMs, sleeper, first);
+        }
+
+        long returnDeadline = clock.getAsLong() + maxReturnMs;
+        boolean movedMaya = false;
+        long movedMayaAt = 0;
+        boolean resumedApp = false;
+        SnapRead cur = first;
+        while (true) {
+            stop = stopCheck.get();
+            if (stop != null) {
+                return new ApproveCheck(ApproveOutcome.STOPPED,
+                        cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, stop);
+            }
+            if (cur != null && !cur.mayaOverlayInFront && !cur.mayaAppInFront && cur.targetActive
+                    && cur.snap != null && cur.snap.readable && before.app.equals(cur.snap.app)) {
+                return settleAfterApprove(before, reader, stopCheck, clock, maxSettleMs, stepMs, sleeper, cur);
+            }
+            long now = clock.getAsLong();
+            if (cur != null && cur.mayaAppInFront && !movedMaya) {
+                movedMaya = true;
+                movedMayaAt = now;
+                boolean moved = returner.moveMayaToBack();
+                if (!moved && !resumedApp) {
+                    resumedApp = true;
+                    if (!returner.resumeApp(before.app)) {
+                        return new ApproveCheck(ApproveOutcome.REASK,
+                                cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, null);
+                    }
+                }
+            } else if (!resumedApp && (
+                    !movedMaya
+                            || (cur != null && !cur.mayaAppInFront && !cur.mayaOverlayInFront && cur.targetActive
+                            && cur.snap != null && cur.snap.readable && !before.app.equals(cur.snap.app))
+                            || (now - movedMayaAt >= moveWaitMs))) {
+                resumedApp = true;
+                if (!returner.resumeApp(before.app)) {
+                    return new ApproveCheck(ApproveOutcome.REASK,
+                            cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, null);
+                }
+            }
+            long left = returnDeadline - clock.getAsLong();
+            if (left <= 0) {
+                return new ApproveCheck(ApproveOutcome.REASK,
+                        cur == null || cur.snap == null ? Guard.ScreenSnap.unreadable(before.button) : cur.snap, null);
+            }
+            sleeper.sleep(Math.min(stepMs, left));
+            cur = reader.get();
+        }
+    }
+
     /**
      * After APPROVED: wait, at most maxWaitMs (~1.2 s), until Maya's window is gone and two readable readings
      * stepMs (100 ms) apart are the same, then compare with what the card showed. Stop during the wait stops at once.
@@ -3982,15 +4100,26 @@ final class Tools {
                                            java.util.function.Supplier<String> stopCheck,
                                            java.util.function.LongSupplier clock,
                                            long maxWaitMs, long stepMs, Sleeper sleeper) throws InterruptedException {
+        return settleAfterApprove(before, reader, stopCheck, clock, maxWaitMs, stepMs, sleeper, null);
+    }
+
+    static ApproveCheck settleAfterApprove(Guard.ScreenSnap before,
+                                           java.util.function.Supplier<SnapRead> reader,
+                                           java.util.function.Supplier<String> stopCheck,
+                                           java.util.function.LongSupplier clock,
+                                           long maxWaitMs, long stepMs, Sleeper sleeper,
+                                           SnapRead initialRead) throws InterruptedException {
         long deadline = clock.getAsLong() + maxWaitMs;
         Guard.ScreenSnap prev = null;
         Guard.ScreenSnap last = Guard.ScreenSnap.unreadable(before == null ? null : before.button);
         boolean lastMayaInFront = true;
         boolean settled = false;
+        SnapRead pending = initialRead;
         while (true) {
             String stop = stopCheck.get();
             if (stop != null) return new ApproveCheck(ApproveOutcome.STOPPED, last, stop);
-            SnapRead read = reader.get();
+            SnapRead read = pending != null ? pending : reader.get();
+            pending = null;
             lastMayaInFront = read == null || read.mayaInFront;
             last = read == null || read.snap == null
                     ? Guard.ScreenSnap.unreadable(before == null ? null : before.button) : read.snap;
@@ -4013,6 +4142,51 @@ final class Tools {
             return new ApproveCheck(ApproveOutcome.REASK, last, null);
         }
         return new ApproveCheck(ApproveOutcome.PRESS, last, null);
+    }
+
+    /** Flags to bring an already-running app back to front in place (never RESET_TASK_IF_NEEDED or CLEAR_TOP). */
+    static final int RESUME_APP_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK;
+
+    /** Intent to bring an already-running app back to front in place (never RESET_TASK_IF_NEEDED or CLEAR_TOP). */
+    static Intent resumeAppIntent(Intent launch) {
+        if (launch == null) return null;
+        launch.setFlags(RESUME_APP_FLAGS);
+        return launch;
+    }
+
+    private boolean moveMayaToBack() {
+        LeaveSpeech.mayaActing();
+        HandBack.act();
+        final boolean[] moved = {false};
+        final CountDownLatch done = new CountDownLatch(1);
+        svc.runOnMain(() -> {
+            try {
+                moved[0] = Screen.moveToBack();
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await(300, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return moved[0];
+    }
+
+    private boolean resumeApp(String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.equals(svc.getPackageName())) return false;
+        try {
+            Intent launch = resumeAppIntent(svc.getPackageManager().getLaunchIntentForPackage(pkg));
+            if (launch == null) return false;
+            CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+            LeaveSpeech.mayaActing();
+            HandBack.act();
+            svc.startActivity(launch);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private boolean bubbleUp() {
@@ -4082,20 +4256,26 @@ final class Tools {
     static SnapRead readSnap(List<SnapWin> windows, String mayaPkg,
                              boolean bubbleUp, boolean ownDisplay, String button,
                              java.util.function.Predicate<String> isBrowser) {
-        boolean mayaInFront = !ownDisplay && bubbleUp;
+        boolean mayaOverlay = !ownDisplay && bubbleUp;
+        boolean mayaApp = false;
+        boolean splitScreen = false;
         SnapWin target = null;
         String targetPkg = null;
         if (windows != null) {
             for (SnapWin w : windows) {
                 if (w == null) continue;
+                if (w.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER) {
+                    splitScreen = true;
+                    continue;
+                }
                 if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
-                    if (w.active) mayaInFront = true;
+                    if (w.active) mayaOverlay = true;
                     continue;
                 }
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 String pkg = w.root == null || w.root.getPackageName() == null ? null : w.root.getPackageName().toString();
                 if (mayaPkg != null && mayaPkg.equals(pkg)) {
-                    if (w.active) mayaInFront = true;
+                    if (w.active) mayaApp = true;
                     continue;
                 }
                 if (target == null
@@ -4106,11 +4286,9 @@ final class Tools {
                 }
             }
         }
-        if (!ownDisplay && target != null && !target.active) {
-            mayaInFront = true;
-        }
+        boolean targetActive = ownDisplay || (target != null && target.active);
         if (target == null || target.root == null || targetPkg == null) {
-            return new SnapRead(mayaInFront, Guard.ScreenSnap.unreadable(button));
+            return new SnapRead(mayaOverlay, mayaApp, false, splitScreen, Guard.ScreenSnap.unreadable(button));
         }
         boolean browserApp = isBrowser != null && isBrowser.test(targetPkg);
         String winTitle = Guard.cleanText(target.title);
@@ -4119,8 +4297,8 @@ final class Tools {
         AccessibilityNodeInfo field = findComposeInput(target.root, browserApp);
         String text = draftFrom(field);
         AttachSeen att = composeAttachFrom(field);
-        return new SnapRead(mayaInFront,
-                new Guard.ScreenSnap(targetPkg, title, text, button, att.present, att.name, true, browserApp));
+        return new SnapRead(mayaOverlay, mayaApp, targetActive, splitScreen,
+                new Guard.ScreenSnap(targetPkg, title, text, button, att.present, att.name, true, browserApp, field != null));
     }
 
     /** Visible WebView title inside root (text, else description), or null. */
@@ -4433,6 +4611,7 @@ final class Tools {
         waits();
         MayaCards.next(must == null && send ? MayaCards.Action.MESSAGE : Guard.cardKind(must));
         if (ord != null && Guard.ordinary(must, send, null)) {
+            NEXT_REASK.remove();
             java.util.List<String> options = new java.util.ArrayList<>();
             options.add(svc.getString(R.string.card_just_this_time));
             if (!ord.named) {
@@ -4468,27 +4647,50 @@ final class Tools {
             return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "
                     + "ask the user what they want.";
         }
+        if (snap) {
+            MayaCards.pressAfterApprove(true);
+            String reask = NEXT_REASK.get();
+            NEXT_REASK.remove();
+            if (reask != null) MayaCards.reaskOf(reask);
+        } else {
+            NEXT_REASK.remove();
+        }
         String answer = ask(summary, send, what);
+        String holdId = MayaService.takeLastPressCardId();
+        if (holdId != null) PRESS_HOLD.set(holdId);
         if (must == Guard.Must.SEND || send) Guard.sendCardShown();
         if (answer.startsWith("APPROVED")) {
             String stop = stopReason();
-            if (stop != null) return stop;
+            if (stop != null) {
+                releasePressHold();
+                return stop;
+            }
             if (before != null) {
                 passThrough(true);
-                ApproveCheck check = settleAfterApprove(before, () -> readSnap(what),
+                AppReturner returner = ownDisplay() ? null : new AppReturner() {
+                    @Override public boolean moveMayaToBack() { return Tools.this.moveMayaToBack(); }
+                    @Override public boolean resumeApp(String targetPkg) { return Tools.this.resumeApp(targetPkg); }
+                };
+                ApproveCheck check = returnAndSettleAfterApprove(before, () -> readSnap(what), returner,
                         this::stopReason, android.os.SystemClock::elapsedRealtime,
+                        APPROVE_RETURN_MAX_MS, APPROVE_RETURN_MOVE_WAIT_MS,
                         APPROVE_SETTLE_MAX_MS, APPROVE_SETTLE_STEP_MS, Thread::sleep);
-                if (check.outcome == ApproveOutcome.STOPPED) return check.stopReason;
+                if (check.outcome == ApproveOutcome.STOPPED) {
+                    releasePressHold();
+                    return check.stopReason;
+                }
                 if (check.outcome == ApproveOutcome.REASK) {
                     android.util.Log.i("MayaGuard", before.diffLog(check.after));
                     Guard.log("screen_changed", "ask");
                     String nextDetail = (must == Guard.Must.PAY || must == Guard.Must.DELETE)
                             ? (check.after != null && check.after.readable ? check.after.text : null) : detail;
+                    NEXT_REASK.set(PRESS_HOLD.get());
                     return guardAction(what, card, nextDetail, send, byRule, otherRisk, must, match, ord);
                 }
             }
             return null;
         }
+        releasePressHold();
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         return "BLOCKED by Maya's safety rule: the user did not approve “" + what + "”. Don't retry it; "
                 + "ask the user what they want.";
@@ -4671,13 +4873,23 @@ final class Tools {
             String blocked = search ? null
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
-            if (blocked != null) return result + " Not sent: " + blocked;
+            if (blocked != null) {
+                releasePressHold();
+                return result + " Not sent: " + blocked;
+            }
             String beforeDraft = sendDraft();
-            Thread.sleep(150);
-            HandBack.act();
-            CharSequence sendsIn = target.getPackageName();
-            String before = screenPrint();
-            boolean sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+            boolean sent;
+            String before;
+            CharSequence sendsIn;
+            try {
+                Thread.sleep(150);
+                HandBack.act();
+                sendsIn = target.getPackageName();
+                before = screenPrint();
+                sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+            } finally {
+                releasePressHold();
+            }
             if (sent) {
                 used(sendsIn);
                 settle(before, false, Settle.APPEAR_MS); // the screen given with the answer is the one it led to

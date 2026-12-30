@@ -1546,6 +1546,15 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return answer;
     }
 
+    /** Card id of the last press-after-approve card shown on this tool thread, for releasing/re-asking the press hold. */
+    private static final ThreadLocal<String> LAST_PRESS_CARD_ID = new ThreadLocal<>();
+
+    static String takeLastPressCardId() {
+        String id = LAST_PRESS_CARD_ID.get();
+        LAST_PRESS_CARD_ID.remove();
+        return id;
+    }
+
     /**
      * Shows an approval card and waits for its answer, at most waitMs (TIMED_OUT, or sooner when the agent stops
      * waiting) or until stale turns true (STALE); the card is then taken down. countdown: seconds after which it
@@ -1579,9 +1588,14 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final boolean phoneOnly = WebDevices.cardShown(text); // (before it shows: a paired browser never sees it)
         final String cardId = CardAnswer.newCardId();
         final MayaCards.Action action = MayaCards.takeNext();
+        final boolean pressAfterApprove = MayaCards.takePressAfterApprove();
+        final String reaskOf = MayaCards.takeReaskOf();
         final int cd = VoiceAnswers.countdownMayApprove(action, countdown, Triggers.ruleRun(chat)) ? countdown : 0;
         final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
-        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless, say));
+        if (pressAfterApprove) LAST_PRESS_CARD_ID.set(cardId);
+        else LAST_PRESS_CARD_ID.remove();
+        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless, say,
+                pressAfterApprove, reaskOf));
         Triggers.approvalShown(this, cardId, chat, text, cd,
                 VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), null, from, action);
         cardsOpen(chat, 1);

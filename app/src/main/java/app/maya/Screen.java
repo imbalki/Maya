@@ -54,6 +54,20 @@ abstract class Screen extends Activity {
         return front;
     }
 
+    /** Moves Maya's foreground task behind the previous app without finishing Maya's screens. Main thread. */
+    static boolean moveToBack() {
+        Activity a = front;
+        if (a != null && !a.isFinishing() && !a.isDestroyed()) {
+            return a.moveTaskToBack(true);
+        }
+        for (Activity c : COUNTED.keySet()) {
+            if (c != null && !c.isFinishing() && !c.isDestroyed()) {
+                return c.moveTaskToBack(true);
+            }
+        }
+        return false;
+    }
+
     static void activityResumed(Activity a) {
         if (a != null && COUNTED.containsKey(a)) front = a;
         if (a instanceof ChatActivity) bubbleFollows(0); // it stays off the full chat (see Bubble.applyEnabled)
