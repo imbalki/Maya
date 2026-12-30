@@ -121,6 +121,71 @@ final class Bubble implements ChatHub.Listener {
     private EditText input;
 
     private boolean expanded, running, passThrough, showingList;
+    private final CardFold cardFold = new CardFold();
+
+    /**
+     * Tracks whether the floating panel was opened by a card (not by the owner) so answering folds before waking the
+     * waiting thread, and cancelling/timing out folds only a window opened by the card without closing the owner's
+     * open chat, typed text or a next waiting card.
+     */
+    static final class CardFold {
+        boolean expanded;
+        boolean openedByCard;
+        boolean openUnlockedForCard;
+
+        void ownerOpened() {
+            expanded = true;
+            openedByCard = false;
+            openUnlockedForCard = false;
+        }
+
+        void cardRequestedOpen(boolean wasExpanded, boolean nowExpanded, boolean queuedForUnlock) {
+            expanded = nowExpanded;
+            if (!wasExpanded) {
+                if (nowExpanded) {
+                    openedByCard = true;
+                    openUnlockedForCard = false;
+                } else if (queuedForUnlock) {
+                    openUnlockedForCard = true;
+                }
+            }
+        }
+
+        void unlocked(boolean wasExpanded, boolean nowExpanded, boolean hasPendingCard) {
+            boolean forCard = openUnlockedForCard;
+            openUnlockedForCard = false;
+            expanded = nowExpanded;
+            if (!wasExpanded && nowExpanded && forCard && hasPendingCard) openedByCard = true;
+        }
+
+        void ownerInteracted() {
+            openedByCard = false;
+            openUnlockedForCard = false;
+        }
+
+        void collapsed() {
+            expanded = false;
+            openedByCard = false;
+            openUnlockedForCard = false;
+        }
+
+        /** After a card is answered (after showNext): fold before waking the waiting thread when safe. */
+        boolean shouldFoldOnAnswer(boolean approved, boolean hasNextCard, boolean hasTypedText) {
+            if (!expanded || hasNextCard) return false;
+            if (approved) return true;
+            return openedByCard && !hasTypedText;
+        }
+
+        /** After a card is cancelled or timed out (after showNext): fold only if the card itself opened the window. */
+        boolean shouldFoldOnCancel(boolean hasNextCard, boolean hasTypedText) {
+            if (!expanded || hasNextCard || hasTypedText) return false;
+            return openedByCard;
+        }
+    }
+
+    private boolean hasTypedText() {
+        return input != null && !input.getText().toString().trim().isEmpty();
+    }
     private int imeTop;
     private ConfirmCallback pendingConfirm;
     /** A card that waits its turn behind the one shown (another chat asked meanwhile). */
@@ -809,7 +874,10 @@ final class Bubble implements ChatHub.Listener {
             updatePaste();
         });
         input.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) CodexLive.stopSpeech();
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                CodexLive.stopSpeech();
+                if (!changing) cardFold.ownerInteracted();
+            }
             return false;
         });
         root.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
@@ -893,7 +961,10 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void afterTextChanged(android.text.Editable e) {
                 // the person's own typing (not Maya's restored draft, dictated words or dots)
-                if (!settingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech();
+                if (!settingInput && !manualMic.mayaWriting()) {
+                    CodexLive.stopSpeech();
+                    if (!changing && !e.toString().trim().isEmpty()) cardFold.ownerInteracted();
+                }
                 showUnsent(); // (another chat's box shown, or words set aside)
                 paintSend.run();
             }
@@ -1299,6 +1370,7 @@ final class Bubble implements ChatHub.Listener {
         Sessions.Session call = CodexLive.session(); // during a live call the bubble opens its chat (unless a chat
         if (call != null && call != sessions.current && pendingConfirm == null) hub.select(call); // asks for an OK)
         expanded = true;
+        cardFold.expanded = true;
         svc.marks().setPanelOpen(true);
         root.setVisibility(View.VISIBLE);
         badge.setVisibility(View.GONE);
@@ -1355,6 +1427,7 @@ final class Bubble implements ChatHub.Listener {
         boolean bar = manualMic.interrupt();
         if ((!bar || !manualMic.listensNow()) && Voice.listening()) Voice.interruptListening();
         expanded = false;
+        cardFold.collapsed();
         closeMessageMenu();
         root.removeCallbacks(stripTick);
         svc.marks().setPanelOpen(false);
@@ -1501,7 +1574,11 @@ final class Bubble implements ChatHub.Listener {
         applyEnabled();
         boolean open = openUnlocked;
         openUnlocked = false;
-        if (!on && open) expand();
+        if (!on && open) {
+            boolean wasOpen = expanded;
+            expand();
+            cardFold.unlocked(wasOpen, expanded, pendingConfirm != null);
+        }
     }
 
     /** The panel was asked for while the phone was locked (see expand). */
@@ -3440,11 +3517,11 @@ final class Bubble implements ChatHub.Listener {
             hub.note(cardChat, Kind.STEP, svc.getString(asking ? R.string.card_note_answered : R.string.card_note_change_requested,
                     clip(DirectRules.noted(card.action, null, change), 80)));
         }
-        cb.onAnswer(new CardAnswer.Answer(false, change, origin));
         refreshStatus();
-        collapse();
-        hub.changed();
         showNext();
+        if (cardFold.shouldFoldOnAnswer(true, pendingConfirm != null, hasTypedText())) collapse();
+        hub.changed();
+        cb.onAnswer(new CardAnswer.Answer(false, change, origin));
         return true;
     }
 
@@ -3563,11 +3640,11 @@ final class Bubble implements ChatHub.Listener {
         if (cardChat != null && !"opencode".equals(cardChat.backend)) {
             hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_auto_approved, confirmText.getText().toString().trim()));
         }
-        if (cb != null) cb.onAutoApproved();
         refreshStatus();
-        collapse();
-        hub.changed();
         showNext();
+        if (cardFold.shouldFoldOnAnswer(true, pendingConfirm != null, hasTypedText())) collapse();
+        hub.changed();
+        if (cb != null) cb.onAutoApproved();
     }
 
     /**
@@ -3686,7 +3763,11 @@ final class Bubble implements ChatHub.Listener {
         if (!open) collapse(); // the screen stays free for the step; the pill asks
         // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41)
         // and not over a Maya screen that itself shows the waiting card (Chats list, Activity, task banner, Settings)
-        else if (!hub.onScreen(cardChat) && !(hidingInMaya() && waitingVisibleOnTop(cardChat))) expand();
+        else if (!hub.onScreen(cardChat) && !(hidingInMaya() && waitingVisibleOnTop(cardChat))) {
+            boolean wasOpen = expanded;
+            expand();
+            cardFold.cardRequestedOpen(wasOpen, expanded, openUnlocked);
+        }
         // on the lock screen the card waits out of sight (a notification says so): approving needs the phone unlocked
         applyEnabled();
         if (card.countdown > 0) startCountdown(card.countdown);
@@ -3926,6 +4007,7 @@ final class Bubble implements ChatHub.Listener {
         refreshStatus();
         hub.changed();
         showNext();
+        if (cardFold.shouldFoldOnCancel(pendingConfirm != null, hasTypedText())) collapse();
     }
 
     private Button optionButton(String label, boolean muted, View.OnClickListener onClick) {
@@ -3965,11 +4047,11 @@ final class Bubble implements ChatHub.Listener {
         if (cardChat != null && !"opencode".equals(cardChat.backend)) {
             hub.note(cardChat, Kind.STEP, svc.getString(R.string.card_note_answered, clip(DirectRules.noted(card.action, card.options, option), 80)));
         }
-        cb.onAnswer(new CardAnswer.Answer(true, option, origin));
         refreshStatus();
-        collapse();
-        hub.changed();
         showNext();
+        if (cardFold.shouldFoldOnAnswer(true, pendingConfirm != null, hasTypedText())) collapse();
+        hub.changed();
+        cb.onAnswer(new CardAnswer.Answer(true, option, origin));
         return true;
     }
 
@@ -4014,11 +4096,11 @@ final class Bubble implements ChatHub.Listener {
                     : approved ? svc.getString(R.string.card_note_approved, confirmText.getText().toString().trim())
                     : svc.getString(R.string.card_note_denied));
         }
-        cb.onAnswer(new CardAnswer.Answer(approved, null, origin));
         refreshStatus();
-        collapse();
-        hub.changed();
         showNext();
+        if (cardFold.shouldFoldOnAnswer(approved, pendingConfirm != null, hasTypedText())) collapse();
+        hub.changed();
+        cb.onAnswer(new CardAnswer.Answer(approved, null, origin));
         return true;
     }
 

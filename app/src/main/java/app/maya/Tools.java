@@ -3922,9 +3922,12 @@ final class Tools {
         }
     }
 
-    /** The text about to be sent, from the field being typed in (it can take a walk of the screen), or null. */
+    /** The text about to be sent, from the target app's compose/page text box (never a browser's address bar), or null. */
     private String draft() {
-        AccessibilityNodeInfo field = findFocusedInput();
+        return draftFrom(findComposeInput());
+    }
+
+    static String draftFrom(AccessibilityNodeInfo field) {
         CharSequence text = field == null || field.isShowingHintText() ? null : field.getText();
         return text == null ? null : text.toString();
     }
@@ -3938,21 +3941,274 @@ final class Tools {
         }
     }
 
-    /** App, window title, draft and button as this screen shows them now. */
-    private Guard.ScreenSnap screenSnap(String button) {
-        String title = null;
-        for (AccessibilityWindowInfo w : windows()) {
-            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
-                    || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
-            CharSequence wt = w.getTitle();
-            if (wt != null && (title == null || w.isActive())) title = wt.toString();
+    static final long APPROVE_SETTLE_MAX_MS = 1200;
+    static final long APPROVE_SETTLE_STEP_MS = 100;
+
+    /** One look at windows: whether Maya's window (or focus block) is still in front, and the target app's ScreenSnap. */
+    static final class SnapRead {
+        final boolean mayaInFront;
+        final Guard.ScreenSnap snap;
+
+        SnapRead(boolean mayaInFront, Guard.ScreenSnap snap) {
+            this.mayaInFront = mayaInFront;
+            this.snap = snap;
         }
-        AttachSeen att = composeAttach();
-        return new Guard.ScreenSnap(frontPkg(), title, draft(), button, att.present, att.name);
+    }
+
+    enum ApproveOutcome { PRESS, REASK, STOPPED }
+
+    static final class ApproveCheck {
+        final ApproveOutcome outcome;
+        final Guard.ScreenSnap after;
+        final String stopReason;
+
+        ApproveCheck(ApproveOutcome outcome, Guard.ScreenSnap after, String stopReason) {
+            this.outcome = outcome;
+            this.after = after;
+            this.stopReason = stopReason;
+        }
+    }
+
+    interface Sleeper {
+        void sleep(long ms) throws InterruptedException;
+    }
+
+    /**
+     * After APPROVED: wait, at most maxWaitMs (~1.2 s), until Maya's window is gone and two readable readings
+     * stepMs (100 ms) apart are the same, then compare with what the card showed. Stop during the wait stops at once.
+     */
+    static ApproveCheck settleAfterApprove(Guard.ScreenSnap before,
+                                           java.util.function.Supplier<SnapRead> reader,
+                                           java.util.function.Supplier<String> stopCheck,
+                                           java.util.function.LongSupplier clock,
+                                           long maxWaitMs, long stepMs, Sleeper sleeper) throws InterruptedException {
+        long deadline = clock.getAsLong() + maxWaitMs;
+        Guard.ScreenSnap prev = null;
+        Guard.ScreenSnap last = Guard.ScreenSnap.unreadable(before == null ? null : before.button);
+        boolean lastMayaInFront = true;
+        boolean settled = false;
+        while (true) {
+            String stop = stopCheck.get();
+            if (stop != null) return new ApproveCheck(ApproveOutcome.STOPPED, last, stop);
+            SnapRead read = reader.get();
+            lastMayaInFront = read == null || read.mayaInFront;
+            last = read == null || read.snap == null
+                    ? Guard.ScreenSnap.unreadable(before == null ? null : before.button) : read.snap;
+            if (!lastMayaInFront && last.readable) {
+                if (prev != null && prev.same(last)) {
+                    settled = true;
+                    break;
+                }
+                prev = last;
+            } else {
+                prev = null;
+            }
+            long left = deadline - clock.getAsLong();
+            if (left <= 0) break;
+            sleeper.sleep(Math.min(stepMs, left));
+        }
+        String stop = stopCheck.get();
+        if (stop != null) return new ApproveCheck(ApproveOutcome.STOPPED, last, stop);
+        if (!settled || lastMayaInFront || before == null || !before.same(last)) {
+            return new ApproveCheck(ApproveOutcome.REASK, last, null);
+        }
+        return new ApproveCheck(ApproveOutcome.PRESS, last, null);
+    }
+
+    private boolean bubbleUp() {
+        return svc.bubble() != null && (svc.bubble().expanded() || svc.bubble().confirming());
+    }
+
+    private String stopReason() {
+        String revoked = svc.controlRevoked();
+        if (revoked != null) return revoked;
+        String stopped = stoppedNow();
+        if (stopped != null) return stopped;
+        if (McpServer.over(McpServer.CALLER_RUN.get())) {
+            return "The user stopped this task. Don't press anything.";
+        }
+        java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
+        if (gone != null && gone.getAsBoolean()) {
+            return "Stopped: the caller is no longer waiting.";
+        }
+        if (!background() && svc.paused()) {
+            return "Not tapped: the user has the phone now.";
+        }
+        return null;
+    }
+
+    /** Plain-Java view of one window for single-pass screenSnap selection (and JVM tests). */
+    static final class SnapWin {
+        final int type;
+        final int layer;
+        final boolean active;
+        final String title;
+        final AccessibilityNodeInfo root;
+
+        SnapWin(int type, int layer, boolean active, String title, AccessibilityNodeInfo root) {
+            this.type = type;
+            this.layer = layer;
+            this.active = active;
+            this.title = title;
+            this.root = root;
+        }
+    }
+
+    /** App, window title, draft and button read once from the target app's own window. */
+    private Guard.ScreenSnap screenSnap(String button) {
+        return readSnap(button).snap;
+    }
+
+    private SnapRead readSnap(String button) {
+        List<AccessibilityWindowInfo> raw = windows();
+        List<SnapWin> list = new ArrayList<>(raw == null ? 0 : raw.size());
+        if (raw != null) {
+            for (AccessibilityWindowInfo w : raw) {
+                if (w == null) continue;
+                int type = w.getType();
+                AccessibilityNodeInfo r = type == AccessibilityWindowInfo.TYPE_APPLICATION ? FreshTree.root(w) : null;
+                CharSequence wt = w.getTitle();
+                list.add(new SnapWin(type, w.getLayer(), w.isActive(), wt == null ? null : wt.toString(), r));
+            }
+        }
+        return readSnap(list, svc.getPackageName(), bubbleUp(), ownDisplay(), button,
+                pkg -> Guard.browser(svc, pkg));
+    }
+
+    /**
+     * Reads once from the target app's own TYPE_APPLICATION window, ignoring Maya's window, the keyboard and
+     * system windows. Unreadable target windows return ScreenSnap.unreadable.
+     */
+    static SnapRead readSnap(List<SnapWin> windows, String mayaPkg,
+                             boolean bubbleUp, boolean ownDisplay, String button,
+                             java.util.function.Predicate<String> isBrowser) {
+        boolean mayaInFront = !ownDisplay && bubbleUp;
+        SnapWin target = null;
+        String targetPkg = null;
+        if (windows != null) {
+            for (SnapWin w : windows) {
+                if (w == null) continue;
+                if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                    if (w.active) mayaInFront = true;
+                    continue;
+                }
+                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                String pkg = w.root == null || w.root.getPackageName() == null ? null : w.root.getPackageName().toString();
+                if (mayaPkg != null && mayaPkg.equals(pkg)) {
+                    if (w.active) mayaInFront = true;
+                    continue;
+                }
+                if (target == null
+                        || (w.active && !target.active)
+                        || (w.active == target.active && w.layer > target.layer)) {
+                    target = w;
+                    targetPkg = pkg;
+                }
+            }
+        }
+        if (!ownDisplay && target != null && !target.active) {
+            mayaInFront = true;
+        }
+        if (target == null || target.root == null || targetPkg == null) {
+            return new SnapRead(mayaInFront, Guard.ScreenSnap.unreadable(button));
+        }
+        boolean browserApp = isBrowser != null && isBrowser.test(targetPkg);
+        String winTitle = Guard.cleanText(target.title);
+        String webTitle = browserApp ? findWebTitle(target.root) : null;
+        String title = webTitle != null ? webTitle : winTitle;
+        AccessibilityNodeInfo field = findComposeInput(target.root, browserApp);
+        String text = draftFrom(field);
+        AttachSeen att = composeAttachFrom(field);
+        return new SnapRead(mayaInFront,
+                new Guard.ScreenSnap(targetPkg, title, text, button, att.present, att.name, true, browserApp));
+    }
+
+    /** Visible WebView title inside root (text, else description), or null. */
+    static String findWebTitle(AccessibilityNodeInfo root) {
+        return findWebTitle(root, new int[]{500});
+    }
+
+    private static String findWebTitle(AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return null;
+        if (Settle.WEB.equals(String.valueOf(n.getClassName()))) {
+            String t = Guard.cleanText(str(n.getText()));
+            if (t != null) return t;
+            t = Guard.cleanText(str(n.getContentDescription()));
+            if (t != null) return t;
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            String found = findWebTitle(c, left);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    /** True when an editable node is a browser's own address/toolbar bar rather than a web page's or app's text box. */
+    static boolean isBrowserBar(boolean browserApp, boolean inWeb, String viewId) {
+        if (inWeb) return false;
+        if (browserApp) return true;
+        return Guard.isUrlBarId(viewId);
+    }
+
+    /**
+     * The page's or app's own text box inside root, for draft and composeAttach only.
+     * Never returns a browser's address bar; leaves findFocusedInput() untouched for typing.
+     */
+    static AccessibilityNodeInfo findComposeInput(AccessibilityNodeInfo root, boolean browserApp) {
+        if (root == null) return null;
+        AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (f != null && f.isEditable() && !isBrowserBar(browserApp, inWeb(f), f.getViewIdResourceName())) {
+            return f;
+        }
+        AccessibilityNodeInfo[] focused = new AccessibilityNodeInfo[1];
+        List<AccessibilityNodeInfo> editables = new ArrayList<>();
+        collectComposeEditable(root, browserApp, false, focused, editables);
+        if (focused[0] != null) return focused[0];
+        return editables.size() == 1 ? editables.get(0) : null;
+    }
+
+    private static void collectComposeEditable(AccessibilityNodeInfo n, boolean browserApp, boolean insideWeb,
+                                               AccessibilityNodeInfo[] focused, List<AccessibilityNodeInfo> out) {
+        if (n == null || focused[0] != null || !n.isVisibleToUser()) return;
+        FreshTree.page(n);
+        boolean web = insideWeb || Settle.WEB.equals(String.valueOf(n.getClassName()));
+        if (n.isEditable() && n.isEnabled() && !isBrowserBar(browserApp, web, n.getViewIdResourceName())) {
+            if (n.isFocused()) {
+                focused[0] = n;
+                return;
+            }
+            if (out.size() < 2) out.add(n);
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            if (focused[0] != null) return;
+            collectComposeEditable(c, browserApp, web, focused, out);
+        }
+    }
+
+    private AccessibilityNodeInfo findComposeInput() {
+        String mayaPkg = svc.getPackageName();
+        AccessibilityWindowInfo target = null;
+        AccessibilityNodeInfo targetRoot = null;
+        String targetPkg = null;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo r = FreshTree.root(w);
+            String pkg = r == null || r.getPackageName() == null ? null : r.getPackageName().toString();
+            if (mayaPkg != null && mayaPkg.equals(pkg)) continue;
+            if (target == null
+                    || (w.isActive() && !target.isActive())
+                    || (w.isActive() == target.isActive() && w.getLayer() > target.getLayer())) {
+                target = w;
+                targetRoot = r;
+                targetPkg = pkg;
+            }
+        }
+        if (targetRoot == null || targetPkg == null) return null;
+        return findComposeInput(targetRoot, Guard.browser(svc, targetPkg));
     }
 
     /** What the compose area shows: an attached file, none, or Maya can't tell. */
-    private static final class AttachSeen {
+    static final class AttachSeen {
         Boolean present;
         String name;
         static AttachSeen unsure() {
@@ -3967,8 +4223,11 @@ final class Tools {
     }
 
     private AttachSeen composeAttach() {
+        return composeAttachFrom(findComposeInput());
+    }
+
+    static AttachSeen composeAttachFrom(AccessibilityNodeInfo field) {
         try {
-            AccessibilityNodeInfo field = findFocusedInput();
             if (field == null) return AttachSeen.unsure();
             AccessibilityNodeInfo area = field;
             for (int i = 0; i < 4 && area.getParent() != null; i++) area = area.getParent();
@@ -4212,9 +4471,21 @@ final class Tools {
         String answer = ask(summary, send, what);
         if (must == Guard.Must.SEND || send) Guard.sendCardShown();
         if (answer.startsWith("APPROVED")) {
-            if (before != null && !before.same(screenSnap(what))) {
-                Guard.log("screen_changed", "ask");
-                return guardAction(what, card, detail, send, byRule, otherRisk, must, match, ord);
+            String stop = stopReason();
+            if (stop != null) return stop;
+            if (before != null) {
+                passThrough(true);
+                ApproveCheck check = settleAfterApprove(before, () -> readSnap(what),
+                        this::stopReason, android.os.SystemClock::elapsedRealtime,
+                        APPROVE_SETTLE_MAX_MS, APPROVE_SETTLE_STEP_MS, Thread::sleep);
+                if (check.outcome == ApproveOutcome.STOPPED) return check.stopReason;
+                if (check.outcome == ApproveOutcome.REASK) {
+                    android.util.Log.i("MayaGuard", before.diffLog(check.after));
+                    Guard.log("screen_changed", "ask");
+                    String nextDetail = (must == Guard.Must.PAY || must == Guard.Must.DELETE)
+                            ? (check.after != null && check.after.readable ? check.after.text : null) : detail;
+                    return guardAction(what, card, nextDetail, send, byRule, otherRisk, must, match, ord);
+                }
             }
             return null;
         }
@@ -4225,12 +4496,23 @@ final class Tools {
 
     private String sendCard(Guard.ScreenSnap s) {
         String quote = s != null && s.text != null ? svc.getString(R.string.tools_card_quote, s.text) : null;
-        return sendCardText(frontName(), s, quote);
+        String place = s != null && s.app != null ? appNameOf(s.app) : frontName();
+        return sendCardText(place, s, quote);
+    }
+
+    private String appNameOf(String pkg) {
+        if (pkg == null) return null;
+        try {
+            android.content.pm.PackageManager pm = svc.getPackageManager();
+            return MayaService.appNameOrPkg(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)), pkg);
+        } catch (Exception e) {
+            return pkg;
+        }
     }
 
     static String sendCardText(String app, Guard.ScreenSnap s, String quote) {
-        return Guard.sendCardText(app, s, quote, "Maya can't see who this goes to", "with an attachment",
-                "Maya can't tell if something is attached");
+        return Guard.sendCardText(app, s, quote, "Maya can't see who this goes to", "Maya can't read the text",
+                "with an attachment", "Maya can't tell if something is attached");
     }
 
     /**

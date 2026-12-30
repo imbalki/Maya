@@ -1021,30 +1021,69 @@ final class Guard {
 
     /**
      * App, window title, text box and button as they stood when the send/pay/delete card was shown, or as the
-     * screen shows them just before the press. A missing field does not match a value.
+     * screen shows them just before the press. A missing field does not match a value. Unreadable is never "same".
      */
     static final class ScreenSnap {
         final String app, title, text, button, attachName;
         /** null: Maya can't tell; true: an attachment is there; false: none. */
         final Boolean attach;
+        /** True only when the target app's window and tree were readable (and app is known). */
+        final boolean readable;
+        /** True when the title came from a browser web page (never proof of a receiver). */
+        final boolean pageTitle;
 
         ScreenSnap(String app, String title, String text, String button, boolean attach) {
-            this(app, title, text, button, attach, null);
+            this(app, title, text, button, Boolean.valueOf(attach), null);
         }
 
         ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName) {
+            this(app, title, text, button, attach, attachName, cleanText(app) != null, false);
+        }
+
+        ScreenSnap(String app, String title, String text, String button, Boolean attach, String attachName,
+                   boolean readable, boolean pageTitle) {
             this.app = blankToNull(app);
             this.title = blankToNull(title);
             this.text = blankToNull(text);
             this.button = blankToNull(button);
             this.attach = attach;
             this.attachName = blankToNull(attachName);
+            this.readable = readable && this.app != null;
+            this.pageTitle = pageTitle;
+        }
+
+        static ScreenSnap unreadable(String button) {
+            return new ScreenSnap(null, null, null, button, null, null, false, false);
         }
 
         boolean same(ScreenSnap o) {
-            if (o == null) return false;
-            return fieldEq(app, o.app) && fieldEq(title, o.title) && fieldEq(text, o.text) && fieldEq(button, o.button)
+            if (!readable || o == null || !o.readable || app == null || o.app == null) return false;
+            return fieldEq(app, o.app) && fieldEq(title, o.title) && pageTitle == o.pageTitle
+                    && fieldEq(text, o.text) && fieldEq(button, o.button)
                     && java.util.Objects.equals(attach, o.attach) && fieldEq(attachName, o.attachName);
+        }
+
+        /** Which fields differed between this snapshot and o, as yes/no only (no titles, texts or names). */
+        String diffLog(ScreenSnap o) {
+            boolean afterReadable = o != null && o.readable;
+            boolean appDiff = o == null || !fieldEq(app, o.app);
+            boolean titleDiff = o == null || !fieldEq(title, o.title) || pageTitle != o.pageTitle;
+            boolean textDiff = o == null || !fieldEq(text, o.text);
+            boolean buttonDiff = o == null || !fieldEq(button, o.button);
+            boolean attachDiff = o == null || !java.util.Objects.equals(attach, o.attach);
+            boolean attachNameDiff = o == null || !fieldEq(attachName, o.attachName);
+            return "snap_diff beforeReadable=" + yn(readable)
+                    + " afterReadable=" + yn(afterReadable)
+                    + " app=" + yn(appDiff)
+                    + " title=" + yn(titleDiff)
+                    + " text=" + yn(textDiff)
+                    + " button=" + yn(buttonDiff)
+                    + " attach=" + yn(attachDiff)
+                    + " attachName=" + yn(attachNameDiff);
+        }
+
+        private static String yn(boolean b) {
+            return b ? "yes" : "no";
         }
 
         private static String blankToNull(String s) {
@@ -1067,20 +1106,32 @@ final class Guard {
     }
 
     /**
-     * Text for a send approval card: app or site once (omitted when missing), receiver (or unknownWho when
-     * missing or identical to place), quoted text (omitted when missing), and attachment line.
+     * Text for a send approval card: app or site once (omitted when missing), page title (in a browser, never
+     * proof of a receiver) and receiver (or unknownWho when missing, identical to place, or only a web page title),
+     * quoted text (or unknownText when unreadable), and attachment line.
      */
     static String sendCardText(String place, ScreenSnap s, String quote,
                                String unknownWho, String withAttach, String unknownAttach) {
+        return sendCardText(place, s, quote, unknownWho, "Maya can't read the text", withAttach, unknownAttach);
+    }
+
+    static String sendCardText(String place, ScreenSnap s, String quote,
+                               String unknownWho, String unknownText, String withAttach, String unknownAttach) {
         String app = cleanText(place);
         String title = s == null ? null : cleanText(s.title);
         if (app != null && title != null && title.equalsIgnoreCase(app)) title = null;
-        String who = title != null ? title : unknownWho;
+        boolean pageOnly = s != null && s.pageTitle;
         StringBuilder b = new StringBuilder();
         if (app != null) b.append(app).append('\n');
-        b.append(who);
+        if (pageOnly) {
+            if (title != null) b.append("Page: ").append(title).append('\n');
+            b.append(unknownWho);
+        } else {
+            b.append(title != null ? title : unknownWho);
+        }
         String q = cleanText(quote);
         if (q != null) b.append('\n').append(q);
+        else if (unknownText != null) b.append('\n').append(unknownText);
         if (s != null && Boolean.TRUE.equals(s.attach)) {
             String att = cleanText(s.attachName);
             b.append('\n').append(att != null ? "with " + att : withAttach);
@@ -2362,6 +2413,13 @@ final class Guard {
     private static final Pattern NOT_LOOKED_UP = Pattern.compile("(?i)^\\s*(?:[a-z][a-z0-9+.-]*:\\S"
             + "|(?:javascript|data|intent|tel|sms|smsto|mailto|file|content|market|upi)\\s*:)");
     private static final Pattern ADDRESS_BAR = Pattern.compile("(?i)(?:^|_)url(?:_|$)|omni(?:box|bar)|(?:location|address)_?bar|search_?(?:box|bar)");
+    private static final Pattern URL_BAR = Pattern.compile("(?i)(?:^|_)url(?:_|$)|omni(?:box|bar)|(?:location|address)_?bar");
+
+    /** True when viewId names a browser's URL/address bar (never a web page's or app's message box). */
+    static boolean isUrlBarId(String viewId) {
+        if (viewId == null) return false;
+        return URL_BAR.matcher(viewId.substring(viewId.indexOf('/') + 1)).find();
+    }
 
     /** A web page button's id, name or test id says it sends, pays, buys or deletes ("pay-button"). */
     static boolean riskyId(String ids) {
