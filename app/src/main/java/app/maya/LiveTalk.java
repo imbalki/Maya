@@ -146,7 +146,7 @@ final class LiveTalk {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         return card != null && card.equals(cardRead) && !CodexLive.taskPaused()
-                && b != null && CodexLive.questionOptions(b) != null;
+                && b != null && CodexLive.questionOptions(b) != null && b.pendingHeard() == null;
     }
 
     /** The person is saying something, or their words are held. */

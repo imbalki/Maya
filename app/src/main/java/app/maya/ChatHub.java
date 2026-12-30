@@ -3361,16 +3361,20 @@ final class ChatHub {
         return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null && b.pendingOptions() != null;
     }
 
-    /** Typed or spoken words answer the open question of this chat (a spoken choice picks it). False when none is open. */
+    /** Typed or spoken words answer the open question of this chat (a spoken choice picks it; other spoken words wait on the card). */
     private static boolean answerQuestion(Sessions.Session ses, String text, boolean spoken) {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         String card = b == null || b.pendingChat() != ses ? null : b.pendingCardId();
         if (card == null) return false;
         if (!spoken) return b.changeFromApp(card, text);
-        String pick = AskRules.spoken(b.pendingOptions(), text);
+        String pick = VoiceAnswers.questionOption(b.pendingOptions(), text);
         if (pick != null && b.pickFromLive(card, pick)) return true;
-        return b.changeFromLive(card, text);
+        if (b.holdSpokenAnswer(card, text)) {
+            CodexLive.sayShort(ses, VoiceAnswers.heardPrompt(text));
+            return true;
+        }
+        return b.pendingHeard() != null;
     }
 
     /** Spoken words during a live voice job that were not an answer to a card: routed through the saved waiting list. */

@@ -3,4 +3,7 @@
 <resources>
     <string name="maya_live_read_more_offer">The rest is in the chat. Shall I read more?</string>
     <string name="maya_live_answer_in_chat">The answer is in the chat.</string>
+    <string name="card_heard">I heard: “%1$s”</string>
+    <string name="card_use_this">Use this</string>
+    <string name="card_say_again">Say it again</string>
 </resources>

@@ -104,8 +104,8 @@ final class Bubble implements ChatHub.Listener {
     /** The card's own scrolling parts: the question text and the answers, each capped so the buttons stay in view. */
     private ScrollView cardTextScroll, cardOptionsScroll;
     private int cardTextMax, cardOptionsMax;
-    private TextView header, confirmText, confirmLabel;
-    private LinearLayout confirmOptions, confirmRow, countdownRow;
+    private TextView header, confirmText, confirmLabel, heardLabel;
+    private LinearLayout confirmOptions, confirmRow, countdownRow, heardRow;
     private android.widget.ProgressBar countdownBar;
     private TextView countdownText;
     /** A card's countdown (a notification rule's): when it ends and how long it is (elapsedRealtime ms), or 0. */
@@ -297,6 +297,8 @@ final class Bubble implements ChatHub.Listener {
         boolean pressAfterApprove;
         /** When non-null, this card is a re-ask of the approved card with this id (takes priority ahead of queued cards). */
         String reaskOf;
+        /** Unmatched spoken words held on a question card until the owner taps Use this, Say it again, or an option. */
+        String heard;
 
         Card(String id, String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open,
              int countdown, MayaCards.Action action, String say) {
@@ -851,6 +853,34 @@ final class Bubble implements ChatHub.Listener {
         cardOptionsScroll.setVisibility(View.GONE);
         confirmCard.addView(cardOptionsScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        // unmatched spoken words on a question card: shown with Use this / Say it again while options stay
+        heardRow = new LinearLayout(svc);
+        heardRow.setOrientation(LinearLayout.VERTICAL);
+        heardRow.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
+        heardRow.setBackground(rounded(st.card2, 14, Theme.withAlpha(st.accent, 0x40), 1));
+        heardLabel = new TextView(svc);
+        st.field(heardLabel, svc, 14f, 400, st.text, st.text2);
+        heardLabel.setPaddingRelative(0, 0, 0, dp(6));
+        heardRow.addView(heardLabel, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout heardBtns = new FitRow(svc, dp(8));
+        Button useHeardBtn = actionButton(svc.getString(R.string.card_use_this), st.accent);
+        useHeardBtn.setTextColor(st.onAccent);
+        useHeardBtn.setOnClickListener(v -> useHeard(shownCard == null ? null : shownCard.id));
+        Button sayAgainBtn = actionButton(svc.getString(R.string.card_say_again), st.card);
+        sayAgainBtn.setTextColor(st.text);
+        sayAgainBtn.setOnClickListener(v -> sayAgain(shownCard == null ? null : shownCard.id));
+        heardBtns.addView(useHeardBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams againLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        againLp.setMarginStart(dp(8));
+        heardBtns.addView(sayAgainBtn, againLp);
+        heardRow.addView(heardBtns, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        heardRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = dp(8);
+        confirmCard.addView(heardRow, hlp);
         // a notification rule's countdown: the card approves itself when it runs out; a tap stops it
         countdownRow = new LinearLayout(svc);
         countdownRow.setOrientation(LinearLayout.VERTICAL);
@@ -3500,6 +3530,61 @@ final class Bubble implements ChatHub.Listener {
         return pendingConfirm != null && asking ? askOptions : null;
     }
 
+    /** Unmatched spoken words held on the showing question card, or null. */
+    String pendingHeard() {
+        return pendingConfirm != null && asking && shownCard != null ? shownCard.heard : null;
+    }
+
+    /**
+     * Holds unmatched spoken words on a question card without handing them to the AI yet. Returns true when
+     * newly shown (so the caller speaks it once); returns false if already holding words or card doesn't match.
+     */
+    boolean holdSpokenAnswer(String cardId, String words) {
+        if (pendingConfirm == null || shownCard == null || pendingConfirm != shownCard.cb || !asking) return false;
+        if (shownCard.action != MayaCards.Action.QUESTION || cardId == null || !cardId.equals(shownCard.id)) return false;
+        if (shownCard.heard != null) return false;
+        String clean = words == null ? "" : words.replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty()) return false;
+        shownCard.heard = clean;
+        paintHeard();
+        hub.changed();
+        return true;
+    }
+
+    /** The owner tapped "Use this": hands the held spoken words to the AI as a tapped answer. */
+    boolean useHeard(String cardId) {
+        if (pendingConfirm == null || shownCard == null || cardId == null || !cardId.equals(shownCard.id)) return false;
+        String text = shownCard.heard;
+        if (text == null) return false;
+        return answerChange(cardId, text, CardAnswer.Origin.TAP);
+    }
+
+    /** The owner tapped "Say it again": clears the held words and listens again. */
+    boolean sayAgain(String cardId) {
+        if (pendingConfirm == null || shownCard == null || pendingConfirm != shownCard.cb) return false;
+        if (cardId == null || !cardId.equals(shownCard.id) || shownCard.heard == null) return false;
+        CodexLive.stopSpeech();
+        shownCard.heard = null;
+        paintHeard();
+        hub.changed();
+        if (!CodexLive.on() && Prefs.voiceCards(svc) && !Triggers.locked(svc) && !changing) {
+            listenForCard(shownCard, 0, Hush.count());
+        }
+        return true;
+    }
+
+    private void paintHeard() {
+        if (heardRow == null) return;
+        String h = changing ? null : pendingHeard();
+        if (h == null) {
+            heardRow.setVisibility(View.GONE);
+        } else {
+            heardLabel.setText(svc.getString(R.string.card_heard, h));
+            heardRow.setVisibility(View.VISIBLE);
+        }
+        confirmCard.requestLayout();
+    }
+
     /** The optional short spoken line the agent gave for this card, or null. */
     String pendingSay() {
         return pendingConfirm == null || shownCard == null ? null : shownCard.say;
@@ -3586,6 +3671,7 @@ final class Bubble implements ChatHub.Listener {
         // the answer buttons make the card too tall to leave the text field above the keyboard
         cardOptionsScroll.setVisibility(View.GONE);
         confirmOwn.setVisibility(View.GONE);
+        paintHeard();
         confirmCard.requestLayout();
         // a card on its own has no message box showing: the answer is typed there, so it comes back under the card
         if (cardOnly && composer != null) composer.setVisibility(View.VISIBLE);
@@ -3606,6 +3692,7 @@ final class Bubble implements ChatHub.Listener {
             cardOptionsScroll.setVisibility(View.VISIBLE);
             confirmOwn.setVisibility(View.VISIBLE);
         }
+        paintHeard();
         confirmCard.requestLayout();
     }
 
@@ -3619,13 +3706,16 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerChange(String cardId, String change, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        if (card.action == MayaCards.Action.QUESTION && origin == CardAnswer.Origin.SPOKEN) return false;
         CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         final CardAnswer.Answer ans = new CardAnswer.Answer(false, change, origin);
         runThenWake(() -> {
+            card.heard = null;
             pendingConfirm = null;
             endCountdown();
             endChange();
+            paintHeard();
             confirmCard.setVisibility(View.GONE);
             cardOnly(false);
             // OpenCode chats show the answer on the approval step itself (it arrives after the answer)
@@ -3892,6 +3982,7 @@ final class Bubble implements ChatHub.Listener {
         if (asking) confirmRow.setPaddingRelative(0, dp(8), 0, 0);
         else confirmRow.setPaddingRelative(0, 0, 0, 0);
         confirmText.setText(text);
+        paintHeard();
         confirmCard.setVisibility(View.VISIBLE);
         refreshStatus();
         vibrate(60);
@@ -3974,6 +4065,19 @@ final class Bubble implements ChatHub.Listener {
             public void onFinal(String text) {
                 // cut off (the panel closed, the chat left) and half heard: no answer, the card waits for one by hand
                 if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc) || Hush.stale(hush)) return;
+                if (card.action == MayaCards.Action.QUESTION && card.options != null) {
+                    if (AskRules.noise(text)) return;
+                    String pick = VoiceAnswers.questionOption(card.options, text);
+                    if (pick != null) {
+                        answerOption(card.id, pick, CardAnswer.Origin.SPOKEN);
+                        return;
+                    }
+                    String heard = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+                    if (!heard.isEmpty() && holdSpokenAnswer(card.id, heard)) {
+                        Voice.speak(svc, VoiceAnswers.heardPrompt(heard));
+                    }
+                    return;
+                }
                 VoiceAnswers.Result r = VoiceAnswers.decide(card.action, card.options, text);
                 if (r == VoiceAnswers.Result.TAP_REQUIRED) {
                     Voice.speak(svc, svc.getString(R.string.maya_please_tap));
@@ -4009,7 +4113,6 @@ final class Bubble implements ChatHub.Listener {
                         answerOption(card.id, pick, CardAnswer.Origin.SPOKEN);
                         return;
                     }
-                    answerOption(card.id, text.trim(), CardAnswer.Origin.SPOKEN);
                     return;
                 }
                 if (tries < 2) { // neither, or both: asked once more, never guessed
@@ -4135,9 +4238,11 @@ final class Bubble implements ChatHub.Listener {
             hub.changed();
             return;
         }
+        if (shownCard != null) shownCard.heard = null;
         pendingConfirm = null;
         endCountdown();
         if (changing) endChange();
+        paintHeard();
         confirmCard.setVisibility(View.GONE);
         cardOnly(false);
         refreshStatus();
@@ -4173,13 +4278,16 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerOption(String cardId, String option, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        if (!VoiceAnswers.optionAllowed(card.action, card.options, option, origin)) return false;
         CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
         final CardAnswer.Answer ans = new CardAnswer.Answer(true, option, origin);
         runThenWake(() -> {
+            card.heard = null;
             pendingConfirm = null;
             endCountdown();
             if (changing) endChange();
+            paintHeard();
             confirmCard.setVisibility(View.GONE);
             cardOnly(false);
             if (cardChat != null && !"opencode".equals(cardChat.backend)) {
@@ -4226,9 +4334,11 @@ final class Bubble implements ChatHub.Listener {
         ConfirmCallback cb = card.cb;
         final CardAnswer.Answer ans = new CardAnswer.Answer(approved, null, origin);
         runThenWake(() -> {
+            card.heard = null;
             pendingConfirm = null;
             endCountdown();
             if (changing) endChange();
+            paintHeard();
             confirmCard.setVisibility(View.GONE);
             cardOnly(false);
             if (cardChat != null && !"opencode".equals(cardChat.backend)) {

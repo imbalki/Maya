@@ -4575,10 +4575,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         String ask = svc != null && svc.bubble() != null && svc.bubble().pendingChat() == ses ? svc.bubble().pendingConfirmText() : null;
         final String cardId = ask == null ? null : svc.bubble().pendingCardId();
         java.util.List<String> options = ask == null ? null : svc.bubble().pendingOptions();
+        String heard = ask == null ? null : svc.bubble().pendingHeard();
         long[] countdown = ask == null ? new long[]{0, 0} : svc.bubble().countdown();
         MayaCards.Action kind = ask == null ? null : svc.bubble().pendingAction();
         Waiting.Item waiting = ask == null ? waiting() : null; // no card now: its reply may wait in the list
-        String key = ask != null ? VoiceAnswers.chatApprovalKey(cardId, ask, options, countdown[0] > 0, kind)
+        String key = ask != null ? VoiceAnswers.chatApprovalKey(cardId, ask, options, countdown[0] > 0, kind, heard)
                 : waiting != null ? "\u0002" + waiting.at + Waiting.state(waiting) : null;
         if (key == null ? shownApproval == null : key.equals(shownApproval)) return;
         shownApproval = key;
@@ -4618,7 +4619,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             tlp.topMargin = dp(this, 10);
             tlp.bottomMargin = dp(this, 8);
             card.addView(ts, tlp);
-            ScrollView os = renderQuestion(card, options, cardId, cap);
+            ScrollView os = renderQuestion(card, options, cardId, cap, heard);
             final LinearLayout opts = (LinearLayout) os.getChildAt(0);
             card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                 @Override
@@ -4786,10 +4787,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     /**
-     * A question from the ask tool: a button per answer (in its own scrolling area), then Skip and "Type my own
-     * answer" fixed below. Returns that scrolling area.
+     * A question from the ask tool: a button per answer (in its own scrolling area), optional "I heard" confirmation
+     * row when spoken words did not match a single choice, then Skip and "Type my own answer" fixed below.
+     * Returns that scrolling area.
      */
-    private ScrollView renderQuestion(LinearLayout card, java.util.List<String> options, String cardId, final int[] cap) {
+    private ScrollView renderQuestion(LinearLayout card, java.util.List<String> options, String cardId, final int[] cap,
+                                      String heard) {
         LinearLayout opts = column(this);
         for (String o : options) {
             Button b = chatStyle.optionButton(this, o);
@@ -4812,6 +4815,42 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         os.addView(opts, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
         card.addView(os, full());
+        final LinearLayout heardBox;
+        if (heard != null) {
+            heardBox = column(this);
+            heardBox.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
+            heardBox.setBackground(rounded(this, chatStyle.card2, 16));
+            TextView hl = chatStyle.text(this, getString(R.string.card_heard, heard), 15f, 500, chatStyle.text);
+            hl.setPaddingRelative(0, 0, 0, dp(this, 8));
+            heardBox.addView(hl, full());
+            LinearLayout hbtns = new FitRow(this, dp(this, 10));
+            hbtns.setGravity(Gravity.CENTER_VERTICAL);
+            Button useThis = chatStyle.mainButton(this, getString(R.string.card_use_this));
+            Button again = chatStyle.outlinedButton(this, getString(R.string.card_say_again));
+            chatStyle.paintCardChoice(again, chatStyle.text);
+            hbtns.addView(useThis, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            ap.setMarginStart(dp(this, 10));
+            hbtns.addView(again, ap);
+            heardBox.addView(hbtns, full());
+            useThis.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
+                MayaService svc = MayaService.get();
+                if (svc != null && svc.bubble() != null) svc.bubble().useHeard(cardId);
+                renderApproval();
+            });
+            again.setOnClickListener(v -> {
+                CodexLive.stopSpeech();
+                MayaService svc = MayaService.get();
+                if (svc != null && svc.bubble() != null) svc.bubble().sayAgain(cardId);
+                renderApproval();
+            });
+            LinearLayout.LayoutParams hp = full();
+            hp.topMargin = dp(this, 8);
+            card.addView(heardBox, hp);
+        } else {
+            heardBox = null;
+        }
         LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
         btns.setGravity(Gravity.CENTER_VERTICAL);
         Button skip = chatStyle.outlinedButton(this, getString(R.string.chat_skip));
@@ -4829,6 +4868,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         skip.setOnClickListener(v -> answer(cardId, false));
         own.setOnClickListener(v -> {
             os.setVisibility(View.GONE);
+            if (heardBox != null) heardBox.setVisibility(View.GONE);
             askChange(card, btns, true, words, cardId);
         });
         return os;

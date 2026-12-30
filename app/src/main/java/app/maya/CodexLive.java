@@ -1611,22 +1611,22 @@ final class CodexLive {
         return b.pendingAction() == MayaCards.Action.QUESTION ? b.pendingOptions() : null;
     }
 
-    /** Spoken words while such a question waits: one of its answers, or else the person's own answer. */
+    /** Spoken words while such a question waits: one clear option answers at once; anything else waits for Use this / Say it again. */
     private static void answerQuestion(Sessions.Session s, String words) {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         String card = b == null || b.pendingChat() != s ? null : b.pendingCardId();
         List<String> options = card == null ? null : questionOptions(b);
         if (options == null || AskRules.noise(words)) return;
-        String pick = AskRules.spoken(options, words);
+        String pick = VoiceAnswers.questionOption(options, words);
         if (pick != null) {
             log("voice picked a choice");
             if (b.pickFromLive(card, pick) && !phone) tell(AGENT + "Got it: " + pick + ".");
         } else if (b.pendingHandsOn()) { // a step to do on the screen first: other words don't end it
             tell(AGENT + "Say one of the choices, or answer on the screen.");
-        } else {
-            log("voice answered in words");
-            if (b.changeFromLive(card, words) && !phone) tell(AGENT + "Got it.");
+        } else if (b.holdSpokenAnswer(card, words)) {
+            log("voice held unmatched question words");
+            tell(AGENT + VoiceAnswers.heardPrompt(words));
         }
     }
 

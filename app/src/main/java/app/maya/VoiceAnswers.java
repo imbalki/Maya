@@ -67,10 +67,10 @@ final class VoiceAnswers {
                     + "लेकिन|मगर|ஆனால்|ஆனா)(?: |$)");
 
     private static final String[][] ORDINALS = {
-            {"first", "1", "one", "1st", "the first", "the first one"},
-            {"second", "2", "two", "2nd", "the second", "the second one"},
-            {"third", "3", "three", "3rd", "the third", "the third one"},
-            {"fourth", "4", "four", "4th", "the fourth", "the fourth one"}
+            {"first", "1", "one", "1st", "first one", "the first", "the first one", "option 1", "option one"},
+            {"second", "2", "two", "2nd", "second one", "the second", "the second one", "option 2", "option two"},
+            {"third", "3", "three", "3rd", "third one", "the third", "the third one", "option 3", "option three"},
+            {"fourth", "4", "four", "4th", "fourth one", "the fourth", "the fourth one", "option 4", "option four"}
     };
 
     static boolean spokenYesAllowed(MayaCards.Action action) {
@@ -145,11 +145,62 @@ final class VoiceAnswers {
         if (n == 1) return found;
         if (n > 1) return null;
         for (int i = 0; i < ORDINALS.length && i < options.size(); i++) {
-            for (String ord : ORDINALS[i]) {
-                if (cleaned.equals(ord)) return options.get(i);
-            }
+            if (wholePhrase(cleaned, ORDINALS[i])) return options.get(i);
         }
         return null;
+    }
+
+    /** The single clear yes-option on a question card (e.g. "Yes" or "Yes, check it"), or null when none or ambiguous. */
+    static String singleYesOption(List<String> options) {
+        if (options == null || options.isEmpty()) return null;
+        String found = null;
+        int n = 0;
+        for (String o : options) {
+            if (o == null) continue;
+            String oc = clean(o);
+            if (oc.isEmpty()) continue;
+            if (wholePhrase(oc, YES_PHRASES) || oc.startsWith("yes ") || oc.startsWith("ok ")
+                    || oc.startsWith("okay ") || oc.startsWith("sure ")) {
+                found = o;
+                n++;
+            }
+        }
+        return n == 1 ? found : null;
+    }
+
+    /**
+     * Spoken words on an ask question card: returns the single clear option they pick (whole option, ordinal like
+     * "first"/"second", "yes" for a clear single yes-option, or AskRules' unambiguous match), or null when the
+     * card must hold the heard words with "Use this" and "Say it again".
+     */
+    static String questionOption(List<String> options, String words) {
+        if (options == null || options.isEmpty()) return null;
+        String pick = matchingOption(options, words);
+        if (pick != null) return pick;
+        if (parse(words) == Heard.YES) {
+            String yesOpt = singleYesOption(options);
+            if (yesOpt != null) return yesOpt;
+        }
+        return AskRules.spoken(options, words);
+    }
+
+    /**
+     * Whether answerOption may submit option from origin. A spoken answer may only submit one of the card's own
+     * options; arbitrary heard words must wait for a tap ("Use this") or typed input.
+     */
+    static boolean optionAllowed(MayaCards.Action action, List<String> options, String option, CardAnswer.Origin origin) {
+        if (option == null || option.trim().isEmpty()) return false;
+        if (origin == CardAnswer.Origin.SPOKEN) {
+            return options != null && options.contains(option);
+        }
+        return true;
+    }
+
+    /** Short spoken line when heard words on a question card did not clearly match one option. */
+    static String heardPrompt(String words) {
+        String w = words == null ? "" : words.replaceAll("\\s+", " ").trim();
+        if (w.length() > 80) w = w.substring(0, 79) + "\u2026";
+        return "I heard \u201c" + w + "\u201d. Tap Use this, or say it again.";
     }
 
     /**
@@ -252,10 +303,16 @@ final class VoiceAnswers {
      */
     static String chatApprovalKey(String cardId, String ask, List<String> options, boolean countdown,
                                   MayaCards.Action action) {
+        return chatApprovalKey(cardId, ask, options, countdown, action, null);
+    }
+
+    static String chatApprovalKey(String cardId, String ask, List<String> options, boolean countdown,
+                                  MayaCards.Action action, String heard) {
         return (cardId == null ? "" : cardId) + "\u0003" + (ask == null ? "" : ask)
                 + (options == null ? "" : "\u0000" + options)
                 + (countdown ? "\u0001" : "")
-                + "\u0004" + MayaCards.orUnclear(action).name();
+                + "\u0004" + MayaCards.orUnclear(action).name()
+                + (heard == null ? "" : "\u0005" + heard);
     }
 
     static final String WEB_ON_PHONE = "Do this on the phone.";

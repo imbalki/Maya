@@ -196,4 +196,60 @@ public class VoiceAnswersTest {
         assertEquals(VoiceAnswers.Heard.NOT_A_YES, VoiceAnswers.parse("aam but wait"));
         assertNull(VoiceAnswers.matchingOption(CONTACT, "intha murai illai"));
     }
+
+    @Test
+    public void questionCardVoiceMatchesSingleOptionOrHoldsUnmatchedWords() throws Exception {
+        List<String> sizes = Arrays.asList("Small", "Large");
+        assertEquals("Small", VoiceAnswers.questionOption(sizes, "Small"));
+        assertEquals("Small", VoiceAnswers.questionOption(sizes, "first"));
+        assertEquals("Small", VoiceAnswers.questionOption(sizes, "first please"));
+        assertEquals("Large", VoiceAnswers.questionOption(sizes, "second"));
+        assertEquals("Large", VoiceAnswers.questionOption(sizes, "the second one"));
+        assertNull("bare yes has no clear yes-option among Small/Large",
+                VoiceAnswers.questionOption(sizes, "yes"));
+
+        // Clear single yes-option answers at once; two yes-options stay ambiguous.
+        List<String> yesCheck = Arrays.asList("Yes, check it", "No");
+        assertEquals("Yes, check it", VoiceAnswers.questionOption(yesCheck, "yes"));
+        assertEquals("Yes, check it", VoiceAnswers.questionOption(yesCheck, "yeah"));
+        assertEquals("Yes, check it", VoiceAnswers.questionOption(yesCheck, "haan"));
+        assertNull("two yes-options are ambiguous",
+                VoiceAnswers.questionOption(Arrays.asList("Yes, now", "Yes, later"), "yes"));
+
+        // Unmatched words, TV talk, and half sentences must NOT match an option.
+        for (String stray : new String[]{"fresh coffee is fine", "the match starts at eight", "maybe we should",
+                "not small", "wait a second I think"}) {
+            assertNull("must hold: " + stray, VoiceAnswers.questionOption(sizes, stray));
+            assertFalse("spoken answerOption must refuse non-option: " + stray,
+                    VoiceAnswers.optionAllowed(MayaCards.Action.QUESTION, sizes, stray, CardAnswer.Origin.SPOKEN));
+        }
+        assertTrue("spoken answerOption allows an exact option",
+                VoiceAnswers.optionAllowed(MayaCards.Action.QUESTION, sizes, "Small", CardAnswer.Origin.SPOKEN));
+        assertTrue("typed and tapped answers still work as before",
+                VoiceAnswers.optionAllowed(MayaCards.Action.QUESTION, sizes, "Medium please", CardAnswer.Origin.TYPED));
+        assertTrue(VoiceAnswers.optionAllowed(MayaCards.Action.QUESTION, sizes, "Medium please", CardAnswer.Origin.TAP));
+
+        // Spoken confirmation line and ChatActivity redraw key
+        assertEquals("I heard \u201cfresh coffee is fine\u201d. Tap Use this, or say it again.",
+                VoiceAnswers.heardPrompt("fresh coffee is fine"));
+        String k0 = VoiceAnswers.chatApprovalKey("c1", "Which size?", sizes, false, MayaCards.Action.QUESTION, null);
+        String k1 = VoiceAnswers.chatApprovalKey("c1", "Which size?", sizes, false, MayaCards.Action.QUESTION, "fresh coffee is fine");
+        assertNotEquals("ChatActivity redraws when heard words appear", k0, k1);
+
+        // Production wiring holds unmatched spoken words on Bubble, CodexLive, LiveTalk, ChatHub and ChatActivity.
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue(bubble.contains("VoiceAnswers.optionAllowed("));
+        assertTrue(bubble.contains("holdSpokenAnswer("));
+        assertFalse("listenForCard must not pass raw unmatched text to answerOption",
+                bubble.contains("answerOption(card.id, text.trim(), CardAnswer.Origin.SPOKEN)"));
+        String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
+        assertTrue(live.contains("VoiceAnswers.questionOption("));
+        assertTrue(live.contains("b.holdSpokenAnswer("));
+        String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
+        assertTrue(talk.contains("b.pendingHeard() == null"));
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue(chat.contains("R.string.card_heard"));
+        assertTrue(chat.contains("R.string.card_use_this"));
+        assertTrue(chat.contains("R.string.card_say_again"));
+    }
 }
