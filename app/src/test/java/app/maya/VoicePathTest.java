@@ -221,8 +221,14 @@ public class VoicePathTest {
         }
 
         void rms(float rms) {
-            float level = Math.max(0f, Math.min(1f, (rms + 2f) / 12f));
-            if (wait == null || !wait.isArmed()) doubt.level(level, now);
+            if (wait == null || !wait.isArmed()) doubt.level(rms, now);
+        }
+
+        void feedRms(long durationMs, long stepMs, float rmsDb) {
+            for (long t = 0; t < durationMs; t += stepMs) {
+                rms(rmsDb);
+                advanceBy(stepMs);
+            }
         }
 
         void speak(long durationMs, long stepMs) {
@@ -239,7 +245,7 @@ public class VoicePathTest {
             String t = shown.result(raw);
             if (shown.lost()) doubt.disappeared();
             else doubt.reappeared();
-            doubt.result(t);
+            doubt.result(t, now);
             phonePartial = shown.open();
             if (!t.trim().isEmpty()) segments = MicRules.join(segments, t.trim());
         }
@@ -261,7 +267,7 @@ public class VoicePathTest {
                 else doubt.reappeared();
             }
             if (session) doubt.way(SpeechDoubt.RUNS);
-            doubt.result(raw);
+            doubt.result(raw, now);
             t = MicRules.join(segments, t == null ? "" : t);
             closeWait();
             if (!t.trim().isEmpty()) deliveredFinal = t.trim();
@@ -496,12 +502,77 @@ public class VoicePathTest {
     }
 
     @Test
+    public void voicePlainSessionLatePartOneAndOemRange() {
+        for (float[] range : new float[][]{{-2f, 9f}, {18f, 45f}}) {
+            float ambient = range[0], speech = range[1];
+            // Late segment for part 1 keeps 500 ms part 2 open; if dropped, waits extra 1.5 s and doubts.
+            VoicePhoneRig dropped = new VoicePhoneRig(SpeechDoubt.SESSION);
+            dropped.feedRms(400, 40, ambient);
+            dropped.feedRms(2000, 40, speech);
+            dropped.feedRms(700, 40, ambient);
+            dropped.feedRms(440, 40, speech - 1f);
+            dropped.segment("call mom");
+            dropped.feedRms(80, 40, speech - 1f);
+            dropped.feedRms(400, 40, ambient);
+            dropped.finishListening();
+            dropped.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+            assertNull(dropped.deliveredFinal);
+            assertTrue(dropped.wait.isExtended());
+            dropped.advanceBy(TapToTalk.FINISHING_EXTRA_MS);
+            assertEquals("call mom", dropped.deliveredFinal);
+            assertEquals(SpeechDoubt.NO_WORDS, dropped.doubt.decide());
+            String summary = dropped.doubt.summary();
+            assertTrue("summary logs open speech ms: " + summary, summary.contains(", open speech "));
+            assertTrue("summary logs room dB: " + summary, summary.contains(", room ") && summary.endsWith(" dB"));
+            assertFalse("summary never logs words: " + summary, summary.contains("call mom"));
+
+            // Same late segment, but part 2 arrives during extra wait -> complete and no doubt.
+            VoicePhoneRig arrived = new VoicePhoneRig(SpeechDoubt.SESSION);
+            arrived.feedRms(400, 40, ambient);
+            arrived.feedRms(2000, 40, speech);
+            arrived.feedRms(700, 40, ambient);
+            arrived.feedRms(440, 40, speech - 1f);
+            arrived.segment("call mom");
+            arrived.feedRms(80, 40, speech - 1f);
+            arrived.feedRms(400, 40, ambient);
+            arrived.finishListening();
+            arrived.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS + 300);
+            assertTrue(arrived.wait.isExtended());
+            arrived.segment("at five");
+            arrived.endSegmented();
+            assertEquals("call mom at five", arrived.deliveredFinal);
+            assertNull(arrived.doubt.decide());
+        }
+
+        // OEM 0..60 dB range with startup 0 dB dropout: complete sentence sends without extra wait.
+        VoicePhoneRig oem = new VoicePhoneRig(SpeechDoubt.SESSION);
+        oem.rms(0f);
+        oem.advanceBy(40);
+        oem.feedRms(1600, 40, 20f);
+        oem.segment("open maps");
+        oem.feedRms(800, 40, 20f);
+        oem.finishListening();
+        oem.advanceBy(TapToTalk.FINISHING_TIMEOUT_MS);
+        assertEquals("open maps", oem.deliveredFinal);
+        assertNull(oem.doubt.decide());
+    }
+
+    @Test
     public void voiceWiresEmptySegmentLevelsDoubtAndSessionWait() throws Exception {
         String voice = TestFiles.read("src/main/java/app/maya/Voice.java");
+        String tap = TestFiles.read("src/main/java/app/maya/TapToTalk.java");
         assertTrue("startRun passes empty segment instead of dropping null",
                 voice.contains("tap.onSegment(t == null ? \"\" : t.trim());"));
-        assertTrue("startPhone feeds RMS levels into phoneDoubt",
-                voice.contains("phoneDoubt.level(level, android.os.SystemClock.uptimeMillis());"));
+        assertTrue("startRun forwards raw dB to TapListener.onRms while keeping 0..1 onLevel",
+                voice.contains("if (!live) tap.onRms(rms);"));
+        assertTrue("startPhone feeds raw dB into phoneDoubt while keeping 0..1 clamp for UI waves",
+                voice.contains("phoneDoubt.level(rms, android.os.SystemClock.uptimeMillis());")
+                        && voice.contains("l.onLevel(level);"));
+        assertTrue("startPhone passes timestamp into phoneDoubt.result",
+                voice.contains("phoneDoubt.result(t, android.os.SystemClock.uptimeMillis());"));
+        assertTrue("TapToTalk feeds raw dB onRms into doubt.level and passes timestamp into doubt.result",
+                tap.contains("doubt.level(rmsDb, clock.nowMs());")
+                        && tap.contains("doubt.result(words, clock.nowMs());"));
         assertTrue("Voice.doubt asks SpeechDoubt.decide once",
                 voice.contains("return phoneDoubt.decide();"));
         assertTrue("finishListening marks stopAsked on phoneDoubt",

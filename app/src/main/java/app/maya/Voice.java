@@ -186,6 +186,10 @@ final class Voice {
 
         void onLevel(float level);
 
+        /** Raw microphone loudness in dB from onRmsChanged (no fixed range). */
+        default void onRms(float rmsDb) {
+        }
+
         /** Cancelled externally (for example by CodexLive starting or Voice.stopListening()). */
         void onCancelled();
 
@@ -753,6 +757,7 @@ final class Voice {
                 if (!tapGate.acceptsListeningCallback(run)) return;
                 if (!live && tapCap != null) return; // (Maya's own recording gives the loudness)
                 tap.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
+                if (!live) tap.onRms(rms);
             }
 
             @Override
@@ -1116,7 +1121,7 @@ final class Voice {
                     t = shown.result(t);
                     if (shown.lost()) phoneDoubt.disappeared();
                     else phoneDoubt.reappeared();
-                    phoneDoubt.result(t);
+                    phoneDoubt.result(t, android.os.SystemClock.uptimeMillis());
                     phonePartial = shown.open(); // (a newer part still open)
                     if (t.trim().isEmpty()) return;
                     segments[0] = MicRules.join(segments[0], t.trim());
@@ -1145,7 +1150,7 @@ final class Voice {
                         else phoneDoubt.reappeared();
                     }
                     if (session) phoneDoubt.way(SpeechDoubt.RUNS); // (the service ignored the request)
-                    phoneDoubt.result(raw);
+                    phoneDoubt.result(raw, android.os.SystemClock.uptimeMillis());
                     t = MicRules.join(segments[0], t == null ? "" : t);
                     finish();
                     if (t != null && !t.trim().isEmpty()) l.onFinal(t.trim());
@@ -1195,12 +1200,12 @@ final class Voice {
                 }
 
                 @Override
-                public void onRmsChanged(float rms) { // about -2 (quiet) to 10 dB (loud)
+                public void onRmsChanged(float rms) { // raw dB (varies by recogniser); 0..1 clamp is for the waves only
                     if (phoneRun != run) return; // (abandoned: started again on its own microphone)
                     if (current == l && phoneCap == null) {
                         float level = Math.max(0f, Math.min(1f, (rms + 2f) / 12f));
                         if (phoneSessionWait == null || !phoneSessionWait.isArmed()) {
-                            phoneDoubt.level(level, android.os.SystemClock.uptimeMillis());
+                            phoneDoubt.level(rms, android.os.SystemClock.uptimeMillis());
                         }
                         l.onLevel(level);
                     }

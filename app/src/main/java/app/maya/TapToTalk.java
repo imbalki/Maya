@@ -1175,6 +1175,10 @@ final class TapToTalk {
         default void onLevel(float level) {
         }
 
+        /** Raw microphone loudness in dB from onRmsChanged (no fixed range). */
+        default void onRms(float rmsDb) {
+        }
+
         default void onSpeech(boolean began) {
         }
 
@@ -1759,11 +1763,16 @@ final class TapToTalk {
                 public void onLevel(float level) {
                     if (!current() || machine.state() == State.WORKING) return;
                     long now = clock.nowMs();
-                    doubt.level(level, now);
                     if (ears.hears(level, now)) {
                         heardAt = now;
                         doubt.loud();
                     }
+                }
+
+                @Override
+                public void onRms(float rmsDb) {
+                    if (!current() || machine.state() == State.WORKING) return;
+                    doubt.level(rmsDb, clock.nowMs());
                 }
 
                 @Override
@@ -1807,7 +1816,7 @@ final class TapToTalk {
                     String words = shown.result(text);
                     if (shown.lost()) doubt.disappeared();
                     else doubt.reappeared();
-                    doubt.result(words);
+                    doubt.result(words, clock.nowMs());
                     machine.keepRun(words);
                     machine.onPartial(id, shown.open()); // (a newer part still open)
                     machine.ready(true);
@@ -1842,7 +1851,7 @@ final class TapToTalk {
                     String words = text == null || text.trim().isEmpty() ? "" : shown.finalResult(text);
                     if (shown.lost()) doubt.disappeared();
                     else doubt.reappeared();
-                    doubt.result(words);
+                    doubt.result(words, clock.nowMs());
                     if (machine.state() != State.WORKING) {
                         runEnded(id, owner, lang, langs, words, 0);
                     } else if (machine.onFinal(id, words)) {
@@ -2313,6 +2322,7 @@ final class TapToTalk {
                 @Override public void onError(int errorCode) { callbacks.onError(errorCode); }
                 @Override public void onEndOfSpeech() { callbacks.onEndOfSpeech(); }
                 @Override public void onLevel(float level) { callbacks.onLevel(level); }
+                @Override public void onRms(float rmsDb) { callbacks.onRms(rmsDb); }
                 @Override public void onCancelled() { callbacks.onCancelled(); }
                 @Override public void onSpeech(boolean began) { callbacks.onSpeech(began); }
                 @Override public void onSegment(String text) { callbacks.onSegment(text); }
