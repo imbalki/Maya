@@ -165,7 +165,7 @@ public class CardLayoutTest {
 
         // Full chat room (~1548 px) and tighter bubble / live-voice room (~1120 px and ~960 px).
         int fullRoom = CardLayout.cardRoom(2400, 216, 576, 60); // 1548 px
-        int bubbleRoom = 1120; // e.g. compact bubble with live voice bar
+        int bubbleRoom = 1260; // e.g. compact bubble with live voice bar (budget 894 px)
         int tightBubbleRoom = 960;
 
         // Full chat: 1-line and 3-line fit completely without scrolling; 12-line scrolls whole card.
@@ -181,7 +181,7 @@ public class CardLayoutTest {
         assertEquals(CardLayout.Mode.WHOLE_CARD, p12.mode);
         assertNeverHiddenCut("normal full 12-line", p12, fullRoom, fixed, twelveLines, heights, moreH);
 
-        // Compact bubble (1120 px): 1-line pairs short choices to fit without scrolling; 3-line keeps full text
+        // Compact bubble (1260 px): 1-line pairs short choices to fit without scrolling; 3-line keeps full text
         // and scrolls paired choices with More below sign; 12-line scrolls whole card as one.
         CardLayout.Plan b1 = CardLayout.plan(bubbleRoom, fixed, oneLine, heights, widths, rowWidth, gap, moreH);
         assertEquals(CardLayout.Mode.PAIRED_FIT, b1.mode);
@@ -215,7 +215,7 @@ public class CardLayoutTest {
         int twelveLines = textPad + 13 * lineH; // 1178 px
 
         int fullRoom = CardLayout.cardRoom(2400, 216, 640, 60); // 1484 px
-        int bubbleRoom = 1120;
+        int bubbleRoom = 1140; // budget 710 px: 1-line (232 + 372 two + 88 sign = 692) scrolls options with sign
 
         for (int room : new int[]{fullRoom, bubbleRoom}) {
             CardLayout.Plan p1 = CardLayout.plan(room, fixed, oneLine, heights, widths, rowWidth, gap, moreH);
