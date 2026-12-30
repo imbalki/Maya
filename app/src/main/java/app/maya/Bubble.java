@@ -3675,7 +3675,9 @@ final class Bubble implements ChatHub.Listener {
         shownCard.heard = null;
         paintHeard();
         hub.changed();
-        if (!CodexLive.on() && Prefs.voiceCards(svc) && !Triggers.locked(svc) && !changing) {
+        if (CodexLive.on(cardChat)) {
+            if (!Triggers.locked(svc) && !changing) CodexLive.listenAgainForCard(cardChat);
+        } else if (!CodexLive.on() && Prefs.voiceCards(svc) && !Triggers.locked(svc) && !changing) {
             listenForCard(shownCard, 0, Hush.count());
         }
         return true;

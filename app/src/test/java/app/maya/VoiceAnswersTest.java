@@ -252,4 +252,49 @@ public class VoiceAnswersTest {
         assertTrue(chat.contains("R.string.card_use_this"));
         assertTrue(chat.contains("R.string.card_say_again"));
     }
+
+    @Test
+    public void sayAgainInLiveVoiceRestartsListeningOnceHeldWordsClear() throws Exception {
+        // While a question card holds unmatched words, LiveTalk stops listening (cardWaiting = true).
+        LiveTurns turns = new LiveTurns();
+        long now = 10_000L;
+        assertEquals(LiveTurns.Do.STOP_LISTENING,
+                turns.next(now, true, false, false, 0, 1500, true, false, true));
+        // Simulate an earlier recogniser error back-off before the owner taps "Say it again".
+        turns.nothingHeard(TapToTalk.ERR_CLIENT, 500, now, true);
+        assertEquals(LiveTurns.Do.NOTHING,
+                turns.next(now + 100, false, false, false, 0, 1500, false, false, false));
+
+        // After clearing held words and retrying, LiveTurns listens again immediately when not speaking.
+        turns.retryNow();
+        assertEquals(LiveTurns.Do.LISTEN,
+                turns.next(now + 100, false, false, false, 0, 1500, false, false, false));
+
+        // If Maya was speaking when "Say it again" was tapped, the short echo gap is still kept before listening.
+        turns.voiceStopped();
+        assertEquals(LiveTurns.Do.NOTHING,
+                turns.next(now + 200, false, false, false, 0, 1500, false, false, false));
+        assertEquals(LiveTurns.Do.LISTEN,
+                turns.next(now + 200 + LiveTurns.ECHO_GAP_MS, false, false, false, 0, 1500, false, false, false));
+
+        // Production wiring: Bubble.sayAgain restarts live listening, CodexLive delegates to LiveTalk,
+        // LiveTalk checks canListenAgain and ticks, and ChatActivity's Say it again button calls Bubble.sayAgain.
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        String sayAgain = bubble.substring(bubble.indexOf("boolean sayAgain("), bubble.indexOf("private void paintHeard("));
+        assertTrue("Bubble.sayAgain restarts live listening when live voice is on for this chat",
+                sayAgain.contains("CodexLive.on(cardChat)") && sayAgain.contains("CodexLive.listenAgainForCard(cardChat)"));
+
+        String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
+        assertTrue("CodexLive.listenAgainForCard delegates to LiveTalk",
+                live.contains("static void listenAgainForCard(") && live.contains("LiveTalk.listenAgainForCard(app, ses, awaiting);"));
+
+        String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
+        assertTrue("LiveTalk.listenAgainForCard uses canListenAgain and tick",
+                talk.contains("static void listenAgainForCard(") && talk.contains("if (!canListenAgain(c, s)) return;")
+                        && talk.contains("turns.retryNow();"));
+
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("ChatActivity Say it again button goes through Bubble.sayAgain",
+                chat.contains("svc.bubble().sayAgain(cardId);"));
+    }
 }

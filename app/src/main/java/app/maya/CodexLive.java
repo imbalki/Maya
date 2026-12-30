@@ -1606,6 +1606,14 @@ final class CodexLive {
 
     // ------------------------------------------------- answering a card out loud
 
+    /** The owner tapped "Say it again" on a question card: restart live listening when the card can be answered. */
+    static void listenAgainForCard(Sessions.Session chat) {
+        if (ses == null || app == null || !phone) return;
+        if (chat != null && chat != ses) return;
+        if (held || taskPaused) return;
+        LiveTalk.listenAgainForCard(app, ses, awaiting);
+    }
+
     /** The answers of the question the agent asked with the ask tool, or null: every other card stays as it is. */
     static List<String> questionOptions(Bubble b) {
         return b.pendingAction() == MayaCards.Action.QUESTION ? b.pendingOptions() : null;

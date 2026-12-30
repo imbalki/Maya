@@ -116,6 +116,19 @@ final class LiveTalk {
         tick(c, s, awaiting);
     }
 
+    /**
+     * The owner tapped "Say it again" on a question card: clear stale words and restart listening
+     * by the same path as when the card can be answered.
+     */
+    static void listenAgainForCard(Context c, Sessions.Session s, boolean awaiting) {
+        if (turns == null || c == null || s == null) return;
+        flow.clearWords();
+        line = "";
+        if (!canListenAgain(c, s)) return;
+        turns.retryNow();
+        tick(c, s, awaiting);
+    }
+
     static boolean speaking() {
         return turns != null && voiceOn;
     }

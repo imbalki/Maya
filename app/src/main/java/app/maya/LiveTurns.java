@@ -262,6 +262,11 @@ final class LiveTurns {
         wasSpeaking = true;
     }
 
+    /** Explicit user retry ("Say it again"): drop any earlier error back-off while keeping any echo gap. */
+    void retryNow() {
+        notBefore = 0;
+    }
+
     /** The recogniser's run brought words. */
     void heard() {
         tapped = false;
