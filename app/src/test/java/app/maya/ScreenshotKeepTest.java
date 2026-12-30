@@ -35,15 +35,44 @@ public class ScreenshotKeepTest {
     @Test
     public void passwordBankOtpAndUnknownAreNotKept() {
         Guard.clearPaySeen();
-        assertTrue(Tools.keepForbidden(null, false));
-        assertTrue(Tools.keepForbidden("", false));
+        assertEquals(Tools.KeepHow.ASK, Tools.keepHow(null, false, false, false, false));
+        assertEquals(Tools.KeepHow.ASK, Tools.keepHow("", false, false, false, false));
         assertTrue(Tools.keepForbidden("com.android.chrome", true));
         assertTrue(Tools.keepForbidden("com.google.android.apps.authenticator2", false));
         assertTrue(Tools.keepForbidden("com.bitwarden.app", false));
         assertTrue(Tools.keepForbidden("com.example.mybank", false));
         assertTrue(Tools.keepForbidden("com.phonepe.app", false));
+        assertEquals(Tools.KeepHow.NEVER, Tools.keepHow("com.android.systemui", false, false, false, false));
+        assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.android.chrome", false, false, false, false));
+        assertEquals("mail asks", Tools.KeepHow.ASK, Tools.keepHow("com.google.android.gm", false, false, false, false));
+        assertEquals("messages ask", Tools.KeepHow.ASK,
+                Tools.keepHow("com.google.android.apps.messaging", false, false, false, false));
+        assertEquals("unknown apps ask", Tools.KeepHow.ASK, Tools.keepHow("com.axis.mobile", false, false, false, false));
+        assertEquals("a capped walk asks", Tools.KeepHow.ASK,
+                Tools.keepHow("com.android.chrome", false, false, true, false));
+        assertEquals("unreadable asks", Tools.KeepHow.ASK,
+                Tools.keepHow("com.android.chrome", false, false, false, true));
+        assertEquals(Tools.KeepHow.NEVER, Tools.keepHow("com.android.chrome", false, true, false, false));
+        assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.google.android.apps.maps", false, false, false, false));
+        assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.google.android.youtube", false, false, false, false));
+        assertTrue(Tools.keepSecretWords("verification code"));
+        assertTrue(Tools.keepSecretWords("CVV"));
+        assertTrue(Tools.keepSecretWords("Your OTP is 123456"));
+        assertTrue(Tools.keepSecretWords("Account number"));
+        assertFalse(Tools.keepSecretWords("Add to cart"));
+        assertFalse("a shop offer is not a card expiry", Tools.keepSecretWords("Offer expires tomorrow"));
+        assertEquals("OTP in messages is never kept", Tools.KeepHow.NEVER,
+                Tools.keepHow("com.google.android.apps.messaging", false, true, false, false));
+        assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.zomato.android", false, false, false, false));
         assertFalse(Tools.keepForbidden("com.android.chrome", false));
-        assertFalse(Tools.keepForbidden("com.google.android.gm", false));
+        assertFalse("mail is not never-keep; it asks", Tools.keepForbidden("com.google.android.gm", false));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String keep = tools.substring(tools.indexOf("enum KeepHow"), tools.indexOf("static String keepChatPath"));
+        assertTrue("one look per picture", keep.contains("lookKeepPage") && keep.contains("walkKeep"));
+        assertTrue("node cap asks, it does not keep by itself", keep.contains("capped"));
+        assertTrue(keep.contains("card_keep_picture"));
+        assertTrue(TestFiles.read("src/main/res/values/strings.xml")
+                .contains("Keep a picture of this screen?"));
     }
 
     @Test

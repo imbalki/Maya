@@ -5175,7 +5175,7 @@ final class Tools {
         return null;
     }
 
-    private JSONObject picture(Bitmap full, boolean show, boolean keep) throws JSONException {
+    private JSONObject picture(Bitmap full, boolean show, boolean keep) throws Exception {
         float scale = Math.min(1f, (float) SCREENSHOT_SHORT_SIDE / Math.min(full.getWidth(), full.getHeight()));
         Bitmap small = scale < 1f
                 ? Bitmap.createScaledBitmap(full, Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true)
@@ -5196,44 +5196,103 @@ final class Tools {
                 .put(new JSONObject().put("type", "text").put("text", note)));
     }
 
+    /** How a keep=true screenshot is stored: never, after one card, or without a question. */
+    enum KeepHow { NEVER, ASK, AUTO }
+
     /**
-     * Private, OTP, bank and password screens stay out of the gallery. Unknown owner is private.
-     * moneyApp/buyingUnread cover bank, pay and wallet names even without a context.
+     * Kept without a question only in browsers, shops, travel, maps, food and media, and only when
+     * the page is not a sign-in, payment, bank or one-time-code page. Bank, payment, authenticator
+     * and password apps and the notification panel never keep. Everything else, a capped walk and
+     * an unreadable page ask once.
      */
+    static KeepHow keepHow(String pkg, boolean password, boolean otpOrCard, boolean capped, boolean unreadable) {
+        if (keepNeverApp(pkg) || password || otpOrCard) return KeepHow.NEVER;
+        if (pkg == null || pkg.isEmpty() || capped || unreadable) return KeepHow.ASK;
+        return keepAutoApp(pkg) ? KeepHow.AUTO : KeepHow.ASK;
+    }
+
     static boolean keepForbidden(String pkg, boolean passwordField) {
-        if (pkg == null || pkg.isEmpty() || passwordField) return true;
+        return keepHow(pkg, passwordField, false, false, false) == KeepHow.NEVER;
+    }
+
+    static boolean keepAutoApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (Guard.shopOrBrowser(pkg)) return true;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        return p.contains("maps") || p.contains("waze") || p.contains("booking") || p.contains("airbnb")
+                || p.contains("expedia") || p.contains("tripadvisor") || p.contains("kayak")
+                || p.contains("uber") || p.contains("lyft")
+                || p.contains("zomato") || p.contains("swiggy") || p.contains("doordash")
+                || p.contains("ubereats") || p.contains("grubhub") || p.contains("deliveroo")
+                || p.contains("youtube") || p.contains("netflix") || p.contains("spotify")
+                || p.contains("hotstar") || p.contains("primevideo") || p.contains("photos")
+                || p.contains("gallery");
+    }
+
+    static boolean keepNeverApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
         String p = pkg.toLowerCase(Locale.ROOT);
         if (p.contains("password") || p.contains("keepass") || p.contains("bitwarden")
                 || p.contains("lastpass") || p.contains("1password") || p.contains("authenticator")
-                || p.contains("otp")) return true;
+                || p.contains("otp") || p.contains("systemui")) return true;
         return Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg);
     }
 
-    private boolean passwordOnScreen() {
+    private static final java.util.regex.Pattern KEEP_SECRET = java.util.regex.Pattern.compile(
+            "(?i)otp|one[ -]?time|verification code|sms code|cvv|cvc|card number"
+                    + "|expir(?:y|ation) date|mm\\s*/\\s*yy|ifsc|iban|account number"
+                    + "|available balance|net banking");
+
+    static boolean keepSecretWords(String s) {
+        return s != null && !s.isEmpty() && KEEP_SECRET.matcher(s).find();
+    }
+
+    /** One walk of the screen for keep: password, OTP/card words, node cap, nothing readable. */
+    static final class KeepPage {
+        boolean password, otpOrCard, capped, unreadable;
+    }
+
+    private KeepPage lookKeepPage() {
+        KeepPage page = new KeepPage();
         try {
             int[] left = {400};
+            boolean any = false;
             for (AccessibilityWindowInfo w : windows()) {
-                if (passwordIn(FreshTree.root(w), left)) return true;
+                AccessibilityNodeInfo root = FreshTree.root(w);
+                if (root != null) any = true;
+                walkKeep(root, left, page);
+                if (page.password || page.otpOrCard) return page;
             }
+            if (!any) page.unreadable = true;
+            if (left[0] <= 0) page.capped = true;
         } catch (Exception e) {
-            return true;
+            page.unreadable = true;
         }
-        return false;
+        return page;
     }
 
-    private static boolean passwordIn(AccessibilityNodeInfo n, int[] left) {
-        if (n == null || left[0] <= 0) return false;
+    private static void walkKeep(AccessibilityNodeInfo n, int[] left, KeepPage page) {
+        if (n == null) return;
+        if (left[0] <= 0) {
+            page.capped = true;
+            return;
+        }
         left[0]--;
-        if (n.isPassword()) return true;
-        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
-            if (passwordIn(c, left)) return true;
-        }
-        return false;
+        if (n.isPassword()) page.password = true;
+        if (keepSecretWords(str(n.getText())) || keepSecretWords(str(n.getHintText()))
+                || keepSecretWords(str(n.getContentDescription()))) page.otpOrCard = true;
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkKeep(c, left, page);
     }
 
-    private String keepNote(byte[] jpg) {
-        if (keepForbidden(frontPkg(), passwordOnScreen())) {
+    private String keepNote(byte[] jpg) throws InterruptedException {
+        KeepPage page = lookKeepPage();
+        KeepHow how = keepHow(frontPkg(), page.password, page.otpOrCard, page.capped, page.unreadable);
+        if (how == KeepHow.NEVER) {
             return " Not kept: that screen is private, a password, a bank, or an OTP.";
+        }
+        if (how == KeepHow.ASK) {
+            String answer = svc.askConfirm(svc.getString(R.string.card_keep_picture), false);
+            if (!answer.startsWith("APPROVED")) return " Not kept.";
         }
         String name = keepToGallery(jpg);
         if (name == null) return " Could not keep it in the gallery.";
