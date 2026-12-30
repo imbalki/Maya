@@ -280,7 +280,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private BrowserPanel browser;
     private BackgroundPanel backgroundPanel;
     private Button recheck;
+    private CardViews.Panel rootPanel;
+    private CardViews.Shell approvalShell;
     private boolean resumed;
+
+    boolean showsChat(Sessions.Session s) {
+        return ses != null && ses == s;
+    }
+
+    boolean hasOpenCard() {
+        return approval != null && approval.getVisibility() == View.VISIBLE && approval.getChildCount() > 0;
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -300,7 +310,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         SCREENS.put(ses.id, this);
         maxBubble = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f);
 
-        LinearLayout root = column(this);
+        CardViews.Panel root = new CardViews.Panel(this, null);
+        rootPanel = root;
         root.setBackgroundColor(chatStyle.bg);
 
         // app bar
@@ -803,8 +814,20 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         lbp.bottomMargin = dp(this, 10);
         lbp.topMargin = dp(this, 4);
         root.addView(liveBar, lbp);
+        root.setCard(approval, () -> approvalShell);
+        root.addState(laterList, false);
+        root.addState(autoBox, false);
+        root.addState(interruptedBox, false);
+        root.addState(recheck, false);
+        root.addState(backgroundPanel, false);
+        root.addState(browser, false);
+        root.addState(helpersBox, false);
+        root.addState(teamBar, false);
+        root.addState(updateLine, false);
+        root.addState(approvals, false);
+        root.addState(strip, false);
         View.OnLayoutChangeListener refitApproval = (v, l, t, r, b, ol, ot, or, ob) -> {
-            if (b - t != ob - ot && approval != null && approval.getChildCount() > 0) approval.requestLayout();
+            if (b - t != ob - ot && approvalShell != null) approvalShell.recheckCap();
         };
         pill.addOnLayoutChangeListener(refitApproval);
         liveBar.addOnLayoutChangeListener(refitApproval);
@@ -2724,6 +2747,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (ses == null) return;
         hub.setOnScreen(ses, hasFocus && resumed);
         CodexLive.focus(this, hasFocus); // (a live call listens only while nothing lies over the chat)
+        MayaService svc = MayaService.get();
+        if (svc != null) svc.applyBubbleSetting();
     }
 
     /**
@@ -4569,14 +4594,18 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     private String shownApproval;
-    private java.util.List<Button> cardOptionButtons;
-    private TextView cardOptionsMore;
     private final Runnable waitingChanged = this::renderApproval;
 
     /** This chat's reply waiting in the user's list (a notification rule's run), or null. */
     private Waiting.Item waiting() {
         for (Waiting.Item it : Waiting.all(this)) if (it.chat.equals(ses.id)) return it;
         return null;
+    }
+
+    private int cardChoiceWidthGuess() {
+        int rootW = rootPanel != null && rootPanel.getWidth() > 0
+                ? rootPanel.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        return Math.max(1, rootW - dp(this, 24) - dp(this, 32));
     }
 
     private void renderApproval() {
@@ -4593,9 +4622,17 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (key == null ? shownApproval == null : key.equals(shownApproval)) return;
         shownApproval = key;
         approval.removeAllViews();
+        approvalShell = null;
         if (waiting != null) approval.addView(WaitingActivity.card(this, waiting, true), full());
-        if (ask == null) return;
+        if (ask == null) {
+            if (svc != null && svc.bubble() != null) svc.bubble().applyEnabled();
+            return;
+        }
         LinearLayout card = chatStyle.card(this);
+        CardViews.Shell shell = new CardViews.Shell(this, chatStyle, () -> rootPanel.cardInnerCap());
+        approvalShell = shell;
+        card.addView(shell.view, full());
+        LinearLayout body = shell.body;
         LinearLayout hr = row(this);
         hr.addView(icon(this, R.drawable.ms_shield_person, chatStyle.accentText, 18));
         TextView lab = chatStyle.text(this, getString(options != null ? R.string.chat_card_question : R.string.chat_card_needs_ok),
@@ -4603,261 +4640,46 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         lab.setLetterSpacing(0.06f);
         lab.setPaddingRelative(dp(this, 8), 0, 0, 0);
         hr.addView(lab);
-        card.addView(hr);
+        body.addView(hr);
         TextView well = chatStyle.text(this, ask, 17f, 500, chatStyle.text);
         well.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
-        if (options != null) {
-            // Text gets its full height first; short choices pair two in a row when needed, then scroll with the
-            // first two visible and a "More below" sign, or the whole card scrolls as one when the text alone is too long.
-            hideKeyboardForQuestion();
-            final int maxCard = cardRoom();
-            final int minText = dp(this, 24);
-            final int[] cap = {CardLayout.UNBOUNDED, CardLayout.UNBOUNDED};
-            LinearLayout wellBox = column(this);
-            wellBox.setBackground(rounded(this, chatStyle.card2, 16));
-            wellBox.addView(well);
-            ScrollView ts = new ScrollView(this) {
-                @Override
-                protected void onMeasure(int w, int h) {
-                    super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, cap[0]), MeasureSpec.AT_MOST));
-                }
-            };
-            ts.addView(wellBox, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT));
-            LinearLayout.LayoutParams tlp = full();
-            tlp.topMargin = dp(this, 10);
-            tlp.bottomMargin = dp(this, 8);
-            card.addView(ts, tlp);
-            ScrollView os = renderQuestion(card, options, cardId, cap, heard);
-            final LinearLayout opts = (LinearLayout) os.getChildAt(0);
-            final java.util.List<Button> optButtons = cardOptionButtons;
-            final TextView optMore = cardOptionsMore;
-            final int[] measuredWidth = {-1};
-            final int[][] cachedOpts = new int[2][];
-            final String[] packedKey = {"single"};
-            final boolean[] relayoutPosted = {false};
-            card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-                @Override
-                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
-                    boolean optsShown = os.getVisibility() == View.VISIBLE && optButtons != null && !optButtons.isEmpty();
-                    int moreGap = dp(ChatActivity.this, 4);
-                    int optMoreShownH = optMore.getVisibility() != View.GONE ? optMore.getHeight() + moreGap : 0;
-                    int fixed = card.getHeight() - ts.getHeight() - (optsShown ? os.getHeight() : 0) - optMoreShownH;
-                    int room = cardRoom();
-                    int rowWidth = Math.max(1, card.getWidth() - card.getPaddingLeft() - card.getPaddingRight());
-                    int moreH = CardViews.measureMoreHeight(optMore, rowWidth, moreGap);
-                    int[] singleHeights = null, widths = null;
-                    boolean justMeasured = false;
-                    if (optsShown) {
-                        if (measuredWidth[0] != rowWidth || cachedOpts[0] == null
-                                || cachedOpts[0].length != optButtons.size()) {
-                            int[][] m = CardViews.measureOptions(optButtons, rowWidth, dp(ChatActivity.this, 6));
-                            cachedOpts[0] = m[0];
-                            cachedOpts[1] = m[1];
-                            measuredWidth[0] = rowWidth;
-                            justMeasured = true;
-                        }
-                        singleHeights = cachedOpts[0];
-                        widths = cachedOpts[1];
-                    }
-                    CardLayout.Plan plan = CardLayout.plan(room, fixed, wellBox.getMeasuredHeight(),
-                            singleHeights, widths, rowWidth, dp(ChatActivity.this, 6), moreH);
-                    int[][] wantRows = optsShown && plan.paired ? plan.rows : null;
-                    String wantKey = optsShown ? CardViews.rowsKey(wantRows) : packedKey[0];
-                    if (optsShown && !wantKey.equals(packedKey[0])) {
-                        packedKey[0] = wantKey;
-                        if (!relayoutPosted[0]) {
-                            relayoutPosted[0] = true;
-                            card.post(() -> {
-                                relayoutPosted[0] = false;
-                                CardViews.packOptionRows(ChatActivity.this, opts, optButtons, wantRows,
-                                        dp(ChatActivity.this, 6), dp(ChatActivity.this, 6), true);
-                                os.requestLayout();
-                                card.requestLayout();
-                            });
-                        }
-                    } else if (justMeasured) {
-                        opts.forceLayout();
-                        os.requestLayout();
-                    }
-                    if (plan.wholeCardScrolls || CardLayout.wholeCardScrolls(room, fixed + minText)) {
-                        boolean changed = cap[0] != CardLayout.UNBOUNDED || cap[1] != CardLayout.UNBOUNDED
-                                || optMore.getVisibility() != View.GONE;
-                        if (!changed) return;
-                        cap[0] = CardLayout.UNBOUNDED;
-                        cap[1] = CardLayout.UNBOUNDED;
-                        optMore.setVisibility(View.GONE);
-                        ts.requestLayout();
-                        os.requestLayout();
-                        card.requestLayout();
-                        return;
-                    }
-                    boolean wantOptMore = plan.mode == CardLayout.Mode.SCROLL_OPTIONS;
-                    int budget = Math.max(dp(ChatActivity.this, 80), room - fixed - (wantOptMore ? moreH : 0));
-                    int[] hs = optionHeights(opts);
-                    int[] lim = CardLayout.fit(budget, wellBox.getMeasuredHeight(), hs);
-                    if (wantOptMore && plan.paired && lim[0] < plan.textMax) {
-                        lim[0] = plan.textMax;
-                        lim[1] = plan.optionsMax;
-                    }
-                    lim[0] = Math.max(minText, lim[0]);
-                    lim[1] = optsShown ? Math.max(minText, lim[1]) : 0;
-                    boolean moreChanged = (optMore.getVisibility() != View.GONE) != wantOptMore;
-                    if (lim[0] == cap[0] && lim[1] == cap[1] && !moreChanged) {
-                        if (wantOptMore) os.post(() -> CardViews.syncMoreSign(os, optMore, true));
-                        return;
-                    }
-                    cap[0] = lim[0];
-                    cap[1] = lim[1];
-                    optMore.setVisibility(wantOptMore ? View.VISIBLE : View.GONE);
-                    ts.requestLayout();
-                    os.requestLayout();
-                    card.requestLayout();
-                    if (wantOptMore) os.post(() -> CardViews.syncMoreSign(os, optMore, true));
-                }
-            });
-            addCappedCard(card);
-            return;
-        }
-        // Full text is visible without scrolling whenever it fits; if too long, the whole card scrolls as one
-        // (text first, buttons under it) with a visible "More below" sign.
-        final int[] wellCap = {CardLayout.UNBOUNDED};
-        ScrollView ws = new ScrollView(this) {
-            @Override
-            protected void onMeasure(int w, int h) {
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, wellCap[0]), MeasureSpec.AT_MOST));
-            }
-        };
-        ws.setBackground(rounded(this, chatStyle.card2, 16));
-        ws.addView(well);
+        LinearLayout wellBox = column(this);
+        wellBox.setBackground(rounded(this, chatStyle.card2, 16));
+        wellBox.addView(well);
         LinearLayout.LayoutParams wp = full();
         wp.topMargin = dp(this, 10);
-        wp.bottomMargin = dp(this, 12);
-        card.addView(ws, wp);
-        if (countdown[0] > 0) card.addView(countdownView(countdown), full());
-        LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
-        btns.setGravity(Gravity.CENTER_VERTICAL);
-        Button deny = chatStyle.outlinedButton(this, getString(R.string.chat_deny), chatStyle.err);
-        chatStyle.paintCardChoice(deny, chatStyle.err);
-        Button change = chatStyle.quietButton(this, getString(R.string.chat_change));
-        chatStyle.paintCardChoice(change, chatStyle.text);
-        btns.addView(deny, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        cp.setMarginStart(dp(this, 10));
-        btns.addView(change, cp);
-        boolean offersApprove = VoiceAnswers.offersApprove(kind, VoiceAnswers.Place.CHAT);
-        if (offersApprove) {
-            Button ok = chatStyle.mainButton(this, getString(R.string.chat_approve));
-            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-            op.setMarginStart(dp(this, 10));
-            btns.addView(ok, op);
-            ok.setOnClickListener(v -> answer(cardId, true));
+        wp.bottomMargin = dp(this, options != null ? 8 : 12);
+        body.addView(wellBox, wp);
+        if (options != null) {
+            hideKeyboardForQuestion();
+            renderQuestion(card, body, options, cardId, heard);
+        } else {
+            if (countdown[0] > 0) body.addView(countdownView(countdown), full());
+            LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
+            btns.setGravity(Gravity.CENTER_VERTICAL);
+            Button deny = chatStyle.outlinedButton(this, getString(R.string.chat_deny), chatStyle.err);
+            chatStyle.paintCardChoice(deny, chatStyle.err);
+            Button change = chatStyle.quietButton(this, getString(R.string.chat_change));
+            chatStyle.paintCardChoice(change, chatStyle.text);
+            btns.addView(deny, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            cp.setMarginStart(dp(this, 10));
+            btns.addView(change, cp);
+            boolean offersApprove = VoiceAnswers.offersApprove(kind, VoiceAnswers.Place.CHAT);
+            if (offersApprove) {
+                Button ok = chatStyle.mainButton(this, getString(R.string.chat_approve));
+                LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+                op.setMarginStart(dp(this, 10));
+                btns.addView(ok, op);
+                ok.setOnClickListener(v -> answer(cardId, true));
+            }
+            body.addView(btns, full());
+            deny.setOnClickListener(v -> answer(cardId, false));
+            change.setOnClickListener(v -> askChange(card, btns, cardId));
         }
-        card.addView(btns, full());
-        deny.setOnClickListener(v -> answer(cardId, false));
-        change.setOnClickListener(v -> askChange(card, btns, cardId));
-        card.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-            @Override
-            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
-                int fixed = card.getHeight() - ws.getHeight();
-                int room = cardRoom();
-                int minText = dp(ChatActivity.this, 24);
-                CardLayout.Plan plan = CardLayout.plan(room, fixed, well.getMeasuredHeight(), null, null, 0, 0, 0);
-                if (plan.wholeCardScrolls || CardLayout.wholeCardScrolls(room, fixed + minText)) {
-                    if (wellCap[0] == CardLayout.UNBOUNDED) return;
-                    wellCap[0] = CardLayout.UNBOUNDED;
-                    ws.requestLayout();
-                    card.requestLayout();
-                    return;
-                }
-                int lim = Math.max(minText, plan.textMax);
-                if (lim == wellCap[0]) return;
-                wellCap[0] = lim;
-                ws.requestLayout();
-                card.requestLayout();
-            }
-        });
-        addCappedCard(card);
-    }
-
-    /**
-     * Pixels the card may take so it and the whole message box sit above the navigation bar, including at 200% text
-     * and in landscape. Every visible sibling except the card and the weighted message list counts, above and below,
-     * plus the root's padding. The card's text area gives up whatever this leaves; if even the shortest text cannot
-     * fit, the whole card scrolls.
-     */
-    private int cardRoom() {
-        ViewGroup root = approval == null ? null : (ViewGroup) approval.getParent();
-        int window = root != null && root.getHeight() > 0 ? root.getHeight()
-                : getResources().getDisplayMetrics().heightPixels;
-        int padding = root == null ? 0 : root.getPaddingTop() + root.getPaddingBottom();
-        if (root == null || root.getHeight() <= 0) {
-            android.view.WindowInsets in = getWindow().getDecorView().getRootWindowInsets();
-            if (in != null) {
-                android.graphics.Insets bars = in.getInsetsIgnoringVisibility(
-                        android.view.WindowInsets.Type.systemBars());
-                padding += bars.top + bars.bottom;
-            }
-        }
-        int taken = 0;
-        if (root != null) {
-            for (int i = 0; i < root.getChildCount(); i++) {
-                View c = root.getChildAt(i);
-                if (c == approval || c.getVisibility() == View.GONE) continue;
-                ViewGroup.LayoutParams gp = c.getLayoutParams();
-                LinearLayout.LayoutParams p = gp instanceof LinearLayout.LayoutParams
-                        ? (LinearLayout.LayoutParams) gp : null;
-                if (p != null && p.weight > 0f) continue; // message list may shrink to nothing
-                int h = c.getHeight();
-                if (h <= 0) h = c.getMeasuredHeight();
-                if (h <= 0 && (c == pill || c == liveBar || c == voiceBar)) h = dp(this, 96);
-                taken += h + (p == null ? 0 : p.topMargin + p.bottomMargin);
-            }
-        }
-        LinearLayout.LayoutParams ap = approval == null ? null : (LinearLayout.LayoutParams) approval.getLayoutParams();
-        int other = ap == null ? dp(this, 8) : ap.topMargin + ap.bottomMargin;
-        return CardLayout.cardRoom(window, padding, taken, other);
-    }
-
-    /** The card never grows past cardRoom, so the message box stays whole; it scrolls with a "More below" sign when cut. */
-    private void addCappedCard(View card) {
-        LinearLayout wrap = column(this);
-        final TextView more = CardViews.moreBelowView(this, chatStyle);
-        final int moreGap = dp(this, 4);
-        final int[] moreH = {0};
-        final ScrollView shell = new ScrollView(this) {
-            @Override
-            protected void onMeasure(int w, int h) {
-                int r = cardRoom();
-                int cap = more.getVisibility() != View.GONE ? Math.max(1, r - moreH[0]) : Math.max(1, r);
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
-            }
-        };
-        shell.addView(card, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT));
-        wrap.addView(shell, full());
-        LinearLayout.LayoutParams mp = full();
-        mp.topMargin = moreGap;
-        wrap.addView(more, mp);
-        CardViews.wireScrollMore(shell, more);
-        final Runnable syncMore = () -> {
-            boolean overflows = card.getHeight() > shell.getHeight() && shell.getHeight() > 0;
-            if (!overflows) {
-                if (more.getVisibility() != View.GONE) {
-                    more.setVisibility(View.GONE);
-                    shell.requestLayout();
-                }
-                return;
-            }
-            int need = CardViews.measureMoreHeight(more, wrap.getWidth(), moreGap);
-            boolean resized = more.getVisibility() == View.GONE || moreH[0] != need;
-            moreH[0] = need;
-            CardViews.syncMoreSign(shell, more, true);
-            if (resized) shell.requestLayout();
-        };
-        shell.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> shell.post(syncMore));
-        card.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> shell.post(syncMore));
-        approval.addView(wrap, full());
+        shell.toTop();
+        approval.addView(card, full());
+        if (svc != null && svc.bubble() != null) svc.bubble().applyEnabled();
     }
 
     /** A question card takes the screen: close the keyboard so its choices and Skip are visible. */
@@ -4872,26 +4694,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (ime != null) ime.hideSoftInputFromWindow(input.getWindowToken(), 0);
     }
 
-    /** The answers' full heights, as they want to be laid out (see CardLayout.fit). */
-    private int[] optionHeights(LinearLayout opts) {
-        int[] hs = new int[opts.getChildCount()];
-        for (int i = 0; i < hs.length; i++) {
-            View c = opts.getChildAt(i);
-            LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) c.getLayoutParams();
-            hs[i] = c.getVisibility() == View.GONE ? 0 : c.getMeasuredHeight() + p.topMargin + p.bottomMargin;
-        }
-        return hs;
-    }
-
     /**
-     * A question from the ask tool: a button per answer (in its own scrolling area), optional "I heard" confirmation
-     * row when spoken words did not match a single choice, then Skip and "Type my own answer" fixed below.
-     * Returns that scrolling area.
+     * A question from the ask tool: choices packed once via CardViews.Choices, optional "I heard" confirmation row
+     * when spoken words did not match a single choice, then Skip and "Type my own answer" below, all in one scroller.
      */
-    private ScrollView renderQuestion(LinearLayout card, java.util.List<String> options, String cardId, final int[] cap,
-                                      String heard) {
-        LinearLayout opts = column(this);
-        cardOptionButtons = new java.util.ArrayList<>();
+    private void renderQuestion(LinearLayout card, LinearLayout body, java.util.List<String> options, String cardId,
+                                String heard) {
+        java.util.List<Button> optButtons = new java.util.ArrayList<>();
         for (String o : options) {
             Button b = chatStyle.optionButton(this, o);
             b.setOnClickListener(v -> {
@@ -4900,25 +4709,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 if (svc != null && svc.bubble() != null) svc.bubble().pickFromApp(cardId, o);
                 renderApproval();
             });
-            LinearLayout.LayoutParams bp = full();
-            bp.bottomMargin = dp(this, 6);
-            opts.addView(b, bp);
-            cardOptionButtons.add(b);
+            optButtons.add(b);
         }
-        ScrollView os = new ScrollView(this) {
-            @Override
-            protected void onMeasure(int w, int h) {
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(1, cap[1]), MeasureSpec.AT_MOST));
-            }
-        };
-        os.addView(opts, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT));
-        card.addView(os, full());
-        cardOptionsMore = CardViews.moreBelowView(this, chatStyle);
-        CardViews.wireScrollMore(os, cardOptionsMore);
-        LinearLayout.LayoutParams omp = full();
-        omp.topMargin = dp(this, 4);
-        card.addView(cardOptionsMore, omp);
+        final CardViews.Choices choices = new CardViews.Choices(this, dp(this, 6), dp(this, 6), true);
+        choices.set(optButtons, cardChoiceWidthGuess());
+        body.addView(choices.view, full());
         final LinearLayout heardBox;
         if (heard != null) {
             heardBox = column(this);
@@ -4951,7 +4746,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             });
             LinearLayout.LayoutParams hp = full();
             hp.topMargin = dp(this, 8);
-            card.addView(heardBox, hp);
+            body.addView(heardBox, hp);
         } else {
             heardBox = null;
         }
@@ -4968,15 +4763,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         btns.addView(own, op);
         LinearLayout.LayoutParams rp = full();
         rp.topMargin = dp(this, 8);
-        card.addView(btns, rp);
+        body.addView(btns, rp);
         skip.setOnClickListener(v -> answer(cardId, false));
         own.setOnClickListener(v -> {
-            os.setVisibility(View.GONE);
-            cardOptionsMore.setVisibility(View.GONE);
+            choices.view.setVisibility(View.GONE);
             if (heardBox != null) heardBox.setVisibility(View.GONE);
             askChange(card, btns, true, words, cardId);
         });
-        return os;
     }
 
     /** Change: the user writes what to adjust, and the agent gets it back instead of a yes/no. */
@@ -4989,6 +4782,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         CodexLive.stopSpeech();
         MayaService bs = MayaService.get();
         if (bs != null && bs.bubble() != null) bs.bubble().stopCountdown(); // no approving itself while the user writes
+        final LinearLayout host = btns.getParent() instanceof LinearLayout ? (LinearLayout) btns.getParent() : card;
         btns.setVisibility(View.GONE);
         EditText what = new EditText(this);
         chatStyle.caret(what);
@@ -5018,7 +4812,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 CodexLive.stopSpeech(); // typing an answer to the card stops speech at once
             }
         });
-        card.addView(what, full());
+        host.addView(what, full());
         LinearLayout row = new FitRow(this, dp(this, 10)); // (stacked when they don't fit: issue #69)
         row.setGravity(Gravity.CENTER_VERTICAL);
         Button back = chatStyle.outlinedButton(this, getString(R.string.chat_back));
@@ -5030,10 +4824,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         row.addView(send, sp);
         LinearLayout.LayoutParams rp = full();
         rp.topMargin = dp(this, 10);
-        card.addView(row, rp);
+        host.addView(row, rp);
+        if (approvalShell != null) {
+            final CardViews.Shell s = approvalShell;
+            what.post(() -> s.scroll.scrollTo(0, s.body.getHeight()));
+        }
         back.setOnClickListener(v -> {
-            card.removeView(what);
-            card.removeView(row);
+            host.removeView(what);
+            host.removeView(row);
             btns.setVisibility(View.VISIBLE);
             if (answering) { // redraw the answer buttons
                 shownApproval = null;

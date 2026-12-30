@@ -246,6 +246,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 @Override
                 public void onDisplayChanged(int id) {
                     if (id != android.view.Display.DEFAULT_DISPLAY || bubble == null) return;
+                    bubble.onConfigurationChanged();
                     boolean on = screenOn(MayaService.this);
                     if (on == screenWasOn) return;
                     screenWasOn = on;
@@ -652,14 +653,15 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (Theme.load(this)) applyTheme();
+        boolean themed = Theme.load(this);
         if (handBackBar != null) handBackBar.rebuild(); // (another text size or shape of the screen too)
-        if (newConfig.orientation != orientation) {
-            orientation = newConfig.orientation;
-            main.post(() -> {
-                if (bubble != null) bubble.onRotated();
-            });
-        }
+        orientation = newConfig.orientation;
+        main.post(() -> {
+            if (bubble != null) {
+                if (themed) bubble.applyTheme();
+                else bubble.onConfigurationChanged();
+            }
+        });
     }
 
     // ---------------------------------------- Claude / Antigravity sign-in (built-in Linux)
