@@ -877,10 +877,10 @@ final class Bubble implements ChatHub.Listener {
         heardRow.addView(heardBtns, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         heardRow.setVisibility(View.GONE);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams heardLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = dp(8);
-        confirmCard.addView(heardRow, hlp);
+        heardLp.topMargin = dp(8);
+        confirmCard.addView(heardRow, heardLp);
         // a notification rule's countdown: the card approves itself when it runs out; a tap stops it
         countdownRow = new LinearLayout(svc);
         countdownRow.setOrientation(LinearLayout.VERTICAL);

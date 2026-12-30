@@ -92,7 +92,7 @@ public class MayaChatWaysTest {
         String chat = read("src/main/java/app/maya/ChatActivity.java");
         assertTrue("question card scrolls the question and its choices in their own areas, Skip fixed below",
                 chat.contains("hideKeyboardForQuestion();")
-                        && chat.contains("renderQuestion(card, options, cardId, cap);")
+                        && chat.contains("renderQuestion(card, options, cardId, cap, heard);")
                         && chat.contains("ScrollView ts = new ScrollView(this)")
                         && chat.contains("CardLayout.fit(budget, wellBox.getMeasuredHeight(), hs)")
                         && chat.contains("hideSoftInputFromWindow(input.getWindowToken(), 0);"));
