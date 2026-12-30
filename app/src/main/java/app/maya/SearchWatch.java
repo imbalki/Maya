@@ -31,10 +31,14 @@ final class SearchWatch {
             + "to keep looking.";
     /** First shop page that has a price: say it at once, then a second shop. */
     static final String FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
-            + "or say which could not be read and why.";
+            + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'. "
+            + "Do not work out a price with it.";
     /** Search snippets are not a shop page. */
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Webfetch the shop's own page before "
             + "giving a price. If webfetch fails, open it on the phone.";
+    /** Shop page failed, or the page-read cap with fewer than two shops: one try on the phone. */
+    static final String OPEN_ONCE = "Open this shop's search page once with phone_open_url and read the price there. "
+            + "If that fails too, say in one line which shop could not be read.";
     /** One line under a shopping answer whose price was not read on a shop page. */
     static final String UNCONFIRMED = "This price is from search results. I could not confirm it on the shop's page.";
     private static final Pattern PRICE = Pattern.compile(

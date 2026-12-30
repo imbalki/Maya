@@ -22,6 +22,11 @@ public class NotesPluginTest {
         assertTrue("adds to the result the model sees", js.contains("result.content"));
         assertTrue("search snippets are not a shop page", js.contains(SearchWatch.SEARCH_TEXT));
         assertTrue("first priced shop page is said at once", js.contains(SearchWatch.FIRST_LINE));
+        assertTrue("exchange is on the shop-page line", js.contains("Exchange: say only 'exchange available, up to X'"));
+        assertTrue("failed shop page or one-shop cap opens the phone once", js.contains(SearchWatch.OPEN_ONCE));
+        assertTrue("a 503 or blocked fetch still gets the phone line", js.contains("function shopFetchFailed")
+                && js.contains("event.status === \"error\""));
+        assertTrue("the page-read cap with one shop still allows the phone try", js.contains("shopPages < 2"));
         assertTrue("shop-page hints are only for shopping look-ups", js.contains("MAYA_SHOPPING")
                 && js.contains("function shoppingLookUp()"));
         assertFalse("never writes the run's token to a file", js.contains("writeFile") || js.contains("appendFile"));
