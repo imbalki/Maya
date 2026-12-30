@@ -336,6 +336,11 @@ final class Sessions {
         transient String shopBrowserOnceSite;
         /** Shop readings carried into the follow-up turn triggered by a shop choice card (not saved). */
         transient SearchWatch carrySearch;
+        /** Queued "Open it now" / "Try another shop" tap received while a job runs (not saved; Stop drops it). */
+        transient final ShopPage.FollowUpQueue shopFollowUp = new ShopPage.FollowUpQueue();
+        /** Live text_delta buffer and in-flight draft message scrubbed with ChatHub.scrubLive (not saved). */
+        transient StringBuilder liveText;
+        transient Msg liveMsg;
         /** Why Maya is stopping this run itself (its agent stopped answering, ChatHub.giveUp), or null. */
         transient String gaveUp;
         /** The last hand-over the hook took (notesHanded): taking it again is the same answer. */

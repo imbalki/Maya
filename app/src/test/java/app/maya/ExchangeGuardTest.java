@@ -127,4 +127,99 @@ public class ExchangeGuardTest {
                 hub.contains("String saved = add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));"));
         assertTrue("live scrub helper exposed on ChatHub", hub.contains("static String scrubLive("));
     }
+
+    @Test
+    public void cleanShopAnswerNeverReturnsEmptyShowsRealPriceAndExchangeOrNoPriceLine() throws Exception {
+        // Case 1: Single sentence with a subtracted amount that cannot be cut cleanly -> never empty, shows real price + exchange up-to.
+        SearchWatch withPrice = new SearchWatch("Find Nova X10 512 GB price and exchange offer", T0);
+        withPrice.recordShopText("Nova X10 512 GB\n₹1,41,999\nExchange offer\nUp to ₹70,150");
+        String onlySubtracted = "With exchange the ₹1,41,999 phone becomes ₹71,849.";
+        String cleaned = withPrice.cleanShopAnswer(onlySubtracted);
+        assertFalse("cleaned shopping reply is never empty", cleaned.trim().isEmpty());
+        assertFalse("never brings the subtracted figure back", cleaned.contains("71,849"));
+        assertTrue("shows real shop price", cleaned.contains("₹1,41,999"));
+        assertTrue("shows finished exchange phrase", cleaned.contains("exchange available, up to ₹70,150"));
+
+        // Case 2: No price was read and cleaning leaves nothing real -> one plain line about naming your phone.
+        SearchWatch noPrice = new SearchWatch("Find Nova X10 exchange price", T0);
+        String onlyFakeLink = "[Open](https://madeup.example/nova)";
+        assertEquals(ShopPage.NO_PRICE_EXCHANGE_LINE, noPrice.cleanShopAnswer(onlyFakeLink));
+
+        // Case 3: Never leaves a sentence with a word missing when cutting parentheticals or clauses.
+        String brokenIfCut = "The Nova X10 costs (₹71,849) after exchange.";
+        String cleanedBroken = withPrice.cleanShopAnswer(brokenIfCut);
+        assertFalse("never leaves missing-word fragment", cleanedBroken.contains("costs after exchange"));
+        assertFalse("subtracted figure removed", cleanedBroken.contains("71,849"));
+        assertTrue("falls back cleanly to real price", cleanedBroken.contains("₹1,41,999"));
+
+        // Case 4: Clean clause cut keeps the rest of the sentence intact without needing fallback.
+        String cleanCut = "The Nova X10 is ₹1,41,999, effectively ₹71,849 after exchange.";
+        assertEquals("The Nova X10 is ₹1,41,999.", withPrice.cleanShopAnswer(cleanCut));
+
+        // Case 5: ChatHub.add never drops a non-empty shopping reply to empty.
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("ChatHub.add guards against empty cleaned shopping reply",
+                hub.contains("if (hadText && text.trim().isEmpty()) text = ShopPage.NO_PRICE_EXCHANGE_LINE;"));
+    }
+
+    @Test
+    public void recordShopTextDoesNotStoreSubtractedPriceAsRealAndKeepsGenuineBankOffer() {
+        // 1. Single screen text containing P, up-to X, and sneaky P - X teaser: P - X must NOT be stored as real.
+        SearchWatch w1 = new SearchWatch("Find Nova X10 512 GB price", T0);
+        w1.recordShopText("Nova X10 512 GB\n₹1,41,999\nExchange offer\nUp to ₹70,150\nBuy at ₹71,849");
+        String ans1 = "ShopOne lists it at ₹1,41,999, effectively ₹71,849 after exchange.";
+        String out1 = w1.cleanShopAnswer(ans1);
+        assertEquals("P - X teaser from recordShopText is still scrubbed", "ShopOne lists it at ₹1,41,999.", out1);
+
+        // 2. Two-call recordShopText with bank offer B and P - B - X teaser on the second screen.
+        SearchWatch w2 = new SearchWatch("Find Nova X10 512 GB price", T0);
+        w2.recordShopText("Nova X10 512 GB\n₹1,41,999\nBank offer: ₹4,000 off\nExchange up to ₹70,150");
+        w2.recordShopText("Buy at ₹67,849");
+        String ans2 = "ShopOne lists it at ₹1,41,999 (₹1,37,999 with bank offer), dropping to ₹67,849.";
+        String out2 = w2.cleanShopAnswer(ans2);
+        assertFalse("P - B - X teaser from recordShopText is still scrubbed", out2.contains("67,849"));
+        assertTrue("real price kept", out2.contains("₹1,41,999"));
+
+        // 3. Genuine bank offer that happens to equal P - X MUST STAY when presented as a bank offer,
+        //    while an exchange-subtracted claim of the same number is still cut.
+        SearchWatch w3 = new SearchWatch("Find Nova X10 512 GB price", T0);
+        w3.recordShopText("Nova X10 512 GB\n₹1,00,000\nBank offer: ₹10,000 instant discount on SampleBank card\n"
+                + "Buy at ₹90,000 with Bank offer\nExchange offer: Up to ₹10,000");
+        String bankAns = "ShopOne lists it at ₹1,00,000, or ₹90,000 with SampleBank bank offer.";
+        assertEquals("genuine bank offer matching P - X stays", bankAns, w3.cleanShopAnswer(bankAns));
+        String exAns = "ShopOne lists it at ₹1,00,000, or ₹90,000 after exchange.";
+        assertEquals("exchange subtraction of same figure is cut",
+                "ShopOne lists it at ₹1,00,000.", w3.cleanShopAnswer(exAns));
+
+        // 4. Approved real exchange for the user's named phone stays.
+        SearchWatch w4 = new SearchWatch("Find Nova X10 512 GB price", T0);
+        w4.recordApprovedRealExchange(70150L);
+        w4.recordShopText("Nova X10 512 GB\n₹1,41,999\nExchange offer\nUp to ₹70,150\n₹71,849");
+        String approvedAns = "ShopOne lists it at ₹1,41,999, or ₹71,849 with your approved phone exchange.";
+        assertEquals("approved real exchange stays", approvedAns, w4.cleanShopAnswer(approvedAns));
+    }
+
+    @Test
+    public void chatHubCallsScrubLiveOnStreamingLiveTextThoughtsAndStepOutput() throws Exception {
+        Sessions.Session ses = new Sessions.Session("s1", "claude");
+        ses.search = new SearchWatch("Find Nova X10 512 GB price", T0);
+        ses.search.recordShopText("Nova X10 512 GB\n₹1,41,999\nBank offer: ₹4,000 off\nExchange up to ₹70,150");
+
+        String s1 = "On ShopOne it is ₹1,41,999, or ₹1,37,999 with the ₹4,000 bank offer. ";
+        String s2Open = "Exchange is available up to ₹70,150, bringing it down to ₹67,849";
+        assertEquals("open sentence with subtracted figure held back while writing",
+                s1.trim(), ChatHub.scrubLive(ses, s1 + s2Open));
+        assertEquals("once closed, clause is scrubbed and rest shown immediately",
+                s1.trim() + " Exchange is available up to ₹70,150.",
+                ChatHub.scrubLive(ses, s1 + s2Open + "."));
+
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("text_delta streams through liveReply -> scrubLive",
+                hub.contains("liveReply(ses, d.optString(\"text\"))")
+                        && hub.contains("String shown = scrubLive(ses, ses.liveText.toString());"));
+        assertTrue("live thinking step scrubs via scrubLive",
+                hub.contains("m.thought = scrubLive(ses, raw);"));
+        assertTrue("live step output scrubs via scrubLive",
+                hub.contains("w.soFar(scrubLive(ses, text));"));
+    }
 }

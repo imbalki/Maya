@@ -922,6 +922,13 @@ final class ChatHub {
         if (scheduled || rule) ses.spokenAsk = false; // (nobody said this one)
         FreeModels.SendGate.SenderKind kindNow = replayingFromGate ? replayingKind : sendingKind;
         if (TroubleRetry.clearsOnNewMessage(kindNow)) clearRetryOnNewMessage(ses);
+        boolean isUserReq = (userSend || kindNow == FreeModels.SendGate.SenderKind.USER)
+                && !scheduled && !rule && !sendingOwn && !sendingShopFollowUp;
+        if (isUserReq) {
+            ses.shopFollowUp.clear();
+            MayaService svcNow = MayaService.get();
+            if (svcNow != null) svcNow.cancelShopWhenDoneForRequest(ses.id, text);
+        }
         // an edit's copy the user writes in again is a chat like any: its folder counts as its from now on
         if (ses.editCopy) {
             ses.editCopy = false;
@@ -2659,9 +2666,13 @@ final class ChatHub {
         return false;
     }
 
-    /** Stop every chat that is working (the bubble's stop button). */
+    /** Stop every chat that is working (the bubble's stop button), and cancel any pending shop waits. */
     void stopAll() {
+        MayaService svc = MayaService.get();
+        if (svc != null) svc.cancelShopWhenDone();
         for (Sessions.Session s : new java.util.ArrayList<>(sessions.all)) {
+            s.shopFollowUp.clear();
+            if (s.search != null) s.search.clearPendingChoices();
             if (!s.running) continue;
             if (!s.member.isEmpty()) { // (its team's leader doesn't carry on by itself after it: until the user writes)
                 Sessions.Session lead = sessions.find(s.parent);
@@ -2685,6 +2696,9 @@ final class ChatHub {
 
     /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
+        ses.shopFollowUp.clear();
+        MayaService svcStop = MayaService.get();
+        if (svcStop != null) svcStop.cancelShopWhenDone(ses.id);
         if (ses.search != null) ses.search.userStopped(); // (no answer turn after the person's Stop)
         synchronized (ses.jobQueue) { // Stop always pauses the waiting list, even if a run just ended
             if (JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = true;
@@ -2774,7 +2788,10 @@ final class ChatHub {
             case "stream_event": { // a piece of a thinking block as it comes (see maya-run): its step grows live
                 JSONObject e = ev.optJSONObject("event"), d = e == null ? null : e.optJSONObject("delta");
                 if (own && ses.running && d != null && "thinking_delta".equals(d.optString("type"))) think(ses, d.optString("thinking"), false, before);
-                if (d != null && "text_delta".equals(d.optString("type"))) ses.textAt = ses.lastEventAt;
+                if (d != null && "text_delta".equals(d.optString("type"))) {
+                    ses.textAt = ses.lastEventAt;
+                    if (own && ses.running) liveReply(ses, d.optString("text"));
+                }
                 break;
             }
             case "system":
@@ -2833,6 +2850,7 @@ final class ChatHub {
                             t = QuietCheck.shown(t, ses.oneTimeCheck);
                         }
                         if (!t.isEmpty()) {
+                            dropLiveReply(ses);
                             if (!commandRuns(ses)) ses.cmd = null; // it speaks again: the command it ran before is behind it
                             String saved = add(ses, Bubble.Kind.MAYA, t, replyFiles(ses, t));
                             if (!saved.isEmpty()) {
@@ -2957,6 +2975,7 @@ final class ChatHub {
                         }
                     }
                 } else if (!ses.gotText && !r.isEmpty()) {
+                    dropLiveReply(ses);
                     String saved = add(ses, Bubble.Kind.MAYA, r, replyFiles(ses, r));
                     if (!saved.isEmpty()) {
                         ses.lastReply = saved;
@@ -4332,26 +4351,50 @@ final class ChatHub {
         return true;
     }
 
+    /** True only while launching a shop-choice follow-up turn so it does not self-cancel shop waits. */
+    private boolean sendingShopFollowUp;
+
     /** Runs a follow-up turn allowing the browser once for this shop and job only, preserving earlier shop links/prices. */
     void runShopBrowserOnce(Sessions.Session ses, ShopPage.Choice choice) {
-        if (ses == null || choice == null) return;
-        main.post(() -> {
-            if (!sessions.all.contains(ses) || ses.running) return;
-            ses.shopBrowserOnceSite = choice.site;
-            ses.carrySearch = ses.search;
-            send(ses, "Check " + choice.shopName + " now with read_shop_page (" + choice.url
-                    + ") and update the price list.");
-        });
+        scheduleShopFollowUp(ses, ShopPage.Choice.Action.OPEN_NOW, choice);
     }
 
     /** Runs a follow-up turn to check one other shop, preserving earlier shop links/prices. */
     void tryAnotherShop(Sessions.Session ses, ShopPage.Choice choice) {
+        scheduleShopFollowUp(ses, ShopPage.Choice.Action.TRY_ANOTHER, choice);
+    }
+
+    /**
+     * Queues a tapped shop follow-up ("Open it now" or "Try another shop") so a tap while a job runs is never lost:
+     * runs immediately when idle, or once when the running job ends; Stop drops it; each choice runs at most once.
+     */
+    private void scheduleShopFollowUp(Sessions.Session ses, ShopPage.Choice.Action action, ShopPage.Choice choice) {
         if (ses == null || choice == null) return;
+        if (!ses.shopFollowUp.queue(action, choice)) return;
+        final long ver = ses.shopFollowUp.version();
         main.post(() -> {
-            if (!sessions.all.contains(ses) || ses.running) return;
-            ses.carrySearch = ses.search;
-            send(ses, "Try one other shop instead of " + choice.shopName + " and update the price list.");
+            if (!sessions.all.contains(ses) || ses.shopFollowUp.version() != ver || busy(ses)) return;
+            ShopPage.FollowUp next = ses.shopFollowUp.take();
+            if (next != null) launchShopFollowUp(ses, next);
         });
+    }
+
+    private void launchShopFollowUp(Sessions.Session ses, ShopPage.FollowUp next) {
+        if (ses == null || next == null || next.choice == null || !sessions.all.contains(ses) || busy(ses)) return;
+        if (next.action == ShopPage.Choice.Action.OPEN_NOW) {
+            ses.shopBrowserOnceSite = next.choice.site;
+        }
+        ses.carrySearch = ses.search;
+        String prompt = next.action == ShopPage.Choice.Action.OPEN_NOW
+                ? "Check " + next.choice.shopName + " now with read_shop_page (" + next.choice.url
+                + ") and update the price list."
+                : "Try one other shop instead of " + next.choice.shopName + " and update the price list.";
+        sendingShopFollowUp = true;
+        try {
+            send(ses, prompt);
+        } finally {
+            sendingShopFollowUp = false;
+        }
     }
 
     /** First priced shop page from {@code read_shop_page}: say that result now, once. */
@@ -4516,6 +4559,7 @@ final class ChatHub {
 
     private void startRun(Sessions.Session ses) {
         foldThought(ses); // (one an earlier run left open, which never said it ended)
+        dropLiveReply(ses);
         GraceRules.Job.clear();
         ses.running = true;
         ses.stepsShown.clear();
@@ -4692,6 +4736,7 @@ final class ChatHub {
      * end isn't the task's, so what was allowed without asking stays, and nothing says it ended.
      */
     private void runEnded(Sessions.Session ses, boolean handed) {
+        dropLiveReply(ses);
         ruleRuns.remove(ses.id);
         Prefs.setBusy(app, ses.id, false);
         stepsOver(ses, "stopped".equals(ses.outcome) || "failed".equals(ses.outcome));
@@ -4731,10 +4776,22 @@ final class ChatHub {
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
         if (!handed) CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
         if (!handed && !"stopped".equals(ses.outcome) && ses.search != null && ses.parent.isEmpty()) {
-            ShopPage.Choice choice = ses.search.takePendingChoice();
-            if (choice != null) {
+            List<ShopPage.Choice> choices = ses.search.takePendingChoices();
+            if (!choices.isEmpty()) {
                 MayaService svc = MayaService.get();
-                if (svc != null) svc.offerShopChoice(ses, choice);
+                if (svc != null) svc.offerShopChoices(ses, choices);
+            }
+        }
+        if (!handed) {
+            if ("stopped".equals(ses.outcome)) {
+                ses.shopFollowUp.clear();
+            } else if (!ses.shopFollowUp.isEmpty()) {
+                final long ver = ses.shopFollowUp.version();
+                main.post(() -> {
+                    if (!sessions.all.contains(ses) || ses.shopFollowUp.version() != ver || busy(ses)) return;
+                    ShopPage.FollowUp next = ses.shopFollowUp.take();
+                    if (next != null) launchShopFollowUp(ses, next);
+                });
             }
         }
         if (!handed) switchSoon(ses);
@@ -4794,7 +4851,8 @@ final class ChatHub {
             m.thoughtLive += text;
         }
         String live = m.thoughtLive.trim();
-        m.thought = m.thoughtWhole.isEmpty() ? live : live.isEmpty() ? m.thoughtWhole : m.thoughtWhole + "\n\n" + live;
+        String raw = m.thoughtWhole.isEmpty() ? live : live.isEmpty() ? m.thoughtWhole : m.thoughtWhole + "\n\n" + live;
+        m.thought = scrubLive(ses, raw);
         m.thoughtMs = SystemClock.elapsedRealtime() - m.thoughtFrom;
         thinkingStatus(ses);
         if (!made) return; // (the chat and the bubble draw it again from the message on the change that follows)
@@ -4816,6 +4874,7 @@ final class ChatHub {
         ses.thought = null;
         m.thinking = false;
         m.thoughtLive = "";
+        if (ses.search != null && m.thought != null) m.thought = ses.search.scrubExchange(m.thought);
         sessions.save(ses);
     }
 
@@ -4980,7 +5039,7 @@ final class ChatHub {
         for (Work w : new ArrayList<>(ses.open)) {
             if (!id.equals(w.id)) continue;
             if (live) {
-                w.soFar(text);
+                w.soFar(scrubLive(ses, text));
                 return;
             }
             w.done(text, ShopPage.TOOL.equals(w.tool) ? stepFailed : failed, ms, diff);
@@ -5239,6 +5298,33 @@ final class ChatHub {
         return ses.search.scrubExchangeLive(textSoFar);
     }
 
+    /** Updates the in-flight live reply draft from streaming {@code text_delta} chunks, scrubbed with {@link #scrubLive}. */
+    private void liveReply(Sessions.Session ses, String delta) {
+        if (ses == null || delta == null || delta.isEmpty()) return;
+        if (ses.liveText == null) ses.liveText = new StringBuilder();
+        ses.liveText.append(delta);
+        String shown = scrubLive(ses, ses.liveText.toString());
+        if (ses.liveMsg == null) {
+            if (shown.trim().isEmpty()) return;
+            Sessions.Msg m = new Sessions.Msg(Bubble.Kind.MAYA, shown);
+            ses.liveMsg = m;
+            ses.messages.add(m);
+            for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, m);
+        } else if (!shown.equals(ses.liveMsg.text)) {
+            ses.liveMsg.text = shown;
+            ses.removals++;
+        }
+    }
+
+    /** Drops any transient live reply draft before the final cleaned/saved message is added or when a run ends. */
+    private void dropLiveReply(Sessions.Session ses) {
+        if (ses == null) return;
+        if (ses.liveText != null) ses.liveText.setLength(0);
+        if (ses.liveMsg == null) return;
+        if (ses.messages.remove(ses.liveMsg)) ses.removals++;
+        ses.liveMsg = null;
+    }
+
     private String add(Sessions.Session ses, Bubble.Kind kind, String text, List<String> files) {
         return add(ses, kind, text, files, true);
     }
@@ -5256,9 +5342,10 @@ final class ChatHub {
         if (kind == Bubble.Kind.MAYA && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.MAYA) {
             ses.reseed = false; // (a fork's agent has the conversation now too)
+            boolean hadText = !text.trim().isEmpty();
             if (ses.search != null) {
                 text = ses.search.cleanShopAnswer(text);
-                if (text.isEmpty() && (files == null || files.isEmpty())) return "";
+                if (hadText && text.trim().isEmpty()) text = ShopPage.NO_PRICE_EXCHANGE_LINE;
                 text = ses.search.markUnconfirmed(text);
                 ses.search.answered(text);
             }

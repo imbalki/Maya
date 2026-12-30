@@ -14,10 +14,13 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -41,6 +44,9 @@ final class ShopPage {
     static final int MAX_HTML_BYTES = 2 * 1024 * 1024;
     static final int MAX_CHARS = 4_000;
     static final long ROUND_TOLERANCE = 100L;
+    /** Fallback line when a shopping reply has nothing real left after scrubbing and no shop price was read. */
+    static final String NO_PRICE_EXCHANGE_LINE =
+            "The shop shows the exchange value only after your phone is named.";
 
     static final String MOBILE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
@@ -130,6 +136,7 @@ final class ShopPage {
         final String reason;
         final String question;
         final List<String> options;
+        private final AtomicBoolean triggered = new AtomicBoolean(false);
 
         Choice(Kind kind, String shopName, String site, String url, String reason, String question, List<String> options) {
             this.kind = kind;
@@ -139,6 +146,11 @@ final class ShopPage {
             this.reason = reason;
             this.question = question;
             this.options = Collections.unmodifiableList(new ArrayList<>(options));
+        }
+
+        /** One-shot claim so a tapped follow-up choice never runs twice. */
+        boolean claim() {
+            return triggered.compareAndSet(false, true);
         }
 
         static Choice of(Result r) {
@@ -174,6 +186,93 @@ final class ShopPage {
         }
     }
 
+    /** Queued follow-up action from tapping "Open it now" or "Try another shop" while a job is running. */
+    static final class FollowUp {
+        final Choice.Action action;
+        final Choice choice;
+
+        FollowUp(Choice.Action action, Choice choice) {
+            this.action = action;
+            this.choice = choice;
+        }
+    }
+
+    /**
+     * Thread-safe, one-shot queue for shop choice taps ("Open it now", "Try another shop") received while a job runs.
+     * Stop clears the queue and increments {@link #version()} so nothing runs after Stop and nothing ever runs twice.
+     */
+    static final class FollowUpQueue {
+        private final List<FollowUp> pending = new ArrayList<>();
+        private long version;
+
+        synchronized boolean queue(Choice.Action action, Choice choice) {
+            if (choice == null || (action != Choice.Action.OPEN_NOW && action != Choice.Action.TRY_ANOTHER)) {
+                return false;
+            }
+            if (!choice.claim()) return false;
+            pending.add(new FollowUp(action, choice));
+            return true;
+        }
+
+        synchronized FollowUp take() {
+            if (pending.isEmpty()) return null;
+            return pending.remove(0);
+        }
+
+        synchronized void clear() {
+            pending.clear();
+            version++;
+        }
+
+        synchronized long version() {
+            return version;
+        }
+
+        synchronized boolean isEmpty() {
+            return pending.isEmpty();
+        }
+    }
+
+    /** What Maya should do after reading a shop page in the phone browser. */
+    enum ReturnAction { NONE, BACK_ONCE, BRING_PREV_APP, BRING_MAYA }
+
+    /**
+     * True when the foreground screen is still the shop page Maya opened in {@code browserPkg} (and not another app or
+     * another site the owner navigated to).
+     */
+    static boolean isOwnOpenedPage(String nowFrontPkg, String browserPkg, String nowUrlBar,
+                                   String openedSite, String finalSite) {
+        if (nowFrontPkg == null || browserPkg == null || !browserPkg.equals(nowFrontPkg)) return false;
+        if (nowUrlBar != null && !nowUrlBar.trim().isEmpty()) {
+            String barSite = SearchWatch.site(nowUrlBar);
+            if (!barSite.isEmpty()) {
+                boolean matchesOpened = openedSite != null && !openedSite.isEmpty() && openedSite.equals(barSite);
+                boolean matchesFinal = finalSite != null && !finalSite.isEmpty() && finalSite.equals(barSite);
+                if (!matchesOpened && !matchesFinal) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Decides how to return to where the owner was after reading in the phone browser:
+     * <ul>
+     *   <li>If the owner touched the phone meanwhile or Maya's opened page is no longer in front: {@link ReturnAction#NONE}.</li>
+     *   <li>Before pressing Back: try {@link ReturnAction#BACK_ONCE} (never more than once).</li>
+     *   <li>If Maya's opened page is still in front after that single Back: bring the earlier app back
+     *       ({@link ReturnAction#BRING_PREV_APP}) or bring Maya back ({@link ReturnAction#BRING_MAYA}).</li>
+     * </ul>
+     */
+    static ReturnAction decideBrowserReturn(boolean ownerTouched, boolean ownPageInFront, boolean alreadyPressedBack,
+                                            String prevPkg, String browserPkg, String mayaPkg) {
+        if (ownerTouched || !ownPageInFront) return ReturnAction.NONE;
+        if (!alreadyPressedBack) return ReturnAction.BACK_ONCE;
+        if (prevPkg != null && !prevPkg.isEmpty() && !prevPkg.equals(browserPkg) && !prevPkg.equals(mayaPkg)) {
+            return ReturnAction.BRING_PREV_APP;
+        }
+        return ReturnAction.BRING_MAYA;
+    }
+
     static String shopDisplayName(String url, String site) {
         String name = LiveProgress.siteName(url != null && !url.isEmpty() ? url : site);
         if (!name.isEmpty()) return name;
@@ -202,18 +301,30 @@ final class ShopPage {
         final FailureKind failureKind;
         final Set<Long> prices;
         final Set<Long> bankOffers;
+        final Set<Long> bankOfferPrices;
         final Set<Long> exchangeUpTo;
         final Set<String> productLinks;
+        final Map<Long, String> priceLabels;
+        final Map<Long, String> exchangeLabels;
 
         Result(boolean ok, String url, String site, String source, String text, String reason,
                Set<Long> prices, Set<Long> bankOffers, Set<Long> exchangeUpTo) {
             this(ok, url, site, source, text, reason, ok ? FailureKind.NONE : FailureKind.BROWSER_FAILED,
-                    prices, bankOffers, exchangeUpTo, Collections.emptySet());
+                    prices, bankOffers, Collections.emptySet(), exchangeUpTo, Collections.emptySet(),
+                    Collections.emptyMap(), Collections.emptyMap());
         }
 
         Result(boolean ok, String url, String site, String source, String text, String reason,
                FailureKind failureKind, Set<Long> prices, Set<Long> bankOffers, Set<Long> exchangeUpTo,
                Set<String> productLinks) {
+            this(ok, url, site, source, text, reason, failureKind, prices, bankOffers, Collections.emptySet(),
+                    exchangeUpTo, productLinks, Collections.emptyMap(), Collections.emptyMap());
+        }
+
+        Result(boolean ok, String url, String site, String source, String text, String reason,
+               FailureKind failureKind, Set<Long> prices, Set<Long> bankOffers, Set<Long> bankOfferPrices,
+               Set<Long> exchangeUpTo, Set<String> productLinks,
+               Map<Long, String> priceLabels, Map<Long, String> exchangeLabels) {
             this.ok = ok;
             this.url = url == null ? "" : url;
             this.site = site == null ? "" : site;
@@ -223,8 +334,11 @@ final class ShopPage {
             this.failureKind = failureKind == null ? (ok ? FailureKind.NONE : FailureKind.BROWSER_FAILED) : failureKind;
             this.prices = Collections.unmodifiableSet(new LinkedHashSet<>(prices));
             this.bankOffers = Collections.unmodifiableSet(new LinkedHashSet<>(bankOffers));
+            this.bankOfferPrices = Collections.unmodifiableSet(new LinkedHashSet<>(bankOfferPrices));
             this.exchangeUpTo = Collections.unmodifiableSet(new LinkedHashSet<>(exchangeUpTo));
             this.productLinks = Collections.unmodifiableSet(new LinkedHashSet<>(productLinks));
+            this.priceLabels = Collections.unmodifiableMap(new LinkedHashMap<>(priceLabels));
+            this.exchangeLabels = Collections.unmodifiableMap(new LinkedHashMap<>(exchangeLabels));
         }
 
         static Result fail(String url, String site, String reason) {
@@ -721,8 +835,13 @@ final class ShopPage {
         // Rewrite exchange lines before the AI sees them, and collect numbers read from visible text.
         Set<Long> prices = new LinkedHashSet<>();
         Set<Long> bankOffers = new LinkedHashSet<>();
+        Set<Long> bankOfferPrices = new LinkedHashSet<>();
         Set<Long> exchangeUpTo = new LinkedHashSet<>();
-        List<String> rewritten = rewriteExchangeAndCollect(lines, prices, bankOffers, exchangeUpTo);
+        Map<Long, String> priceLabels = new LinkedHashMap<>();
+        Map<Long, String> exchangeLabels = new LinkedHashMap<>();
+        List<String> rewritten = rewriteExchangeAndCollect(lines, prices, bankOffers, bankOfferPrices,
+                exchangeUpTo, priceLabels, exchangeLabels);
+        pruneSubtractedPrices(prices, bankOffers, exchangeUpTo, Collections.emptySet(), priceLabels);
 
         // Select lines with price/bank/exchange/seller/stock/storage/colour plus 2 lines before & after in page order.
         boolean[] keep = new boolean[rewritten.size()];
@@ -785,7 +904,7 @@ final class ShopPage {
                 + fence + " and " + fence + ">>>):";
         String out = header + "\n" + Untrusted.fenced(fence, Untrusted.defuse(body.toString()));
         return new Result(true, shownUrl, site, source, out, "", FailureKind.NONE,
-                prices, bankOffers, exchangeUpTo, productLinks);
+                prices, bankOffers, bankOfferPrices, exchangeUpTo, productLinks, priceLabels, exchangeLabels);
     }
 
     private static boolean appendCapped(StringBuilder sb, String line) {
@@ -802,7 +921,10 @@ final class ShopPage {
      * exchange-subtracted teaser lines, and collects visible prices, bank-offer amounts, and exchange "up to" caps.
      */
     private static List<String> rewriteExchangeAndCollect(List<String> lines, Set<Long> prices,
-                                                          Set<Long> bankOffers, Set<Long> exchangeUpTo) {
+                                                          Set<Long> bankOffers, Set<Long> bankOfferPrices,
+                                                          Set<Long> exchangeUpTo,
+                                                          Map<Long, String> priceLabels,
+                                                          Map<Long, String> exchangeLabels) {
         List<String> out = new ArrayList<>(lines.size());
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i);
@@ -812,7 +934,10 @@ final class ShopPage {
                 if (up.find()) {
                     String rawAmt = up.group(1).replaceAll("\\s+", " ").trim();
                     long v = parseMoney(rawAmt);
-                    if (v > 0) exchangeUpTo.add(v);
+                    if (v > 0) {
+                        exchangeUpTo.add(v);
+                        if (exchangeLabels != null && !exchangeLabels.containsKey(v)) exchangeLabels.put(v, rawAmt);
+                    }
                     out.add("exchange available, up to " + rawAmt);
                     continue;
                 }
@@ -832,7 +957,10 @@ final class ShopPage {
                 }
                 if (foundAmt != null) {
                     long v = parseMoney(foundAmt);
-                    if (v > 0) exchangeUpTo.add(v);
+                    if (v > 0) {
+                        exchangeUpTo.add(v);
+                        if (exchangeLabels != null && !exchangeLabels.containsKey(v)) exchangeLabels.put(v, foundAmt);
+                    }
                     out.add("exchange available, up to " + foundAmt);
                     i = foundAt;
                     continue;
@@ -847,7 +975,7 @@ final class ShopPage {
                 // that's the real price (no "up to"), NOT a subtracted price. Collect prices only if not subtracted.
                 out.add(line);
                 if (!EXCHANGE_SUBTRACTED_LINE.matcher(line).find()) {
-                    collectNumbers(line, prices, bankOffers);
+                    collectNumbers(line, prices, bankOffers, bankOfferPrices, priceLabels);
                 }
                 continue;
             }
@@ -856,12 +984,13 @@ final class ShopPage {
                 continue;
             }
             out.add(line);
-            collectNumbers(line, prices, bankOffers);
+            collectNumbers(line, prices, bankOffers, bankOfferPrices, priceLabels);
         }
         return out;
     }
 
-    private static void collectNumbers(String line, Set<Long> prices, Set<Long> bankOffers) {
+    private static void collectNumbers(String line, Set<Long> prices, Set<Long> bankOffers,
+                                       Set<Long> bankOfferPrices, Map<Long, String> priceLabels) {
         if (EMI_LINE.matcher(line).find()) return;
         boolean bank = BANK_OFFER_LINE.matcher(line).find();
         boolean feeOrDiscount = FEE_OR_COUPON_LINE.matcher(line).find();
@@ -869,6 +998,7 @@ final class ShopPage {
         while (m.find()) {
             long val = parseMoney(m.group(1));
             if (val <= 0) continue;
+            String rawAmt = m.group(0).replaceAll("\\s+", " ").trim();
             // Text right around the match to tell "₹4,000 off" / "Save ₹2,899" from "₹1,37,999 with Bank offer".
             String after = line.substring(m.end(), Math.min(line.length(), m.end() + 24)).toLowerCase(Locale.ROOT);
             String before = line.substring(Math.max(0, m.start() - 28), m.start()).toLowerCase(Locale.ROOT);
@@ -880,7 +1010,64 @@ final class ShopPage {
                 bankOffers.add(val);
             } else if (!isDiscount && !before.matches(".*(?:protect\\s+promise|service\\s+fee|delivery|on\\s+)\\s*$")
                     && !after.matches("^\\s*(?:protect\\s+promise|promise\\s+fee|service\\s+fee|/\\s*100\\s*g|/\\s*count).*")) {
+                if (bank && bankOfferPrices != null) bankOfferPrices.add(val);
                 prices.add(val);
+                if (priceLabels != null && !priceLabels.containsKey(val)) priceLabels.put(val, rawAmt);
+            }
+        }
+    }
+
+    /**
+     * Removes any figure equal to {@code P - X} or {@code P - B - X} (within {@link #ROUND_TOLERANCE}) from
+     * {@code prices} so a screen/page teaser is never recorded as a real price (except when approved for the user's
+     * named phone via {@code approvedRealExchange}).
+     */
+    static void pruneSubtractedPrices(Set<Long> prices, Set<Long> bankOffers, Set<Long> exchangeUpTo,
+                                      Set<Long> approvedRealExchange, Map<Long, String> priceLabels) {
+        if (prices == null || prices.size() < 2 || exchangeUpTo == null || exchangeUpTo.isEmpty()) return;
+        List<Long> snapshot = new ArrayList<>(prices);
+        Set<Long> drop = new LinkedHashSet<>();
+        for (Long vObj : snapshot) {
+            if (vObj == null || vObj <= 0) continue;
+            long v = vObj;
+            boolean matchesSubtracted = false;
+            boolean matchesApproved = false;
+            for (Long pObj : snapshot) {
+                if (pObj == null || pObj <= v) continue;
+                long p = pObj;
+                for (Long xObj : exchangeUpTo) {
+                    if (xObj == null || xObj <= 0) continue;
+                    long x = xObj;
+                    if (p > x && Math.abs(v - (p - x)) <= ROUND_TOLERANCE) matchesSubtracted = true;
+                    if (bankOffers != null) {
+                        for (Long bObj : bankOffers) {
+                            if (bObj == null || bObj <= 0) continue;
+                            long b = bObj;
+                            if (p > b + x && Math.abs(v - (p - b - x)) <= ROUND_TOLERANCE) matchesSubtracted = true;
+                        }
+                    }
+                }
+                if (approvedRealExchange != null && !approvedRealExchange.isEmpty()) {
+                    for (Long eObj : approvedRealExchange) {
+                        if (eObj == null || eObj <= 0) continue;
+                        long e = eObj;
+                        if (p > e && Math.abs(v - (p - e)) <= ROUND_TOLERANCE) matchesApproved = true;
+                        if (bankOffers != null) {
+                            for (Long bObj : bankOffers) {
+                                if (bObj == null || bObj <= 0) continue;
+                                long b = bObj;
+                                if (p > b + e && Math.abs(v - (p - b - e)) <= ROUND_TOLERANCE) matchesApproved = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (matchesSubtracted && !matchesApproved) drop.add(v);
+        }
+        if (!drop.isEmpty()) {
+            prices.removeAll(drop);
+            if (priceLabels != null) {
+                for (Long d : drop) priceLabels.remove(d);
             }
         }
     }
@@ -1096,8 +1283,14 @@ final class ShopPage {
 
     /** Extracts prices, bank offers, and exchange "up to" caps from raw text (e.g. screen read or webfetch). */
     static void collectFromText(String text, Set<Long> prices, Set<Long> bankOffers, Set<Long> exchangeUpTo) {
+        collectFromText(text, prices, bankOffers, null, exchangeUpTo, null, null);
+    }
+
+    static void collectFromText(String text, Set<Long> prices, Set<Long> bankOffers, Set<Long> bankOfferPrices,
+                                Set<Long> exchangeUpTo, Map<Long, String> priceLabels, Map<Long, String> exchangeLabels) {
         if (text == null || text.trim().isEmpty()) return;
-        rewriteExchangeAndCollect(screenToLines(text), prices, bankOffers, exchangeUpTo);
+        rewriteExchangeAndCollect(screenToLines(text), prices, bankOffers, bankOfferPrices, exchangeUpTo,
+                priceLabels, exchangeLabels);
     }
 
     private static final Pattern UP_TO_PREFIX = Pattern.compile(
@@ -1106,17 +1299,16 @@ final class ShopPage {
     /**
      * Removes any clause (or sentence if the clause cannot be cut cleanly) containing a forbidden exchange-subtracted
      * amount ({@code P - X} or {@code P - B - X}, rounding to 100 allowed) from a shopping answer.
-     *
-     * <p>Rules:
-     * <ul>
-     *   <li>Only prices {@code P} that were both read in this job AND named in {@code answer} count.</li>
-     *   <li>If a shop page showed that same amount as a real price, it stays.</li>
-     *   <li>If {@code approvedRealExchange} contains an app-approved real exchange value {@code E} (not settable by
-     *       the AI), amounts matching {@code P - E} or {@code P - B - E} stay.</li>
-     * </ul>
      */
     static String scrubExchange(String answer, Set<Long> readPrices, Set<Long> readBankOffers,
                                 Set<Long> readExchangeUpTo, Set<Long> approvedRealExchange) {
+        return scrubExchange(answer, readPrices, readBankOffers, Collections.emptySet(),
+                readExchangeUpTo, approvedRealExchange);
+    }
+
+    static String scrubExchange(String answer, Set<Long> readPrices, Set<Long> readBankOffers,
+                                Set<Long> readBankOfferPrices, Set<Long> readExchangeUpTo,
+                                Set<Long> approvedRealExchange) {
         if (answer == null || answer.isEmpty()) return answer;
         if (readPrices == null || readPrices.isEmpty() || readExchangeUpTo == null || readExchangeUpTo.isEmpty()) {
             return answer;
@@ -1124,12 +1316,14 @@ final class ShopPage {
         Set<Long> forbidden = forbiddenTargets(answer, readPrices, readBankOffers, readExchangeUpTo);
         if (forbidden.isEmpty()) return answer;
         Set<Long> allowed = approvedTargets(answer, readPrices, readBankOffers, approvedRealExchange);
+        Set<Long> bankPriceTargets = bankOfferTargets(answer, readPrices, readBankOffers, readBankOfferPrices);
 
         List<int[]> sentences = splitSentences(answer);
         StringBuilder out = new StringBuilder(answer.length());
         for (int[] span : sentences) {
             String seg = answer.substring(span[0], span[1]);
-            String cleaned = scrubSentence(seg, forbidden, readPrices, readExchangeUpTo, allowed);
+            String cleaned = scrubSentence(seg, forbidden, readPrices, readBankOffers, readBankOfferPrices,
+                    bankPriceTargets, readExchangeUpTo, allowed);
             if (cleaned.isEmpty()) continue;
             if (out.length() > 0 && !endsWithBreakOrSpace(out) && !startsWithBreakOrSpace(cleaned)) {
                 out.append(' ');
@@ -1145,6 +1339,13 @@ final class ShopPage {
      */
     static String scrubExchangeLive(String textSoFar, Set<Long> readPrices, Set<Long> readBankOffers,
                                     Set<Long> readExchangeUpTo, Set<Long> approvedRealExchange) {
+        return scrubExchangeLive(textSoFar, readPrices, readBankOffers, Collections.emptySet(),
+                readExchangeUpTo, approvedRealExchange);
+    }
+
+    static String scrubExchangeLive(String textSoFar, Set<Long> readPrices, Set<Long> readBankOffers,
+                                    Set<Long> readBankOfferPrices, Set<Long> readExchangeUpTo,
+                                    Set<Long> approvedRealExchange) {
         if (textSoFar == null || textSoFar.isEmpty()) return textSoFar;
         if (readPrices == null || readPrices.isEmpty() || readExchangeUpTo == null || readExchangeUpTo.isEmpty()) {
             return textSoFar;
@@ -1155,16 +1356,20 @@ final class ShopPage {
         String tail = textSoFar.substring(last[0], last[1]);
         boolean tailClosed = isSentenceClosed(tail);
         if (tailClosed) {
-            return scrubExchange(textSoFar, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
+            return scrubExchange(textSoFar, readPrices, readBankOffers, readBankOfferPrices,
+                    readExchangeUpTo, approvedRealExchange);
         }
         // Compute targets from the full text so far (so a price named in sentence 1 governs open sentence 2).
         Set<Long> forbidden = forbiddenTargets(textSoFar, readPrices, readBankOffers, readExchangeUpTo);
         Set<Long> allowed = approvedTargets(textSoFar, readPrices, readBankOffers, approvedRealExchange);
+        Set<Long> bankPriceTargets = bankOfferTargets(textSoFar, readPrices, readBankOffers, readBankOfferPrices);
 
         String prefix = textSoFar.substring(0, last[0]);
         String cleanPrefix = prefix.isEmpty() ? ""
-                : scrubExchange(prefix, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
-        if (!forbidden.isEmpty() && firstOffendingMatch(tail, forbidden, readPrices, readExchangeUpTo, allowed) != null) {
+                : scrubExchange(prefix, readPrices, readBankOffers, readBankOfferPrices,
+                readExchangeUpTo, approvedRealExchange);
+        if (!forbidden.isEmpty() && firstOffendingMatch(tail, forbidden, readPrices, readBankOffers,
+                readBankOfferPrices, bankPriceTargets, readExchangeUpTo, allowed) != null) {
             // Hold back ONLY the open sentence that has the forbidden amount; keep all completed sentences visible.
             return cleanPrefix;
         }
@@ -1173,13 +1378,90 @@ final class ShopPage {
         return cleanPrefix + tail;
     }
 
-    private static Set<Long> forbiddenTargets(String text, Set<Long> readPrices,
-                                              Set<Long> readBankOffers, Set<Long> readExchangeUpTo) {
+    /**
+     * Safe non-empty fallback when scrubbing/link verification removes everything from a shopping reply:
+     * shows the real shop price(s) and "exchange available, up to X" from what was read, or a single plain line
+     * when no price was read. Never returns empty and never re-introduces a subtracted amount.
+     */
+    static String fallbackAfterScrub(String originalAnswer, Set<Long> readPrices, Set<Long> readBankOffers,
+                                     Set<Long> readExchangeUpTo, Set<Long> approvedRealExchange,
+                                     Map<Long, String> priceLabels, Map<Long, String> exchangeLabels) {
+        Set<Long> safePrices = new LinkedHashSet<>();
+        if (readPrices != null) safePrices.addAll(readPrices);
+        pruneSubtractedPrices(safePrices, readBankOffers, readExchangeUpTo, approvedRealExchange, null);
+        if (safePrices.isEmpty()) return NO_PRICE_EXCHANGE_LINE;
+
+        Set<Long> named = currencyAmounts(originalAnswer);
+        List<Long> chosen = new ArrayList<>();
+        for (Long p : safePrices) {
+            if (p != null && p > 0 && named.contains(p)) chosen.add(p);
+            if (chosen.size() >= 3) break;
+        }
+        if (chosen.isEmpty()) {
+            for (Long p : safePrices) {
+                if (p != null && p > 0) chosen.add(p);
+                if (chosen.size() >= 3) break;
+            }
+        }
+        if (chosen.isEmpty()) return NO_PRICE_EXCHANGE_LINE;
+
+        StringBuilder sb = new StringBuilder("Shop price: ");
+        for (int i = 0; i < chosen.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(formatStoredAmount(chosen.get(i), priceLabels));
+        }
+        if (readExchangeUpTo != null && !readExchangeUpTo.isEmpty()) {
+            long bestX = 0;
+            for (Long x : readExchangeUpTo) {
+                if (x != null && x > bestX) bestX = x;
+            }
+            if (bestX > 0) {
+                sb.append(" (exchange available, up to ")
+                        .append(formatStoredAmount(bestX, exchangeLabels))
+                        .append(")");
+            }
+        }
+        sb.append('.');
+        return sb.toString();
+    }
+
+    /** True when cleaned text still contains real readable content (not empty or stray punctuation/labels). */
+    static boolean hasRealText(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty()) return false;
+        String stripped = t.replaceAll("(?i)^(?:[-*•]\\s*)?(?:L[1-3]\\s*:?\\s*)+$", "").trim();
+        for (int i = 0; i < stripped.length(); i++) {
+            if (Character.isLetterOrDigit(stripped.charAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static String formatStoredAmount(long val, Map<Long, String> labels) {
+        if (labels != null) {
+            String lbl = labels.get(val);
+            if (lbl != null && !lbl.trim().isEmpty()) return lbl.trim();
+        }
+        return "₹" + String.format(Locale.US, "%,d", val);
+    }
+
+    private static Set<Long> activePricesFor(String text, Set<Long> readPrices) {
         Set<Long> named = currencyAmounts(text);
         Set<Long> activePrices = new LinkedHashSet<>();
         for (Long p : readPrices) {
             if (p != null && p > 0 && named.contains(p)) activePrices.add(p);
         }
+        if (activePrices.isEmpty() && EXCHANGE_WORD.matcher(text).find()) {
+            for (Long p : readPrices) {
+                if (p != null && p > 0) activePrices.add(p);
+            }
+        }
+        return activePrices;
+    }
+
+    private static Set<Long> forbiddenTargets(String text, Set<Long> readPrices,
+                                              Set<Long> readBankOffers, Set<Long> readExchangeUpTo) {
+        Set<Long> activePrices = activePricesFor(text, readPrices);
         if (activePrices.isEmpty()) return Collections.emptySet();
         Set<Long> targets = new LinkedHashSet<>();
         for (long p : activePrices) {
@@ -1199,14 +1481,32 @@ final class ShopPage {
         return targets;
     }
 
+    private static Set<Long> bankOfferTargets(String text, Set<Long> readPrices,
+                                              Set<Long> readBankOffers, Set<Long> readBankOfferPrices) {
+        Set<Long> targets = new LinkedHashSet<>();
+        if (readBankOfferPrices != null) {
+            for (Long v : readBankOfferPrices) {
+                if (v != null && v > 0) targets.add(v);
+            }
+        }
+        if (readBankOffers != null && !readBankOffers.isEmpty() && readPrices != null && !readPrices.isEmpty()) {
+            Set<Long> active = activePricesFor(text, readPrices);
+            for (long p : active) {
+                for (Long bObj : readBankOffers) {
+                    if (bObj == null || bObj <= 0) continue;
+                    if (p > bObj) targets.add(p - bObj);
+                }
+            }
+        }
+        return targets;
+    }
+
     private static Set<Long> approvedTargets(String text, Set<Long> readPrices,
                                              Set<Long> readBankOffers, Set<Long> approvedRealExchange) {
         if (approvedRealExchange == null || approvedRealExchange.isEmpty()) return Collections.emptySet();
-        Set<Long> named = currencyAmounts(text);
+        Set<Long> active = activePricesFor(text, readPrices);
         Set<Long> targets = new LinkedHashSet<>();
-        for (Long pObj : readPrices) {
-            if (pObj == null || pObj <= 0 || !named.contains(pObj)) continue;
-            long p = pObj;
+        for (long p : active) {
             for (Long eObj : approvedRealExchange) {
                 if (eObj == null || eObj <= 0) continue;
                 long e = eObj;
@@ -1231,7 +1531,9 @@ final class ShopPage {
     }
 
     private static int[] firstOffendingMatch(String text, Set<Long> forbidden, Set<Long> readPrices,
-                                             Set<Long> readExchangeUpTo, Set<Long> allowed) {
+                                             Set<Long> readBankOffers, Set<Long> readBankOfferPrices,
+                                             Set<Long> bankPriceTargets, Set<Long> readExchangeUpTo,
+                                             Set<Long> allowed) {
         Matcher m = CURRENCY_AMOUNT.matcher(text);
         while (m.find()) {
             long val = parseMoney(m.group(1));
@@ -1244,17 +1546,46 @@ final class ShopPage {
             // Never cut the "up to X" exchange cap itself (e.g. if P == 2 * X).
             String before = text.substring(Math.max(0, m.start() - 32), m.start());
             if (readExchangeUpTo.contains(val) && UP_TO_PREFIX.matcher(before).find()) continue;
+            // A genuine bank offer (discount or bank-offer price) that happens to equal P - X stays,
+            // unless this clause explicitly presents it as an exchange subtraction.
+            String localClause = localClauseAround(text, m.start(), m.end());
+            boolean mentionsExchange = EXCHANGE_WORD.matcher(localClause).find();
+            if (!mentionsExchange) {
+                if (readBankOffers != null && readBankOffers.contains(val)) continue;
+                if (readBankOfferPrices != null && readBankOfferPrices.contains(val)) continue;
+                if (!bankPriceTargets.isEmpty() && BANK_OFFER_LINE.matcher(localClause).find()
+                        && nearAny(val, bankPriceTargets)) {
+                    continue;
+                }
+            }
             return new int[]{m.start(), m.end()};
         }
         return null;
     }
 
+    private static String localClauseAround(String s, int start, int end) {
+        int lo = findClauseDelimiterBefore(s, start);
+        int openParen = findEnclosingParen(s, start);
+        int from = Math.max(Math.max(0, start - 50), Math.max(lo + 1, openParen + 1));
+        int hi = findClauseEndAfter(s, end);
+        int closeParen = openParen >= 0 ? s.indexOf(')', end) : -1;
+        int to = Math.min(s.length(), Math.min(end + 50, closeParen > end ? Math.min(hi, closeParen) : hi));
+        return from < to ? s.substring(from, to) : s.substring(start, end);
+    }
+
     private static final Pattern DANGLING_END = Pattern.compile(
-            "(?iu)\\b(?:to|for|of|at|with|by|around|about|roughly|approximately|effectively|down|from|"
-                    + "bringing|dropping|reducing|making|getting|or|and|so|which|that|becomes|is|be)\\s*$");
+            "(?iu)\\b(?:to|for|of|at|with|without|by|around|about|roughly|approximately|effectively|down|from|"
+                    + "bringing|dropping|reducing|making|getting|or|and|so|which|that|becomes|become|is|are|be|"
+                    + "costs?|worth|pay|paying|paid|drops?|falls?|goes?|comes?|gets?|takes?|gives?|shows?|"
+                    + "equals?|than|then|into|onto|under|over|nearly|almost|just|only|plus|minus|less|"
+                    + "after|before|as|a|an|the|its|your)\\s*$");
+    private static final Pattern DANGLING_START = Pattern.compile(
+            "(?iu)^(?:and|or|but|so|with|without|for|after|before|plus|which|that|where|when|while|if|"
+                    + "to|of|by|at|in|on|from|as|than|then|is|are|was|were|becomes?|drops?|costs?)\\b");
 
     private static String scrubSentence(String seg, Set<Long> forbidden, Set<Long> readPrices,
-                                        Set<Long> readExchangeUpTo, Set<Long> allowed) {
+                                        Set<Long> readBankOffers, Set<Long> readBankOfferPrices,
+                                        Set<Long> bankPriceTargets, Set<Long> readExchangeUpTo, Set<Long> allowed) {
         // Preserve leading/trailing whitespace & newlines carefully.
         int lead = 0;
         while (lead < seg.length() && Character.isWhitespace(seg.charAt(lead))) lead++;
@@ -1267,14 +1598,16 @@ final class ShopPage {
 
         // Loop in case a sentence has two offending clauses; safety bound 4.
         for (int iter = 0; iter < 4; iter++) {
-            int[] hit = firstOffendingMatch(core, forbidden, readPrices, readExchangeUpTo, allowed);
+            int[] hit = firstOffendingMatch(core, forbidden, readPrices, readBankOffers, readBankOfferPrices,
+                    bankPriceTargets, readExchangeUpTo, allowed);
             if (hit == null) return prefixWs + core + suffixWs;
             String cut = cutClause(core, hit[0], hit[1]);
             if (cut == null) return ""; // clause couldn't be cut cleanly -> drop the whole sentence
             core = cut.trim();
             if (core.isEmpty()) return "";
         }
-        return firstOffendingMatch(core, forbidden, readPrices, readExchangeUpTo, allowed) == null
+        return firstOffendingMatch(core, forbidden, readPrices, readBankOffers, readBankOfferPrices,
+                bankPriceTargets, readExchangeUpTo, allowed) == null
                 ? prefixWs + core + suffixWs : "";
     }
 
@@ -1283,15 +1616,20 @@ final class ShopPage {
      * Returns the cleaned sentence, or {@code null} when the clause cannot be cut cleanly (caller drops sentence).
      */
     private static String cutClause(String s, int hitStart, int hitEnd) {
-        // 1. Inside parentheses "(... ₹67,849 ...)" -> cut the parenthetical if the rest stands on its own.
+        // 1. Inside parentheses "(... ₹67,849 ...)" -> cut the parenthetical if the rest stands cleanly on its own.
         int openParen = findEnclosingParen(s, hitStart);
         if (openParen >= 0) {
             int closeParen = s.indexOf(')', hitEnd);
             if (closeParen > openParen) {
                 int cutStart = openParen;
                 while (cutStart > 0 && s.charAt(cutStart - 1) == ' ') cutStart--;
-                String cand = (s.substring(0, cutStart) + s.substring(closeParen + 1)).trim();
-                if (isCleanRemainder(cand)) return finishPunctuation(cand, s);
+                String beforeParen = s.substring(0, cutStart).trim();
+                String afterParen = s.substring(closeParen + 1);
+                String cand = (beforeParen + afterParen).trim();
+                boolean beforeClean = beforeParen.isEmpty() || !DANGLING_END.matcher(beforeParen).find();
+                if (beforeClean && isCleanRemainder(cand) && !DANGLING_START.matcher(cand).find()) {
+                    return finishPunctuation(cand, s);
+                }
             }
         }
 
@@ -1334,7 +1672,7 @@ final class ShopPage {
             char ch = s.charAt(afterDelim);
             if (ch == ';' || ch == ',' || ch == '—' || ch == '–') {
                 String right = s.substring(afterDelim + 1).trim();
-                if (isCleanRemainder(right)) {
+                if (isCleanRemainder(right) && !DANGLING_START.matcher(right).find()) {
                     return Character.toUpperCase(right.charAt(0)) + right.substring(1);
                 }
             }

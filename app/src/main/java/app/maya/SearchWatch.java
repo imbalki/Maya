@@ -1,7 +1,9 @@
 package app.maya;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -106,7 +108,10 @@ final class SearchWatch {
     /** Numbers read on shop pages in this job, for the exchange-subtraction guard. */
     private final Set<Long> readPrices = new LinkedHashSet<>();
     private final Set<Long> readBankOffers = new LinkedHashSet<>();
+    private final Set<Long> readBankOfferPrices = new LinkedHashSet<>();
     private final Set<Long> readExchangeUpTo = new LinkedHashSet<>();
+    private final Map<Long, String> priceLabels = new LinkedHashMap<>();
+    private final Map<Long, String> exchangeLabels = new LinkedHashMap<>();
     /**
      * Reserved for a future app-owned user-approval card for a real exchange check. Never set by the AI or any tool
      * argument (empty in production today).
@@ -114,8 +119,8 @@ final class SearchWatch {
     private final Set<Long> approvedRealExchange = new LinkedHashSet<>();
     /** Verified clean https product links returned by {@code read_shop_page} in this job. */
     private final Set<String> allowedLinks = new LinkedHashSet<>();
-    /** Pending non-blocking tap choice for a shop that needed the browser or failed in the browser. */
-    private ShopPage.Choice pendingChoice;
+    /** Pending non-blocking tap choices for shops that needed the browser or failed in the browser (in order, by site). */
+    private final Map<String, ShopPage.Choice> pendingChoices = new LinkedHashMap<>();
 
     SearchWatch(String request, long startMs) {
         this.start = startMs;
@@ -277,6 +282,7 @@ final class SearchWatch {
     /** The person's Stop: nothing starts after it. */
     void userStopped() {
         userStopped = true;
+        clearPendingChoices();
     }
 
     /** The ended run is over: true, once, when the answer turn is to start. */
@@ -418,9 +424,12 @@ final class SearchWatch {
         if (r == null) return;
         sawSearch();
         if (!r.ok) {
-            if (shop && pendingChoice == null) {
+            if (shop) {
                 ShopPage.Choice c = ShopPage.Choice.of(r);
-                if (c != null) pendingChoice = c;
+                if (c != null) {
+                    String key = !c.site.isEmpty() ? c.site : c.url;
+                    pendingChoices.put(key, c);
+                }
             }
             return;
         }
@@ -428,11 +437,19 @@ final class SearchWatch {
         String h = !r.site.isEmpty() ? r.site : site(r.url);
         if (!h.isEmpty()) {
             found.add(h);
-            if (pendingChoice != null && h.equals(pendingChoice.site)) pendingChoice = null;
+            pendingChoices.remove(h);
         }
         readPrices.addAll(r.prices);
         readBankOffers.addAll(r.bankOffers);
+        readBankOfferPrices.addAll(r.bankOfferPrices);
         readExchangeUpTo.addAll(r.exchangeUpTo);
+        for (Map.Entry<Long, String> e : r.priceLabels.entrySet()) {
+            if (!priceLabels.containsKey(e.getKey())) priceLabels.put(e.getKey(), e.getValue());
+        }
+        for (Map.Entry<Long, String> e : r.exchangeLabels.entrySet()) {
+            if (!exchangeLabels.containsKey(e.getKey())) exchangeLabels.put(e.getKey(), e.getValue());
+        }
+        ShopPage.pruneSubtractedPrices(readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange, priceLabels);
         allowedLinks.addAll(r.productLinks);
     }
 
@@ -442,24 +459,49 @@ final class SearchWatch {
         synchronized (prev) {
             readPrices.addAll(prev.readPrices);
             readBankOffers.addAll(prev.readBankOffers);
+            readBankOfferPrices.addAll(prev.readBankOfferPrices);
             readExchangeUpTo.addAll(prev.readExchangeUpTo);
+            for (Map.Entry<Long, String> e : prev.priceLabels.entrySet()) {
+                if (!priceLabels.containsKey(e.getKey())) priceLabels.put(e.getKey(), e.getValue());
+            }
+            for (Map.Entry<Long, String> e : prev.exchangeLabels.entrySet()) {
+                if (!exchangeLabels.containsKey(e.getKey())) exchangeLabels.put(e.getKey(), e.getValue());
+            }
             approvedRealExchange.addAll(prev.approvedRealExchange);
+            ShopPage.pruneSubtractedPrices(readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange, priceLabels);
             allowedLinks.addAll(prev.allowedLinks);
             found.addAll(prev.found);
         }
     }
 
-    /** Takes the pending non-blocking shop choice once (when results have been shown); null when none. */
+    /** Takes the first pending non-blocking shop choice in order (when results have been shown); null when none. */
     synchronized ShopPage.Choice takePendingChoice() {
-        ShopPage.Choice c = pendingChoice;
-        pendingChoice = null;
+        if (pendingChoices.isEmpty()) return null;
+        java.util.Iterator<Map.Entry<String, ShopPage.Choice>> it = pendingChoices.entrySet().iterator();
+        ShopPage.Choice c = it.next().getValue();
+        it.remove();
         return c;
+    }
+
+    /** Takes all pending non-blocking shop choices in order and clears the queue. */
+    synchronized List<ShopPage.Choice> takePendingChoices() {
+        if (pendingChoices.isEmpty()) return java.util.Collections.emptyList();
+        List<ShopPage.Choice> out = new ArrayList<>(pendingChoices.values());
+        pendingChoices.clear();
+        return out;
+    }
+
+    /** Drops any pending shop choices (e.g. after Stop). */
+    synchronized void clearPendingChoices() {
+        pendingChoices.clear();
     }
 
     /** Records prices, bank offers, and exchange "up to" amounts from any other shop page/screen read in this job. */
     synchronized void recordShopText(String text) {
         if (!shop || text == null || text.trim().isEmpty()) return;
-        ShopPage.collectFromText(text, readPrices, readBankOffers, readExchangeUpTo);
+        ShopPage.collectFromText(text, readPrices, readBankOffers, readBankOfferPrices, readExchangeUpTo,
+                priceLabels, exchangeLabels);
+        ShopPage.pruneSubtractedPrices(readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange, priceLabels);
     }
 
     /**
@@ -469,11 +511,20 @@ final class SearchWatch {
         if (amount > 0) approvedRealExchange.add(amount);
     }
 
-    /** Cleans a shopping answer: strips forbidden exchange subtractions and unverified links; leaves other questions alone. */
+    /**
+     * Cleans a shopping answer: strips forbidden exchange subtractions and unverified links; leaves other questions
+     * alone. Never turns a non-empty shopping reply into an empty string.
+     */
     synchronized String cleanShopAnswer(String answer) {
-        if (!shop || answer == null || answer.isEmpty()) return answer;
-        String scrubbed = ShopPage.scrubExchange(answer, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
-        return ShopPage.verifyLinks(scrubbed, allowedLinks);
+        if (!shop || answer == null || answer.trim().isEmpty()) return answer;
+        String scrubbed = ShopPage.scrubExchange(answer, readPrices, readBankOffers, readBankOfferPrices,
+                readExchangeUpTo, approvedRealExchange);
+        String verified = ShopPage.verifyLinks(scrubbed, allowedLinks);
+        if (!ShopPage.hasRealText(verified)) {
+            return ShopPage.fallbackAfterScrub(answer, readPrices, readBankOffers, readExchangeUpTo,
+                    approvedRealExchange, priceLabels, exchangeLabels);
+        }
+        return verified;
     }
 
     /** Spoken form of a shopping answer: L1 only plus "The list is on the screen." when an L1 list is present. */
@@ -485,13 +536,15 @@ final class SearchWatch {
     /** Scrubs forbidden exchange-subtracted amounts from a shopping look-up answer; leaves other questions untouched. */
     synchronized String scrubExchange(String answer) {
         if (!shop || answer == null || answer.isEmpty()) return answer;
-        return ShopPage.scrubExchange(answer, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
+        return ShopPage.scrubExchange(answer, readPrices, readBankOffers, readBankOfferPrices,
+                readExchangeUpTo, approvedRealExchange);
     }
 
     /** Live-text variant: holds back only an open trailing sentence containing a forbidden exchange-subtracted amount. */
     synchronized String scrubExchangeLive(String textSoFar) {
         if (!shop || textSoFar == null || textSoFar.isEmpty()) return textSoFar;
-        return ShopPage.scrubExchangeLive(textSoFar, readPrices, readBankOffers, readExchangeUpTo, approvedRealExchange);
+        return ShopPage.scrubExchangeLive(textSoFar, readPrices, readBankOffers, readBankOfferPrices,
+                readExchangeUpTo, approvedRealExchange);
     }
 
     /**

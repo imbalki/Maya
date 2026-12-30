@@ -580,6 +580,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         SshServer.stop();
         CodexRemote.stop();
         WarmUp.end(this);
+        cancelShopWhenDone();
         main.removeCallbacks(updateCheck);
         if (server != null) server.stop();
         if (handBackBar != null) handBackBar.hide();
@@ -1254,6 +1255,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     /** A chat was stopped while paused (main thread): end the pause without letting waiting actions go ahead. */
     void stopPaused() {
+        cancelShopWhenDone();
         if (!paused) return;
         if (HandBack.taken()) CodexLive.end(null); // as the bar's Stop: live voice ends too
         revokedUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
@@ -1777,14 +1779,58 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 : "ANSWER (typed by the user): \u201c" + answer.get() + "\u201d") + then, origin.get());
     }
 
-    /** Pending quiet-spell watcher for "Do it when I'm done" on a shop choice card (main thread). */
+    /** Pending quiet-spell watcher for "Do it when I'm done" on shop choice card(s) (main thread). */
     private Runnable shopWhenDone;
+    private String shopWhenDoneChat;
+    private final java.util.List<ShopPage.Choice> shopWhenDoneQueue = new java.util.ArrayList<>();
 
-    private void cancelShopWhenDone() {
-        if (shopWhenDone == null) return;
-        main.removeCallbacks(shopWhenDone);
-        shopWhenDone = null;
-        if (autoPause != null) autoPause.questionWaits(false);
+    /** Cancels any pending "Do it when I'm done" wait (safe from any thread). */
+    void cancelShopWhenDone() {
+        cancelShopWhenDone(null);
+    }
+
+    /** Cancels a pending "Do it when I'm done" wait for {@code chatId} (or any chat when {@code chatId == null}). */
+    void cancelShopWhenDone(final String chatId) {
+        Runnable task = () -> {
+            if (shopWhenDone == null) return;
+            if (chatId != null && !chatId.equals(shopWhenDoneChat)) return;
+            main.removeCallbacks(shopWhenDone);
+            shopWhenDone = null;
+            shopWhenDoneChat = null;
+            shopWhenDoneQueue.clear();
+            if (autoPause != null) autoPause.questionWaits(false);
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) task.run();
+        else main.post(task);
+    }
+
+    /** Cancels a pending "Do it when I'm done" wait when the owner sends a new request about something else. */
+    void cancelShopWhenDoneForRequest(final String requestChat, final String requestText) {
+        Runnable task = () -> {
+            if (shopWhenDone == null) return;
+            String shop = shopWhenDoneQueue.isEmpty() ? "" : shopWhenDoneQueue.get(0).shopName;
+            if (cancelsWhenDone(shopWhenDoneChat, shop, requestChat, requestText)) {
+                cancelShopWhenDone(null);
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) task.run();
+        else main.post(task);
+    }
+
+    /**
+     * Pure rule for whether a new user request cancels a scheduled "Do it when I'm done" wait:
+     * any new request in the same chat cancels it, and any request in another chat about something else cancels it.
+     */
+    static boolean cancelsWhenDone(String scheduledChat, String scheduledShop, String requestChat, String requestText) {
+        if (scheduledChat == null || scheduledChat.isEmpty()) return false;
+        if (requestText == null || requestText.trim().isEmpty()) return false;
+        if (scheduledChat.equals(requestChat)) return true;
+        if (scheduledShop != null && !scheduledShop.isEmpty()
+                && requestText.toLowerCase(java.util.Locale.ROOT)
+                .contains(scheduledShop.toLowerCase(java.util.Locale.ROOT))) {
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -1793,42 +1839,63 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     void offerShopChoice(final Sessions.Session ses, final ShopPage.Choice choice) {
         if (ses == null || choice == null) return;
-        main.post(() -> {
-            if (bubble == null || !ChatHub.get(this).sessions.all.contains(ses)) return;
-            final String cardId = CardAnswer.newCardId();
-            final Bubble.ConfirmCallback cb = ans -> {
-                if (ans == null || !ans.approved || ans.text == null) return;
-                ShopPage.Choice.Action act = choice.actionFor(ans.text);
-                switch (act) {
-                    case OPEN_NOW:
-                        cancelShopWhenDone();
-                        ChatHub.get(this).runShopBrowserOnce(ses, choice);
-                        break;
-                    case WHEN_DONE:
-                        scheduleShopWhenDone(ses, choice);
-                        break;
-                    case OPEN_PAGE:
-                        openShopPageForOwner(choice.url);
-                        break;
-                    case TRY_ANOTHER:
-                        cancelShopWhenDone();
-                        ChatHub.get(this).tryAnotherShop(ses, choice);
-                        break;
-                    case SKIP:
-                    case NONE:
-                    default:
-                        break;
-                }
-            };
-            bubble.askQuestion(cardId, choice.question, choice.options, ses.id, false, cb, null, null,
-                    MayaCards.Action.QUESTION, null, null);
-        });
+        offerShopChoices(ses, java.util.Collections.singletonList(choice));
     }
 
-    /** Waits until the owner has left the phone alone for {@link HandBackQuiet#QUIET_MS}, then checks that one shop. */
+    /** Shows non-blocking shop choices in order: when two shops fail, the second gets its choices after the first is answered. */
+    void offerShopChoices(final Sessions.Session ses, final java.util.List<ShopPage.Choice> choices) {
+        if (ses == null || choices == null || choices.isEmpty()) return;
+        final java.util.List<ShopPage.Choice> list = new java.util.ArrayList<>(choices);
+        main.post(() -> offerShopChoiceAt(ses, list, 0));
+    }
+
+    private void offerShopChoiceAt(final Sessions.Session ses, final java.util.List<ShopPage.Choice> choices, final int index) {
+        if (index >= choices.size() || bubble == null) return;
+        final ChatHub hub = ChatHub.get(this);
+        if (!hub.sessions.all.contains(ses)) return;
+        final ShopPage.Choice choice = choices.get(index);
+        final String cardId = CardAnswer.newCardId();
+        final Bubble.ConfirmCallback cb = ans -> {
+            if (ans == null || !ans.approved || ans.text == null) return; // no answer: results stay, nothing else happens
+            ShopPage.Choice.Action act = choice.actionFor(ans.text);
+            switch (act) {
+                case OPEN_NOW:
+                    cancelShopWhenDone(ses.id);
+                    hub.runShopBrowserOnce(ses, choice);
+                    break;
+                case WHEN_DONE:
+                    scheduleShopWhenDone(ses, choice);
+                    break;
+                case OPEN_PAGE:
+                    openShopPageForOwner(choice.url);
+                    break;
+                case TRY_ANOTHER:
+                    cancelShopWhenDone(ses.id);
+                    hub.tryAnotherShop(ses, choice);
+                    break;
+                case SKIP:
+                case NONE:
+                default:
+                    break;
+            }
+            if (index + 1 < choices.size()) {
+                main.post(() -> offerShopChoiceAt(ses, choices, index + 1));
+            }
+        };
+        bubble.askQuestion(cardId, choice.question, choice.options, ses.id, false, cb, null, null,
+                MayaCards.Action.QUESTION, null, null);
+    }
+
+    /** Waits until the owner has left the phone alone for {@link HandBackQuiet#QUIET_MS}, then checks queued shop(s). */
     private void scheduleShopWhenDone(final Sessions.Session ses, final ShopPage.Choice choice) {
-        cancelShopWhenDone();
-        if (autoPause == null) return;
+        if (autoPause == null || ses == null || choice == null) return;
+        if (shopWhenDone != null && ses.id.equals(shopWhenDoneChat)) {
+            shopWhenDoneQueue.add(choice);
+            return;
+        }
+        cancelShopWhenDone(null);
+        shopWhenDoneChat = ses.id;
+        shopWhenDoneQueue.add(choice);
         final HandBackQuiet quiet = new HandBackQuiet();
         final int watchRun = ses.runId;
         quiet.taken(android.os.SystemClock.uptimeMillis());
@@ -1839,21 +1906,24 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 if (shopWhenDone != this) return;
                 ChatHub hub = ChatHub.get(MayaService.this);
                 if (!hub.sessions.all.contains(ses) || ses.running || ses.runId != watchRun) {
-                    cancelShopWhenDone();
+                    cancelShopWhenDone(null);
                     return;
                 }
                 long now = android.os.SystemClock.uptimeMillis();
                 long lastTouch = autoPause.lastTouch();
                 if (quiet.giveUp(now, lastTouch)) {
-                    cancelShopWhenDone();
+                    cancelShopWhenDone(null);
                     return;
                 }
                 boolean busy = paused || HandBack.taken() || Triggers.locked(MayaService.this)
                         || (bubble != null && bubble.confirming()) || MayaService.cardWaiting(ses.id);
                 if (quiet.due(now, lastTouch, busy)) {
                     quiet.asked();
-                    cancelShopWhenDone();
-                    hub.runShopBrowserOnce(ses, choice);
+                    java.util.List<ShopPage.Choice> dueChoices = new java.util.ArrayList<>(shopWhenDoneQueue);
+                    cancelShopWhenDone(null);
+                    for (ShopPage.Choice c : dueChoices) {
+                        hub.runShopBrowserOnce(ses, c);
+                    }
                     return;
                 }
                 main.postDelayed(this, 1_000L);

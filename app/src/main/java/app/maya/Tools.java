@@ -5340,6 +5340,10 @@ final class Tools {
         if (browserPkg == null) return ShopPage.PhoneReply.fail("no phone browser available");
 
         String prevPkg = frontPkg();
+        AutoPause ap = svc.autoPauser();
+        long touchBefore = ap != null ? ap.lastTouch() : 0L;
+        long takeoversBefore = HandBack.takeovers();
+        String openedSite = SearchWatch.site(url);
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addCategory(Intent.CATEGORY_BROWSABLE)
                 .setPackage(browserPkg)
@@ -5361,9 +5365,7 @@ final class Tools {
             Thread.sleep(1_500);
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 if (stoppedNow() != null) return ShopPage.PhoneReply.fail("stopped");
-                if (HandBack.taken() || svc.paused() || TakeOver.active(caller)
-                        || MayaService.cardWaiting(caller)
-                        || (svc.bubble() != null && svc.bubble().confirming())) {
+                if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
                     return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                 }
                 boolean[] seen = new boolean[5];
@@ -5373,8 +5375,7 @@ final class Tools {
                 boolean blank = !inBrowser || print == null || seen[4] || (!seen[1] && front.contains("chrome"));
                 if (!blank) {
                     Thread.sleep(800);
-                    if (stoppedNow() != null || HandBack.taken() || svc.paused() || TakeOver.active(caller)
-                            || MayaService.cardWaiting(caller)) {
+                    if (stoppedNow() != null || ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
                         return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                     }
                     bestUrl = browserUrlBar(front);
@@ -5396,22 +5397,79 @@ final class Tools {
             Thread.currentThread().interrupt();
             return ShopPage.PhoneReply.fail("interrupted");
         } finally {
-            // Go back to where the owner was, only if they did not take over and a card is not waiting.
-            if (stoppedNow() == null && !HandBack.taken() && !svc.paused() && !TakeOver.active(caller)
-                    && !MayaService.cardWaiting(caller)
-                    && (svc.bubble() == null || !svc.bubble().confirming())) {
-                String nowFront = frontPkg();
-                if (nowFront != null && Guard.browser(svc, nowFront) && (prevPkg == null || !prevPkg.equals(nowFront))) {
-                    HandBack.act();
-                    LeaveSpeech.mayaNav();
-                    svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
-                    try {
-                        Thread.sleep(350);
-                    } catch (InterruptedException ignored) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
+            returnAfterShopBrowser(caller, browserPkg, prevPkg, openedSite, SearchWatch.site(bestUrl),
+                    touchBefore, takeoversBefore);
+        }
+    }
+
+    private boolean ownerTouchedDuringShopBrowser(String caller, long touchBefore, long takeoversBefore) {
+        AutoPause ap = svc.autoPauser();
+        boolean touched = ap != null && ap.lastTouch() > touchBefore;
+        return touched || HandBack.takeovers() != takeoversBefore || HandBack.taken() || svc.paused()
+                || TakeOver.active(caller) || MayaService.cardWaiting(caller)
+                || (svc.bubble() != null && svc.bubble().confirming());
+    }
+
+    /**
+     * Returns to where the owner was after reading a shop page in the browser:
+     * never presses Back more than once; if Maya's own opened page is still in front, brings the earlier app or Maya
+     * back; if the owner touched the phone meanwhile or left that page, leaves everything as it is.
+     */
+    private void returnAfterShopBrowser(String caller, String browserPkg, String prevPkg,
+                                        String openedSite, String finalSite,
+                                        long touchBefore, long takeoversBefore) {
+        if (stoppedNow() != null) return;
+        boolean touched = ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore);
+        String nowFront = frontPkg();
+        String nowUrl = browserPkg.equals(nowFront) ? browserUrlBar(nowFront) : "";
+        boolean ownPage = ShopPage.isOwnOpenedPage(nowFront, browserPkg, nowUrl, openedSite, finalSite);
+        ShopPage.ReturnAction first = ShopPage.decideBrowserReturn(
+                touched, ownPage, false, prevPkg, browserPkg, svc.getPackageName());
+        if (first == ShopPage.ReturnAction.NONE) return;
+        if (first == ShopPage.ReturnAction.BACK_ONCE) {
+            HandBack.act();
+            LeaveSpeech.mayaNav();
+            svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+            try {
+                Thread.sleep(350);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                return;
             }
+            if (stoppedNow() != null) return;
+            boolean touchedAfter = ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore);
+            String frontAfter = frontPkg();
+            String urlAfter = browserPkg.equals(frontAfter) ? browserUrlBar(frontAfter) : "";
+            boolean stillOwn = ShopPage.isOwnOpenedPage(frontAfter, browserPkg, urlAfter, openedSite, finalSite);
+            ShopPage.ReturnAction next = ShopPage.decideBrowserReturn(
+                    touchedAfter, stillOwn, true, prevPkg, browserPkg, svc.getPackageName());
+            bringAppBackAfterShopBrowser(caller, prevPkg, next);
+            return;
+        }
+        bringAppBackAfterShopBrowser(caller, prevPkg, first);
+    }
+
+    private void bringAppBackAfterShopBrowser(String caller, String prevPkg, ShopPage.ReturnAction action) {
+        if (action == ShopPage.ReturnAction.NONE) return;
+        Intent back = null;
+        if (action == ShopPage.ReturnAction.BRING_PREV_APP && prevPkg != null && !prevPkg.isEmpty()) {
+            try {
+                back = svc.getPackageManager().getLaunchIntentForPackage(prevPkg);
+            } catch (Exception ignored) {
+            }
+        }
+        if (back == null) {
+            back = caller != null && !caller.isEmpty()
+                    ? new Intent(svc, ChatActivity.class).putExtra("id", caller)
+                    : svc.getPackageManager().getLaunchIntentForPackage(svc.getPackageName());
+        }
+        if (back == null) return;
+        back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        HandBack.act();
+        LeaveSpeech.mayaNav();
+        try {
+            svc.startActivity(back);
+        } catch (Exception ignored) {
         }
     }
 
