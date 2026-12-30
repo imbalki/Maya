@@ -171,18 +171,22 @@ final class PhoneTools {
     // ------------------------------------------------------------- clipboard
 
     private String clipboardRead() throws Exception {
-        if (OtpCopy.held()) return OtpCopy.REFUSE_CLIP;
+        String leave = OtpCopy.refuseHeld();
+        if (leave != null) return leave;
         String answer = svc.askConfirm(svc.getString(R.string.tools_card_clipboard), false);
         if (!answer.startsWith("APPROVED")) return "Not read. " + answer;
         // Android lets only the app in front read the clipboard: a see-through screen of Maya's reads it and closes
         Object r = PhoneToolActivity.run(svc, PhoneToolActivity.CLIPBOARD, null, 10);
         if (r == null) return "Couldn't read the clipboard (Maya couldn't come to the front). Ask the user to paste it.";
         String s = r.toString();
-        if (OtpCopy.ours(s)) return OtpCopy.REFUSE_CLIP;
+        leave = OtpCopy.refuseText(s);
+        if (leave != null) return leave;
         return s.isEmpty() ? "The clipboard is empty, or holds no text." : "Clipboard:\n" + s;
     }
 
     private String clipboardWrite(String text) throws Exception {
+        String leave = OtpCopy.refuseHeld();
+        if (leave != null) return leave;
         AtomicReference<String> err = new AtomicReference<>();
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         svc.runOnMain(() -> {

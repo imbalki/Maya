@@ -381,6 +381,10 @@ public class TerminalActivity extends Screen implements TermView.Callbacks {
     // ---------------------------------------------------------------- menu
 
     private void paste() {
+        if (OtpCopy.held()) {
+            Toast.makeText(this, OtpCopy.LEAVE_IT, Toast.LENGTH_SHORT).show();
+            return;
+        }
         ClipboardManager cm = getSystemService(ClipboardManager.class);
         ClipData clip = cm.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return;

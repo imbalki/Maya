@@ -25,7 +25,7 @@ public class OtpCopyTest {
 
     @Test
     public void newestCodeOfTheLastTenMinutes() {
-        List<String[]> rows = Arrays.asList(
+        List<String[]> rows = rows(
                 row(NOW - 60_000, "AMZN", "Your Amazon OTP is " + AMAZON + ". Do not share."),
                 row(NOW - 11 * 60_000, "AMZN", "Your Amazon OTP is 222222. Do not share."));
         List<OtpCopy.Hit> hits = OtpCopy.hits(rows, NOW);
@@ -41,7 +41,7 @@ public class OtpCopyTest {
 
     @Test
     public void twoCodesAskWhichNamingSendersNoDigits() {
-        List<String[]> rows = Arrays.asList(
+        List<String[]> rows = rows(
                 row(NOW - 30_000, "AMZN", "Your Amazon OTP is " + AMAZON + "."),
                 row(NOW - 40_000, "VM-HDFCBK", "HDFC Bank OTP " + BANK + ". Paid Rs 1,250."));
         List<OtpCopy.Hit> hits = OtpCopy.hits(rows, NOW);
@@ -59,7 +59,7 @@ public class OtpCopyTest {
 
     @Test
     public void unclearSenderAsksWhich() {
-        List<String[]> rows = Arrays.asList(
+        List<String[]> rows = rows(
                 row(NOW - 10_000, "+911234567890", "Use " + AMAZON + " to sign in."),
                 row(NOW - 20_000, "AMZN", "Your Amazon OTP is " + AMAZON + "."));
         OtpCopy.Pick p = OtpCopy.pick(OtpCopy.hits(rows, NOW), "");
@@ -80,14 +80,14 @@ public class OtpCopyTest {
         OtpCopy.Pick p = OtpCopy.pick(OtpCopy.hits(new ArrayList<String[]>(), NOW), "");
         assertNull(p.one);
         assertTrue(p.which == null || p.which.isEmpty());
-        List<String[]> old = Arrays.asList(
+        List<String[]> old = rows(
                 row(NOW - 11 * 60_000, "AMZN", "Your Amazon OTP is " + AMAZON + "."));
         assertTrue(OtpCopy.hits(old, NOW).isEmpty());
     }
 
     @Test
     public void cardNamesServiceCopyAndPaymentWithNoCodeDigits() {
-        List<String[]> rows = Arrays.asList(
+        List<String[]> rows = rows(
                 row(NOW - 5_000, "VM-HDFCBK", "OTP " + BANK + " for your payment of Rs 1,250. Do not share."));
         OtpCopy.Hit h = OtpCopy.pick(OtpCopy.hits(rows, NOW), "").one;
         assertNotNull(h);
@@ -101,7 +101,7 @@ public class OtpCopyTest {
 
     @Test
     public void fromPicksTheNamedSender() {
-        List<String[]> rows = Arrays.asList(
+        List<String[]> rows = rows(
                 row(NOW - 30_000, "AMZN", "Your Amazon OTP is " + AMAZON + "."),
                 row(NOW - 40_000, "VM-HDFCBK", "HDFC Bank OTP " + BANK + ". Paid Rs 1,250."));
         OtpCopy.Pick p = OtpCopy.pick(OtpCopy.hits(rows, NOW), "HDFC");
@@ -147,12 +147,75 @@ public class OtpCopyTest {
     @Test
     public void helperAndOwnGatesAreOneLineWithoutDigits() {
         assertFalse(OtpCopy.HELPER.contains("\n"));
+        assertFalse(OtpCopy.SETUP.contains("\n"));
+        assertFalse(OtpCopy.NONE.contains("\n"));
         assertTrue(OtpCopy.HELPER.contains("can't read messages now"));
-        assertTrue(OtpCopy.HELPER.toLowerCase(java.util.Locale.ROOT).contains("wireless debugging")
-                || OtpCopy.HELPER.contains("Background mode"));
+        assertTrue(OtpCopy.HELPER.toLowerCase(java.util.Locale.ROOT).contains("wireless debugging"));
+        assertFalse(OtpCopy.HELPER.contains("Background mode"));
+        assertTrue(OtpCopy.SETUP.contains("Background mode"));
+        assertFalse(OtpCopy.SETUP.contains("Wireless"));
+        assertFalse(OtpCopy.SETUP.contains("No code"));
+        assertFalse(OtpCopy.NONE.equals(OtpCopy.SETUP));
+        assertFalse(OtpCopy.NONE.equals(OtpCopy.HELPER));
         assertEquals("This only runs when you ask for a code.", OtpCopy.ONLY_OWN);
         assertFalse(OtpCopy.COPIED.contains(AMAZON));
         assertFalse(OtpCopy.NOT_COPIED.contains(AMAZON));
+    }
+
+    @Test
+    public void leaveItIsOneLineTheOwnerCanPasteWithNoDigits() {
+        assertFalse(OtpCopy.LEAVE_IT.contains("\n"));
+        assertTrue(OtpCopy.LEAVE_IT.contains("owner can paste"));
+        assertFalse(OtpCopy.LEAVE_IT.contains(AMAZON));
+        assertFalse(OtpCopy.LEAVE_IT.contains(BANK));
+        assertEquals(OtpCopy.LEAVE_IT, OtpCopy.REFUSE_CLIP);
+        OtpCopy.rememberClip(AMAZON);
+        assertEquals(OtpCopy.LEAVE_IT, OtpCopy.refuseHeld());
+        assertEquals(OtpCopy.LEAVE_IT, OtpCopy.refuseText(AMAZON));
+        assertNull(OtpCopy.refuseText("hello"));
+        assertNull(OtpCopy.refuseText(BANK));
+        OtpCopy.forgetClip();
+        assertNull(OtpCopy.refuseHeld());
+        assertNull(OtpCopy.refuseText(AMAZON));
+    }
+
+    @Test
+    public void pasteMenuMatchesPasteLabelsOnly() {
+        assertTrue(OtpCopy.pasteMenu("Paste"));
+        assertTrue(OtpCopy.pasteMenu("paste as plain text"));
+        assertTrue(OtpCopy.pasteMenu("Paste without formatting"));
+        assertTrue(OtpCopy.pasteMenu("com.android.systemui|Paste"));
+        assertFalse(OtpCopy.pasteMenu("Send"));
+        assertFalse(OtpCopy.pasteMenu("toothpaste"));
+        assertFalse(OtpCopy.pasteMenu(""));
+        assertFalse(OtpCopy.pasteMenu(null));
+    }
+
+    @Test
+    public void shellReadsClipMatchesClipboardAndPasteKey() {
+        assertTrue(OtpCopy.shellReadsClip("dumpsys clipboard"));
+        assertTrue(OtpCopy.shellReadsClip("cmd clipboard"));
+        assertTrue(OtpCopy.shellReadsClip("input keyevent KEYCODE_PASTE"));
+        assertTrue(OtpCopy.shellReadsClip("input keyevent 279"));
+        assertFalse(OtpCopy.shellReadsClip("ls /sdcard"));
+        assertFalse(OtpCopy.shellReadsClip("echo 279"));
+        assertFalse(OtpCopy.shellReadsClip(""));
+        assertFalse(OtpCopy.shellReadsClip(null));
+    }
+
+    @Test
+    public void stillSameClearsOnlyTheSameCode() {
+        OtpCopy.rememberClip(AMAZON);
+        assertTrue(OtpCopy.stillSame(null));
+        assertTrue(OtpCopy.held());
+        assertTrue(OtpCopy.stillSame(AMAZON));
+        assertTrue(OtpCopy.held());
+        assertFalse(OtpCopy.stillSame("hello"));
+        assertFalse(OtpCopy.held());
+        OtpCopy.rememberClip(BANK);
+        assertFalse(OtpCopy.stillSame(""));
+        assertFalse(OtpCopy.held());
+        assertFalse(OtpCopy.stillSame(AMAZON));
     }
 
     @Test
@@ -185,15 +248,56 @@ public class OtpCopyTest {
         assertFalse(otp.contains("Log."));
         assertFalse(otp.contains("android.permission.READ_SMS"));
         assertFalse(phone.contains("android.permission.READ_SMS"));
-        assertTrue(phone.contains("OtpCopy.held()") && phone.contains("OtpCopy.ours("));
+        assertTrue(phone.contains("OtpCopy.refuseHeld()") && phone.contains("OtpCopy.refuseText("));
         assertTrue(otp.contains("EXTRA_IS_SENSITIVE"));
         assertTrue(otp.contains("CLEAR_MS"));
+        assertTrue(otp.contains("stillSame"));
+        assertTrue(otp.contains("return SETUP"));
         assertFalse(otp.contains("type_text"));
         String system = TestFiles.read("linux/system-prompt.md");
         assertTrue(system.contains("use copy_code"));
+        eachWayRefusesTheHeldClip(tools, phone, otp);
+    }
+
+    /** Each Maya paste or clipboard-read path refuses that clip with LEAVE_IT. */
+    private static void eachWayRefusesTheHeldClip(String tools, String phone, String otp) throws Exception {
+        String typeText = tools.substring(tools.indexOf("private String typeText"), tools.indexOf("private static String box("));
+        assertTrue("type_text", typeText.contains("OtpCopy.refuseText"));
+        String paste = tools.substring(tools.indexOf("private boolean paste("), tools.indexOf("private AccessibilityNodeInfo findFocusedInput"));
+        assertTrue("paste action", paste.contains("OtpCopy.held()"));
+        String tapPoint = tools.substring(tools.indexOf("private String tapPoint("), tools.indexOf("private static final class Aim"));
+        assertTrue("long-press menu / tap Paste", tapPoint.contains("OtpCopy.pasteMenu"));
+        String tapElement = tools.substring(tools.indexOf("private String tapElement("), tools.indexOf("private static String press(TapPlan.Way"));
+        assertTrue("tap Paste element", tapElement.contains("OtpCopy.pasteMenu"));
+        String press = tools.substring(tools.indexOf("private String press(String button)"), tools.indexOf("private List<ResolveInfo> launchables"));
+        assertTrue("key press", press.contains("OtpCopy.pasteMenu"));
+        String shell = tools.substring(tools.indexOf("private String phoneShell("), tools.indexOf("int secs = Math.max"));
+        assertTrue("shell", shell.contains("OtpCopy.shellReadsClip"));
+        String clipRead = phone.substring(phone.indexOf("private String clipboardRead"), phone.indexOf("private String clipboardWrite"));
+        assertTrue("clipboard tool read", clipRead.contains("OtpCopy.refuseHeld()") && clipRead.contains("OtpCopy.refuseText("));
+        String clipWrite = phone.substring(phone.indexOf("private String clipboardWrite"), phone.indexOf("private String setAlarm"));
+        assertTrue("clipboard tool write", clipWrite.contains("OtpCopy.refuseHeld()"));
+        String browser = TestFiles.read("src/main/java/app/maya/BrowserTools.java");
+        String browserType = browser.substring(browser.indexOf("private String type("), browser.indexOf("private String scroll("));
+        assertTrue("browser type", browserType.contains("OtpCopy.refuseText"));
+        String browserClick = browser.substring(browser.indexOf("private String click("), browser.indexOf("private String type("));
+        assertTrue("browser click Paste", browserClick.contains("OtpCopy.pasteMenu"));
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        String pasteClip = bubble.substring(bubble.indexOf("private void pasteClip()"), bubble.indexOf("private void pasteImages"));
+        assertTrue("bubble paste", pasteClip.contains("OtpCopy.held()") && pasteClip.contains("OtpCopy.LEAVE_IT"));
+        String term = TestFiles.read("src/main/java/app/maya/TerminalActivity.java");
+        String termPaste = term.substring(term.indexOf("private void paste()"), term.indexOf("private void menu()"));
+        assertTrue("terminal paste", termPaste.contains("OtpCopy.held()") && termPaste.contains("OtpCopy.LEAVE_IT"));
+        assertTrue(otp.contains("LEAVE_IT"));
+        assertFalse(OtpCopy.LEAVE_IT.contains(AMAZON));
     }
 
     private static String[] row(long date, String address, String body) {
         return new String[]{Long.toString(date), "1", "1", address, body};
+    }
+
+    // String[]... so one row is List<String[]>, not List<String>.
+    private static List<String[]> rows(String[]... r) {
+        return Arrays.asList(r);
     }
 }

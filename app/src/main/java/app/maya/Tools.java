@@ -1246,6 +1246,7 @@ final class Tools {
             return "BLOCKED: phone commands don't touch the screen or Maya itself. For taps, typing and swipes use the "
                     + "phone tools, which ask the user where they should; Maya's own settings are the user's.";
         }
+        if (OtpCopy.held() && OtpCopy.shellReadsClip(cmd)) return OtpCopy.LEAVE_IT;
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
@@ -3278,6 +3279,7 @@ final class Tools {
             return tapElement(hit, false, false);
         }
         final String press = button(hit); // (read before anyone is asked)
+        if (OtpCopy.held() && OtpCopy.pasteMenu(press)) return OtpCopy.LEAVE_IT;
         String blocked = guard(null, hit, owner);
         if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what's under the finger
@@ -3379,6 +3381,7 @@ final class Tools {
         if (way == TapPlan.Way.CLICK) note.tool = longPress ? "long_press_click" : "tap_click";
         else note.reach = Guard.reachAt(windows(), aim.x, aim.y);
         final String was = button(n), press = press(way, aim); // (read before anyone is asked: a button's text can be a part of it, read live)
+        if (OtpCopy.held() && (OtpCopy.pasteMenu(press) || OtpCopy.pasteMenu(was))) return OtpCopy.LEAVE_IT;
         String blocked = guard(n, way == TapPlan.Way.CLICK ? aim.own : aim.hit);
         if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what gets pressed; it may have moved (the keyboard closed)
@@ -4259,6 +4262,8 @@ final class Tools {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
+        String leave = OtpCopy.refuseText(text);
+        if (leave != null) return leave;
         REC_NODE.set(target);
         if (!memory().empty()) memory().used(TapMemory.lines(screenPrint()));
         REST.remove(); // (the tap into the field was before this)
@@ -4407,6 +4412,7 @@ final class Tools {
      * False when the field won't paste; the caller then sets the text.
      */
     private boolean paste(AccessibilityNodeInfo target, CharSequence cur, String text, boolean append) {
+        if (OtpCopy.held()) return false;
         ClipboardManager cm = svc.getSystemService(ClipboardManager.class);
         if (cm == null) return false;
         int len = cur == null ? 0 : cur.length();
@@ -4654,6 +4660,7 @@ final class Tools {
     }
 
     private String press(String button) {
+        if (OtpCopy.held() && OtpCopy.pasteMenu(button)) return OtpCopy.LEAVE_IT;
         if (background()) {
             if (!"back".equals(button)) return "In background mode there's only Back: Home, Recents and the notification "
                     + "shade belong to the user's real screen. Use open_app to switch apps.";

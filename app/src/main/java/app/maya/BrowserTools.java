@@ -241,6 +241,7 @@ final class BrowserTools {
         if (!(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) return stale(ref);
         JSONObject t = (JSONObject) o;
         String label = t.optString("label", "").trim();
+        if (OtpCopy.held() && OtpCopy.pasteMenu(label)) return OtpCopy.LEAVE_IT;
         if (!t.isNull("covered") && !t.optString("covered").isEmpty()) {
             return "Not tapped: [" + ref + "] is covered by " + t.optString("covered") + ". Close or tap that first (a cookie "
                     + "banner or a pop-up, say), then try again.";
@@ -358,6 +359,8 @@ final class BrowserTools {
                     + "it, then tap Done\" with options [\"Done\", \"I can't\"] and browser_highlight [{\"ref\": " + ref
                     + "}] (Maya opens the browser for them with it marked), or do this step on the phone.";
         }
+        String leave = OtpCopy.refuseText(text);
+        if (leave != null) return leave;
         if (!text.isEmpty()) Browser.insertText(key, text);
         else if (!append) Browser.key(key, "Backspace"); // empties the selected text
         String result = (text.isEmpty() ? "Emptied" : "Typed " + text.length() + " characters into") + " [" + ref + "]"

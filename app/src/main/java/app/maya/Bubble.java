@@ -5201,11 +5201,16 @@ final class Bubble implements ChatHub.Listener {
     private void updatePaste() {
         ClipboardManager cm = svc.getSystemService(ClipboardManager.class);
         android.content.ClipDescription d = input.hasFocus() ? cm.getPrimaryClipDescription() : null;
-        boolean can = d != null && (d.hasMimeType("text/*") || d.hasMimeType("text/uri-list") || d.hasMimeType("image/*"));
+        boolean can = d != null && (d.hasMimeType("text/*") || d.hasMimeType("text/uri-list") || d.hasMimeType("image/*"))
+                && !OtpCopy.held();
         paste.setVisibility(can ? View.VISIBLE : View.GONE);
     }
 
     private void pasteClip() {
+        if (OtpCopy.held()) {
+            toast(OtpCopy.LEAVE_IT);
+            return;
+        }
         ClipData clip = svc.getSystemService(ClipboardManager.class).getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return;
         // a copied screenshot or photo is attached, not pasted as its address

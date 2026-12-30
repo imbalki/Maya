@@ -35,10 +35,12 @@ final class OtpCopy {
     /** ClipDescription label: not "Maya", so clipboard_read can refuse this clip. */
     static final String CLIP_LABEL = "Maya code";
     static final String NONE = "No code in the last 10 minutes. Android can hold back some code messages for a time.";
-    static final String HELPER = "Maya can't read messages now: turn on background mode (Settings → Background mode) "
-            + "and Wireless debugging (Developer options), then ask again.";
+    static final String SETUP = "Maya can't read messages now: turn on background mode (Settings → Background mode), then ask again.";
+    static final String HELPER = "Maya can't read messages now: turn on Wireless debugging (Developer options), then ask again.";
     static final String ONLY_OWN = "This only runs when you ask for a code.";
-    static final String REFUSE_CLIP = "That clipboard holds a one-time code. Maya does not give those digits to the agent.";
+    /** One line for every Maya paste or clipboard read while a code is held: the owner pastes it. */
+    static final String LEAVE_IT = "That clipboard holds a one-time code. The owner can paste it.";
+    static final String REFUSE_CLIP = LEAVE_IT;
     static final String NOT_COPIED = "Not copied.";
     static final String COPIED = "Copied to the clipboard. It clears in a minute. Do not type the code; the user pastes it.";
 
@@ -57,6 +59,7 @@ final class OtpCopy {
                     + "|\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?\\s*(?:Rs\\.?|INR)");
     private static final Pattern PAY_WORD = Pattern.compile(
             "(?i)\\b(?:paid|payment|debited|credited|spent|charged|purchase|txn|transaction)\\b");
+    private static final Pattern KEYEVENT_PASTE = Pattern.compile("(?s).*\\bkeyevent\\s+279\\b.*");
 
     private static volatile boolean settingClip;
     private static volatile boolean clipOurs;
@@ -76,7 +79,7 @@ final class OtpCopy {
     static String run(MayaService svc, JSONObject a) throws Exception {
         String gate = ownGate(svc);
         if (gate != null) return gate;
-        if (!Background.setUp(svc)) return HELPER;
+        if (!Background.setUp(svc)) return SETUP;
         String[] why = new String[1];
         long now = System.currentTimeMillis();
         List<String[]> rows = new PhoneTools(svc).inboxSms(now - WINDOW_MS, PhoneTools.READ_MAX, why);
@@ -240,6 +243,47 @@ final class OtpCopy {
         return clipDigest != null && text != null && clipDigest.equals(digest(text));
     }
 
+    static String refuseHeld() {
+        return held() ? LEAVE_IT : null;
+    }
+
+    static String refuseText(String text) {
+        return ours(text) ? LEAVE_IT : null;
+    }
+
+    /**
+     * A long-press menu or tap whose label is Paste (English: Paste, Paste as plain text, Paste without formatting).
+     * Also matches Tools.button's "package|label".
+     */
+    static boolean pasteMenu(String label) {
+        if (label == null) return false;
+        String s = label.trim().toLowerCase(Locale.ROOT);
+        int bar = s.lastIndexOf('|');
+        if (bar >= 0) s = s.substring(bar + 1).trim();
+        return s.equals("paste") || s.startsWith("paste ");
+    }
+
+    /** phone_shell that would read the clipboard or fire Android's paste key (279 / KEYCODE_PASTE). */
+    static boolean shellReadsClip(String cmd) {
+        if (cmd == null || cmd.isEmpty()) return false;
+        String s = cmd.toLowerCase(Locale.ROOT);
+        return s.contains("clipboard") || s.contains("keycode_paste") || KEYEVENT_PASTE.matcher(s).matches();
+    }
+
+    /**
+     * Clear after 60s only if the live clip is still this code. Unreadable (null) while held: trust clipWatch.
+     * A different clip: forget, do not clear.
+     */
+    static boolean stillSame(String currentText) {
+        if (!held()) return false;
+        if (currentText == null) return true;
+        if (!ours(currentText)) {
+            forgetClip();
+            return false;
+        }
+        return true;
+    }
+
     static String digest(String s) {
         if (s == null) return null;
         try {
@@ -348,6 +392,19 @@ final class OtpCopy {
         if (!held()) return;
         try {
             ClipboardManager cm = (ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
+            String live = null;
+            try {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence t = clip.getItemAt(0).coerceToText(svc);
+                    if (t != null) live = t.toString();
+                } else {
+                    live = "";
+                }
+            } catch (Exception unreadable) {
+                live = null;
+            }
+            if (!stillSame(live)) return;
             settingClip = true;
             if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
             else cm.setPrimaryClip(ClipData.newPlainText("", ""));
