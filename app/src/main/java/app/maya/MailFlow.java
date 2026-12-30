@@ -287,17 +287,17 @@ final class MailFlow {
             String text = Guard.cleanText(n.text);
             String cls = n.cls == null ? "" : n.cls.toLowerCase(Locale.ROOT);
 
-            // Attachments anywhere in compose (never an empty Attach toolbar button)
-            if (isAttachmentNode(id, pid, desc, text, n.clickable)) {
-                hasAttach = true;
-                String name = attachmentName(text, desc);
-                if (name != null && !attachNames.contains(name)) attachNames.add(name);
+            // Stay inside body subtree so untrusted email text can never pose as To/Cc/Bcc/Subject or an attachment
+            if (bodyDepth >= 0 && n.depth > bodyDepth) {
+                if (text != null && !isBodyHintOnly(text, hint)) addUniqueLine(bodyParts, text);
                 continue;
             }
 
-            // Stay inside body subtree so untrusted email text can never pose as To/Cc/Bcc/Subject
-            if (bodyDepth >= 0 && n.depth > bodyDepth) {
-                if (text != null && !isBodyHintOnly(text, hint)) addUniqueLine(bodyParts, text);
+            // Attachments anywhere in compose (never an editable field or empty Attach toolbar button)
+            if (isAttachmentNode(id, pid, desc, text, n.clickable, n.editable)) {
+                hasAttach = true;
+                String name = attachmentName(text, desc);
+                if (name != null && !attachNames.contains(name)) attachNames.add(name);
                 continue;
             }
 
@@ -373,7 +373,11 @@ final class MailFlow {
         return lo.startsWith(field + ":") || lo.startsWith(field + " ");
     }
 
-    private static boolean isAttachmentNode(String id, String pid, String desc, String text, boolean clickable) {
+    private static boolean isAttachmentNode(String id, String pid, String desc, String text,
+                                            boolean clickable, boolean editable) {
+        if (editable) return false;
+        if (ID_BODY.matcher(id).find() || ID_SUBJECT.matcher(id).find()
+                || ID_TO.matcher(id).find() || ID_CC.matcher(id).find() || ID_BCC.matcher(id).find()) return false;
         if (ID_ATTACH_BTN.matcher(id).find()) return false;
         if (clickable && (isAttachButtonLabel(desc) || isAttachButtonLabel(text))) return false;
         if (ID_ATTACH_ITEM.matcher(id).find() || ID_ATTACH_ITEM.matcher(pid).find()) {
