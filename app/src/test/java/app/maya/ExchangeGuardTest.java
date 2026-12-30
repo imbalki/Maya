@@ -63,8 +63,6 @@ public class ExchangeGuardTest {
                         + "<div>Exchange offer: Up to ₹10,000</div>"
                         + "<div>In stock</div></body></html>");
         assertTrue(shop.ok);
-        assertTrue("bank-card price recorded", shop.bankOfferPrices.contains(90000L));
-        assertTrue("bank-card price not pruned from page prices", shop.prices.contains(90000L));
 
         SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
         w.recordShopPage(shop);
@@ -125,7 +123,11 @@ public class ExchangeGuardTest {
         // 3. Nothing left and show_prices list exists -> the list under it IS the answer.
         SearchWatch w3 = new SearchWatch("Find Nova X10 price", T0);
         w3.recordShopPage(shop);
-        JSONArray items = new JSONArray().put(new JSONObject().put("url", "https://www.amazon.example/dp/B01"));
+        JSONArray items = new JSONArray().put(new JSONObject()
+                .put("url", "https://www.amazon.example/dp/B01")
+                .put("name", "Nova X10 512 GB")
+                .put("price", "₹1,41,999")
+                .put("exchange_up_to", "₹70,150"));
         w3.showPrices(items);
         String withList = w3.formatShopAnswer(onlyBad);
         assertTrue("list itself is the answer when nothing is left", withList.startsWith("L1  ₹1,41,999  [Amazon]("));

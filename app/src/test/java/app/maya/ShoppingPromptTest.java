@@ -26,6 +26,10 @@ public class ShoppingPromptTest {
         assertTrue(path, p.contains("as low as"));
         assertTrue(path, p.contains("shop's own page"));
         assertTrue(path, p.contains("sorted search pages first"));
+        assertTrue(path, p.contains("exact asked version"));
+        assertTrue(path, p.contains("struck-out"));
+        assertTrue(path, p.contains("add-on, or similar product"));
+        assertTrue(path, p.contains("another version than asked, say so"));
         assertTrue(path, p.contains("Two different prices for one product: give both with their page"));
         assertTrue(path, p.contains("show_prices"));
         assertTrue(path, p.contains("write only one or two short sentences without repeating the list"));

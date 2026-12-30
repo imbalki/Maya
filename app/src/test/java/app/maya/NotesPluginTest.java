@@ -22,6 +22,8 @@ public class NotesPluginTest {
         assertTrue("adds to the result the model sees", js.contains("result.content"));
         assertTrue("search snippets are not a shop page", js.contains(SearchWatch.SEARCH_TEXT));
         assertTrue("first priced shop page is said at once", js.contains(SearchWatch.FIRST_LINE));
+        assertTrue("first shop note instructs reading exact version and ignoring struck-out/add-on/similar",
+                js.contains("exact asked version") && js.contains("struck-out (was)"));
         assertTrue("exchange is on the shop-page line", js.contains("Exchange: say only 'exchange available, up to X'"));
         assertTrue("shopping look-ups redirect shop webfetch to phone_read_shop_page",
                 js.contains("function redirectShopWebfetch") && js.contains("Use phone_read_shop_page for shop pages."));

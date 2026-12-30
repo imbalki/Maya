@@ -137,19 +137,27 @@ final class Tools {
                         + "Uses ordinary mobile headers (10 s) and, if that fails, is empty or is a check page, opens "
                         + "the address once in the phone's browser and reads the screen (20 s), pressing nothing, then "
                         + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
-                        + "accounts. Returns shortened readable page text (prices, bank offers, stock, seller, storage, "
-                        + "colour, and exchange as 'exchange available, up to X').",
+                        + "accounts. Returns the page's visible plain text (at most ~6000 chars, struck-out amounts "
+                        + "marked '(was ...)', JSON-LD product info first when present, links left out). Read the page "
+                        + "text and take the current price of the exact asked version, not a struck-out price, add-on, "
+                        + "or similar product.",
                 props().put("url", strProp("Public http(s) address of a shop's search or product page")), "url"));
         JSONObject priceItem = new JSONObject().put("type", "object")
                 .put("properties", props()
                         .put("url", strProp("Exact product or shop page address from read_shop_page or this job's search results"))
-                        .put("shop", strProp("Shop name (used only for a search-only result not read with read_shop_page)"))
-                        .put("price", strProp("Price as search showed it (used only for a search-only result not read with read_shop_page)")))
-                .put("required", new JSONArray().put("url"));
+                        .put("name", strProp("Product name with version (model, storage, colour)"))
+                        .put("price", strProp("Current selling price as shown on the page (not struck-out, not minus exchange)"))
+                        .put("bank_price", strProp("Optional lower price with a bank or card offer (shown on the page or price minus a bank/card discount on the page)"))
+                        .put("bank_note", strProp("Optional short bank or card offer note"))
+                        .put("exchange_up_to", strProp("Optional exchange 'up to' amount from an exchange line on the page (never subtracted)"))
+                        .put("seller", strProp("Optional seller name as shown on the page"))
+                        .put("shop", strProp("Shop name (used only for a search-only result not read with read_shop_page)")))
+                .put("required", new JSONArray().put("url").put("price"));
         t.put(tool(ShopPage.SHOW_PRICES_TOOL,
-                "Show up to 3 matching price results under your answer (lowest price first, with links and exchange lines built by Maya). "
+                "Show up to 3 matching price results under your answer (lowest price first, with verified links and exchange lines). "
                         + "Call once after a price look-up, then write only one or two short sentences without repeating the list. "
-                        + "For addresses read with read_shop_page, Maya fills price, shop, details, bank offer and link itself.",
+                        + "For pages read with read_shop_page, Maya checks price, bank_price, exchange_up_to and seller against the page text; "
+                        + "a wrong price refuses the item so you can check once, and a wrong extra is left out.",
                 props().put("items", new JSONObject().put("type", "array").put("minItems", 1)
                         .put("maxItems", ShopPage.MAX_PRICE_ITEMS).put("items", priceItem)
                         .put("description", "Up to 3 results that really match the asked product")),

@@ -105,7 +105,9 @@ const freshRun = async (tag) => {
 {
   const SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
     + "shop's own page (sorted search pages first) before giving a price.";
-  const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
+  const FIRST_LINE = "Read the page and take the current price of the exact asked version — not a "
+    + "struck-out (was) price, add-on, or similar product; if the page shows another version, say so. "
+    + "Say this shop's result in one line before your next step. Then a second shop, "
     + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
     + "never subtract an 'up to' amount. After a price look-up call phone_show_prices once and write only "
     + "one or two short sentences, without repeating the list.";

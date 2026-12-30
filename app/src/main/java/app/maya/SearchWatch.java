@@ -35,7 +35,9 @@ final class SearchWatch {
     static final String TWO_SHOPS_REMINDER = "You have two shops. Answer now with what you have; do not ask whether "
             + "to keep looking.";
     /** First shop page that has a price: say it at once, then a second shop. */
-    static final String FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, "
+    static final String FIRST_LINE = "Read the page and take the current price of the exact asked version — not a "
+            + "struck-out (was) price, add-on, or similar product; if the page shows another version, say so. "
+            + "Say this shop's result in one line before your next step. Then a second shop, "
             + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
             + "never subtract an 'up to' amount. After a price look-up call phone_show_prices once and write only "
             + "one or two short sentences, without repeating the list.";
@@ -113,10 +115,8 @@ final class SearchWatch {
     private boolean usedShopTools;
     /** Shop pages read by {@code read_shop_page} in this job (kept per page, never mixed across shops). */
     private final List<ShopPage.Result> shopPages = new ArrayList<>();
-    /** Structured offers returned by {@code read_shop_page}, keyed by canonical https URL. */
-    private final Map<String, ShopPage.Offer> readOffers = new LinkedHashMap<>();
-    /** Canonical https URLs read in this job whose selling price could not be determined clearly. */
-    private final Set<String> unclearPriceUrls = new LinkedHashSet<>();
+    /** Full plain text per read shop address for this job (memory only), keyed by canonical https URL. */
+    private final Map<String, ShopPage.Result> readPages = new LinkedHashMap<>();
     /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
     private final Set<String> searchUrls = new LinkedHashSet<>();
     /** Verified clean https links read in this job (for link verification on the AI's short text). */
@@ -433,7 +433,7 @@ final class SearchWatch {
         return s != null && CURRENCY.matcher(s).find();
     }
 
-    /** Records a {@code read_shop_page} result: per-page numbers, offers, verified links, or a failed-shop chat row. */
+    /** Records a {@code read_shop_page} result: keeps full plain text per address in memory, or records a failed-shop row. */
     synchronized void recordShopPage(ShopPage.Result r) {
         if (r == null) return;
         usedShopTools = true;
@@ -449,42 +449,16 @@ final class SearchWatch {
         pageRead = true;
         String h = !r.site.isEmpty() ? r.site : site(r.url);
         String selfKey = ShopPage.canonicalShopUrl(r.url);
-        boolean selfUnclear = !selfKey.isEmpty() && r.unclearPriceUrls.contains(selfKey);
-        if (!h.isEmpty()) {
+        if (!h.isEmpty() && ShopPage.hasPageAmount(r.plainText)) {
             found.add(h);
-            if (!selfUnclear) failedShops.remove(h);
+            failedShops.remove(h);
         }
         shopPages.add(r);
-        if (!selfKey.isEmpty()) allowedLinks.add(selfKey);
-        allowedLinks.addAll(r.productLinks);
-        for (Map.Entry<String, ShopPage.Offer> e : r.offers.entrySet()) {
-            if (e.getKey().equals(selfKey) || !readOffers.containsKey(e.getKey())) {
-                readOffers.put(e.getKey(), e.getValue());
-                unclearPriceUrls.remove(e.getKey());
-            }
-        }
-        for (String u : r.unclearPriceUrls) {
-            if (u.equals(selfKey)) {
-                readOffers.remove(selfKey);
-                unclearPriceUrls.add(selfKey);
-            } else if (!readOffers.containsKey(u)) {
-                unclearPriceUrls.add(u);
-            }
-        }
-        if (selfUnclear) {
-            putUnclearChoice(r.url, h);
+        if (!selfKey.isEmpty()) {
+            readPages.put(selfKey, r);
+            allowedLinks.add(selfKey);
         }
         cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange);
-    }
-
-    private void putUnclearChoice(String url, String host) {
-        ShopPage.ChoiceRow row = ShopPage.ChoiceRow.unclearPrice(url, host);
-        if (row == null) return;
-        for (ShopPage.ChoiceRow existing : failedShops.values()) {
-            if (row.url.equals(existing.url)) return;
-        }
-        String key = !row.site.isEmpty() && !failedShops.containsKey(row.site) ? row.site : row.url;
-        failedShops.put(key, row);
     }
 
     /** Records canonical {@code https://} shop URLs seen in web search output for this job. */
@@ -494,15 +468,12 @@ final class SearchWatch {
     }
 
     /**
-     * Handles {@code show_prices(items)} for this job: fills read offers from {@code read_shop_page} (the AI cannot
-     * change them), allows search-only results seen in this job's search results, and refuses unknown addresses.
+     * Handles {@code show_prices(items)} for this job: checks each read-page item against that page's stored plain
+     * text, allows search-only results seen in this job's search results, and refuses unknown or wrong-price items.
      */
     synchronized String showPrices(JSONArray items) {
         usedShopTools = true;
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readOffers, searchUrls, unclearPriceUrls);
-        for (String u : res.unclearUrls) {
-            putUnclearChoice(u, site(u));
-        }
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange);
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;

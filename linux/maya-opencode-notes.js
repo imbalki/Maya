@@ -104,7 +104,7 @@ async function after(ctx, event, cache) {
 
 // Watched look-ups (MAYA_PAGE_READS): search snippets are not a shop page; shopping uses phone_read_shop_page.
 const SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the shop's own page (sorted search pages first) before giving a price.";
-const FIRST_LINE = "Say this shop's result in one line before your next step. Then a second shop, or say which could not be read and why. Exchange: say only 'exchange available, up to X'; never subtract an 'up to' amount. After a price look-up call phone_show_prices once and write only one or two short sentences, without repeating the list.";
+const FIRST_LINE = "Read the page and take the current price of the exact asked version — not a struck-out (was) price, add-on, or similar product; if the page shows another version, say so. Say this shop's result in one line before your next step. Then a second shop, or say which could not be read and why. Exchange: say only 'exchange available, up to X'; never subtract an 'up to' amount. After a price look-up call phone_show_prices once and write only one or two short sentences, without repeating the list.";
 const USE_SHOP_TOOL = "Use phone_read_shop_page for shop pages.";
 const PRICE = /(?:₹|\brs\.?|\binr\b|[$€£])\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+\b|\b\d{1,2}(?:,\d{2}){2,}\b/iu;
 const SEARCH_HOST = /^(?:www\.|m\.)?(?:google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|yandex\.[a-z.]+|search\.brave\.com|brave\.com|ecosia\.org|startpage\.com|baidu\.com|qwant\.com)$/i;

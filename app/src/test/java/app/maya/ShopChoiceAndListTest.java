@@ -32,7 +32,7 @@ public class ShopChoiceAndListTest {
     // ---------------------------------------------------------------- Section A: show_prices & app-built price list
 
     @Test
-    public void showPricesFillsFromReadShopPageSortsLowestFirstAndIgnoresAiOverrides() throws Exception {
+    public void showPricesVerifiesAgainstPageSortsLowestFirstAndDropsWrongExtras() throws Exception {
         ShopPage.Result r1 = readHtml("https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1&lid=track",
                 "<html><head><title>Nova X10 (512 GB, Slate Gray)</title></head><body>"
                         + "<h1>Nova X10 5G (Slate Gray, 512 GB)</h1>"
@@ -45,7 +45,7 @@ public class ShopChoiceAndListTest {
                 "<html><head><title>Nova X10 (512 GB, Titanium Blue)</title></head><body>"
                         + "<h1>Nova X10 5G (Titanium Blue, 512 GB)</h1>"
                         + "<div>₹1,24,999.00</div>"
-                        + "<div>M.R.P.: ₹1,49,999.00</div>"
+                        + "<div><s>₹1,49,999.00</s></div>"
                         + "<div>Bank offer: ₹5,000 instant discount on ExampleBank card</div>"
                         + "<div>Exchange Your Old Phone Save upto ₹28,000</div>"
                         + "<div>Sold by AlphaRetail</div>"
@@ -57,18 +57,29 @@ public class ShopChoiceAndListTest {
         w.recordShopPage(r2);
         w.recordSearchUrls("Search hit: https://www.croma.example/nova-x10/p/999 ₹1,35,000");
 
-        // AI passes items out of order AND tries to fake Flipkart's price & shop name.
+        // AI passes items out of order; read pages use shop derived from address, verified price/bank/exchange/seller.
         JSONArray items = new JSONArray()
                 .put(new JSONObject()
                         .put("url", "https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1&utm_medium=x")
+                        .put("name", "Nova X10 5G (512 GB, Slate Gray)")
                         .put("shop", "FakeShop")
-                        .put("price", "₹100"))
+                        .put("price", "₹1,41,999")
+                        .put("bank_price", "₹1,37,999")
+                        .put("bank_note", "SampleBank card")
+                        .put("exchange_up_to", "₹70,150")
+                        .put("seller", "RetailCo India"))
                 .put(new JSONObject()
                         .put("url", "https://www.croma.example/nova-x10/p/999")
                         .put("shop", "Croma")
                         .put("price", "₹1,35,000"))
                 .put(new JSONObject()
-                        .put("url", "https://www.amazon.example/dp/B0TEST1234"));
+                        .put("url", "https://www.amazon.example/dp/B0TEST1234")
+                        .put("name", "Nova X10 5G (512 GB, Titanium Blue)")
+                        .put("price", "₹1,24,999")
+                        .put("bank_price", "₹1,19,999")
+                        .put("bank_note", "ExampleBank card")
+                        .put("exchange_up_to", "₹28,000")
+                        .put("seller", "AlphaRetail"));
 
         String toolMsg = w.showPrices(items);
         assertTrue(toolMsg.contains("Price list ready (3)"));
@@ -77,20 +88,20 @@ public class ShopChoiceAndListTest {
         String[] lines = saved.split("\n");
         assertEquals("Found Nova X10 512 GB at three shops.", lines[0]);
         // Order lowest first: L1 Amazon ₹1,24,999, L2 Croma ₹1,35,000 (search-only), L3 Flipkart ₹1,41,999.
-        assertTrue("L1 is lowest price (Amazon) with details and bank offer",
+        assertTrue("L1 is lowest price (Amazon) with product name, seller, and bank offer",
                 lines[2].startsWith("L1  ₹1,24,999  [Amazon](https://www.amazon.example/dp/B0TEST1234)")
-                        && lines[2].contains("Titanium Blue")
+                        && lines[2].contains("Nova X10 5G (512 GB, Titanium Blue)")
                         && lines[2].contains("AlphaRetail")
-                        && lines[2].contains("₹1,19,999 with bank offer"));
+                        && lines[2].contains("₹1,19,999 with bank offer (ExampleBank card)"));
         assertTrue("L2 is search-only Croma marked not confirmed",
                 lines[3].equals("L2  ₹1,35,000  [Croma](https://www.croma.example/nova-x10/p/999), "
                         + ShopPage.SEARCH_ONLY_NOTE));
-        assertTrue("L3 uses read Flipkart price/shop, ignoring AI fake price/shop",
+        assertTrue("L3 uses Flipkart shop derived from URL (ignores FakeShop) and clean link",
                 lines[4].startsWith("L3  ₹1,41,999  [Flipkart](https://www.flipkart.example/nova-x10/p/itm1?pid=SKU1)")
-                        && lines[4].contains("Slate Gray")
+                        && lines[4].contains("Nova X10 5G (512 GB, Slate Gray)")
                         && lines[4].contains("RetailCo India")
-                        && lines[4].contains("₹1,37,999 with bank offer"));
-        assertFalse("AI fake price/shop ignored", saved.contains("FakeShop") || saved.contains("₹100"));
+                        && lines[4].contains("₹1,37,999 with bank offer (SampleBank card)"));
+        assertFalse("AI fake shop name ignored on read page", saved.contains("FakeShop"));
         assertTrue("separate exchange line for Amazon", saved.contains("Exchange available, up to ₹28,000 (Amazon)"));
         assertTrue("separate exchange line for Flipkart", saved.contains("Exchange available, up to ₹70,150 (Flipkart)"));
         assertFalse("no subtracted exchange price in list", saved.contains("96,999") || saved.contains("71,849") || saved.contains("67,849"));
@@ -107,7 +118,10 @@ public class ShopChoiceAndListTest {
                 "<html><body><h1>Nova X10</h1><div>₹1,24,999</div><div>In stock</div></body></html>");
         SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
         w.recordShopPage(r);
-        w.showPrices(new JSONArray().put(new JSONObject().put("url", "https://www.amazon.example/dp/B0TEST1234")));
+        w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", "https://www.amazon.example/dp/B0TEST1234")
+                .put("name", "Nova X10")
+                .put("price", "₹1,24,999")));
 
         String saved = w.formatShopAnswer("Amazon has the lowest price at ₹1,24,999.");
         assertEquals("Amazon has the lowest price at ₹1,24,999.", w.spokenShopAnswer(saved));
@@ -127,38 +141,24 @@ public class ShopChoiceAndListTest {
     }
 
     @Test
-    public void oneResultOnlyAndSearchPageProductLinksWork() throws Exception {
-        String searchHtml = "<html><body>"
-                + "<div class=\"card\">"
-                + "<a href=\"/Nova-X10-512GB/dp/B0TEST1234/ref=sr_1_1?dib=abc&amp;utm_source=ad#reviews\">"
-                + "Nova X10 Pro 5G (512 GB, Slate Gray)</a>"
-                + "<div>₹1,24,999</div><div>In stock</div>"
-                + "</div>"
-                + "<div class=\"card\">"
-                + "<a href=\"/sspa/click?url=%2FNova-X10-Blue%2Fdp%2FB0SPON5678%2Fref%3Dsr_1_2%3Ftag%3Dtrack\">"
-                + "Nova X10 Pro 5G (512 GB, Titanium Blue)</a>"
-                + "<div>₹1,29,999</div><div>In stock</div>"
-                + "</div>"
-                + "<a href=\"https://other-ad.example/deal/123\">External ad</a>"
-                + "<a href=\"http://shop1.example/Nova-X10/dp/B0HTTP\">Insecure HTTP</a>"
-                + "<a href=\"/cart\">Cart</a>"
-                + "</body></html>";
-
-        ShopPage.Result r = readHtml("https://shop1.example/s?k=nova+x10&s=price-asc-rank", searchHtml);
+    public void oneResultOnlyWorksWithCleanLink() throws Exception {
+        String rawUrl = "https://shop1.example/Nova-X10-512GB/dp/B0TEST1234/ref=sr_1_1?dib=abc&utm_source=ad";
+        String cleanUrl = "https://shop1.example/Nova-X10-512GB/dp/B0TEST1234";
+        ShopPage.Result r = readHtml(rawUrl,
+                "<html><body><h1>Nova X10 Pro 5G (512 GB, Slate Gray)</h1><div>₹1,24,999</div><div>In stock</div></body></html>");
         assertTrue(r.ok);
-        String clean1 = "https://shop1.example/Nova-X10-512GB/dp/B0TEST1234";
-        String clean2 = "https://shop1.example/Nova-X10-Blue/dp/B0SPON5678";
-        assertTrue(r.productLinks.contains(clean1));
-        assertTrue(r.productLinks.contains(clean2));
-        assertEquals("external, http-only, cart, and search URLs excluded", 2, r.productLinks.size());
+        assertEquals(cleanUrl, r.url);
 
         // One result only: fewer than 3 is fine.
         SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
         w.recordShopPage(r);
-        String msg = w.showPrices(new JSONArray().put(new JSONObject().put("url", clean1)));
+        String msg = w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", rawUrl)
+                .put("name", "Nova X10 Pro 5G (512 GB, Slate Gray)")
+                .put("price", "₹1,24,999")));
         assertTrue(msg.contains("Price list ready (1)"));
         String saved = w.formatShopAnswer("Only one matching variant was found.");
-        assertTrue(saved.contains("L1  ₹1,24,999  [shop1.example](" + clean1 + "), Slate Gray"));
+        assertTrue(saved.contains("L1  ₹1,24,999  [shop1.example](" + cleanUrl + "), Nova X10 Pro 5G (512 GB, Slate Gray)"));
         assertFalse("no L2 line when only one result", saved.contains("L2  "));
     }
 
@@ -195,7 +195,11 @@ public class ShopChoiceAndListTest {
                 "<html><body><h1>Nova X10</h1><div>₹1,24,999</div><div>Exchange offer Up to ₹28,000</div></body></html>");
         SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
         w.recordShopPage(r);
-        w.showPrices(new JSONArray().put(new JSONObject().put("url", "https://www.amazon.example/dp/B0TEST1234")));
+        w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", "https://www.amazon.example/dp/B0TEST1234")
+                .put("name", "Nova X10")
+                .put("price", "₹1,24,999")
+                .put("exchange_up_to", "₹28,000")));
         String savedText = w.formatShopAnswer("Amazon has it in stock.");
 
         JSONObject savedMsgJson = new JSONObject().put("k", Bubble.Kind.MAYA.name()).put("t", savedText);
@@ -339,79 +343,7 @@ public class ShopChoiceAndListTest {
                         && tools.contains("bringAppBackAfterShopBrowser("));
     }
 
-    // ---------------------------------------------------------------- Review fixes: unclear price, search exchange, variants, busy chat, polish
-
-    @Test
-    public void unclearPriceIsRefusedWithReasonAndOfferedWithOpenThePage() throws Exception {
-        String url = "https://www.bazaarone.example/dp/B0AMBIG";
-        String html = "<html><head><title>KitePad M8 (128 GB)</title>"
-                + "<script type=\"application/ld+json\">"
-                + "{\"@type\":\"Product\",\"name\":\"KitePad M8 (128 GB)\","
-                + "\"offers\":{\"price\":\"19999\",\"priceCurrency\":\"INR\"}}"
-                + "</script></head><body>"
-                + "<h1>KitePad M8 (128 GB)</h1>"
-                + "<div>Seller: RetailOne — ₹27,499 — In stock</div>"
-                + "<div>Seller: RetailTwo — ₹31,999 — In stock</div>"
-                + "</body></html>";
-
-        ShopPage.Result r = readHtml(url, html);
-        assertTrue(r.ok);
-        SearchWatch w = new SearchWatch("Find KitePad M8 price", T0);
-        w.recordShopPage(r);
-        // Even if the URL also appeared in web search results, a read page with unclear price must be refused.
-        w.recordSearchUrls("Hit: " + url + " ₹27,499");
-
-        String reply = w.showPrices(new JSONArray().put(new JSONObject()
-                .put("url", url).put("shop", "BazaarOne").put("price", "₹27,499")));
-        assertTrue("refused with exact unclear-price reason",
-                reply.startsWith("Refused:") && reply.contains(ShopPage.UNCLEAR_PRICE_REASON));
-        assertNull("no wrong price list built", w.consumeUnattachedPriceList());
-
-        List<ShopPage.ChoiceRow> rows = w.takeFailedShops();
-        assertEquals("page offered via ChoiceRow with Open the page", 1, rows.size());
-        assertEquals(url, rows.get(0).url);
-        assertEquals(ShopPage.UNCLEAR_PRICE_REASON, rows.get(0).reason);
-        assertEquals("Open the page", ShopPage.ChoiceRow.OPEN_PAGE);
-    }
-
-    @Test
-    public void searchPageCardGetsOnlyItsOwnExchangeLine() throws Exception {
-        String searchHtml = "<html><body>"
-                + "<div class=\"card\">"
-                + "<a href=\"/Vertex-Q9-Green/dp/B0CARD1?th=1&amp;psc=1&amp;utm_source=ad\">Vertex Q9 5G (Green, 256 GB)</a>"
-                + "<div><s>₹54,999</s> ₹42,999 22% off</div>"
-                + "<div>Exchange offer Up to ₹18,000</div>"
-                + "<div>In stock</div>"
-                + "</div>"
-                + "<div class=\"card\">"
-                + "<a href=\"/Vertex-Q9-Black/dp/B0CARD2?th=2&amp;psc=1&amp;utm_source=ad\">Vertex Q9 5G (Black, 256 GB)</a>"
-                + "<div>Free delivery above ₹499</div>"
-                + "<div>₹44,499</div>"
-                + "<div>In stock</div>"
-                + "</div>"
-                + "</body></html>";
-
-        ShopPage.Result r = readHtml("https://www.bazaarone.example/s?k=vertex+q9", searchHtml);
-        assertTrue(r.ok);
-        String card1 = "https://www.bazaarone.example/Vertex-Q9-Green/dp/B0CARD1?th=1&psc=1";
-        String card2 = "https://www.bazaarone.example/Vertex-Q9-Black/dp/B0CARD2?th=2&psc=1";
-        assertNotNull(r.offers.get(card1));
-        assertNotNull(r.offers.get(card2));
-        assertEquals(42999L, r.offers.get(card1).price);
-        assertEquals(18000L, r.offers.get(card1).exchangeUpTo);
-        assertEquals(44499L, r.offers.get(card2).price);
-        assertEquals("card without exchange line must NOT inherit another card's exchange cap",
-                0L, r.offers.get(card2).exchangeUpTo);
-
-        // Showing ONLY card2 must NOT emit an exchange line.
-        SearchWatch w = new SearchWatch("Find Vertex Q9 Black price", T0);
-        w.recordShopPage(r);
-        String msg = w.showPrices(new JSONArray().put(new JSONObject().put("url", card2)));
-        assertTrue(msg.contains("Price list ready (1)"));
-        String saved = w.formatShopAnswer("Found Vertex Q9 Black.");
-        assertTrue(saved.contains("L1  ₹44,499"));
-        assertFalse("no inherited exchange line on card2", saved.contains("Exchange available"));
-    }
+    // ---------------------------------------------------------------- Variants as separate addresses, busy chat, polish
 
     @Test
     public void variantsByThPscSattrSmidStayTwoSeparateItemsInPriceList() throws Exception {
@@ -431,15 +363,15 @@ public class ShopChoiceAndListTest {
         w.recordShopPage(r3);
 
         JSONArray items = new JSONArray()
-                .put(new JSONObject().put("url", url1))
-                .put(new JSONObject().put("url", url2))
-                .put(new JSONObject().put("url", url3));
+                .put(new JSONObject().put("url", url1).put("name", "Vertex Q9 (256 GB, Silver)").put("price", "₹42,999"))
+                .put(new JSONObject().put("url", url2).put("name", "Vertex Q9 (512 GB, Black)").put("price", "₹48,999"))
+                .put(new JSONObject().put("url", url3).put("name", "Vertex Q9 (512 GB, Blue)").put("price", "₹46,499"));
         String msg = w.showPrices(items);
         assertTrue("all three variant URLs remain separate items", msg.contains("Price list ready (3)"));
         String saved = w.formatShopAnswer("Compared three variants.");
-        assertTrue(saved.contains("L1  ₹42,999") && saved.contains("th=1&psc=1&smid=S1"));
-        assertTrue(saved.contains("L2  ₹46,499") && saved.contains("sattr=storage_512"));
-        assertTrue(saved.contains("L3  ₹48,999") && saved.contains("th=2&psc=1&smid=S2"));
+        assertTrue(saved.contains("L1  ₹42,999") && saved.contains("th=1&psc=1&smid=S1") && saved.contains("256 GB, Silver"));
+        assertTrue(saved.contains("L2  ₹46,499") && saved.contains("sattr=storage_512") && saved.contains("512 GB, Blue"));
+        assertTrue(saved.contains("L3  ₹48,999") && saved.contains("th=2&psc=1&smid=S2") && saved.contains("512 GB, Black"));
         assertFalse("tracking params stripped", saved.contains("utm_source") || saved.contains("lid=track"));
     }
 
