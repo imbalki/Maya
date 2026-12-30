@@ -149,15 +149,15 @@ final class Tools {
                         + "when the user asks for a screenshot or picture: then set show=true so Maya shows it in the chat "
                         + "with your reply (don't look for screenshot files). The reply says how to convert image "
                         + "coordinates to screen pixels. keep=true saves a copy in Pictures/Maya and this chat's files "
-                        + "(default off). A private, OTP, bank or password screen shows one warning first; on yes, it is kept. "
-                        + "Sharing or sending that picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
+                        + "(default off). A private or unknown screen is not kept unless the user asked for a picture; then "
+                        + "one warning first. Sharing or sending that picture still asks. Keep once, then pass the returned path; do not search the gallery or folders for it.",
                 props().put("screen", strProp("Only in background mode, where you work on a hidden screen of your own: "
                         + "\"own\" (the default) reads that screen; \"user\" reads the user's real screen instead, read only, "
                         + "e.g. when they ask about what they're looking at. Taps and typing always go to your own screen."))
                         .put("show", boolProp("Put the screenshot in the chat with your reply (true when the user asks "
                                 + "for a screenshot or picture)"))
-                        .put("keep", boolProp("Save a copy in Pictures/Maya and this chat's files (default off). A private, OTP, "
-                                + "bank or password screen shows one warning first. The reply names the path for share and attach_picture."))));
+                        .put("keep", boolProp("Save a copy in Pictures/Maya and this chat's files (default off). A private or unknown "
+                                + "screen is not kept unless the user asked for a picture. The reply names the path for share and attach_picture."))));
         t.put(tool("wait", "Wait for the UI to settle, up to 10000 ms. To wait for something to happen, wait_for is "
                         + "quicker and surer.",
                 props().put("ms", intProp("Milliseconds")), "ms"));
@@ -261,11 +261,12 @@ final class Tools {
                 "text"));
         t.put(tool("confirm",
                 "Ask the user to approve an action in the Maya bubble and wait for the answer. "
-                        + "REQUIRED before sending messages, posting, buying, deleting, or changing settings. "
+                        + "REQUIRED before posting, buying, deleting, or changing settings. "
                         + "Not for putting something the user asked for in a basket or cart: that is not buying. "
-                        + "One approval covers one named place (site or app) and action: name the site and what is "
-                        + "uploaded, sent or run there (commands like curl too). Another site, or a second try "
-                        + "somewhere else, needs a new confirm first; never upload full content as a test. "
+                        + "Do not call confirm before a send: Maya asks at the Send press, and the card shows who, "
+                        + "which app and the text. One approval covers one named place (site or app) and action: name "
+                        + "the site and what is uploaded, sent or run there (commands like curl too). Another site, or "
+                        + "a second try somewhere else, needs a new confirm first; never upload full content as a test. "
                         + "Show the exact text or action. Returns APPROVED, DENIED, or CHANGES REQUESTED with "
                         + "what the user wants changed: then make those changes and call confirm again.",
                 props().put("summary", strProp("Exactly what you are about to do, including any text to be sent"))
@@ -1019,6 +1020,12 @@ final class Tools {
                             + "your own there without calling confirm. Apps on Hard or Smart still ask the user.");
                 }
                 String summary = a.getString("summary");
+                Guard.Must aboutSend = Guard.mustIn(summary);
+                Guard.SendSeen sendSeen = aboutSend == Guard.Must.SEND ? lookSend(draft()) : null;
+                if (aboutSend == Guard.Must.SEND && Guard.skipSendConfirm(sendSeen)) {
+                    return text("Maya asks at the Send press. Do not call confirm before a send: tap Send and the card "
+                            + "will show who, which app, and the text.");
+                }
                 if (!ruleRun() && front != null && Guard.routineText(summary) && Guard.mustIn(summary) == null && Guard.runRule(svc, front)) {
                     // the user allowed this app until the run ends: no card for the agent's question. Nothing is kept
                     // as an approval: the action itself is judged when it comes (see guard: is it a send, in an app
@@ -1033,7 +1040,9 @@ final class Tools {
                 MayaCards.next(about == null ? MayaCards.Action.QUESTION : Guard.cardKind(about));
                 String answer = ask(summary, true, summary, a.optString("say", "").trim());
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send)
-                if (answer.startsWith("APPROVED")) Guard.approved(a.getString("summary"), MayaService.selfApproved(answer));
+                if (answer.startsWith("APPROVED")) {
+                    Guard.approved(a.getString("summary"), MayaService.selfApproved(answer), sendSeen);
+                }
                 return text(answer);
             }
             case "ask": {
@@ -1555,7 +1564,8 @@ final class Tools {
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
         // like a tap on Send (in a rule's run, where Trust doesn't apply): the confirm just before covers it, or a card
         // asks now; if the user doesn't answer in time, the reply waits in their list and the run ends
-        if (!Guard.takeApproval(true, text)) { // an approval covers this reply only if it was for this very text
+        if (!Guard.takeApproval(Guard.Must.SEND, true, text, false,
+                new Guard.SendSeen(n.who(), n.app, text, null))) {
             final String forChat = chat;
             MayaCards.next(MayaCards.Action.MESSAGE);
             String answer = svc.askRuleReply(svc.getString(R.string.tools_card_reply, n.who(), n.app, text), chat,
@@ -3894,6 +3904,51 @@ final class Tools {
     }
 
     /**
+     * Who, which app, the draft and any attachment as this screen shows them. Recipient is the conversation
+     * title or the To field; a generic title with no To is not certain.
+     */
+    private Guard.SendSeen lookSend(String draft) {
+        String title = null, to = null, attach = null;
+        AccessibilityNodeInfo field = findFocusedInput();
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+            CharSequence wt = w.getTitle();
+            if (wt != null && (title == null || w.isActive())) title = wt.toString();
+            AccessibilityNodeInfo root = FreshTree.root(w);
+            if (root == null) continue;
+            String[] found = new String[2];
+            walkSend(root, found, 80);
+            if (found[0] != null) to = found[0];
+            if (found[1] != null) attach = found[1];
+        }
+        if (field != null) {
+            String[] near = new String[1];
+            walkAttach(field.getParent() == null ? field : field.getParent(), near, 20);
+            if (near[0] != null) attach = near[0];
+        }
+        return new Guard.SendSeen(Guard.sendRecipient(title, to), frontName(), draft, attach);
+    }
+
+    private static void walkSend(AccessibilityNodeInfo n, String[] found, int left) {
+        if (n == null || left <= 0) return;
+        String hint = str(n.getHintText());
+        String text = n.isShowingHintText() ? "" : str(n.getText());
+        if (n.isEditable() && Guard.toField(hint) && text != null && !text.isEmpty()) found[0] = text;
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkSend(c, found, left - 1);
+    }
+
+    private static void walkAttach(AccessibilityNodeInfo n, String[] found, int left) {
+        if (n == null || left <= 0 || found[0] != null) return;
+        String desc = str(n.getContentDescription());
+        if (Guard.looksAttached(desc, n.getViewIdResourceName())) {
+            found[0] = desc != null && !desc.isEmpty() ? desc : "attachment";
+            return;
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkAttach(c, found, left - 1);
+    }
+
+    /**
      * Smart mode: a temporary reviewer session decides an action the rules didn't catch. null when it may go ahead,
      * otherwise the card's answer. draft: text about to be sent, shown on the card (may be null). rule: does the
      * chat's run rule cover this step (asked only when the reviewer says "ask").
@@ -4001,8 +4056,9 @@ final class Tools {
             if (no != null) Guard.log("pay_refusal", "block");
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
-        // a send's detail is the message itself: an approval for another text doesn't cover it (a card asks instead)
-        if (Guard.takeApproval(must, send, send ? detail : match, otherRisk || match != null)) {
+        // a send's detail is the message itself: an approval for another text or another person doesn't cover it
+        Guard.SendSeen press = send ? lookSend(detail) : null;
+        if (Guard.takeApproval(must, send, send ? detail : match, otherRisk || match != null, press)) {
             if (h != null) h.took = true;
             Guard.log("takeApproval", "go");
             return null;
@@ -5202,8 +5258,9 @@ final class Tools {
     /**
      * Kept without a question only in browsers, shops, travel, maps, food and media, and only when
      * the page is not a sign-in, payment, bank or one-time-code page. Bank, payment, authenticator
-     * and password apps and the notification panel, a password field and OTP words are NEVER: one
-     * warning card, then keep on yes. Everything else, a capped walk and an unreadable page ask once.
+     * and password apps and the notification panel, a password field and OTP words are NEVER: not
+     * kept when the user did not ask for a picture; a warning card when they did. Unknown apps and
+     * a capped or unreadable page are ASK: the same. Shop pages that only name UPI or a PIN code stay AUTO.
      */
     static KeepHow keepHow(String pkg, boolean password, boolean otpOrCard, boolean capped, boolean unreadable) {
         if (keepNeverApp(pkg) || password || otpOrCard) return KeepHow.NEVER;
@@ -5242,9 +5299,22 @@ final class Tools {
             "(?i)otp|one[ -]?time|verification code|sms code|cvv|cvc|card number"
                     + "|expir(?:y|ation) date|mm\\s*/\\s*yy|ifsc|iban|account number"
                     + "|available balance|net banking");
+    /** Shown password, PIN, passcode, recovery code, UPI ID, Aadhaar, PAN: only with a value next to the word. */
+    private static final java.util.regex.Pattern KEEP_SECRET_VALUE = java.util.regex.Pattern.compile(
+            "(?i)(?:shown\\s+)?(?:password|passcode|recovery code|upi\\s*id|aadhaar|aadhar|"
+                    + "(?<![a-z])pan(?![a-z])|(?<![a-z])pin(?![a-z])(?!\\s*code))"
+                    + "[\\s:=#\\-]*"
+                    + "(?:\\d{3,}|\\S+@\\S+|[A-Z]{5}\\d{4}[A-Z]|\\S{2,}\\d)");
+    private static final java.util.regex.Pattern KEEP_ASKED = java.util.regex.Pattern.compile(
+            "(?i)\\b(?:screen\\s*shots?|pictures?|photos?|photographs?)\\b");
 
     static boolean keepSecretWords(String s) {
-        return s != null && !s.isEmpty() && KEEP_SECRET.matcher(s).find();
+        return s != null && !s.isEmpty() && (KEEP_SECRET.matcher(s).find() || KEEP_SECRET_VALUE.matcher(s).find());
+    }
+
+    /** The owner asked for a picture in their own message in this job. */
+    static boolean keepAsked(String request) {
+        return request != null && KEEP_ASKED.matcher(request).find();
     }
 
     /** One walk of the screen for keep: password, OTP/card words, node cap, nothing readable. */
@@ -5288,11 +5358,10 @@ final class Tools {
         KeepPage page = lookKeepPage();
         String pkg = frontPkg();
         KeepHow how = keepHow(pkg, page.password, page.otpOrCard, page.capped, page.unreadable);
-        if (how == KeepHow.NEVER) {
+        boolean asked = keepAsked(ChatHub.get(svc).currentRequest());
+        if (how != KeepHow.AUTO) {
+            if (!asked) return " Not kept: the user did not ask for a picture.";
             String answer = svc.askConfirm(svc.getString(keepWarn(page, pkg)), false);
-            if (!answer.startsWith("APPROVED")) return " Not kept.";
-        } else if (how == KeepHow.ASK) {
-            String answer = svc.askConfirm(svc.getString(R.string.card_keep_picture), false);
             if (!answer.startsWith("APPROVED")) return " Not kept.";
         }
         String name = keepToGallery(jpg);

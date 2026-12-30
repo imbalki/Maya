@@ -61,6 +61,22 @@ public class ScreenshotKeepTest {
         assertTrue(Tools.keepSecretWords("Account number"));
         assertFalse(Tools.keepSecretWords("Add to cart"));
         assertFalse("a shop offer is not a card expiry", Tools.keepSecretWords("Offer expires tomorrow"));
+        assertFalse("shop pay by UPI stays ordinary", Tools.keepSecretWords("pay by UPI"));
+        assertFalse("delivery PIN code stays ordinary", Tools.keepSecretWords("PIN code"));
+        assertFalse(Tools.keepSecretWords("Enter PIN code for delivery"));
+        assertTrue("UPI ID with a value", Tools.keepSecretWords("UPI ID 98765@oksbi"));
+        assertTrue("PIN with a value", Tools.keepSecretWords("PIN 1234"));
+        assertTrue("Aadhaar with a value", Tools.keepSecretWords("Aadhaar 1234 5678 9012"));
+        assertTrue("PAN with a value", Tools.keepSecretWords("PAN ABCDE1234F"));
+        assertTrue("shown password with a value", Tools.keepSecretWords("Password: hunter2"));
+        assertFalse("forgot password has no value", Tools.keepSecretWords("Forgot password"));
+        assertEquals("a shop page with UPI and PIN code stays ordinary",
+                Tools.KeepHow.AUTO, Tools.keepHow("com.android.chrome", false,
+                        Tools.keepSecretWords("pay by UPI Enter PIN code for delivery"), false, false));
+        assertTrue(Tools.keepAsked("save a screenshot of this page"));
+        assertTrue(Tools.keepAsked("take a picture"));
+        assertFalse(Tools.keepAsked("what's the price on this shop"));
+        assertFalse(Tools.keepAsked(null));
         assertEquals("OTP in messages is never kept", Tools.KeepHow.NEVER,
                 Tools.keepHow("com.google.android.apps.messaging", false, true, false, false));
         assertEquals(Tools.KeepHow.AUTO, Tools.keepHow("com.zomato.android", false, false, false, false));
@@ -70,7 +86,8 @@ public class ScreenshotKeepTest {
         String keep = tools.substring(tools.indexOf("enum KeepHow"), tools.indexOf("static String keepChatPath"));
         assertTrue("one look per picture", keep.contains("lookKeepPage") && keep.contains("walkKeep"));
         assertTrue("node cap asks, it does not keep by itself", keep.contains("capped"));
-        assertTrue(keep.contains("card_keep_picture"));
+        assertTrue(keep.contains("keepAsked"));
+        assertTrue(keep.contains("the user did not ask for a picture"));
         assertTrue(TestFiles.read("src/main/res/values/strings.xml")
                 .contains("Keep a picture of this screen?"));
     }
@@ -94,14 +111,19 @@ public class ScreenshotKeepTest {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         String note = tools.substring(tools.indexOf("private String keepNote("),
                 tools.indexOf("static int keepWarn("));
-        assertTrue("NEVER asks with the warning, it does not refuse",
-                note.contains("KeepHow.NEVER") && note.contains("keepWarn") && note.contains("askConfirm"));
+        assertTrue("asked NEVER uses the warning",
+                note.contains("keepAsked") && note.contains("keepWarn") && note.contains("askConfirm"));
+        assertTrue("asked is the owner's own message in this job",
+                note.contains("currentRequest()"));
+        assertTrue("unasked private is not kept",
+                note.contains("the user did not ask for a picture"));
         assertFalse(note.contains("Not kept: that screen is private"));
         assertTrue(note.contains("Android would not save"));
         String spec = tools.substring(tools.indexOf("t.put(tool(\"screenshot\""),
                 tools.indexOf("t.put(tool(\"wait\""));
-        assertTrue("the tool names the warning, not a refusal",
-                spec.contains("shows one warning first") && !spec.contains("never kept"));
+        assertTrue("the tool names the warning when the user asked",
+                spec.contains("unless the user asked") && spec.contains("one warning first")
+                        && !spec.contains("never kept"));
         String xml = TestFiles.read("src/main/res/values/strings.xml");
         assertTrue(xml.contains("This picture shows a one-time code. Anyone who can see your photos can see it."));
         assertTrue(xml.contains("This picture shows a bank or payment screen. Anyone who can see your photos can see it."));

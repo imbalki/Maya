@@ -496,7 +496,16 @@ final class BrowserTools {
             String no = SearchWatch.payRefusal(ChatHub.get(svc).currentRequest());
             if (no != null) return no; // a look-up: never pressed, the owner is not asked
         }
-        if (Guard.takeApproval(must, send, null, must == Guard.Must.PAY)) return null;
+        Guard.SendSeen seen = null;
+        if (send) {
+            String key = Browser.key(McpServer.CALLER_CHAT.get());
+            String[] page = Browser.page(key);
+            String title = page == null ? null : page[1];
+            String content = draft == null || draft.trim().isEmpty() ? null : draft.trim();
+            seen = new Guard.SendSeen(Guard.sendRecipient(title, null), host(key), content, null);
+        }
+        if (Guard.takeApproval(must, send, send ? (seen == null ? null : seen.text) : null,
+                must == Guard.Must.PAY, seen)) return null;
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
         MayaCards.next(Guard.cardKind(must));
