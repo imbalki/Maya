@@ -581,4 +581,85 @@ public class VariantPricingTest {
                 "said", new JSONArray());
         assertTrue("shop lacking variant is named: " + lackOk, lackOk.contains("Amazon does not have 256 GB"));
     }
+
+    @Test
+    public void variantPartsCompareInAnyOrderWithNumberAndUnitAsOnePart() {
+        ShopPage.Result shoesA = readHtml(SHOP_A, singleHtml("Running Shoe (UK 8)", "2,999", "InStock"));
+        ShopPage.Result shoesB = readHtml(SHOP_B, singleHtml("Running Shoe (8 UK Men)", "2,499", "InStock"));
+        SearchWatch w = new SearchWatch("What is the price of Running Shoe size UK 8 men?", T0);
+        w.recordShopPage(shoesA);
+        w.recordShopPage(shoesB);
+        String ok = w.showPrices(new JSONArray()
+                        .put(item(SHOP_A, "Running Shoe", "UK 8", "₹2,999"))
+                        .put(item(SHOP_B, "Running Shoe", "UK 8", "₹2,499")),
+                "said", new JSONArray());
+        assertTrue("UK 8 and 8 UK Men agree across shops: " + ok, ok.contains("Price list ready (2)"));
+        assertFalse("no needless does-not-have question: " + ok, ok.contains("does not have UK 8"));
+        assertTrue("UK 8 in 8 UK Men", ShopPage.variantOnPage(shoesB, "UK 8"));
+        assertTrue("UK 8 in Men UK 8", ShopPage.variantOnPage(readHtml(SHOP_A, singleHtml("Shoe (Men UK 8)", "999", "InStock")), "UK 8"));
+        assertTrue("256 GB in 8 GB RAM, 256 GB",
+                ShopPage.variantOnPage(readHtml(SHOP_B, singleHtml("Nova X10 5G (8 GB RAM, 256 GB)", "27,499", "InStock")), "256 GB"));
+        assertFalse("UK 8 is not US 8",
+                ShopPage.variantOnPage(readHtml(SHOP_B, singleHtml("Shoe (US 8)", "999", "InStock")), "UK 8"));
+        assertFalse("UK 8 men and UK 8 women disagree",
+                ShopPage.variantOnPage(readHtml(SHOP_B, singleHtml("Shoe (UK 8 women)", "999", "InStock")), "UK 8 men"));
+        assertFalse("8 GB is not in 128 GB, 8 MP",
+                ShopPage.variantOnPage(readHtml(SHOP_B, singleHtml("Phone (128 GB, 8 MP)", "9,999", "InStock")), "8 GB"));
+    }
+
+    @Test
+    public void freePageTextNeedsVariantPartsNextToOneAnother() {
+        String farApart = "<html><body><div>UK delivery available</div><div>Size 8 shoes in stock</div><div>₹999</div></body></html>";
+        assertFalse("UK and 8 far apart do not count",
+                ShopPage.variantOnPage(readHtml(SHOP_A, farApart), "UK 8"));
+        String together = "<html><body><div>Running Shoe 8 UK Men</div><div>₹999</div></body></html>";
+        assertTrue("adjacent parts in any order count",
+                ShopPage.variantOnPage(readHtml(SHOP_A, together), "UK 8"));
+    }
+
+    @Test
+    public void bareUserVariantStillAsksWhenTwoPageVariantsFitAtDifferentPrices() {
+        ShopPage.Result ambiguous = readHtml(SHOP_A, groupPage(
+                "Nova X10 5G (8 GB RAM, 256 GB)", "27,999",
+                "Nova X10 5G (12 GB RAM, 256 GB)", "31,999"));
+        SearchWatch w = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        w.recordShopPage(ambiguous);
+        String refused = w.showPrices(new JSONArray().put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999")),
+                "said", new JSONArray());
+        assertTrue("two 256 GB variants at different prices still open: " + refused,
+                refused.startsWith("Refused:") && refused.contains("still open") && refused.contains("Call ask now"));
+
+        ShopPage.Result samePrice = readHtml(SHOP_A, groupPage(
+                "Nova X10 5G (8 GB RAM, 256 GB)", "27,999",
+                "Nova X10 5G (12 GB RAM, 256 GB)", "27,999"));
+        SearchWatch wSame = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        wSame.recordShopPage(samePrice);
+        String okSame = wSame.showPrices(new JSONArray().put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999")),
+                "said", new JSONArray());
+        assertTrue("same price needs no question: " + okSame, okSame.contains("Price list ready (1)"));
+
+        ShopPage.Result oneFits = readHtml(SHOP_A, groupPage(
+                "Nova X10 5G (8 GB RAM, 256 GB)", "27,999",
+                "Nova X10 5G (8 GB RAM, 128 GB)", "24,999"));
+        SearchWatch wOne = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        wOne.recordShopPage(oneFits);
+        String okOne = wOne.showPrices(new JSONArray().put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999")),
+                "said", new JSONArray());
+        assertTrue("only one fitting variant needs no question: " + okOne, okOne.contains("Price list ready (1)"));
+    }
+
+    @Test
+    public void onlyRealSearchAddressesCountAsSearchPages() {
+        String html = singleHtml("Nova X10 5G (256 GB)", "27,999", "InStock");
+        ShopPage.Result sPath = readHtml("https://www.flipkart.example/product/s/nova-x10", html);
+        assertFalse("product URL with /s/ path is not a search page", ShopPage.pageVariants(sPath).isEmpty());
+        ShopPage.Result sQuery = readHtml("https://www.flipkart.example/nova-x10/p/1?s=abc", html);
+        assertFalse("product URL with ?s= is not a search page", ShopPage.pageVariants(sQuery).isEmpty());
+        ShopPage.Result amazonSearch = readHtml("https://www.amazon.example/s?k=nova", html);
+        assertTrue("/s?k= is a search page", ShopPage.pageVariants(amazonSearch).isEmpty());
+        ShopPage.Result searchPath = readHtml("https://www.flipkart.example/search?q=nova", html);
+        assertTrue("/search is a search page", ShopPage.pageVariants(searchPath).isEmpty());
+        ShopPage.Result sEnd = readHtml("https://www.shop.example/catalog/s?q=nova", html);
+        assertTrue("/s at end of path with a query is a search page", ShopPage.pageVariants(sEnd).isEmpty());
+    }
 }

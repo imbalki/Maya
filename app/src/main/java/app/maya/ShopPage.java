@@ -1347,7 +1347,7 @@ final class ShopPage {
             + "|\\bper\\s+(?:\\d+\\s*)?(?:g|gm|kg|ml|l|litre|liter|unit|pc|piece|100\\s*g|pack)\\b)");
     private static final Pattern DELIVERY_ADDON_RE = Pattern.compile("(?iu)\\b(?:delivery|shipping|dispatch|arrives|get\\s+it\\s+by|installation|installment|warranty|protection\\s+plan|add[\\s-]?on|combo|accessor(?:y|ies)|screen\\s+guard|back\\s+cover|tempered\\s+glass|extended\\s+warranty)\\b");
     private static final Pattern SIMILAR_PRODUCT_RE = Pattern.compile("(?iu)\\b(?:similar|sponsored|recommended|related\\s+(?:items?|products?)|you\\s+may\\s+also\\s+like|customers?\\s+(?:also\\s+)?(?:bought|viewed)|top\\s+picks?|people\\s+also|more\\s+items)\\b");
-    private static final Pattern SEARCH_URL_RE = Pattern.compile("(?iu)(?:[/?&](?:s|search|sch|results?)(?:[/?#=&.]|$)|[?&](?:q|k|query|search|keyword|keywords)=)");
+    private static final Pattern SEARCH_URL_RE = Pattern.compile("(?iu)(?:/search(?:[/?#\\s]|$)|/s\\?[^#]*(?:#|$))");
     private static final Pattern SEARCH_PAGE_TEXT_RE = Pattern.compile("(?iu)(?:^|\\b)(?:search\\s+results?|results\\s+for\\b|showing\\s+\\d+(?:\\s+of\\s+\\d+)?\\s+(?:results?|items?)|\\d+\\s+(?:results?|items?)\\s+for\\b)");
 
     static final class PageVariant {
@@ -1481,7 +1481,7 @@ final class ShopPage {
                 problems.add(rule.answered ? "\"" + variant + "\" was not chosen in an answer" : "no question was answered in this job");
             }
             if ((("said".equals(choice) && saidFits) || ("chosen".equals(choice) && rule.answered && saidFits))
-                    && pageOk && variantNamesMoreThanUser(variant, rule.userWords)) {
+                    && pageOk) {
                 String amb = ambiguousVariantOnPage(variant, pv, rule.userWords, parseMoney(obj.optString("price", "")));
                 if (amb != null) problems.add("the choice is still open: " + amb);
             }
@@ -1593,10 +1593,42 @@ final class ShopPage {
         return false;
     }
 
+    /** Splits text into parts; a number and its unit stay one part ("8 gb", "1.5 ton"), other words stand alone. */
+    private static List<String> variantParts(String s) {
+        List<String> tokens = variantTokens(s), parts = new ArrayList<>();
+        for (int i = 0; i < tokens.size(); i++) {
+            String t = tokens.get(i);
+            if (isNumberToken(t) && i + 1 < tokens.size() && isVariantUnit(tokens.get(i + 1))) {
+                parts.add(t + " " + tokens.get(++i));
+            } else parts.add(t);
+        }
+        return parts;
+    }
+
     private static boolean tokensAgree(String a, String b) {
-        List<String> ta = variantTokens(a), tb = variantTokens(b);
-        if (ta.isEmpty() || tb.isEmpty()) return false;
-        return ta.size() <= tb.size() ? containsTokensInOrder(tb, ta) : containsTokensInOrder(ta, tb);
+        List<String> pa = variantParts(a), pb = variantParts(b);
+        if (pa.isEmpty() || pb.isEmpty()) return false;
+        return pa.size() <= pb.size() ? pb.containsAll(pa) : pa.containsAll(pb);
+    }
+
+    private static boolean containsPartsAdjacent(List<String> longer, List<String> shorter) {
+        if (shorter == null || shorter.isEmpty() || longer == null || longer.size() < shorter.size()) return false;
+        for (int i = 0; i + shorter.size() <= longer.size(); i++) {
+            boolean same = true;
+            for (int j = 0; j < shorter.size() && same; j++) {
+                if (!containsPart(longer, i, shorter.size(), shorter.get(j))) same = false;
+            }
+            for (int j = 0; j < shorter.size() && same; j++) {
+                if (!containsPart(shorter, 0, shorter.size(), longer.get(i + j))) same = false;
+            }
+            if (same) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsPart(List<String> list, int from, int len, String part) {
+        for (int i = 0; i < len; i++) if (list.get(from + i).equals(part)) return true;
+        return false;
     }
 
     private static boolean isRegionToken(String t) {
@@ -1683,13 +1715,6 @@ final class ShopPage {
         return !vg.isEmpty() || !vr.isEmpty();
     }
 
-    private static boolean variantNamesMoreThanUser(String variant, String userWords) {
-        List<String> vt = variantTokens(variant), ut = variantTokens(userWords);
-        if (vt.isEmpty()) return false;
-        for (String t : vt) if (!ut.contains(t)) return true;
-        return false;
-    }
-
     private static String ambiguousVariantOnPage(String variant, List<PageVariant> pv, String userWords, long itemPrice) {
         long basePrice = itemPrice;
         if (basePrice <= 0) for (PageVariant v : pv) if (variantMatchesVariant(v.label, variant)) {
@@ -1721,15 +1746,22 @@ final class ShopPage {
         if (variant == null || variant.trim().isEmpty()) return true;
         List<PageVariant> pv = pageVariants(page);
         for (PageVariant v : pv) if (variantMatchesVariant(v.label, variant)) return true;
-        List<String> pageTokens = new ArrayList<>();
-        if (page.plainText != null) for (String raw : page.plainText.split("\\r?\\n")) pageTokens.addAll(variantTokens(raw));
+        List<List<String>> pageLines = new ArrayList<>();
+        if (page.plainText != null) for (String raw : page.plainText.split("\\r?\\n")) {
+            List<String> lp = variantParts(raw);
+            if (!lp.isEmpty()) pageLines.add(lp);
+        }
         List<List<String>> parts = new ArrayList<>();
         for (String part : variant.split(",")) {
-            List<String> pt = variantTokens(part);
+            List<String> pt = variantParts(part);
             if (!pt.isEmpty()) parts.add(pt);
         }
         if (parts.isEmpty()) return true;
-        for (List<String> pt : parts) if (!containsTokensInOrder(pageTokens, pt)) return false;
+        for (List<String> pt : parts) {
+            boolean found = false;
+            for (List<String> line : pageLines) if (containsPartsAdjacent(line, pt)) { found = true; break; }
+            if (!found) return false;
+        }
         return true;
     }
 
