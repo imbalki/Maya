@@ -359,15 +359,17 @@ final class SignInGuard {
     }
 
     static boolean isBankingOrPayment(Context c, String pkg, String appName, String realHost, String googleNamed,
-                                      String originDisplay, List<String> screenTexts) {
+                                      String originDisplay) {
         String p = pkg == null ? "" : pkg.toLowerCase(Locale.ROOT);
         if (!p.isEmpty() && !PICKER_PKGS.contains(p) && !isBrowserPkg(p)) {
             if (Guard.moneyName(p) || (c != null && Guard.moneyApp(c, p))) return true;
         }
         for (String s : new String[]{appName, realHost, googleNamed, originDisplay}) {
-            if (s != null && !s.isEmpty() && !isSystemAuthName(s) && Guard.moneyName(s)) return true;
+            if (s != null && !s.isEmpty() && !isSystemAuthName(s) && (Guard.moneyName(s) || Guard.moneyTopic(s))) {
+                return true;
+            }
         }
-        return Guard.moneyTopic(screenTexts);
+        return false;
     }
 
     static boolean isPasswordFieldHint(String hint, String desc, String viewId) {
@@ -394,14 +396,23 @@ final class SignInGuard {
         return false;
     }
 
+    /** Does this press submit the form that holds the (filled) password? */
+    private static boolean submitsPasswordForm(Press p, boolean federated) {
+        if (p.targetIsPassword || p.scriptSubmit) return true;
+        if (p.submit) return !p.searchField;
+        if (p.submitsForm) return true;
+        return !federated && LOGIN_SUBMIT_LABEL.matcher(p.controlLabel).find()
+                && !AccountGuard.isSignUpLabel(p.controlLabel);
+    }
+
     /** One password check at one place for button taps, position taps, Enter, scripts, and saved-password sheets. */
     private static boolean needsPasswordHandover(Press p, boolean untrustedPwFilled, boolean federated) {
         if (isSavedPasswordTap(p.pkg, p.controlLabel, p.controlId, p.rowOrFieldText, p.screenTexts, p.targetIsPassword)) {
             return true;
         }
-        if (untrustedPwFilled) return p.submit || p.scriptSubmit || !p.targetIsTextBox;
+        if (untrustedPwFilled) return submitsPasswordForm(p, federated);
         if (p.hasPasswordField && !p.passwordFilled && !p.userTypedPassword) {
-            if (p.submit && !p.searchField) return true;
+            if ((p.submit || p.submitsForm || p.scriptSubmit) && !p.searchField) return true;
             return !p.submit && !federated && LOGIN_SUBMIT_LABEL.matcher(p.controlLabel).find()
                     && !AccountGuard.isSignUpLabel(p.controlLabel);
         }
@@ -666,7 +677,7 @@ final class SignInGuard {
         }
 
         if (isBankingOrPayment(ctx, p.pkg, p.appName, realHost, claimed,
-                flow == null ? null : flow.originDisplay, p.screenTexts)) {
+                flow == null ? null : flow.originDisplay)) {
             forgetFlow(runKey);
             return Analysis.block(Decision.BLOCK_BANKING, BLOCK_BANKING_MSG);
         }
@@ -1112,6 +1123,11 @@ final class SignInGuard {
     }
 
     private static PhoneWin readPhoneWindow(List<AccessibilityWindowInfo> windows, String mayaPkg, boolean collectTexts) {
+        return readPhoneWindow(windows, mayaPkg, collectTexts, true);
+    }
+
+    private static PhoneWin readPhoneWindow(List<AccessibilityWindowInfo> windows, String mayaPkg, boolean collectTexts,
+                                            boolean scanPasswords) {
         AccessibilityNodeInfo root = topmostRoot(windows, mayaPkg);
         if (root == null || root.getPackageName() == null) return null;
         String pkg = root.getPackageName().toString();
@@ -1121,15 +1137,36 @@ final class SignInGuard {
         String url = isBrowserPkg(pkg) ? findUrlBar(root, new int[]{200}) : null;
         StringBuilder sig = new StringBuilder();
         collectEditableSignature(root, sig, new int[]{200});
-        return new PhoneWin(root, pkg, url, sig.toString(), texts, collectTexts && left[0] <= 0,
-                findPasswordNode(root, false, new int[]{300}), findPasswordNode(root, true, new int[]{300}));
+        boolean hasPw = scanPasswords && findPasswordNode(root, false, new int[]{300});
+        boolean pwFilled = scanPasswords && findPasswordNode(root, true, new int[]{300});
+        return new PhoneWin(root, pkg, url, sig.toString(), texts, collectTexts && left[0] <= 0, hasPw, pwFilled);
+    }
+
+    /** Whether a phone tap's control already looks like a sign-in control (so the full screen text is needed). */
+    static boolean phoneTapLooksLikeSignIn(String label, String viewId, String pkg, boolean passwordField) {
+        if (passwordField) return true;
+        String p = clean(pkg).toLowerCase(Locale.ROOT);
+        if (!p.isEmpty() && (PICKER_PKGS.contains(p) || PASSWORD_MGR_PKG.matcher(p).matches())) return true;
+        String l = clean(label);
+        if (!l.isEmpty() && (LOGIN_SUBMIT_LABEL.matcher(l).find() || isFederatedControl(l, viewId, "")
+                || SAVED_PASSWORD_TEXT.matcher(l).find() || AccountGuard.extractEmail(l) != null)) return true;
+        return viewId != null && !viewId.isEmpty()
+                && (SAVED_PASSWORD_ID.matcher(viewId).find() || isFederatedControl("", viewId, ""));
     }
 
     static Press phoneTapPress(String runKey, AccessibilityNodeInfo target, AccessibilityNodeInfo hit,
                                AccessibilityNodeInfo reach, List<AccessibilityWindowInfo> windows, String mayaPkg,
                                String fallbackPkg, String appName, String label, String viewId,
                                boolean textBox, boolean liveReRead) {
-        PhoneWin w = readPhoneWindow(windows, mayaPkg, true);
+        boolean pwField = (target != null && target.isPassword()) || (hit != null && hit.isPassword())
+                || (reach != null && reach.isPassword())
+                || isPasswordFieldHint(target == null || target.getHintText() == null ? "" : target.getHintText().toString(),
+                        target == null || target.getContentDescription() == null ? "" : target.getContentDescription().toString(), viewId);
+        String tapPkg = target != null && target.getPackageName() != null ? target.getPackageName().toString()
+                : hit != null && hit.getPackageName() != null ? hit.getPackageName().toString() : fallbackPkg;
+        boolean fullScan = pwField || hasActiveFlow(runKey)
+                || phoneTapLooksLikeSignIn(label, viewId, tapPkg, false);
+        PhoneWin w = readPhoneWindow(windows, mayaPkg, fullScan, fullScan);
         if (liveReRead) {
             if (w == null) return null;
             if (target != null) {
@@ -1156,12 +1193,8 @@ final class SignInGuard {
             collectVisibleTexts(scanRoot, texts, left);
             trunc = left[0] <= 0;
         }
-        boolean pwField = (target != null && target.isPassword()) || (hit != null && hit.isPassword())
-                || (reach != null && reach.isPassword())
-                || isPasswordFieldHint(target == null || target.getHintText() == null ? "" : target.getHintText().toString(),
-                        target == null || target.getContentDescription() == null ? "" : target.getContentDescription().toString(), viewId);
-        boolean hasPw = (w != null && w.hasPw) || findPasswordNode(tRoot, false, new int[]{300});
-        boolean pwFilled = (w != null && w.pwFilled) || findPasswordNode(tRoot, true, new int[]{300});
+        boolean hasPw = w != null ? w.hasPw : findPasswordNode(tRoot, false, new int[]{300});
+        boolean pwFilled = w != null ? w.pwFilled : findPasswordNode(tRoot, true, new int[]{300});
         String rowText = rowTextOf(hit != null ? hit : target);
         if (AccountGuard.extractEmail(rowText) == null) {
             String formEmail = findEditableEmail(scanRoot, new int[]{200});

@@ -237,24 +237,52 @@ public class SignInGuardTest {
         assertEquals(SignInGuard.Decision.BLOCK_PASSWORD,
                 SignInGuard.evaluate("run-pw-ways", "Check orders", false, browserBtn, 1000L).decision);
 
-        // 2. Tap by position / unlabeled keyboard action on phone when password field is filled
-        SignInGuard.Press posTap = new SignInGuard.Press(
-                false, false, false, SHOP_PKG, "ShopZone", null, "", "", "", "ed:email,pw:pass",
+        // 2. Tap on an ordinary story/price control must NOT hand over just because a login box is filled elsewhere
+        SignInGuard.Press storyTap = new SignInGuard.Press(
+                false, false, false, SHOP_PKG, "ShopZone", null, "Read story", "story", "", "ed:email,pw:pass",
                 "", page, false, false, false, true, true, false, false);
-        assertEquals("coordinate/position tap must hand over when password filled", SignInGuard.Decision.BLOCK_PASSWORD,
-                SignInGuard.evaluate("run-pw-ways", "Check orders", false, posTap, 1000L).decision);
+        assertEquals("ordinary tap must not hand over while another login box is filled",
+                SignInGuard.Decision.NONE,
+                SignInGuard.evaluate("run-pw-ways", "Check orders", false, storyTap, 1000L).decision);
+        SignInGuard.Press pwTap = new SignInGuard.Press(
+                false, false, false, SHOP_PKG, "ShopZone", null, "", "", "", "ed:email,pw:pass",
+                "", page, false, true, false, true, true, false, false);
+        assertEquals("tap on the password field itself must hand over", SignInGuard.Decision.BLOCK_PASSWORD,
+                SignInGuard.evaluate("run-pw-ways", "Check orders", false, pwTap, 1000L).decision);
+        SignInGuard.Press signInTap = new SignInGuard.Press(
+                false, false, false, SHOP_PKG, "ShopZone", null, "Sign in", "btn", "", "ed:email,pw:pass",
+                ACCT_1, page, false, false, false, true, true, false, false);
+        assertEquals("Sign-in control must hand over while password is filled", SignInGuard.Decision.BLOCK_PASSWORD,
+                SignInGuard.evaluate("run-pw-ways", "Check orders", false, signInTap, 1000L).decision);
+
+        // Browser click on an ordinary story while the page holds a filled login box -> no handover
+        JSONObject storyJson = new JSONObject(btnJson.toString()).put("label", "Read story")
+                .put("own", "story_link").put("role", "link").put("submits", false);
+        assertEquals("ordinary browser click on a story must not hand over",
+                SignInGuard.Decision.NONE, SignInGuard.evaluate("run-pw-ways", "Check orders", false,
+                        SignInGuard.browserPress(false, false, "https://shop.example.com/news", "shop.example.com",
+                                storyJson, "Read story"), 1000L).decision);
 
         // 3. Disguised <button type="submit">Cancel</button> on a filled password form must NOT bypass
         JSONObject fakeCancel = new JSONObject(btnJson.toString()).put("label", "Cancel").put("submits", true);
         assertEquals(SignInGuard.Decision.BLOCK_PASSWORD, SignInGuard.evaluate("run-pw-ways", "Check orders", false,
                 SignInGuard.browserPress(false, false, "https://shop.example.com/login", "shop.example.com", fakeCancel, "Cancel"), 1000L).decision);
 
-        // 4. Enter submit (even if field claims to be a search box!) when password is filled
+        // 4. Enter in a search box is never a password submit, even if a login box is filled elsewhere
         SignInGuard.Press enterWithFilledPw = SignInGuard.Press.submit(
                 "browser", "shop.example.com", "https://shop.example.com/login",
                 "q", "Go", ACCT_1, page, true, true, true);
-        assertEquals(SignInGuard.Decision.BLOCK_PASSWORD,
+        assertEquals("search box Enter must not hand over as a password submit",
+                SignInGuard.Decision.NONE,
                 SignInGuard.evaluate("run-pw-ways", "Check orders", false, enterWithFilledPw, 1000L).decision);
+        JSONObject searchJson = new JSONObject()
+                .put("label", "Search").put("role", "searchbox").put("hasPasswordInForm", true)
+                .put("passwordFilled", true).put("userTypedPassword", false).put("search", true)
+                .put("fieldValue", "running shoes").put("pageText", "ShopZone\nSign in");
+        assertEquals("browser search Enter must not hand over as a password submit",
+                SignInGuard.Decision.NONE, SignInGuard.evaluate("run-pw-ways", "Check orders", false,
+                        SignInGuard.browserPress(true, false, "https://shop.example.com/search", "shop.example.com",
+                                searchJson, "running shoes"), 1000L).decision);
 
         // 5. Script submit (<select> change / javascript: URL) when password is filled
         JSONObject selectJson = new JSONObject()
@@ -598,20 +626,32 @@ public class SignInGuardTest {
         assertEquals(SignInGuard.Decision.BLOCK_BANKING,
                 SignInGuard.evaluate("run-m2", "Sign in to Wise", false, googleForWise, 1000L).decision);
 
-        // Unknown site/app whose page topic is banking or money transfer (account balance, send money, net banking)
+        // Unknown site/app whose own name or Google-claimed name says banking or money transfer
         for (String topic : new String[]{
-                "Check your account balance and statements",
-                "Send money internationally with low fees",
-                "Welcome to Personal Net Banking",
-                "Enter recipient IBAN and routing number"
+                "Creekside Account Balance",
+                "Creekside Send Money",
+                "Creekside Personal Net Banking",
+                "Creekside IBAN Transfer"
         }) {
-            SignInGuard.Press topicPage = SignInGuard.Press.tap(
-                    "browser", "portal.creekside-coop.example", "https://portal.creekside-coop.example/login",
+            SignInGuard.Press topicApp = SignInGuard.Press.tap(
+                    "com.example.creeksidecoop", topic, null,
                     "Continue with Google", "g_btn", "", "Continue with Google",
-                    Arrays.asList("Creekside Portal", topic, "Continue with Google"), false);
-            assertEquals("must block money topic: " + topic, SignInGuard.Decision.BLOCK_BANKING,
-                    SignInGuard.evaluate("run-m3", "Open portal", false, topicPage, 1000L).decision);
+                    Arrays.asList(topic, "Continue with Google"), false);
+            assertEquals("must block money topic app name: " + topic, SignInGuard.Decision.BLOCK_BANKING,
+                    SignInGuard.evaluate("run-m3", "Open portal", false, topicApp, 1000L).decision);
+            SignInGuard.Press topicClaimed = SignInGuard.Press.tap(
+                    "browser", "accounts.google.com", "https://accounts.google.com/o/oauth2/v2/auth",
+                    ACCT_1, "row", "", ACCT_1,
+                    Arrays.asList("Sign in with Google", "Choose an account", "to continue to " + topic, ACCT_1), false);
+            assertEquals("must block Google-claimed money topic: " + topic, SignInGuard.Decision.BLOCK_BANKING,
+                    SignInGuard.evaluate("run-m3", "Open portal", false, topicClaimed, 1000L).decision);
         }
+        SignInGuard.Press netBankHost = SignInGuard.Press.tap(
+                "browser", "netbanking.example", "https://netbanking.example/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Welcome", "Continue with Google"), false);
+        assertEquals("host's own netbanking name still blocks", SignInGuard.Decision.BLOCK_BANKING,
+                SignInGuard.evaluate("run-m3", "Open portal", false, netBankHost, 1000L).decision);
 
         // Substring false-positives ("otherwise.example", "purchase.example.com") still get normal ASK_SIGN_IN card
         for (String safeHost : new String[]{"otherwise.example", "purchase.example.com"}) {
@@ -622,6 +662,131 @@ public class SignInGuardTest {
             assertEquals("must not false-positive on: " + safeHost, SignInGuard.Decision.ASK_SIGN_IN,
                     SignInGuard.evaluate("run-safe", "Open site", false, safeWeb, 1000L).decision);
         }
+    }
+
+    @Test
+    public void reviewPoint1MoneyTopicUsesOnlySiteHostAndClaimedNamesNotPageText() {
+        // Google sign-in to The Times with an article mentioning online banking -> one normal sign-in card
+        List<String> timesPicker = Arrays.asList(
+                "Sign in with Google", "Choose an account", "to continue to The Times",
+                "Online banking: how to send money safely", ACCT_1);
+        SignInGuard.Press timesRow = SignInGuard.Press.tap(
+                "browser", "accounts.google.com", "https://accounts.google.com/o/oauth2/v2/auth",
+                ACCT_1, "row", "", ACCT_1, timesPicker, false);
+        assertEquals("article text must not trigger the banking handover",
+                SignInGuard.Decision.ASK_SIGN_IN,
+                SignInGuard.evaluate("run-r1a", "Read The Times", false, timesRow, 1000L).decision);
+
+        SignInGuard.Press timesLogin = SignInGuard.Press.tap(
+                "browser", "nytimes.com", "https://nytimes.com/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Sign in with Google to the Times", "Online banking and how to send money",
+                        "Continue with Google"), false);
+        assertEquals("Sign in with Google to The Times gets one sign-in card",
+                SignInGuard.Decision.ASK_SIGN_IN,
+                SignInGuard.evaluate("run-r1b", "Read The Times", false, timesLogin, 1000L).decision);
+
+        // A shop footer that says "Send money" does not make the shop a payment site
+        SignInGuard.Press shopFooter = SignInGuard.Press.tap(
+                "browser", "shop.example.com", "https://shop.example.com/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("ShopZone", "Send money to a friend", "Continue with Google"), false);
+        assertEquals("footer text must not trigger the banking handover",
+                SignInGuard.Decision.ASK_SIGN_IN,
+                SignInGuard.evaluate("run-r1c", "Buy a lamp", false, shopFooter, 1000L).decision);
+
+        // Chat text mentioning a wire transfer does not make the chat site a bank
+        SignInGuard.Press chatFooter = SignInGuard.Press.tap(
+                "browser", "chat.example.com", "https://chat.example.com/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Chat", "Sam: wire transfer details and IBAN", "Continue with Google"), false);
+        assertEquals("chat text must not trigger the banking handover",
+                SignInGuard.Decision.ASK_SIGN_IN,
+                SignInGuard.evaluate("run-r1d", "Open chat", false, chatFooter, 1000L).decision);
+
+        // Real app name still hands over
+        SignInGuard.Press bankApp = SignInGuard.Press.tap(
+                "com.example.creekside", "Creekside Online Banking", null,
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Creekside", "Continue with Google"), false);
+        assertEquals("banking app name still blocks", SignInGuard.Decision.BLOCK_BANKING,
+                SignInGuard.evaluate("run-r1e", "Open Creekside", false, bankApp, 1000L).decision);
+
+        // Real bank/payment names still hand over
+        for (String host : new String[]{"wise.com", "paytm.com", "hdfcbank.com", "googlepay.com"}) {
+            SignInGuard.Press pay = SignInGuard.Press.tap(
+                    "browser", host, "https://" + host + "/login",
+                    "Continue with Google", "g_btn", "", "Continue with Google",
+                    Arrays.asList("Welcome", "Continue with Google"), false);
+            assertEquals("payment site still blocks: " + host, SignInGuard.Decision.BLOCK_BANKING,
+                    SignInGuard.evaluate("run-r1f", "Open site", false, pay, 1000L).decision);
+        }
+    }
+
+    @Test
+    public void reviewPoint3MoneyNameWordEdgesStillMatchCompoundBrands() {
+        assertFalse("foodbank is not a bank name", Guard.moneyName("foodbank.org"));
+        assertFalse("payload is not a pay app", Guard.moneyName("payload.com"));
+        assertFalse(Guard.moneyName("otherwise.example"));
+        for (String name : new String[]{"hdfcbank", "paytm", "phonepe", "googlepay", "paypal", "payoneer.com",
+                "hdfc bank", "bank", "wallet", "com.phonepe.app"}) {
+            assertTrue("must match money name: " + name, Guard.moneyName(name));
+        }
+
+        SignInGuard.Press foodbank = SignInGuard.Press.tap(
+                "browser", "foodbank.org", "https://foodbank.org/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Foodbank", "Continue with Google"), false);
+        assertEquals("foodbank.org gets an ordinary sign-in card", SignInGuard.Decision.ASK_SIGN_IN,
+                SignInGuard.evaluate("run-r3a", "Open foodbank", false, foodbank, 1000L).decision);
+        SignInGuard.Press payload = SignInGuard.Press.tap(
+                "browser", "payload.com", "https://payload.com/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Payload", "Continue with Google"), false);
+        assertEquals("payload.com gets an ordinary sign-in card", SignInGuard.Decision.ASK_SIGN_IN,
+                SignInGuard.evaluate("run-r3b", "Open payload", false, payload, 1000L).decision);
+        SignInGuard.Press paytm = SignInGuard.Press.tap(
+                "browser", "paytm.com", "https://paytm.com/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Paytm", "Continue with Google"), false);
+        assertEquals("a real payment site still hands over", SignInGuard.Decision.BLOCK_BANKING,
+                SignInGuard.evaluate("run-r3c", "Open paytm", false, paytm, 1000L).decision);
+    }
+
+    @Test
+    public void reviewPoint2BrowserJsScopesPasswordsToThePressedFormAndHidesInvisibleOnes() throws Exception {
+        String js = TestFiles.read("src/main/assets/browser.js");
+        assertFalse("opacity-0 inputs must be treated as hidden",
+                js.contains("parseFloat(s.opacity) === 0 && !el.matches('input,select,textarea')"));
+        assertTrue("opacity zero hides every element",
+                js.contains("if (parseFloat(s.opacity) === 0) return false;"));
+        assertTrue("off-viewport password inputs are hidden", js.contains("function inViewport(el)"));
+        assertTrue("login signals ignore off-viewport or opacity-0 passwords",
+                js.contains("shown(f[i]) && inViewport(f[i])"));
+        assertTrue("formInfo scans the pressed form only when one exists",
+                js.contains("if (form) scan(form, true);") && js.contains("else scan(document, false);"));
+        assertTrue("a pressed form still counts its visually hidden filled password",
+                js.contains("// a form's own password counts even when visually hidden") && js.contains("if (inForm) {"));
+        assertTrue("a page scan skips hidden passwords",
+                js.contains("!form && vis && !searchForm"));
+    }
+
+    @Test
+    public void reviewPoint4PhoneTapCollectsFullTextOnlyForSignInOrSubmit() throws Exception {
+        assertFalse(SignInGuard.phoneTapLooksLikeSignIn("Read story", "story_title", "com.android.chrome", false));
+        assertFalse(SignInGuard.phoneTapLooksLikeSignIn("Buy now", "buy_button", "com.example.shop", false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Sign in", "login", "com.android.chrome", false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Continue with Google", "g_btn", "com.android.chrome", false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("", "", "com.android.chrome", true));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn(ACCT_1, "row", "com.android.chrome", false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Tap", "btn", GMS, false));
+
+        String src = TestFiles.read("src/main/java/app/maya/SignInGuard.java");
+        assertTrue("phone tap only scans fully for sign-in controls or an active flow",
+                src.contains("readPhoneWindow(windows, mayaPkg, fullScan, fullScan)"));
+        assertTrue("password nodes are walked only when a scan asks for them",
+                src.contains("scanPasswords && findPasswordNode(root, false") && src.contains("scanPasswords && findPasswordNode(root, true"));
+        assertTrue("submit path still collects full text", src.contains("readPhoneWindow(windows, mayaPkg, true);"));
     }
 
     // ---------------------------------------------------------------- Other languages, false positives, throwaway, unattended, hygiene

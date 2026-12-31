@@ -21,8 +21,15 @@
   function shown(el) {
     var s = getComputedStyle(el);
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
-    if (parseFloat(s.opacity) === 0 && !el.matches('input,select,textarea')) return false;
+    if (parseFloat(s.opacity) === 0) return false;
     return true;
+  }
+
+  function inViewport(el) {
+    var r = el.getBoundingClientRect();
+    var w = window.innerWidth || document.documentElement.clientWidth || 0;
+    var h = window.innerHeight || document.documentElement.clientHeight || 0;
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < w && r.top < h;
   }
 
   function role(el) {
@@ -269,7 +276,7 @@
   // What the page asks for: a sign-in, a bot check
   B.signals = function () {
     var pw = false, f = document.querySelectorAll('input[type=password]');
-    for (var i = 0; i < f.length; i++) if (shown(f[i]) && f[i].getBoundingClientRect().width > 0) pw = true;
+    for (var i = 0; i < f.length; i++) if (shown(f[i]) && inViewport(f[i])) pw = true;
     // only a challenge the user can see: many sign-in pages load an invisible reCAPTCHA that never asks anything
     function visible(x) {
       var r = x.getBoundingClientRect();
@@ -309,20 +316,38 @@
       var all = root.querySelectorAll('input,select,textarea');
       for (var i = 0; i < all.length; i++) {
         var inp = all[i];
-        if ((inp.type || '').toLowerCase() === 'hidden' || !shown(inp)) continue;
+        var typ = (inp.type || '').toLowerCase();
+        if (typ === 'hidden') continue;
         var kind = B.sensitive(inp);
-        if (inForm || !form) {
-          fields.push(inp.tagName.toLowerCase() + ':' + (kind || (inp.type || '').toLowerCase()) + ':' + (inp.name || inp.id || ''));
-        }
+        var vis = shown(inp) && inViewport(inp);
         if (kind === 'password') {
-          if (inForm || !searchForm) hasPw = true;
-          var auto = false;
-          try { auto = inp.matches(':-webkit-autofill') || inp.matches(':autofill'); } catch (e) {}
-          if (((inp.value && inp.value.length > 0) || auto) && (inForm || !searchForm)) {
-            pwFilled = true;
-            if (inp.getAttribute('data-maya-user-typed') !== '1') untrustedPw = true;
+          // a form's own password counts even when visually hidden; a page scan skips hidden ones
+          if (inForm) {
+            fields.push(inp.tagName.toLowerCase() + ':' + kind + ':' + (inp.name || inp.id || ''));
+            hasPw = true;
+            var auto = false;
+            try { auto = inp.matches(':-webkit-autofill') || inp.matches(':autofill'); } catch (e) {}
+            if (((inp.value && inp.value.length > 0) || auto)) {
+              pwFilled = true;
+              if (inp.getAttribute('data-maya-user-typed') !== '1') untrustedPw = true;
+            }
+          } else if (!form && vis && !searchForm) {
+            fields.push(inp.tagName.toLowerCase() + ':' + kind + ':' + (inp.name || inp.id || ''));
+            hasPw = true;
+            var auto2 = false;
+            try { auto2 = inp.matches(':-webkit-autofill') || inp.matches(':autofill'); } catch (e) {}
+            if (((inp.value && inp.value.length > 0) || auto2)) {
+              pwFilled = true;
+              if (inp.getAttribute('data-maya-user-typed') !== '1') untrustedPw = true;
+            }
           }
-        } else if (!kind && (inForm || !form)) {
+          continue;
+        }
+        if (!shown(inp)) continue;
+        if (inForm || !form) {
+          fields.push(inp.tagName.toLowerCase() + ':' + (kind || typ) + ':' + (inp.name || inp.id || ''));
+        }
+        if (!kind && (inForm || !form)) {
           var iv = clean(inp.value || '', 120), m = emailRe.exec(iv);
           if (m && !accountEmail) accountEmail = m[0];
           if (!accountField && iv && !searchForm && (inp.tagName === 'TEXTAREA'
@@ -335,7 +360,7 @@
       for (var k = 0; k < nodes.length; k++) if (nodes[k].shadowRoot) scan(nodes[k].shadowRoot, inForm);
     }
     if (form) scan(form, true);
-    scan(document, false);
+    else scan(document, false);
     var head = form ? [form.getAttribute('action') || '', form.getAttribute('method') || '', form.id || '', form.getAttribute('name') || ''].join('|') : 'doc';
     var raw = document.body ? (document.body.innerText || '') : '';
     var ifr = document.querySelectorAll('iframe');
