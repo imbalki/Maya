@@ -128,6 +128,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         marks = new Marks(this);
         bubble = new Bubble(this);
         control = new ControlIndicator(this);
+        windowExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "maya-windows");
+            t.setDaemon(true);
+            return t;
+        });
+        windowPoller = new WindowPoller<>(windowExec, this::readWindowSnapshot, main::post, this::applyWindowSnapshot);
         ChatHub.get(this).addListener(workNotice);
         workNotice.update(); // (clears one left by a process that was killed mid-run)
         bubble.show();
@@ -281,6 +287,95 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
     };
 
+    /**
+     * Snapshot of IME bounds and front application package read off the main thread in one {@link #getWindows()} pass.
+     */
+    static final class WindowSnapshot {
+        final int imeTop, imeBottom;
+        final String frontPkg;
+        final boolean frontIsMayaOnly;
+
+        WindowSnapshot(int imeTop, int imeBottom, String frontPkg, boolean frontIsMayaOnly) {
+            this.imeTop = imeTop;
+            this.imeBottom = imeBottom;
+            this.frontPkg = frontPkg;
+            this.frontIsMayaOnly = frontIsMayaOnly;
+        }
+    }
+
+    /**
+     * Runs blocking accessibility window reads on one background thread: bursts collapse so the newest event wins,
+     * and completed snapshots are applied on the main thread strictly in sequence order (stale or post-stop results
+     * are dropped). Pure Java for JVM unit testing.
+     */
+    static final class WindowPoller<T> {
+        private final java.util.concurrent.Executor background;
+        private final java.util.function.Supplier<T> reader;
+        private final java.util.function.Consumer<Runnable> postMain;
+        private final java.util.function.Consumer<T> apply;
+        private final java.util.concurrent.atomic.AtomicLong requested = new java.util.concurrent.atomic.AtomicLong();
+        private final java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean();
+        private volatile boolean stopped;
+        private long startedSeq;
+        private long appliedSeq;
+
+        WindowPoller(java.util.concurrent.Executor background, java.util.function.Supplier<T> reader,
+                     java.util.function.Consumer<Runnable> postMain, java.util.function.Consumer<T> apply) {
+            this.background = background;
+            this.reader = reader;
+            this.postMain = postMain;
+            this.apply = apply;
+        }
+
+        void request() {
+            if (stopped) return;
+            requested.incrementAndGet();
+            kick();
+        }
+
+        void stop() {
+            stopped = true;
+        }
+
+        private void kick() {
+            if (stopped || !running.compareAndSet(false, true)) return;
+            try {
+                background.execute(this::drain);
+            } catch (RuntimeException e) {
+                running.set(false);
+            }
+        }
+
+        private void drain() {
+            try {
+                while (!stopped) {
+                    long seq = requested.get();
+                    if (seq == startedSeq) break;
+                    startedSeq = seq;
+                    final T snap;
+                    try {
+                        snap = reader.get();
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    if (stopped) break;
+                    final long deliveredSeq = seq;
+                    postMain.accept(() -> {
+                        if (stopped || deliveredSeq <= appliedSeq) return;
+                        appliedSeq = deliveredSeq;
+                        apply.accept(snap);
+                    });
+                }
+            } finally {
+                running.set(false);
+                if (!stopped && requested.get() != startedSeq) kick();
+            }
+        }
+    }
+
+    private java.util.concurrent.ExecutorService windowExec;
+    private WindowPoller<WindowSnapshot> windowPoller;
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (bubble == null) return;
@@ -300,40 +395,91 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         if (!Background.hiddenChats().isEmpty()) HiddenMute.check(this); // another app in front on a hidden screen?
         recheckLock();
+        if (windowPoller != null) windowPoller.request();
+    }
+
+    /** Reads IME bounds and foreground app off the main thread so a stalled app's getRoot() never freezes Maya. */
+    private WindowSnapshot readWindowSnapshot() {
         int top = 0, bottom = 0;
         AccessibilityWindowInfo app = null;
-        for (AccessibilityWindowInfo w : getWindows()) {
-            if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-                Rect r = new Rect();
-                w.getBoundsInScreen(r);
-                if (!r.isEmpty() && (bottom == 0 || r.bottom > bottom || (r.bottom == bottom && r.top < top))) {
-                    top = r.top;
-                    bottom = r.bottom;
+        java.util.List<AccessibilityWindowInfo> windows;
+        try {
+            windows = getWindows();
+        } catch (Exception ignored) {
+            return null;
+        }
+        if (windows != null) {
+            for (AccessibilityWindowInfo w : windows) {
+                if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    Rect r = new Rect();
+                    w.getBoundsInScreen(r);
+                    if (!r.isEmpty() && (bottom == 0 || r.bottom > bottom || (r.bottom == bottom && r.top < top))) {
+                        top = r.top;
+                        bottom = r.bottom;
+                    }
+                } else if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                        && (app == null || w.getLayer() > app.getLayer())) {
+                    app = w;
                 }
-            } else if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
-                    && (app == null || w.getLayer() > app.getLayer())) {
-                app = w;
             }
         }
-        bubble.onKeyboardTop(top, bottom);
-        handBackBar.onKeyboardTop(top);
         // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
-        android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();
-        CharSequence pkg = root == null ? null : root.getPackageName();
-        if (pkg == null) return;
-        String front = pkg.toString();
+        String front = windowPackage(app);
+        if (front == null) return new WindowSnapshot(top, bottom, null, false);
         // Maya's own screen is not the app the person was sent to: what they pointed at is no longer in front.
         // (An own overlay over another active app, such as a text cursor's handle, does not count.)
-        if (front.equals(getPackageName())) {
-            String other = activeOtherApp();
-            if (other == null) {
-                marks.clear("LEFT: the user switched to another app before doing it.");
-                frontApp = front;
-                lastRealApp = front;
-                return;
-            }
+        String mine = getPackageName();
+        if (front.equals(mine)) {
+            String other = activeOtherAppIn(windows, mine);
+            if (other == null) return new WindowSnapshot(top, bottom, front, true);
             front = other;
+        }
+        return new WindowSnapshot(top, bottom, front, false);
+    }
+
+    private static String windowPackage(AccessibilityWindowInfo w) {
+        if (w == null) return null;
+        android.view.accessibility.AccessibilityNodeInfo r = null;
+        try {
+            r = w.getRoot();
+            CharSequence p = r == null ? null : r.getPackageName();
+            return p == null ? null : p.toString();
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (r != null) {
+                try {
+                    r.recycle();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** Package of the active application window in windows when it is not Maya itself, else null. */
+    private static String activeOtherAppIn(java.util.List<AccessibilityWindowInfo> windows, String mine) {
+        if (windows == null) return null;
+        for (AccessibilityWindowInfo w : windows) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !w.isActive()) continue;
+            String s = windowPackage(w);
+            if (s != null && !s.equals(mine)) return s;
+        }
+        return null;
+    }
+
+    /** Applies a background window read on the main thread in order (keyboard, launcher fold, LeaveSpeech, app switch). */
+    private void applyWindowSnapshot(WindowSnapshot snap) {
+        if (snap == null || bubble == null) return;
+        bubble.onKeyboardTop(snap.imeTop, snap.imeBottom);
+        handBackBar.onKeyboardTop(snap.imeTop);
+        String front = snap.frontPkg;
+        if (front == null) return;
+        if (snap.frontIsMayaOnly) {
+            marks.clear("LEFT: the user switched to another app before doing it.");
+            frontApp = front;
+            lastRealApp = front;
+            return;
         }
         // Recents may belong to another launcher than Home (e.g. the phone's own while Nova handles Home)
         if (!front.equals(frontApp) && isLauncher(front)) bubble.onLauncherShown();
@@ -359,22 +505,6 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         frontApp = front;
         if (!LeaveSpeech.systemBox(front)) lastRealApp = front;
-    }
-
-    /** Package of the active application window when it is not Maya itself, else null. */
-    private String activeOtherApp() {
-        try {
-            for (AccessibilityWindowInfo w : getWindows()) {
-                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION || !w.isActive()) continue;
-                android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
-                CharSequence p = r == null ? null : r.getPackageName();
-                if (p == null) continue;
-                String s = p.toString();
-                if (!s.equals(getPackageName())) return s;
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
     }
 
     private String toast;
@@ -616,6 +746,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         ChatHub.get(this).removeListener(workNotice);
         workNotice.remove();
         if (marks != null) marks.clear();
+        if (windowPoller != null) windowPoller.stop();
+        if (windowExec != null) windowExec.shutdownNow();
         if (bubble != null) bubble.remove();
         if (control != null) control.end();
         instance = null;

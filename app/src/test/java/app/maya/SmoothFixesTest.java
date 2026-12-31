@@ -2,8 +2,16 @@ package app.maya;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -94,5 +102,89 @@ public class SmoothFixesTest {
                 bubble.indexOf("private void paintHint()"));
         assertFalse("updateHeader uses cached linuxInstalled instead of Linux.installed disk stat",
                 header.contains("Linux.installed("));
+    }
+
+    // ---------------------------------------------------------------- Point 2: Background window reads
+
+    @Test
+    public void point2AccessibilityWindowReadsRunOffMainNewestWinsAndApplyInOrder() throws Exception {
+        ExecutorService bg = Executors.newSingleThreadExecutor();
+        try {
+            CountDownLatch firstStarted = new CountDownLatch(1);
+            CountDownLatch releaseFirst = new CountDownLatch(1);
+            CountDownLatch secondDone = new CountDownLatch(2);
+            AtomicInteger readCount = new AtomicInteger();
+            AtomicReference<String> latestState = new AtomicReference<>("app.one");
+            List<String> applied = Collections.synchronizedList(new ArrayList<>());
+            List<Runnable> mainQueue = Collections.synchronizedList(new ArrayList<>());
+
+            MayaService.WindowPoller<String> poller = new MayaService.WindowPoller<>(
+                    bg,
+                    () -> {
+                        int n = readCount.incrementAndGet();
+                        if (n == 1) {
+                            firstStarted.countDown();
+                            try {
+                                releaseFirst.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return "snap-1:" + latestState.get();
+                        }
+                        return "snap-" + n + ":" + latestState.get();
+                    },
+                    r -> {
+                        mainQueue.add(r);
+                        secondDone.countDown();
+                    },
+                    applied::add);
+
+            // Event 1 begins blocking read on background thread; caller returns immediately.
+            poller.request();
+            assertTrue(firstStarted.await(2, TimeUnit.SECONDS));
+
+            // Burst of 20 newer events arrives while read 1 is blocked: newest event wins (only 1 follow-up read).
+            for (int i = 2; i <= 21; i++) {
+                latestState.set("app." + i);
+                poller.request();
+            }
+            releaseFirst.countDown();
+            assertTrue(secondDone.await(2, TimeUnit.SECONDS));
+            // Give worker a moment to confirm no extra reads run.
+            Thread.sleep(60);
+            assertEquals("burst collapsed into initial read + one latest read", 2, readCount.get());
+            assertEquals(2, mainQueue.size());
+
+            // Out-of-order main-thread delivery: if newer snapshot applies first, older snapshot is dropped.
+            mainQueue.get(1).run();
+            mainQueue.get(0).run();
+            assertEquals("stale snapshot dropped after newer one applied",
+                    Collections.singletonList("snap-2:app.21"), applied);
+
+            // Post-stop requests do nothing.
+            poller.stop();
+            poller.request();
+            Thread.sleep(40);
+            assertEquals(2, readCount.get());
+        } finally {
+            bg.shutdownNow();
+        }
+
+        // Wiring in MayaService.java: onAccessibilityEvent never calls getWindows/getRoot directly.
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        String onEvent = svc.substring(svc.indexOf("public void onAccessibilityEvent("),
+                svc.indexOf("private WindowSnapshot readWindowSnapshot()"));
+        assertFalse("onAccessibilityEvent must not call getWindows on main thread", onEvent.contains("getWindows("));
+        assertFalse("onAccessibilityEvent must not call getRoot on main thread", onEvent.contains("getRoot("));
+        assertTrue("onAccessibilityEvent delegates to windowPoller", onEvent.contains("windowPoller.request()"));
+        assertTrue("onAccessibilityEvent keeps recheckLock on main thread", onEvent.contains("recheckLock()"));
+
+        String apply = svc.substring(svc.indexOf("private void applyWindowSnapshot("),
+                svc.indexOf("private String toast;"));
+        assertTrue(apply.contains("bubble.onKeyboardTop(")
+                && apply.contains("handBackBar.onKeyboardTop(")
+                && apply.contains("bubble.onLauncherShown()")
+                && apply.contains("LeaveSpeech.hush(")
+                && apply.contains("lastOtherAppElapsed"));
     }
 }
