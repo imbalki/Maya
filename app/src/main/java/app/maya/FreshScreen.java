@@ -28,7 +28,7 @@ final class FreshScreen {
     private static final String[] NOTHING_TO_SHOW = {"BLOCKED", "DENIED", "STOPPED", "PAUSED", "SCREEN CHANGED",
             "HANDED BACK", // (that answer has the screen in it)
             "The user tapped Stop", "Phone is locked", "No installed app matches ", "Several apps match ",
-            "Could not open ", "Not opened", "Say what to wait for", "That's not a link"};
+            "Could not open ", "Not opened", "Say what to wait for", "That's not a link", "already read;"};
 
     static boolean tool(String name) {
         return TOOLS.contains(name);

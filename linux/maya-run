@@ -1485,13 +1485,41 @@ post_thinking() {
 strip_ansi() { sed $'s/\x1b\\[[0-9;?]*[ -\\/]*[@-~]//g'; }
 # True when OpenCode's error is a cancelled or refused tool (web search, shell, file edit), not a failed answer.
 oc_refused() { printf '%s' "$1" | grep -qiE 'cancelled a request for input|canceled a request for input|request for input this run cannot answer|permission.*(denied|rejected|refused|cancel)|rejected.*(permission|tool|user|approval)|denied.*(permission|access|tool|user)|tool.*(cancel|aborted|refused|not allowed|not permitted)|not allowed to (use|run)|operation was (cancelled|canceled)|(cancelled|canceled) by user|was not run|user refused'; }
+# Strip leaked raw tool-call markup (<｜DSML｜...>, <tool_call>, <invoke name=...>) outside code fences and inline
+# backticks, while keeping ordinary prose and code blocks intact.
+OC_RAW_TOOL_JQ='
+  def strip_raw_tools:
+    gsub("<[|｜]DSML[|｜]function_calls>.*?</[|｜]DSML[|｜]function_calls>"; ""; "is")
+    | gsub("<[|｜]DSML[|｜]invoke[^>]*>.*?</[|｜]DSML[|｜]invoke>"; ""; "is")
+    | gsub("<[|｜]DSML[|｜][^>]*>.*?</[|｜]DSML[|｜][^>]*>"; ""; "is")
+    | gsub("<[|｜]DSML[|｜](?:function_calls|invoke|parameter).*$"; ""; "is")
+    | gsub("</?[|｜]DSML[|｜][^>]*>"; ""; "i")
+    | gsub("<tool_call>\\s*(?:\\{|\\[|<).*?(?:</tool_call>|$)"; ""; "is")
+    | gsub("<tool_call>\\s*</tool_call>"; ""; "is")
+    | gsub("<function_calls>.*?<invoke\\s+name=.*?(?:</function_calls>|$)"; ""; "is")
+    | gsub("<invoke\\s+name=[\"'\''][^\"'\'']+[\"'\''][^>]*>.*?(?:</invoke>|<parameter\\s+name=.*$)"; ""; "is");
+  def clean_raw_tools:
+    . as $s
+    | [match("(?s)```.*?```|`[^`\\n]+`"; "g")] as $ms
+    | (if ($ms | length) == 0 then ($s | strip_raw_tools)
+       else
+         reduce range(0; $ms | length) as $i (
+           {pos: 0, out: ""};
+           $ms[$i] as $m
+           | .out += ($s[.pos:$m.offset] | strip_raw_tools) + $m.string
+           | .pos = ($m.offset + $m.length)
+         )
+         | .out + ($s[.pos:] | strip_raw_tools)
+       end) as $cleaned
+    | {clean: ($cleaned | sub("^\\s+"; "") | sub("\\s+$"; "")), stripped: ($cleaned != $s)};
+'
 # Translate OpenCode's JSON events into the Claude Code stream format the bubble understands.
 # Only the text of the step that ends the turn is the answer. The chat shows the model's thinking, folded: its
 # reasoning (with --thinking), what it wrapped in <think>…</think> or wrote before a lone </think> (free models leak
 # their reasoning so), and the text of a step that went on to tool calls (the model thinking out loud), shown before
 # that step's first tool. Tool calls show as steps.
 stream_opencode() {
-  local pending="" failed="" refused="" refused_msg="" answered=0 line sid typ t raw
+  local last_try="${1:-}" pending="" failed="" refused="" refused_msg="" answered=0 raw_tool=0 line sid typ t raw cleaned_json stripped
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     [ "$line" = "$AGENT_END" ] && break
@@ -1500,13 +1528,16 @@ stream_opencode() {
     typ=$(printf '%s' "$line" | jq -r '.type // empty' 2>/dev/null)
     case "$typ" in
       step_start) pending="" ;;
-      reasoning) printf '%s' "$line" | jq -j '.part.text // ""' 2>/dev/null | post_thinking ;;
+      reasoning) printf '%s' "$line" | jq -j "$OC_RAW_TOOL_JQ"'(.part.text // "" | clean_raw_tools | .clean)' 2>/dev/null | post_thinking ;;
       text)
-        printf '%s' "$line" | jq -j '.part.text // "" | [match("(?s)<think>(.*?)</think>"; "g") | .captures[0].string // empty]
-          + (gsub("(?s)<think>.*?</think>"; "") | split("</think>") | .[:-1]) | map(sub("^\\s+"; "") | sub("\\s+$"; ""))
-          | map(select(length > 0)) | join("\n\n")' 2>/dev/null | post_thinking
-        t=$(printf '%s' "$line" | jq -r '.part.text // "" | gsub("(?s)<think>.*?</think>"; "") | split("</think>") | last
-          | sub("^\\s+"; "") | sub("\\s+$"; "")' 2>/dev/null)
+        printf '%s' "$line" | jq -j "$OC_RAW_TOOL_JQ"'(.part.text // "" | [match("(?s)<think>(.*?)</think>"; "g") | .captures[0].string // empty]
+          + (gsub("(?s)<think>.*?</think>"; "") | split("</think>") | .[:-1]) | map(clean_raw_tools | .clean)
+          | map(select(length > 0)) | join("\n\n"))' 2>/dev/null | post_thinking
+        cleaned_json=$(printf '%s' "$line" | jq -c "$OC_RAW_TOOL_JQ"'(.part.text // "" | gsub("(?s)<think>.*?</think>"; "") | split("</think>") | last
+          | sub("^\\s+"; "") | sub("\\s+$"; "") | clean_raw_tools)' 2>/dev/null)
+        stripped=$(printf '%s' "$cleaned_json" | jq -r '.stripped // false' 2>/dev/null)
+        t=$(printf '%s' "$cleaned_json" | jq -r '.clean // ""' 2>/dev/null)
+        [ "$stripped" = true ] && raw_tool=1
         [ -n "$t" ] && pending="${pending:+$pending$'\n\n'}$t" ;;
       step_finish)
         if [ "$(printf '%s' "$line" | jq -r '.part.reason // empty' 2>/dev/null)" = stop ]; then
@@ -1515,7 +1546,7 @@ stream_opencode() {
               '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
             answered=1
           fi
-          if [ "$refused" != 1 ] || [ "$answered" = 1 ]; then
+          if [ "$answered" = 1 ] || { [ "$refused" != 1 ] && [ "$raw_tool" != 1 ]; }; then
             jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
           fi
         else
@@ -1574,10 +1605,20 @@ stream_opencode() {
     jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
     answered=1
   fi
+  # If only raw tool-call markup was emitted (nothing usable left), ask the model once more in the same run;
+  # if it happens again on the retry, tell the user plainly and never show/speak/save the raw markup.
+  if [ "$raw_tool" = 1 ] && [ -z "$failed" ] && [ "$answered" != 1 ]; then
+    if [ "$last_try" = last ]; then
+      jq -cn --arg t "The AI model gave no usable answer. Please try again." --arg s "$SID" \
+        '{type:"maya_error", text:$t, maya_session:$s}' | post
+    else
+      mkdir -p "$S" 2>/dev/null
+      printf '1\n' > "$S/opencode-raw-tool" 2>/dev/null || true
+    fi
   # If there was thinking-only content and a refusal with no answer, no success result was posted above.
   # A later refusal after an earlier answer (answered=1) gives no error; an answer after a refusal also gives none.
   # A run that ended on a refused tool with no answer at all is a real failure: ChatHub shows one plain sentence.
-  if [ "$refused" = 1 ] && [ -z "$failed" ] && [ "$answered" != 1 ]; then
+  elif [ "$refused" = 1 ] && [ -z "$failed" ] && [ "$answered" != 1 ]; then
     printf '%s' "OpenCode: $refused_msg" | strip_ansi | jq -Rsc --arg s "$SID" \
       '{type:"result", subtype:"error", is_error:true, raw:true, result:., maya_session:$s}' | post
   fi
@@ -2583,7 +2624,7 @@ stream_hermes() {
 if [ -n "${MAYA_TEST_STREAM:-}" ]; then
   trap - EXIT
   post() { cat; echo; }
-  "stream_$MAYA_TEST_STREAM"
+  "stream_$MAYA_TEST_STREAM" "${MAYA_TEST_STREAM_ARG:-}"
   exit 0
 fi
 
@@ -2592,12 +2633,21 @@ fi
   trap - EXIT TERM INT HUP
   if [ "$BACKEND" = opencode ]; then
     if ! have opencode; then event maya_error "OpenCode isn't installed yet. Install it in Maya's Settings."; exit 0; fi
+    rm -f "$S/opencode-raw-tool"
     ended run_opencode | stream_opencode
     status=${PIPESTATUS[0]}
     # (not in lite: its run began a new conversation, whose id is there now; a retry would do the request twice)
     if [ "$status" -ne 0 ] && [ "${LITE:-0}" != 1 ] && [ -s "$S/opencode-session" ] && grep -q -i -E 'not found|no such|session' "$S/last-error.log" 2>/dev/null; then
       rm -f "$S/opencode-session"   # old session is gone; retry as a new conversation
+      rm -f "$S/opencode-raw-tool"
       ended run_opencode | stream_opencode
+      status=${PIPESTATUS[0]}
+    fi
+    # Raw tool markup with no usable answer: ask the model once more in the same run, once only.
+    if [ "$status" -eq 0 ] && [ -s "$S/opencode-raw-tool" ]; then
+      rm -f "$S/opencode-raw-tool"
+      MSG="(From Maya, not the user) Your last reply wrote tool calls as plain text instead of calling tools. Do not write raw tool markup. Use the real tools if needed, or answer the user plainly now."
+      ended run_opencode | stream_opencode last
       status=${PIPESTATUS[0]}
     fi
     name=OpenCode

@@ -742,6 +742,23 @@ public class DirectRulesTest {
     }
 
     @Test
+    public void tappingAlwaysSavesRuleAndSendsThatSameTextOnce() throws Exception {
+        phone.answers.add(new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 0, true));
+        String first = text("Anna Example", "first tap always");
+        assertTrue("first text after tapping Always must go out, got: " + first, first.startsWith("Sent."));
+        assertEquals("sent exactly once", Collections.singletonList(ANNA + "/first tap always"), phone.out);
+        assertTrue("Always rule saved", rules.always(SMS, "Anna Example", ANNA));
+        assertEquals("one card shown for the first text", 1, phone.cards.size());
+
+        // Next distinct text uses the saved Always rule without a card.
+        String second = text("Anna Example", "second text via always");
+        assertTrue("second text goes out via Always: " + second, second.startsWith("Sent."));
+        assertEquals("still only 1 card shown", 1, phone.cards.size());
+        assertEquals(2, phone.out.size());
+        assertEquals(1, phone.notes.size());
+    }
+
+    @Test
     public void contactSetToNeverSaysItCanBeChangedOnSaved() throws Exception {
         phone.says(DirectRules.Pick.NEVER);
         assertEquals(DirectRules.no(SMS), text("Anna Example", "hi"));

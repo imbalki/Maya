@@ -35,10 +35,13 @@ import java.util.zip.InflaterInputStream;
  */
 final class ShopPage {
     static final String TOOL = "read_shop_page", SHOW_PRICES_TOOL = "show_prices";
-    private static final Object PHONE_BROWSER_LOCK = new Object();
-    static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 8_000, PHONE_POLL_MS = 500, MAX_REDIRECTS = 5;
+    private static final java.util.concurrent.locks.ReentrantLock PHONE_BROWSER_LOCK = new java.util.concurrent.locks.ReentrantLock();
+    static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 8_000, TOTAL_READ_BUDGET_MS = 7_500, PHONE_POLL_MS = 500, MAX_REDIRECTS = 5;
     static final int PRODUCT_CHECK_TIMEOUT_MS = 8_000;
-    static final int MAX_HTML_BYTES = 2 * 1024 * 1024, MAX_CHARS = 6_000, MAX_PRICE_ITEMS = 3, MAX_PRICE_CANDIDATES = 5;
+    static final int MAX_HTML_BYTES = 2 * 1024 * 1024, MAX_CHARS = 6_000, MAX_PRICE_ITEMS = 3, MAX_PRICE_CANDIDATES = 5, MAX_FALLBACK_ITEMS = 5;
+    static final String PAGE_NOT_CONFIRMED_NOTE = "price not confirmed, open to check";
+
+    static java.util.concurrent.locks.ReentrantLock phoneBrowserLockForTests() { return PHONE_BROWSER_LOCK; }
     static final long ROUND_TOLERANCE = 100L;
     static final String SEARCH_ONLY_NOTE = "seen in search results, not checked";
     static final String SEARCH_PAGE_NOTE = "price from the search page, check before buying";
@@ -518,14 +521,16 @@ final class ShopPage {
         String activeSite = site;
         String askedUrl = url.trim(), currentUrl = askedUrl, httpFailure = "";
         boolean safetyBlocked = false, directBlocked = false;
-        int budget = Math.max(500, Math.min(HTTP_TIMEOUT_MS, httpTimeoutMs));
+        int budget = phoneFallback != null
+                ? Math.max(500, Math.min(TOTAL_READ_BUDGET_MS, httpTimeoutMs))
+                : Math.max(500, Math.min(HTTP_TIMEOUT_MS, httpTimeoutMs));
         long deadline = System.currentTimeMillis() + budget;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
             long left = deadline - System.currentTimeMillis();
             if (left <= 0) { httpFailure = "timed out"; break; }
             HttpReply rep;
-            try { rep = http.get(currentUrl, (int) Math.max(500, Math.min(budget, left))); }
+            try { rep = http.get(currentUrl, (int) Math.max(100, Math.min(budget, left))); }
             catch (IOException e) { httpFailure = e.getMessage() == null || e.getMessage().trim().isEmpty() ? "request failed" : e.getMessage().trim(); break; }
             if (rep == null) { httpFailure = "no response"; break; }
             if (rep.code >= 300 && rep.code < 400 && !rep.location.isEmpty()) {
@@ -591,9 +596,35 @@ final class ShopPage {
         if (phoneFallback == null) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.NEEDS_BROWSER, directBlocked);
 
         PhoneReply pr;
-        synchronized (PHONE_BROWSER_LOCK) {
+        long preLeft = deadline - System.currentTimeMillis();
+        if (preLeft < 200) {
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                    httpFailure.isEmpty() ? "timed out" : httpFailure, FailureKind.BROWSER_FAILED, directBlocked);
+        }
+        boolean locked = false;
+        try {
+            while (!locked) {
+                if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
+                long waitLeft = deadline - System.currentTimeMillis();
+                if (waitLeft <= 0) {
+                    return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                            httpFailure.isEmpty() ? "phone browser busy" : httpFailure + "; phone browser busy",
+                            FailureKind.BROWSER_FAILED, directBlocked);
+                }
+                locked = PHONE_BROWSER_LOCK.tryLock(Math.min(50L, waitLeft), java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
             if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
-            pr = phoneFallback.read(currentUrl, PHONE_TIMEOUT_MS);
+            long phoneLeft = deadline - System.currentTimeMillis();
+            if (phoneLeft < 200) {
+                return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                        httpFailure.isEmpty() ? "timed out" : httpFailure, FailureKind.BROWSER_FAILED, directBlocked);
+            }
+            pr = phoneFallback.read(currentUrl, (int) Math.min(PHONE_TIMEOUT_MS, phoneLeft));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "interrupted", FailureKind.BROWSER_FAILED);
+        } finally {
+            if (locked) PHONE_BROWSER_LOCK.unlock();
         }
         if (pr == null || !pr.ok) {
             String why = pr != null && !pr.reason.isEmpty() ? pr.reason : "phone browser could not read it";
@@ -629,10 +660,12 @@ final class ShopPage {
 
     private static HttpReply defaultHttpGet(String url, int timeoutMs) throws IOException {
         HttpURLConnection con = null;
+        long end = System.currentTimeMillis() + Math.max(100, timeoutMs);
         try {
             con = (HttpURLConnection) new URL(url).openConnection();
             con.setInstanceFollowRedirects(false); con.setUseCaches(false); con.setRequestMethod("GET");
-            con.setConnectTimeout(Math.min(timeoutMs, HTTP_TIMEOUT_MS)); con.setReadTimeout(Math.min(timeoutMs, HTTP_TIMEOUT_MS));
+            int capped = Math.max(100, Math.min(timeoutMs, HTTP_TIMEOUT_MS));
+            con.setConnectTimeout(Math.min(capped, 4_000)); con.setReadTimeout(capped);
             con.setRequestProperty("User-Agent", MOBILE_UA);
             con.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
             con.setRequestProperty("Accept-Language", "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7");
@@ -650,7 +683,10 @@ final class ShopPage {
             InputStream in = enc.contains("gzip") ? new GZIPInputStream(raw) : enc.contains("deflate") ? new InflaterInputStream(raw) : raw;
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[16 * 1024];
-            for (int n; (n = in.read(buf)) > 0 && out.size() < MAX_HTML_BYTES; ) out.write(buf, 0, Math.min(n, MAX_HTML_BYTES - out.size()));
+            for (int n; (n = in.read(buf)) > 0 && out.size() < MAX_HTML_BYTES; ) {
+                out.write(buf, 0, Math.min(n, MAX_HTML_BYTES - out.size()));
+                if (System.currentTimeMillis() >= end) throw new java.net.SocketTimeoutException("timed out");
+            }
             try { in.close(); } catch (IOException ignored) {}
             return new HttpReply(code, "", new String(out.toByteArray(), parseCharset(con.getContentType())), "");
         } finally { if (con != null) con.disconnect(); }
@@ -2000,6 +2036,331 @@ final class ShopPage {
             return x > 0 ? shop + ": " + pText + ". Exchange available, up to " + formatPriceLabel(x, idx.amountLabels.get(x)) + "." : shop + ": " + pText + ".";
         }
         return anyExchange ? NO_PRICE_EXCHANGE_LINE : "Could not confirm a price on the shop's page.";
+    }
+
+    private static final Set<String> QUERY_STOPWORDS = new LinkedHashSet<>(java.util.Arrays.asList(
+            "a", "an", "the", "for", "with", "and", "or", "of", "in", "on", "by", "to", "at", "from", "is", "it",
+            "rs", "inr", "find", "price", "prices", "pricing", "cost", "cheapest", "cheap", "compare", "comparison",
+            "shop", "shops", "store", "stores", "check", "look", "lookup", "search", "buy", "buying", "where",
+            "how", "much", "best", "lowest", "deal", "deals", "please", "maya", "me", "my", "get", "show", "all",
+            "any", "both", "either", "whatever", "skip", "option", "options", "variant", "variants", "size", "sizes",
+            "pack", "packs", "model", "models", "amazon", "flipkart", "myntra", "decathlon", "bigbasket", "croma",
+            "jiomart", "meesho", "nykaa", "ajio", "tatacliq", "snapdeal", "reliance", "digital", "1mg", "tata",
+            "online", "india", "today", "now", "under", "below", "above", "around", "within", "between", "rs"));
+
+    private static final class FallbackCand {
+        final Offer offer;
+        final boolean preferred;
+        FallbackCand(Offer offer, boolean preferred) { this.offer = offer; this.preferred = preferred; }
+    }
+
+    /**
+     * App-built fallback price list when search time runs out or the AI stops answering: builds up to 5 fitting
+     * in-stock offers directly from read shop pages (both shops if possible, lowest first, exact item links where
+     * known, every unchecked search price clearly marked). Never invents prices from AI words alone; if pages were
+     * read but no card fits, shows page links L1, L2 with "price not confirmed, open to check". Returns
+     * "Could not confirm a price on the shop's page." only when nothing was read.
+     */
+    static String buildAppFallbackPrices(List<Result> shopPages, Map<String, Result> checkedPages,
+                                         String userWords, JSONArray proposedItems, String searchPageNote) {
+        String uncheckedNote = searchPageNote == null || searchPageNote.trim().isEmpty() ? SEARCH_PAGE_NOTE : searchPageNote.trim();
+        List<Result> okPages = new ArrayList<>();
+        Map<String, Result> readMap = new LinkedHashMap<>();
+        if (shopPages != null) {
+            for (Result p : shopPages) {
+                if (p == null || !p.ok) continue;
+                okPages.add(p);
+                String k1 = canonicalShopUrl(p.url), k2 = canonicalShopUrl(p.finalUrl);
+                if (!k1.isEmpty()) readMap.put(k1, p);
+                if (!k2.isEmpty()) readMap.put(k2, p);
+            }
+        }
+        if (okPages.isEmpty()) return fallbackLine(shopPages);
+
+        // Extract product-only query tokens and variant/audience constraints from the user's request + card answers.
+        String req = userWords == null ? "" : userWords;
+        List<String> reqTokens = fallbackQueryTokens(req);
+        Map<String, Set<String>> reqUnits = extractUnitValues(req);
+        String reqAudience = audienceOf(req);
+        Set<String> reqSizes = extractStandaloneSizes(req);
+
+        Map<String, FallbackCand> byKey = new LinkedHashMap<>();
+        for (Result page : okPages) {
+            String pageUrl = !canonicalShopUrl(page.finalUrl).isEmpty() ? canonicalShopUrl(page.finalUrl) : canonicalShopUrl(page.url);
+            if (pageUrl.isEmpty()) continue;
+            String site = !page.site.isEmpty() ? page.site : SearchWatch.site(pageUrl);
+            String shop = shopDisplayName(pageUrl, site);
+            PageIndex idx = scanPageText(page.plainText);
+            if (!isSearchListingUrl(pageUrl)) {
+                if (isPageOutOfStock(page)) continue;
+                long price = page.markedPrice;
+                String priceLabel = page.markedPriceLabel;
+                if (price <= 0) {
+                    Set<Long> cands = new LinkedHashSet<>(idx.realAmounts(Collections.emptySet()));
+                    cands.removeAll(idx.bankLineAmounts);
+                    if (cands.size() == 1) {
+                        price = cands.iterator().next();
+                        priceLabel = idx.amountLabels.get(price);
+                    }
+                }
+                if (price <= 0) continue;
+                String title = cleanLabel(!page.title.isEmpty() ? page.title : firstCleanLine(page.plainText), 120);
+                if (!fallbackCardFits(title + " " + cleanLabel(page.plainText, 400), reqTokens, reqUnits, reqAudience, reqSizes)) continue;
+                boolean pref = matchesProposedItem(proposedItems, pageUrl, site, price, title);
+                Offer o = new Offer(pageUrl, site, shop, title, "", price, formatPriceLabel(price, priceLabel),
+                        0, "", "", "", 0, "", false, false);
+                mergeFallbackCand(byKey, productCardKey(pageUrl), new FallbackCand(o, pref));
+                continue;
+            }
+            for (SearchCard card : page.searchCards) {
+                if (card == null || card.prices.isEmpty()) continue;
+                if (OUT_OF_STOCK_TEXT.matcher(card.title).find()) continue;
+                String cardUrl = !card.url.isEmpty() ? card.url : pageUrl;
+                String cardSite = !SearchWatch.site(cardUrl).isEmpty() ? SearchWatch.site(cardUrl) : site;
+                String cardShop = shopDisplayName(cardUrl, cardSite);
+                String title = cleanLabel(card.title, 120);
+
+                // Check if this exact item was already read as a product page (in readMap or checkedPages).
+                Result pdp = findCheckedOrReadProductPage(cardUrl, readMap, checkedPages);
+                long price = 0;
+                String priceLabel = "";
+                boolean unchecked = true;
+                String offerUrl = cardUrl;
+                if (pdp != null && pdp.ok) {
+                    if (isPageOutOfStock(pdp)) continue;
+                    if (pdp.markedPrice > 0) {
+                        price = pdp.markedPrice;
+                        priceLabel = pdp.markedPriceLabel;
+                        unchecked = false;
+                        String canonPdp = canonicalShopUrl(pdp.finalUrl);
+                        if (!canonPdp.isEmpty()) offerUrl = canonPdp;
+                        if (title.isEmpty() && !pdp.title.isEmpty()) title = cleanLabel(pdp.title, 120);
+                    }
+                }
+                if (price <= 0) {
+                    long bestCardPrice = Long.MAX_VALUE;
+                    for (Long p : card.prices) {
+                        if (p != null && p > 0 && p < bestCardPrice) bestCardPrice = p;
+                    }
+                    if (bestCardPrice == Long.MAX_VALUE) continue;
+                    price = bestCardPrice;
+                    priceLabel = idx.amountLabels.get(price);
+                }
+                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes)) continue;
+                boolean pref = matchesProposedItem(proposedItems, offerUrl, cardSite, price, title);
+                Offer o = new Offer(offerUrl, cardSite, cardShop, title, "", price, formatPriceLabel(price, priceLabel),
+                        0, "", "", "", 0, "", false, unchecked);
+                String key = !card.url.isEmpty() ? productCardKey(offerUrl) : cardSite + "|" + title.toLowerCase(Locale.ROOT) + "|" + price;
+                mergeFallbackCand(byKey, key, new FallbackCand(o, pref));
+            }
+        }
+
+        List<FallbackCand> all = new ArrayList<>(byKey.values());
+        if (!all.isEmpty()) {
+            Collections.sort(all, (a, b) -> {
+                int c = Long.compare(a.offer.price, b.offer.price);
+                if (c != 0) return c;
+                c = Boolean.compare(a.offer.uncheckedSearchPage, b.offer.uncheckedSearchPage);
+                if (c != 0) return c;
+                return Boolean.compare(!a.preferred, !b.preferred);
+            });
+            // Prefer AI-proposed matching cards when truncating, and ensure at least two shops if available.
+            List<FallbackCand> picked = new ArrayList<>();
+            for (FallbackCand fc : all) if (fc.preferred && picked.size() < MAX_FALLBACK_ITEMS) picked.add(fc);
+            for (FallbackCand fc : all) {
+                if (picked.size() >= MAX_FALLBACK_ITEMS) break;
+                if (!picked.contains(fc)) picked.add(fc);
+            }
+            Set<String> pickedShops = new LinkedHashSet<>();
+            for (FallbackCand fc : picked) pickedShops.add(fc.offer.site);
+            if (pickedShops.size() < 2) {
+                FallbackCand otherShop = null;
+                for (FallbackCand fc : all) {
+                    if (!pickedShops.contains(fc.offer.site)) { otherShop = fc; break; }
+                }
+                if (otherShop != null) {
+                    if (picked.size() < MAX_FALLBACK_ITEMS) picked.add(otherShop);
+                    else picked.set(picked.size() - 1, otherShop);
+                }
+            }
+            Collections.sort(picked, (a, b) -> {
+                int c = Long.compare(a.offer.price, b.offer.price);
+                if (c != 0) return c;
+                return Boolean.compare(a.offer.uncheckedSearchPage, b.offer.uncheckedSearchPage);
+            });
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < picked.size(); i++) {
+                Offer o = picked.get(i).offer;
+                if (i > 0) sb.append('\n');
+                sb.append("L").append(i + 1).append("  ").append(o.priceText)
+                        .append("  [").append(o.shop).append("](").append(o.url).append(")");
+                if (!o.name.isEmpty()) sb.append(", ").append(o.name);
+                if (o.uncheckedSearchPage) sb.append(", ").append(uncheckedNote);
+            }
+            return sb.toString();
+        }
+
+        // Pages were read, but no card fit the request/answers: show the read page links L1, L2... honestly.
+        Map<String, Result> byShop = new LinkedHashMap<>();
+        List<Result> extra = new ArrayList<>();
+        for (Result p : okPages) {
+            String u = !canonicalShopUrl(p.finalUrl).isEmpty() ? canonicalShopUrl(p.finalUrl) : canonicalShopUrl(p.url);
+            if (u.isEmpty()) continue;
+            String s = !p.site.isEmpty() ? p.site : SearchWatch.site(u);
+            if (!byShop.containsKey(s)) byShop.put(s, p);
+            else extra.add(p);
+        }
+        List<Result> show = new ArrayList<>(byShop.values());
+        for (Result p : extra) {
+            if (show.size() >= MAX_FALLBACK_ITEMS) break;
+            String u = !canonicalShopUrl(p.finalUrl).isEmpty() ? canonicalShopUrl(p.finalUrl) : canonicalShopUrl(p.url);
+            boolean dup = false;
+            for (Result existing : show) {
+                String eu = !canonicalShopUrl(existing.finalUrl).isEmpty() ? canonicalShopUrl(existing.finalUrl) : canonicalShopUrl(existing.url);
+                if (u.equals(eu)) { dup = true; break; }
+            }
+            if (!dup) show.add(p);
+        }
+        StringBuilder sb = new StringBuilder("No exact match was confirmed automatically from the pages read. Open to check:\n");
+        for (int i = 0; i < show.size() && i < MAX_FALLBACK_ITEMS; i++) {
+            Result p = show.get(i);
+            String u = !canonicalShopUrl(p.finalUrl).isEmpty() ? canonicalShopUrl(p.finalUrl) : canonicalShopUrl(p.url);
+            String shop = shopDisplayName(u, p.site);
+            if (i > 0) sb.append('\n');
+            sb.append("L").append(i + 1).append("  [").append(shop).append("](").append(u).append(") — ")
+                    .append(PAGE_NOT_CONFIRMED_NOTE);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isPageOutOfStock(Result r) {
+        if (r == null || !r.ok) return false;
+        List<PageVariant> vars = pageVariants(r);
+        boolean anyInStock = false, anyOutOfStock = false;
+        for (PageVariant v : vars) {
+            if ("OutOfStock".equalsIgnoreCase(v.availability) || "SoldOut".equalsIgnoreCase(v.availability)) anyOutOfStock = true;
+            else if (v.amount > 0 && (v.availability.isEmpty() || "InStock".equalsIgnoreCase(v.availability))) anyInStock = true;
+        }
+        if (anyOutOfStock && !anyInStock) return true;
+        return !anyInStock && isTopOutOfStock(r.plainText);
+    }
+
+    private static void mergeFallbackCand(Map<String, FallbackCand> byKey, String key, FallbackCand next) {
+        FallbackCand prev = byKey.get(key);
+        if (prev == null) { byKey.put(key, next); return; }
+        boolean take = (!next.offer.uncheckedSearchPage && prev.offer.uncheckedSearchPage)
+                || (next.offer.uncheckedSearchPage == prev.offer.uncheckedSearchPage && next.preferred && !prev.preferred)
+                || (next.offer.uncheckedSearchPage == prev.offer.uncheckedSearchPage && next.preferred == prev.preferred
+                && next.offer.price < prev.offer.price);
+        if (take) byKey.put(key, next);
+    }
+
+    private static String firstCleanLine(String plain) {
+        if (plain == null) return "";
+        for (String line : plain.split("\\r?\\n")) {
+            String c = cleanLine(line);
+            if (!c.isEmpty() && !c.startsWith("JSON-LD:")) return c;
+        }
+        return "";
+    }
+
+    private static final Pattern STANDALONE_APPAREL_SIZE = Pattern.compile("(?i)(?:^|[\\s,;/()])(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl)(?=$|[\\s,;/().])");
+
+    private static Set<String> extractStandaloneSizes(String req) {
+        Set<String> out = new LinkedHashSet<>();
+        if (req == null || req.isEmpty()) return out;
+        // Only treat standalone S/M/L/XL etc. as size constraints when they appear in a short answer or near "size".
+        for (String part : req.split("\\n")) {
+            String t = part.trim();
+            if (t.length() <= 16 || t.toLowerCase(Locale.ROOT).contains("size")) {
+                Matcher m = STANDALONE_APPAREL_SIZE.matcher(t);
+                while (m.find()) out.add(m.group(1).toLowerCase(Locale.ROOT));
+            }
+        }
+        return out;
+    }
+
+    private static List<String> fallbackQueryTokens(String req) {
+        List<String> out = new ArrayList<>();
+        if (req == null || req.trim().isEmpty()) return out;
+        // Strip possessive apostrophes and hyphens inside words ("Levi's" -> "levis", "T-shirt" -> "tshirt").
+        String norm = req.toLowerCase(Locale.ROOT).replaceAll("['\u2019]s\\b", "s").replaceAll("([a-z])-([a-z])", "$1$2");
+        Matcher m = WORD_RE.matcher(norm);
+        Set<String> seen = new LinkedHashSet<>();
+        while (m.find()) {
+            String w = m.group().toLowerCase(Locale.ROOT);
+            if (w.length() < 2) continue;
+            if (QUERY_STOPWORDS.contains(w)) continue;
+            if (w.matches("a\\d{2}")) continue; // test tag like "a05"
+            if (seen.add(w)) out.add(w);
+        }
+        return out;
+    }
+
+    private static boolean fallbackCardFits(String title, List<String> reqTokens,
+                                            Map<String, Set<String>> reqUnits, String reqAudience,
+                                            Set<String> reqSizes) {
+        if (title == null || title.trim().isEmpty()) return false;
+        String low = title.toLowerCase(Locale.ROOT);
+        String collapsed = low.replaceAll("['\u2019]s\\b", "s").replaceAll("[^\\p{L}\\d]+", "");
+        if (!reqAudience.isEmpty()) {
+            String cardAud = audienceOf(title);
+            if (!cardAud.isEmpty() && !reqAudience.equals(cardAud)) return false;
+        }
+        if (!reqUnits.isEmpty()) {
+            Map<String, Set<String>> cardUnits = extractUnitValues(title);
+            for (Map.Entry<String, Set<String>> e : reqUnits.entrySet()) {
+                Set<String> onCard = cardUnits.get(e.getKey());
+                if (onCard != null && !onCard.isEmpty()) {
+                    boolean any = false;
+                    for (String want : e.getValue()) if (onCard.contains(want)) { any = true; break; }
+                    if (!any) return false;
+                }
+            }
+        }
+        if (!reqSizes.isEmpty()) {
+            Set<String> cardSizes = new LinkedHashSet<>();
+            Matcher sm = STANDALONE_APPAREL_SIZE.matcher(title);
+            while (sm.find()) cardSizes.add(sm.group(1).toLowerCase(Locale.ROOT));
+            if (!cardSizes.isEmpty()) {
+                boolean any = false;
+                for (String s : reqSizes) if (cardSizes.contains(s)) { any = true; break; }
+                if (!any) return false;
+            }
+        }
+        if (reqTokens.isEmpty()) return true;
+        int hits = 0;
+        for (String tok : reqTokens) {
+            if (low.contains(tok) || collapsed.contains(tok)) { hits++; continue; }
+            if (tok.endsWith("s") && tok.length() > 3) {
+                String stem = tok.substring(0, tok.length() - 1);
+                if (low.contains(stem) || collapsed.contains(stem)) hits++;
+            }
+        }
+        int need = reqTokens.size() <= 2 ? reqTokens.size() : Math.max(2, (int) Math.ceil(reqTokens.size() * 0.6));
+        return hits >= need;
+    }
+
+    private static boolean matchesProposedItem(JSONArray proposed, String url, String site, long price, String title) {
+        if (proposed == null || proposed.length() == 0) return false;
+        String lowTitle = title == null ? "" : title.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < proposed.length(); i++) {
+            JSONObject obj = proposed.optJSONObject(i);
+            if (obj == null) continue;
+            String pu = obj.optString("url", "").trim();
+            long pp = parseMoney(obj.optString("price", ""));
+            if (!pu.isEmpty() && sameProductItem(pu, url)) return true;
+            String pSite = SearchWatch.site(pu);
+            if (!site.isEmpty() && site.equals(pSite) && pp > 0 && Math.abs(pp - price) <= ROUND_TOLERANCE) {
+                String pn = obj.optString("name", "").trim();
+                List<String> pt = titleTokens(pn);
+                if (pt.isEmpty()) return true;
+                int hits = 0;
+                for (String tok : pt) if (lowTitle.contains(tok)) hits++;
+                if (hits >= Math.max(1, (pt.size() + 1) / 2)) return true;
+            }
+        }
+        return false;
     }
 
     private static long maxPositive(Set<Long> vals) { long best = 0; if (vals != null) for (Long v : vals) if (v != null && v > best) best = v; return best; }

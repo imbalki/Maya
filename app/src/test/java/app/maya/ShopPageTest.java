@@ -398,7 +398,7 @@ public class ShopPageTest {
                 (url, ms) -> new ShopPage.HttpReply(503, "", "", "HTTP 503"),
                 (url, ms) -> {
                     fallbackCalls.incrementAndGet();
-                    assertEquals(ShopPage.PHONE_TIMEOUT_MS, ms);
+                    assertTrue("phone budget within shared limit: " + ms, ms > 0 && ms <= ShopPage.PHONE_TIMEOUT_MS);
                     return ShopPage.PhoneReply.success(url, SAMPLE_PHONE_SCREEN);
                 });
 

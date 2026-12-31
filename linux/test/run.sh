@@ -402,6 +402,40 @@ oc_check opencode-refused-thinking-only-marked-raw \
   "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .is_error==true) | .raw' | head -1)" true
 oc_check opencode-refused-thinking-only-no-success \
   "$(printf '%s\n' "$think_out" | jq -r 'select(.type=="result" and .subtype=="success") | .subtype' | wc -l | tr -d ' ')" 0
+# Fix7 point 3: raw tool-call markup emitted as text (<｜DSML｜...>, <tool_call>, <invoke name=...>) is never shown,
+# spoken, saved or run as a tool; triggers one retry in the same run; if it happens again, says plainly no usable answer;
+# ordinary prose and code blocks mentioning such words stay intact.
+rm -f "$H/.maya/sessions/fixture/opencode-raw-tool"
+dsml_out=$(printf '%s\n' \
+  '{"type":"text","sessionID":"s1","part":{"text":"<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"phone_read_shop_page\">\n<｜DSML｜parameter name=\"url\">https://shop.example</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>"}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-raw-dsml-hidden "$(printf '%s\n' "$dsml_out" | grep -c 'DSML\|phone_read_shop_page' || true)" 0
+oc_check opencode-raw-dsml-marks-retry "$(test -s "$H/.maya/sessions/fixture/opencode-raw-tool" && echo 1 || echo 0)" 1
+rm -f "$H/.maya/sessions/fixture/opencode-raw-tool"
+dsml_last=$(printf '%s\n' \
+  '{"type":"text","sessionID":"s1","part":{"text":"<tool_call>{\"name\":\"phone_read_shop_page\",\"arguments\":{}}</tool_call>"}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode MAYA_TEST_STREAM_ARG=last bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-raw-toolcall-last-hidden "$(printf '%s\n' "$dsml_last" | grep -c 'tool_call\|phone_read_shop_page' || true)" 0
+oc_check opencode-raw-toolcall-last-plain \
+  "$(printf '%s\n' "$dsml_last" | jq -r 'select(.type=="maya_error") | .text' | head -1)" \
+  "The AI model gave no usable answer. Please try again."
+inv_mixed=$(printf '%s\n' \
+  '{"type":"text","sessionID":"s1","part":{"text":"Here is the price.\n<invoke name=\"phone_ask\"><parameter name=\"question\">Size?</parameter></invoke>"}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-raw-invoke-stripped-keeps-text \
+  "$(printf '%s\n' "$inv_mixed" | jq -r 'select(.type=="assistant") | .message.content[0].text' | head -1)" \
+  "Here is the price."
+code_kept=$(printf '%s\n' \
+  '{"type":"text","sessionID":"s1","part":{"text":"Example:\n```xml\n<tool_call>{\"name\":\"demo\"}</tool_call>\n```\nAlso mention `<invoke name=\"demo\">` and plain <tool_call> tags."}}' \
+  '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
+  | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
+oc_check opencode-code-and-prose-kept \
+  "$(printf '%s\n' "$code_kept" | jq -r 'select(.type=="assistant") | .message.content[0].text' | grep -c '<tool_call>' || true)" 2
+oc_check opencode-inline-invoke-kept \
+  "$(printf '%s\n' "$code_kept" | jq -r 'select(.type=="assistant") | .message.content[0].text' | grep -c '<invoke name=' || true)" 1
 # Maya's OpenCode notes plugin: installed outside the person's plugins folder, configured only when its file is there,
 # and OpenCode gets the same notes address and run token as Claude Code's hook. The person's plugins are untouched.
 mkdir -p "$H/.config/opencode/plugins"

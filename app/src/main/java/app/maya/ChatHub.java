@@ -1284,14 +1284,19 @@ final class ChatHub {
                 if (!ses.running || id != ses.runId) return;
                 // a model on this phone counts as answering while its engine moves (a slow phone's CPU reads a long
                 // request for many minutes: the Nord CE4 Lite was given up on at 15 while still reading)
+                long now = SystemClock.elapsedRealtime();
                 long last = onPhone ? Math.max(ses.lastEventAt, OnPhone.movedAt(app)) : ses.lastEventAt;
-                long quiet = SystemClock.elapsedRealtime() - last;
+                MayaService svc = MayaService.get();
+                boolean held = MayaService.cardWaiting(ses.id) || TakeOver.active(ses.id) || (svc != null && svc.paused());
+                long quiet = WaitTimes.CARDS.working(ses.id, last, now);
                 // (later on, a quiet engine with no request is the agent waiting: on a card the user hasn't answered,
                 // a long tool; that isn't a model that stopped answering)
-                if (quiet >= giveUp - 100 && (!again || OnPhone.busy())) giveUp(ses, app.getString(R.string.hub_no_answer));
-                else if (onPhone) {
-                    again = true;
-                    main.postDelayed(this, Math.max(60_000, giveUp - quiet));
+                if (!held && quiet >= giveUp - 100 && (!again || !onPhone || OnPhone.busy())) {
+                    giveUp(ses, app.getString(R.string.hub_no_answer));
+                } else {
+                    if (onPhone) again = true;
+                    long nextWait = held ? 10_000L : Math.max(onPhone ? 60_000L : 5_000L, giveUp - quiet);
+                    main.postDelayed(this, nextWait);
                 }
             }
         }, giveUp);
@@ -1357,7 +1362,7 @@ final class ChatHub {
     /** The run is over without the helper's maya_done: ended here as failed, with why and the agent's last error. */
     private void failRun(Sessions.Session ses, String why) {
         SearchWatch w = ses.search;
-        if (w != null && w.needsWrap()) {
+        if (w != null && (w.needsWrap() || w.hasAppFallback())) {
             foldThought(ses);
             ses.running = false;
             ses.status = "";
@@ -4569,9 +4574,16 @@ final class ChatHub {
         Sessions.Session s = byId(chat);
         SearchWatch w = s == null ? null : s.search;
         if (s == null || !s.running || w == null) return false;
+        long now = SystemClock.elapsedRealtime();
         synchronized (s.notes) {
-            return s.handId == null && w.due(SystemClock.elapsedRealtime());
+            return s.handId == null && (w.due(now) || w.nearLimitDue(now, from -> WaitTimes.CARDS.working(chat, from, now)));
         }
+    }
+
+    /** In a shop look-up with 2+ shops read, returns a short refusal for browsing a shop already read, else null. */
+    String alreadyReadShopReply(String chat, String urlOrSite) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        return w == null ? null : w.alreadyReadShopReply(urlOrSite);
     }
 
     /** The chat's request asks for everything (false when it isn't known). */
@@ -4615,13 +4627,16 @@ final class ChatHub {
         Sessions.Session s = byId(chat);
         SearchWatch w = s == null ? null : s.search;
         if (s == null || !s.running || w == null) return null;
+        long now = SystemClock.elapsedRealtime();
         synchronized (s.notes) {
             if (s.handId != null) return null; // (a hand-over under way will say it, or give it back)
-            String r = w.reminder(SystemClock.elapsedRealtime());
-            if (r == null) return null;
-            w.reminderDelivered();
-            w.handed(SystemClock.elapsedRealtime());
-            return r;
+            String r = w.reminder(now);
+            if (r != null) {
+                w.reminderDelivered();
+                w.handed(now);
+                return r;
+            }
+            return w.takeNearLimitNotice(now, from -> WaitTimes.CARDS.working(chat, from, now));
         }
     }
 
@@ -4694,7 +4709,12 @@ final class ChatHub {
                                    ShopPage.ProductChecker checker, java.util.function.BooleanSupplier stopped,
                                    String searchPageNote) {
         SearchWatch w = activeSearch(s, chat, run);
-        if (w == null) return "Refused: no active job in this chat.";
+        if (w == null) {
+            if (s != null && s.search != null && !s.search.isUserStopped() && s.search.halting()) {
+                s.search.recordProposedItems(items);
+            }
+            return "Refused: no active job in this chat.";
+        }
         return w.showPrices(items, choice, otherVariants, checker, stopped, searchPageNote);
     }
 
@@ -5017,7 +5037,12 @@ final class ChatHub {
             long now = SystemClock.elapsedRealtime();
             boolean held = MayaService.cardWaiting(ses.id) || TakeOver.active(ses.id) || svc != null && svc.paused()
                     || ses.textAt > 0 && now - ses.textAt < WRITING_MS;
-            if (!held && w.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now))) haltForAnswer(ses);
+            Providers.P lp = Providers.of(Models.effective(ses));
+            boolean local = lp != null && lp.local();
+            boolean timeUp = !held && w.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now));
+            boolean silent = !held && !local && w.aiSilentDue(now, ses.lastEventAt, from -> WaitTimes.CARDS.working(ses.id, from, now));
+            if (silent) w.markAiSilent();
+            if (timeUp || silent) haltForAnswer(ses);
             else watchSearch(ses, runId);
         }, SEARCH_TICK_MS);
     }
@@ -5060,6 +5085,7 @@ final class ChatHub {
     private boolean answerTurn(Sessions.Session ses) {
         SearchWatch watch = ses.search;
         if (watch == null || !watch.halting()) return false;
+        if (watch.hasAppFallback()) return false;
         if (AgentUpdates.updating(ses.backend)) return false;
         FreeModels.Selection sel = "opencode".equals(ses.backend) ? resolveOpenCodeBeforeStart(ses, false, "") : null;
         if (sel != null && !sel.allowed()) return false;
@@ -5112,6 +5138,9 @@ final class ChatHub {
     /** The answer turn could not start: the owner still gets what was found so far, not a helper-gone fail. */
     private void wrapUpFinds(Sessions.Session ses) {
         SearchWatch w = ses.search;
+        if (w != null && w.isUserStopped()) return;
+        String appReply = w != null && (w.shopping() || w.usedShopTools())
+                ? w.buildAppFallbackReply(app.getString(R.string.shop_from_search_not_checked)) : null;
         if (w != null) {
             w.takeAnswerTurn();
             w.answered();
@@ -5119,7 +5148,7 @@ final class ChatHub {
         ses.outcome = null;
         ses.running = false;
         ses.status = "";
-        add(ses, Bubble.Kind.MAYA, SearchWatch.WRAP_UP);
+        add(ses, Bubble.Kind.MAYA, appReply != null ? appReply : SearchWatch.WRAP_UP);
         runEnded(ses);
         jobEnded(ses, false); // (an end like any: the saved list goes on from here too)
         if (!ses.member.isEmpty()) Team.reported(this, ses);

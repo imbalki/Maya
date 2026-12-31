@@ -391,11 +391,31 @@ public class KimiSafetyTest {
                         "https://www.bigbasket.com/ps/?q=rice", "bigbasket.com"));
     }
 
+    @Test
+    public void tappedAlwaysSavesRuleAndSendsFirstTextOnce() throws Exception {
+        java.io.File rulesFile = java.io.File.createTempFile("maya-tap-always", ".tsv");
+        rulesFile.deleteOnExit();
+        SendRules.Store rules = new SendRules.Store(rulesFile);
+        DirectRules.Memory memory = new DirectRules.Memory();
+        ContactNames.Read book = new ContactNames.Read(Collections.singletonList(
+                new ContactNames.Person("Asha Example", Collections.singletonList("+15550101234"))), true);
+        AtomicBoolean stopped = new AtomicBoolean(false);
+        AtomicInteger sent = new AtomicInteger(0);
+        FakePhone phone = new FakePhone(book, stopped, false, sent);
+        phone.cardAnswer = new DirectRules.Answer(DirectRules.Pick.ALWAYS, null, 1, true);
+
+        String res = DirectRules.run(phone, rules, memory, SendRules.Channel.SMS, "Asha Example", "first always check");
+        assertTrue("first text after tapping Always must go out: " + res, res.startsWith("Sent."));
+        assertEquals(1, sent.get());
+        assertTrue("Always rule saved", rules.always(SendRules.Channel.SMS, "Asha Example", "+15550101234"));
+    }
+
     private static final class FakePhone implements DirectRules.Phone {
         private final ContactNames.Read contacts;
         private final AtomicBoolean stopped;
         private final boolean stopBeforeSend;
         private final AtomicInteger sent;
+        DirectRules.Answer cardAnswer;
         FakePhone(ContactNames.Read contacts, AtomicBoolean stopped, boolean stopBeforeSend, AtomicInteger sent) {
             this.contacts = contacts; this.stopped = stopped; this.stopBeforeSend = stopBeforeSend; this.sent = sent;
         }
@@ -415,6 +435,7 @@ public class KimiSafetyTest {
             throw new AssertionError("Always contact should not show chooser");
         }
         @Override public DirectRules.Answer card(SendRules.Channel ch, DirectRules.Target t, String text, DirectRules.Went earlier) {
+            if (cardAnswer != null) return cardAnswer;
             throw new AssertionError("Always contact should not show card");
         }
         @Override public DirectRules.Answer newWords(DirectRules.Target t, String text) {

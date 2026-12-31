@@ -1053,10 +1053,18 @@ final class Tools {
         try {
         switch (name) {
             case "read_screen": return text(readScreen());
-            case "tap": return text(withApprovedCard(tap(a, false) + mailHint(), APPROVED_CARD.get()));
+            case "tap": {
+                String alreadyRead = alreadyReadBrowserShop();
+                if (alreadyRead != null) return text(alreadyRead);
+                return text(withApprovedCard(tap(a, false) + mailHint(), APPROVED_CARD.get()));
+            }
             case "long_press": return text(withApprovedCard(tap(a, true), APPROVED_CARD.get()));
             case "type_text": FIELD.remove(); return text(withApprovedCard(typeText(a), APPROVED_CARD.get()));
-            case "scroll": return text(scroll(a));
+            case "scroll": {
+                String alreadyRead = alreadyReadBrowserShop();
+                if (alreadyRead != null) return text(alreadyRead);
+                return text(scroll(a));
+            }
             case "swipe": return text(withApprovedCard(swipe(a), APPROVED_CARD.get()));
             case "press": return text(press(a.getString("button")));
             case "open_app": return text(openApp(a.getString("app")));
@@ -1069,7 +1077,11 @@ final class Tools {
             case "routine": return text(routine(a));
             case "run_on_computer": return text(runOnComputer(a));
             case "collect": return text(collect(a));
-            case "find": return text(find(a));
+            case "find": {
+                String alreadyRead = alreadyReadBrowserShop();
+                if (alreadyRead != null) return text(alreadyRead);
+                return text(find(a));
+            }
             case "wait": {
                 long ms = Math.max(0, Math.min(10000, a.optLong("ms", 1000)));
                 Thread.sleep(ms);
@@ -2526,7 +2538,11 @@ final class Tools {
                 return false;
             }
             switch (action) {
-                case "tap": r = tap(a, false) + mailHint(); break;
+                case "tap": {
+                    String alreadyRead = alreadyReadBrowserShop();
+                    r = alreadyRead != null ? alreadyRead : tap(a, false) + mailHint();
+                    break;
+                }
                 case "long_press": r = tap(a, true); break;
                 case "type": {
                     if (a.has("x")) { // a field found by its text: into it first, then type where the focus is
@@ -2543,7 +2559,11 @@ final class Tools {
                     r = typeText(a);
                     break;
                 }
-                case "scroll": r = scroll(a, Boolean.TRUE.equals(QUICK.get())); break;
+                case "scroll": {
+                    String alreadyRead = alreadyReadBrowserShop();
+                    r = alreadyRead != null ? alreadyRead : scroll(a, Boolean.TRUE.equals(QUICK.get()));
+                    break;
+                }
                 case "swipe": r = swipe(a); break;
                 case "press": r = press(a.getString("button")); break;
                 case "open_app": r = openApp(a.getString("app")); break;
@@ -2554,7 +2574,8 @@ final class Tools {
                     break;
                 }
                 case "find": {
-                    r = find(a);
+                    String alreadyRead = alreadyReadBrowserShop();
+                    r = alreadyRead != null ? alreadyRead : find(a);
                     if (!r.startsWith("FOUND")) stop = true;
                     break;
                 }
@@ -2646,6 +2667,8 @@ final class Tools {
         }
         boolean mail = MailFlow.isMailto(url);
         if (!mail && !SearchWatch.site(url).isEmpty()) {
+            String alreadyRead = ChatHub.get(svc).alreadyReadShopReply(McpServer.CALLER_CHAT.get(), url);
+            if (alreadyRead != null) return alreadyRead;
             String askStorage = ChatHub.get(svc).takeStorageHint(McpServer.CALLER_CHAT.get());
             if (askStorage != null) return askStorage;
         }
@@ -6847,10 +6870,22 @@ final class Tools {
         return true;
     }
 
+    /** In a shop look-up with 2+ shops read, stops browsing in Chrome on a shop already read successfully. */
+    private String alreadyReadBrowserShop() {
+        String caller = McpServer.CALLER_CHAT.get();
+        if (caller == null || caller.isEmpty()) return null;
+        String front = frontPkg();
+        if (front == null || !Guard.browser(svc, front)) return null;
+        String barUrl = browserUrlBar(front);
+        if (barUrl.isEmpty()) return null;
+        return ChatHub.get(svc).alreadyReadShopReply(caller, barUrl);
+    }
+
     /** Phone-browser fallback for {@link ShopPage}: skipped if background/without-apps, user active, card open, or locked. */
     private ShopPage.PhoneReply readShopPageInBrowser(String url, int timeoutMs, boolean browserAllowedOnce) {
         String caller = McpServer.CALLER_CHAT.get();
         if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+        if (timeoutMs < 400) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
         if (Helpers.is(svc, caller) || Helpers.works(svc, caller)) {
             return ShopPage.PhoneReply.skipped("skipped because a helper has no phone screen");
         }
@@ -6913,8 +6948,9 @@ final class Tools {
                 return ShopPage.PhoneReply.fail("could not open phone browser");
             }
 
-            long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(2_000, timeoutMs);
-            Thread.sleep(ShopPage.PHONE_POLL_MS);
+            long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(0, timeoutMs - 400);
+            long firstSleep = Math.min(ShopPage.PHONE_POLL_MS, Math.max(0, deadline - android.os.SystemClock.elapsedRealtime()));
+            if (firstSleep > 0) Thread.sleep(firstSleep);
             String prevReadyFp = "";
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");

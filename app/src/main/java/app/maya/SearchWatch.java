@@ -34,6 +34,13 @@ final class SearchWatch {
     /** The reminder when two shops have been read (exact wording). */
     static final String TWO_SHOPS_REMINDER = "You have two shops. Answer now with what you have; do not ask whether "
             + "to keep looking.";
+    /** Returned when a shop look-up already read 2+ shops and tries to browse a shop already read in this run. */
+    static final String ALREADY_READ_SHOP = "already read; call show_prices now with what you have";
+    /** Early warning in a tool answer before search time runs out. */
+    static final String TIME_NEARLY_UP = "Time is nearly up; call show_prices now with what you have.";
+    static final long NEAR_LIMIT_AFTER_HANDED_MS = 20_000, NEAR_LIMIT_AFTER_DUE_MS = 35_000;
+    /** Working silence (excluding waiting cards, pause, takeover) before the app decides the AI stopped answering. */
+    static final long AI_SILENCE_MS = 90_000;
     /** First shop page that has a price: say it at once, then a second shop. */
     static final String FIRST_LINE = "Read the page and take the current price of the exact asked version — not a "
             + "struck-out (was) price, add-on, or similar product; if the page shows another version, say so. "
@@ -193,7 +200,8 @@ final class SearchWatch {
     private final long start;
     private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, backgroundOnly, shopLookUpKind, askStorage;
     private long dueAt, handedAt, twoShopsAt;
-    private boolean wrapped, halting, userStopped;
+    private boolean wrapped, halting, userStopped, nearLimitDelivered, aiSilent;
+    private JSONArray proposedItems;
     private final Set<String> sites = new LinkedHashSet<>();
     private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked, storagePrompted;
     /** User words from this job and chat answers, and whether an answer/any/skip happened (variant rule). */
@@ -447,6 +455,114 @@ final class SearchWatch {
     synchronized void userStopped() {
         userStopped = true;
         clearFailedShops();
+    }
+
+    synchronized boolean isUserStopped() {
+        return userStopped;
+    }
+
+    private static final Pattern USER_SHOP_ACTION = Pattern.compile(
+            "(?iu)\\b(?:open|tap|click|scroll|type|order|ordering|pay|paying|checkout|add\\s+to\\s+(?:cart|bag|basket)|"
+                    + "sign\\s*in|log\\s*in|subscribe|follow|comment|review|message|call|send)\\b");
+    private static final Pattern NAMED_PAGE_HINT = Pattern.compile(
+            "(?iu)(?:https?://|\\b(?:another|other|next|second|third|specific)\\s+page\\b|\\bpage\\s*[2-9]\\b|"
+                    + "\\b[a-z0-9-]+\\.(?:com|in|co\\.in|org|net)/\\S+)");
+
+    /**
+     * In a shop look-up, once two shops have been read, opening or interacting in the browser with a shop that was
+     * already read successfully in this run returns {@link #ALREADY_READ_SHOP} without opening anything.
+     * Never blocks when the user asked to open/act in that shop, named another page, or said keep looking, or when
+     * the shop could not be read.
+     */
+    synchronized String alreadyReadShopReply(String urlOrSite) {
+        if (!shop || !watch || basket || keepLooking || wantsAll || userStopped) return null;
+        String req = userWords();
+        String stripped = NEGATED.matcher(req).replaceAll(" ");
+        if (!shopLookUpKind && (USER_SHOP_ACTION.matcher(stripped).find() || asksToBuy(stripped))) return null;
+        if (found.size() < 2) return null;
+        String h = site(urlOrSite);
+        if (h.isEmpty() || !found.contains(h)) return null;
+        if (NAMED_PAGE_HINT.matcher(req).find()) return null;
+        return ALREADY_READ_SHOP;
+    }
+
+    /** True when the early "time is nearly up, call show_prices now" warning is ready to hand to the AI. */
+    synchronized boolean nearLimitDue(long now, java.util.function.LongUnaryOperator worked) {
+        if (!watch || !shop || basket || !searching || answered || keepLooking || userStopped || wrapped
+                || nearLimitDelivered || priceList != null) return false;
+        if (handedAt > 0) return worked.applyAsLong(handedAt) >= NEAR_LIMIT_AFTER_HANDED_MS;
+        long d = dueAt;
+        if (d == 0) {
+            if (sites() >= LIMIT_SITES) d = now;
+            else if (now - start >= LIMIT_MS) d = start + LIMIT_MS;
+            else if (twoShopsDue(now)) d = twoShopsAt + TWO_SHOPS_MS;
+        }
+        return d > 0 && worked.applyAsLong(d) >= NEAR_LIMIT_AFTER_DUE_MS;
+    }
+
+    /** One-shot warning in a tool answer early enough for the AI to call show_prices before time runs out. */
+    synchronized String takeNearLimitNotice(long now, java.util.function.LongUnaryOperator worked) {
+        if (!nearLimitDue(now, worked)) return null;
+        nearLimitDelivered = true;
+        return TIME_NEARLY_UP;
+    }
+
+    /**
+     * True when the AI has produced no events or tool calls for {@link #AI_SILENCE_MS} of working time
+     * (excluding card waits) after reading pages or starting a search. Never triggers after user Stop.
+     */
+    synchronized boolean aiSilentDue(long now, long lastEventAt, java.util.function.LongUnaryOperator worked) {
+        if (!watch || !(shop || usedShopTools) || basket || answered || keepLooking || userStopped || wrapped) return false;
+        if (lastEventAt <= 0 || (shopPages.isEmpty() && !searching)) return false;
+        return worked.applyAsLong(lastEventAt) >= AI_SILENCE_MS;
+    }
+
+    synchronized void markAiSilent() {
+        aiSilent = true;
+    }
+
+    synchronized boolean isAiSilent() {
+        return aiSilent;
+    }
+
+    /** True when at least one shop page was read successfully in this run. */
+    synchronized boolean hasReadShopPages() {
+        for (ShopPage.Result r : shopPages) if (r != null && r.ok) return true;
+        return false;
+    }
+
+    /** True when the app can show prices or read page links directly without waiting for a halted/silent AI turn. */
+    synchronized boolean hasAppFallback() {
+        return !userStopped && !answered && (shop || usedShopTools) && (priceList != null || hasReadShopPages());
+    }
+
+    /**
+     * Builds the app-owned fallback price list directly from read shop pages (and any matching candidates from a
+     * refused show_prices) without the AI. Returns null if the user stopped the run.
+     */
+    synchronized String buildAppFallbackReply(String searchPageNote) {
+        if (userStopped) return null;
+        if (priceList != null && !priceListAttached) {
+            priceListAttached = true;
+            speakListOnLastReply = true;
+            lastShortAnswer = "";
+            answered = true;
+            return priceList.text;
+        }
+        String text = ShopPage.buildAppFallbackPrices(shopPages, checkedPages, String.join("\n", saidWords), proposedItems, searchPageNote);
+        answered = true;
+        priceListAttached = true;
+        return text;
+    }
+
+    /** Records items from a refused show_prices (only when not user-stopped) so app fallback can prefer verified matches. */
+    synchronized void recordProposedItems(JSONArray items) {
+        if (!userStopped && items != null && items.length() > 0) proposedItems = copyItems(items);
+    }
+
+    private static JSONArray copyItems(JSONArray items) {
+        if (items == null || items.length() == 0) return null;
+        try { return new JSONArray(items.toString()); } catch (Exception e) { return null; }
     }
 
     /** The ended run is over: true, once, when the answer turn is to start. */
@@ -734,6 +850,7 @@ final class SearchWatch {
         synchronized (this) {
             usedShopTools = true;
             if (userStopped || (stopped != null && stopped.getAsBoolean())) return "Stopped.";
+            if (items != null && items.length() > 0) proposedItems = copyItems(items);
             if (choice != null) {
                 ShopPage.VariantRule preRule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
                         saidAny || skippedQuestion, openNudged, labelNudged, otherVariants);
@@ -769,10 +886,6 @@ final class SearchWatch {
             }
             return res.message;
         }
-    }
-
-    private synchronized boolean isUserStopped() {
-        return userStopped;
     }
 
     /** True when {@code read_shop_page} or {@code show_prices} has been used in this job. */
@@ -850,10 +963,11 @@ final class SearchWatch {
      * tools) and the AI wrote no text, returns a visible fallback line so the user never gets silence.
      */
     synchronized String consumeSilentEndReply(boolean gotText, String outcome) {
+        if (userStopped) return null;
         String list = consumeUnattachedPriceList();
         if (list != null) return list;
-        if (!gotText && outcome == null && (usedShopTools || shop)) {
-            return ShopPage.fallbackLine(shopPages);
+        if (!gotText && outcome == null && !answered && (usedShopTools || shop)) {
+            return buildAppFallbackReply(ShopPage.SEARCH_PAGE_NOTE);
         }
         return null;
     }
