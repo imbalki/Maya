@@ -18,6 +18,7 @@ public class AskFirstTest {
         assertTrue(p.contains("Ask only what is missing, use what was already said"));
         assertTrue(p.contains("real options as buttons"));
         assertFalse(p.contains("don't ask for a quick look-up"));
-        assertTrue(p.contains("combine them in one question"));
+        assertTrue(p.contains("one choice per question with its own buttons"));
+        assertFalse(p.contains("combine them in one question"));
     }
 }
