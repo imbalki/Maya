@@ -19,6 +19,9 @@ public class ShoppingPromptTest {
         assertTrue(path, p.contains("never hide a second choice"));
         assertTrue(path, p.contains("size after men/women"));
         assertTrue(path, p.contains("do not ask for a brand the user did not bring up"));
+        assertTrue(path, p.contains("with Kids if the shop has it"));
+        assertTrue(path, p.contains("never ask about print, style or colour unless they brought it up"));
+        assertTrue(path, p.contains("no more questions about that product at all"));
         assertFalse(path, p.contains("One message, at most three"));
         assertFalse(path, p.contains("combine them in one"));
         assertFalse(path, p.contains("in the same message"));
@@ -86,7 +89,10 @@ public class ShoppingPromptTest {
         assertTrue("ask tool schema teaches one-choice-per-question rule",
                 tools.contains("One question is one choice")
                         && tools.contains("size after men/women")
-                        && tools.contains("do not ask for a brand the user did not bring up"));
+                        && tools.contains("do not ask for a brand the user did not bring up")
+                        && tools.contains("with Kids if the shop has it")
+                        && tools.contains("never ask about print, style or colour unless they brought it up")
+                        && tools.contains("no more questions about that product at all"));
         assertFalse("ask tool schema dropped old one-message rule", tools.contains("One message, at most three"));
         String browser = TestFiles.read("linux/browser-prompt.md");
         assertTrue(browser.contains("3 minutes"));
