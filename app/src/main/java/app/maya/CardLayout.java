@@ -147,7 +147,7 @@ final class CardLayout {
      * the scroller's window and the window is not at its end yet.
      */
     static boolean moreBelow(int content, int window, int scrollY) {
-        return Math.max(0, scrollY) < scrollRange(content, window);
+        return window > 0 && Math.max(0, scrollY) < scrollRange(content, window);
     }
 
     /** How far the card's scroller can move: 0 when everything is visible at once. */
