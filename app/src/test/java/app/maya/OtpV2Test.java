@@ -187,7 +187,7 @@ public class OtpV2Test {
 
         String bg = TestFiles.read("src/main/java/app/maya/Background.java");
         String frameFn = bg.substring(bg.indexOf("static byte[] frame("), bg.indexOf("static boolean gesture("));
-        assertTrue("Background.frame blocks live frames during active fill", frameFn.contains("Tools.otpBlocksBackgroundFrame("));
+        assertTrue("Background.frame blocks live frames via unified picture gate", frameFn.contains("Tools.otpBlocksPicture("));
 
         String web = TestFiles.read("src/main/java/app/maya/WebPlaces.java");
         assertTrue("WebPlaces blocks live remote phone/background frames", web.contains("Tools.otpBlocksPicture("));
@@ -213,32 +213,39 @@ public class OtpV2Test {
         assertFalse("unrelated app single digit untouched",
                 OtpRules.shouldHideNodeText("com.android.calculator2", 99, null, true, "4", appFill, NOW + 1000));
 
-        // Browser fill is scoped to that exact site host
+        // Browser fill is scoped to that exact site host (and fails closed when URL bar is hidden)
         OtpRules.FilledState webFill = new OtpRules.FilledState("com.android.chrome", 5, "example.com", CODE, CODE, false, NOW);
         assertEquals("[code hidden]", OtpRules.redactForScreen(CODE, "com.android.chrome", 5, "example.com", webFill, NOW + 1000));
+        assertEquals("[code hidden]", OtpRules.redactForScreen(CODE, "com.android.chrome", 5, null, webFill, NOW + 1000));
         assertEquals(CODE, OtpRules.redactForScreen(CODE, "com.android.chrome", 5, "other.example", webFill, NOW + 1000));
 
-        // Ends when screen leaves, another app opens, site changes, or after 10 minutes
+        // Ends ONLY when positively known gone: page without field/code, another site, window closed, or 10 minutes
         assertFalse("still active while filled boxes visible",
                 OtpRules.shouldEndFill("com.example.app", 7, null, true,
                         Collections.singletonList("Verify"), Arrays.asList("4", "8"), appFill, NOW + 1000));
         assertFalse("stays active if filled app is temporarily unreadable",
                 OtpRules.shouldEndFill("com.example.app", 7, null, false,
                         Collections.emptyList(), Collections.emptyList(), appFill, NOW + 1000));
+        assertFalse("another app in front does NOT end the fill",
+                OtpRules.shouldEndFill("com.android.calculator2", 99, null, true,
+                        Collections.singletonList("482917"), Collections.emptyList(), appFill, NOW + 1000));
+        assertFalse("Calculator screenshot is NOT blocked when filled window is not on screen",
+                OtpRules.shouldBlockScreenshot("com.android.calculator2", 99, null, true,
+                        Collections.singletonList("482917"), Collections.emptyList(), appFill, NOW + 1000));
         assertTrue("ends when filled app moved past OTP screen",
                 OtpRules.shouldEndFill("com.example.app", 7, null, true,
                         Collections.singletonList("Welcome back"), Collections.emptyList(), appFill, NOW + 1000));
-        assertTrue("ends when Calculator comes to front",
-                OtpRules.shouldEndFill("com.android.calculator2", 99, null, true,
-                        Collections.singletonList("482917"), Collections.emptyList(), appFill, NOW + 1000));
         assertTrue("ends when Chrome navigates to another site",
                 OtpRules.shouldEndFill("com.android.chrome", 5, "other.example", true,
                         Collections.singletonList("Home"), Collections.emptyList(), webFill, NOW + 1000));
+        assertTrue("ends when window is closed",
+                OtpRules.shouldEndFill("com.example.app", 7, null, false,
+                        Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), true, appFill, NOW + 1000));
         assertTrue("ends after 10 minutes",
                 OtpRules.shouldEndFill("com.example.app", 7, null, true,
                         Collections.singletonList(CODE), Collections.singletonList("4"), appFill, NOW + OtpCopy.WINDOW_MS + 1));
 
-        // OtpCopy.shouldBlockScreenshot expires active fill state automatically once screen leaves
+        // OtpCopy.shouldBlockScreenshot expires active fill state automatically once screen positively leaves
         long now = System.currentTimeMillis();
         OtpCopy.rememberFilled("com.example.app", 7, null, CODE, CODE, false, now);
         assertTrue(OtpCopy.hasActiveFill());

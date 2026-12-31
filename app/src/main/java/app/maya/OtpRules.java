@@ -64,43 +64,49 @@ final class OtpRules {
                     + "(?:(?:copy|fill|enter|use|type|put|paste|get|grab|read|insert|send)\\s+)?"
                     + "(?:in\\s+)?(?:the\\s+|my\\s+|that\\s+|this\\s+|any\\s+)?(?:otp|one[- ]time\\s+code|verification\\s+code|code)(?![\\p{L}])");
 
+    private static final String FILL_WORDS =
+            "(?:fill(?:\\s+in|\\s+out)?|auto[- ]?fill|use|enter|put(?:\\s+in)?|type(?:\\s+in)?|insert|input|apply)";
+
     private static final Pattern FILL_VERB = Pattern.compile(
-            "(?iu)(?<![\\p{L}])(?:fill(?:\\s+in|\\s+out)?|auto[- ]?fill|use|enter|put(?:\\s+in)?|type(?:\\s+in)?"
-                    + "|insert|input|apply|भरो|डालो|நிரப்பு|போடு)(?![\\p{L}])");
+            "(?iu)(?<![\\p{L}])(?:" + FILL_WORDS + "|भरो|डालो|நிரப்பு|போடு)(?![\\p{L}])");
 
     private static final Pattern COPY_ONLY_VERB = Pattern.compile(
-            "(?iu)(?<![\\p{L}])(?:(?:just|only)\\s+copy|copy\\s+only|copy\\s+(?:it\\s+)?(?:to|onto)\\s+(?:the\\s+)?clipboard"
-                    + "|don['\u2019]?t\\s+fill|do\\s+not\\s+fill|don['\u2019]?t\\s+type|do\\s+not\\s+type)(?![\\p{L}])");
+            "(?iu)(?<![\\p{L}])(?:(?:just|only)\\s+copy|copy\\s+only"
+                    + "|(?:copy|put)\\s+(?:(?:it|that|this|the\\s+\\w+|my\\s+\\w+)\\s+)?(?:to|onto|on|in)\\s+(?:the\\s+)?clipboard"
+                    + "|(?:don['\u2019]?t|do\\s+not)\\s+(?:auto[- ]?)?(?:fill|type|enter|put|insert))(?![\\p{L}])");
 
-    /** True only when the user's own words ask Maya for a one-time code (never page/message text). */
-    static boolean asksForCode(String ownWords) {
-        if (ownWords == null || ownWords.trim().isEmpty()) return false;
+    /** Clauses where the user says THEY will use/enter/fill the code themselves, or asks to copy it for that purpose. */
+    private static final Pattern SELF_FILL = Pattern.compile(
+            "(?iu)(?<![\\p{L}])(?:(?:i(?:\\s+(?:can|could|will|would|shall|should|may|might|want\\s+to|need\\s+to|have\\s+to|am\\s+going\\s+to))?"
+                    + "|i['\u2019](?:ll|d|m\\s+going\\s+to)|let\\s+me|for\\s+me\\s+to|so\\s+(?:that\\s+)?i(?:\\s+\\w+)?)"
+                    + "\\s+(?:(?:just|also|still|then)\\s+)?" + FILL_WORDS
+                    + "|" + FILL_WORDS + "\\s+(?:(?:it|that|this|the\\s+\\w+|my\\s+\\w+)(?:\\s+in|\\s+out)?\\s+)?myself"
+                    + "|copy\\b[^,;.]*?\\b(?:to|for|so)\\s+" + FILL_WORDS + ")(?![\\p{L}])");
+
+    /** Latest non-negated user message asking for a one-time code, with non-OTP phrases stripped; null if none. */
+    private static String latestCodeAsk(String ownWords) {
+        if (isBlank(ownWords)) return null;
         String[] messages = ownWords.split(SendRules.NEXT_MESSAGE + "|\\n");
         for (int k = messages.length - 1; k >= 0; k--) {
             String raw = messages[k] == null ? "" : messages[k].trim();
             if (raw.isEmpty()) continue;
             String stripped = NON_OTP_CODE.matcher(raw).replaceAll(" ");
             String withoutNeg = NO_CODE.matcher(stripped).replaceAll(" ; ");
-            if (CODE_ASK.matcher(withoutNeg).find()) return true;
-            if (!withoutNeg.equals(stripped)) return false;
+            if (CODE_ASK.matcher(withoutNeg).find()) return withoutNeg;
+            if (!withoutNeg.equals(stripped)) return null;
         }
-        return false;
+        return null;
     }
 
-    /** True when the user's own words ask Maya to use or fill in a code (not copy-only). */
+    static boolean asksForCode(String ownWords) {
+        return latestCodeAsk(ownWords) != null;
+    }
+
+    /** True only when the user's own words ask Maya to fill in, enter, put in or use the code for them. */
     static boolean asksToFill(String ownWords) {
-        if (!asksForCode(ownWords)) return false;
-        String[] messages = ownWords.split(SendRules.NEXT_MESSAGE + "|\\n");
-        for (int k = messages.length - 1; k >= 0; k--) {
-            String raw = messages[k] == null ? "" : messages[k].trim();
-            if (raw.isEmpty()) continue;
-            String stripped = NON_OTP_CODE.matcher(raw).replaceAll(" ");
-            String withoutNeg = NO_CODE.matcher(stripped).replaceAll(" ; ");
-            if (!CODE_ASK.matcher(withoutNeg).find()) continue;
-            if (COPY_ONLY_VERB.matcher(withoutNeg).find()) return false;
-            return FILL_VERB.matcher(withoutNeg).find();
-        }
-        return false;
+        String msg = latestCodeAsk(ownWords);
+        if (msg == null || COPY_ONLY_VERB.matcher(msg).find()) return false;
+        return FILL_VERB.matcher(SELF_FILL.matcher(msg).replaceAll(" ")).find();
     }
 
     // ------------------------------------------------------------------ 2. bank/payment/messaging copy-only & positive target match
@@ -304,11 +310,9 @@ final class OtpRules {
 
     // ------------------------------------------------------------------ 3. explicit code field & split-box detection
 
-    /** Pure-Java snapshot of one editable box on screen. */
     static final class Box {
-        final int index;
+        final int index, left, top, right, bottom, maxLen;
         final String viewId, className, hint, desc, label, autofillHint, text;
-        final int left, top, right, bottom, maxLen;
         final boolean focused, password, editable, enabled, visible, inWeb, multiLine;
 
         Box(int index, String viewId, String className, String hint, String desc, String text,
@@ -323,45 +327,22 @@ final class OtpRules {
             boolean focused, boolean password, boolean editable, boolean enabled, boolean visible, boolean inWeb,
             boolean multiLine) {
             this.index = index;
-            this.viewId = clean(viewId);
-            this.className = clean(className);
-            this.hint = clean(hint);
-            this.desc = clean(desc);
-            this.label = clean(label);
-            this.autofillHint = clean(autofillHint);
+            this.viewId = clean(viewId); this.className = clean(className);
+            this.hint = clean(hint); this.desc = clean(desc);
+            this.label = clean(label); this.autofillHint = clean(autofillHint);
             this.text = text;
-            this.left = left;
-            this.top = top;
-            this.right = right;
-            this.bottom = bottom;
-            this.maxLen = maxLen;
-            this.focused = focused;
-            this.password = password;
-            this.editable = editable;
-            this.enabled = enabled;
-            this.visible = visible;
-            this.inWeb = inWeb;
-            this.multiLine = multiLine;
+            this.left = left; this.top = top; this.right = right; this.bottom = bottom; this.maxLen = maxLen;
+            this.focused = focused; this.password = password; this.editable = editable;
+            this.enabled = enabled; this.visible = visible; this.inWeb = inWeb; this.multiLine = multiLine;
         }
 
-        int width() {
-            return Math.max(0, right - left);
-        }
-
-        int height() {
-            return Math.max(0, bottom - top);
-        }
-
-        int centerY() {
-            return (top + bottom) / 2;
-        }
+        int width() { return Math.max(0, right - left); }
+        int height() { return Math.max(0, bottom - top); }
+        int centerY() { return (top + bottom) / 2; }
 
         String labelText() {
             StringBuilder b = new StringBuilder();
-            if (viewId != null) b.append(viewId).append(' ');
-            if (hint != null) b.append(hint).append(' ');
-            if (desc != null) b.append(desc).append(' ');
-            if (label != null) b.append(label).append(' ');
+            for (String s : new String[]{viewId, hint, desc, label}) if (s != null) b.append(s).append(' ');
             return b.toString().trim();
         }
 
@@ -371,7 +352,6 @@ final class OtpRules {
         }
     }
 
-    /** Pure-Java snapshot of the app/site and code field(s) in front for card display and pre-type re-check. */
     static final class FillTarget {
         final String pkg, appName, site, pageTitle, screenText;
         final boolean inBrowser, readable, split;
@@ -380,10 +360,8 @@ final class OtpRules {
 
         FillTarget(String pkg, String appName, String site, String pageTitle, String screenText,
                    boolean inBrowser, boolean readable, int windowId, List<Box> boxes) {
-            this.pkg = clean(pkg);
-            this.appName = clean(appName);
-            this.site = clean(site);
-            this.pageTitle = clean(pageTitle);
+            this.pkg = clean(pkg); this.appName = clean(appName);
+            this.site = clean(site); this.pageTitle = clean(pageTitle);
             this.screenText = screenText == null ? "" : screenText;
             this.inBrowser = inBrowser;
             this.readable = readable && this.pkg != null;
@@ -392,33 +370,20 @@ final class OtpRules {
             this.split = this.boxes.size() > 1;
         }
 
-        boolean hasField() {
-            return readable && !boxes.isEmpty();
-        }
-
-        String destLabel() {
-            if (inBrowser) return site != null ? site : null;
-            return appName != null ? appName : pkg;
-        }
+        boolean hasField() { return readable && !boxes.isEmpty(); }
+        String destLabel() { return inBrowser ? site : (appName != null ? appName : pkg); }
 
         String fieldSignature() {
-            StringBuilder b = new StringBuilder();
-            b.append(windowId).append('|').append(split).append('|').append(boxes.size());
+            StringBuilder b = new StringBuilder().append(windowId).append('|').append(split).append('|').append(boxes.size());
             for (Box box : boxes) b.append('#').append(box.sig());
             return b.toString();
         }
 
-        /** True only when the exact same app (and site, if in a browser) and same code field(s) are still in front. */
         boolean sameTarget(FillTarget other) {
-            if (!readable || other == null || !other.readable) return false;
-            if (!eq(pkg, other.pkg) || inBrowser != other.inBrowser) return false;
-            if (inBrowser) {
-                if (site == null || other.site == null || !site.equalsIgnoreCase(other.site)) return false;
-            }
-            if (windowId != other.windowId || split != other.split || boxes.size() != other.boxes.size() || boxes.isEmpty()) {
-                return false;
-            }
-            return fieldSignature().equals(other.fieldSignature());
+            if (!readable || other == null || !other.readable || !eq(pkg, other.pkg) || inBrowser != other.inBrowser) return false;
+            if (inBrowser && (site == null || other.site == null || !site.equalsIgnoreCase(other.site))) return false;
+            return windowId == other.windowId && split == other.split && !boxes.isEmpty()
+                    && boxes.size() == other.boxes.size() && fieldSignature().equals(other.fieldSignature());
         }
     }
 
@@ -571,66 +536,120 @@ final class OtpRules {
     }
 
     static String fillCardText(String template, String sender, String destination) {
-        String from = clean(sender);
-        if (from == null) from = "a message";
-        String dest = clean(destination);
-        if (dest == null) dest = "this screen";
-        return String.format(Locale.ROOT, template, from, dest);
+        String from = clean(sender), dest = clean(destination);
+        return String.format(Locale.ROOT, template, from == null ? "a message" : from, dest == null ? "this screen" : dest);
     }
 
-    // ------------------------------------------------------------------ 4. screen-scoped post-fill redaction
+    // ------------------------------------------------------------------ 4. fail-closed per-(display, window) post-fill hiding
 
-    /** In-memory record of the last code Maya filled directly; ends when that screen leaves or after 10 minutes. */
-    static final class FilledState {
-        final String pkg;
+    static final class WindowSnap {
         final int windowId;
-        final String site;
-        final String rawCode;
-        final String compactCode;
+        final String pkg, site;
+        final boolean readable;
+        final List<String> visibleTexts, editableTexts;
+        final List<Box> boxes;
+
+        WindowSnap(int windowId, String pkg, String site, boolean readable,
+                   List<String> visibleTexts, List<String> editableTexts, List<Box> boxes) {
+            this.windowId = windowId;
+            this.pkg = clean(pkg);
+            this.site = clean(site);
+            this.readable = readable && this.pkg != null;
+            this.visibleTexts = visibleTexts == null ? Collections.<String>emptyList() : visibleTexts;
+            this.editableTexts = editableTexts == null ? Collections.<String>emptyList() : editableTexts;
+            this.boxes = boxes == null ? Collections.<Box>emptyList() : boxes;
+        }
+
+        static WindowSnap unreadable(int windowId, String pkg) {
+            return new WindowSnap(windowId, pkg, null, false, null, null, null);
+        }
+    }
+
+    static final class FilledState {
+        final int displayId, windowId;
+        final String pkg, site, rawCode, compactCode;
+        final Set<String> boxKeys;
         final boolean split;
         final long filledAt;
 
-        FilledState(String pkg, String rawCode, String typedCode, boolean split, long filledAt) {
-            this(pkg, -1, null, rawCode, typedCode, split, filledAt);
+        FilledState(String pkg, int windowId, String site, String rawCode, String typedCode, boolean split, long filledAt) {
+            this(0, windowId, pkg, site, Collections.<Box>emptyList(), rawCode, typedCode, split, filledAt);
         }
 
-        FilledState(String pkg, int windowId, String site, String rawCode, String typedCode, boolean split, long filledAt) {
-            this.pkg = clean(pkg);
-            this.windowId = windowId;
-            this.site = clean(site);
+        FilledState(int displayId, int windowId, String pkg, String site, Collection<Box> boxes,
+                    String rawCode, String typedCode, boolean split, long filledAt) {
+            this.displayId = displayId; this.windowId = windowId;
+            this.pkg = clean(pkg); this.site = clean(site);
             this.rawCode = rawCode == null ? "" : rawCode.trim();
             this.compactCode = typedCode == null ? "" : typedCode.trim();
-            this.split = split;
-            this.filledAt = filledAt;
+            this.split = split; this.filledAt = filledAt;
+            Set<String> keys = new HashSet<>();
+            if (boxes != null) for (Box b : boxes) if (b != null) {
+                if (b.viewId != null && !DISALLOWED_FIELD.matcher(b.viewId).find()) {
+                    keys.add("id:" + safe(b.className) + "|" + b.viewId);
+                    keys.add("vid:" + b.viewId);
+                }
+                if (!b.labelText().isEmpty() || b.autofillHint != null) keys.add("sig:" + b.sig());
+            }
+            this.boxKeys = keys.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(keys);
         }
 
         boolean active(long nowMs) {
-            return nowMs >= filledAt && nowMs - filledAt <= OtpCopy.WINDOW_MS
-                    && (!rawCode.isEmpty() || !compactCode.isEmpty());
+            return nowMs >= filledAt && nowMs - filledAt <= OtpCopy.WINDOW_MS && (!rawCode.isEmpty() || !compactCode.isEmpty());
         }
 
-        boolean matchesScreen(String currentPkg, int currentWindowId, String currentSite) {
-            if (!eq(clean(currentPkg), pkg)) return false;
-            if (windowId >= 0 && currentWindowId >= 0 && windowId != currentWindowId) return false;
-            if (site != null) {
-                if (currentSite == null || !site.equalsIgnoreCase(currentSite.trim())) return false;
-            }
-            return true;
+        boolean matchesWindow(int curDisplay, int curWindow, String curPkg, String curSite) {
+            if (displayId != curDisplay || (curPkg != null && !eq(clean(curPkg), pkg))) return false;
+            if (windowId >= 0 && curWindow >= 0 && windowId != curWindow) return false;
+            return site == null || curSite == null || site.equalsIgnoreCase(curSite.trim());
+        }
+
+        boolean matchesScreen(String curPkg, int curWindow, String curSite) {
+            return curPkg != null && matchesWindow(displayId, curWindow, curPkg, curSite);
+        }
+
+        boolean matchesBox(Box b) {
+            return b != null && (boxKeys.contains("sig:" + b.sig())
+                    || (b.viewId != null && boxKeys.contains("id:" + safe(b.className) + "|" + b.viewId)));
+        }
+
+        boolean hasViewId(String viewId) {
+            String id = clean(viewId);
+            return id != null && boxKeys.contains("vid:" + id);
         }
     }
 
-    /** Redacts the exact filled code only when looking at the same app and screen it was filled in. */
+    /** Hides the exact filled code, split digits, and masked last-digit reveals for one matching window. */
+    static String scrubText(String text, FilledState state, boolean editableValue) {
+        if (text == null || text.isEmpty() || state == null) return text;
+        if (editableValue) {
+            String t = text.trim();
+            if (state.split && t.length() == 1
+                    && (state.compactCode.indexOf(t.charAt(0)) >= 0 || Character.isDigit(t.charAt(0)))) {
+                return "[code hidden]";
+            }
+            if (isMaskedCodeReveal(t, state.compactCode)) return "[code hidden]";
+        }
+        return redactExact(text, state);
+    }
+
+    private static boolean isMaskedCodeReveal(String trimmed, String compact) {
+        if (compact == null || compact.isEmpty() || trimmed.length() < 2) return false;
+        String plain = trimmed.replaceAll("[\\s\\-]", "");
+        int i = 0;
+        while (i < plain.length() && "•●*·".indexOf(plain.charAt(i)) >= 0) i++;
+        String tail = plain.substring(i);
+        return i > 0 && !tail.isEmpty() && plain.length() <= compact.length() && compact.endsWith(tail);
+    }
+
     static String redactForScreen(String text, String currentPkg, int currentWindowId, String currentSite,
                                   FilledState state, long nowMs) {
         if (text == null || text.isEmpty() || state == null || !state.active(nowMs)) return text;
-        if (!state.matchesScreen(currentPkg, currentWindowId, currentSite)) return text;
-        return redactExact(text, state);
+        return state.matchesScreen(currentPkg, currentWindowId, currentSite) ? redactExact(text, state) : text;
     }
 
-    /** Exact-token redaction of the filled code (never touches unrelated longer numbers). */
     static String redact(String text, FilledState state, long nowMs) {
-        if (text == null || text.isEmpty() || state == null || !state.active(nowMs)) return text;
-        return redactExact(text, state);
+        return (text == null || text.isEmpty() || state == null || !state.active(nowMs)) ? text : redactExact(text, state);
     }
 
     private static String redactExact(String text, FilledState state) {
@@ -648,37 +667,24 @@ final class OtpRules {
         return out;
     }
 
-    /** True when a UI node's text should be hidden on the exact app/screen where the code was filled. */
     static boolean shouldHideNodeText(String nodePkg, int nodeWindowId, String currentSite,
                                       boolean editable, String nodeText, FilledState state, long nowMs) {
         if (state == null || !state.active(nowMs) || nodeText == null || nodeText.trim().isEmpty()) return false;
-        if (!state.matchesScreen(nodePkg, nodeWindowId, currentSite)) return false;
-        if (!nodeText.equals(redactExact(nodeText, state))) return true;
-        if (editable && state.split) {
-            String t = nodeText.trim();
-            if (t.length() == 1 && (state.compactCode.indexOf(t.charAt(0)) >= 0 || Character.isDigit(t.charAt(0)))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    static boolean shouldHideNodeText(String nodePkg, boolean editable, String nodeText, FilledState state, long nowMs) {
-        return shouldHideNodeText(nodePkg, -1, state == null ? null : state.site, editable, nodeText, state, nowMs);
+        return state.matchesScreen(nodePkg, nodeWindowId, currentSite)
+                && !nodeText.equals(scrubText(nodeText, state, editable));
     }
 
     /**
-     * Blocks screenshots, step pictures and live frames while the filled app/screen still shows the filled code
-     * (or its tree is unreadable on that app).
+     * Fail-closed check of whether a matching window still shows (or may show) the filled code:
+     * unreadable/capped trees, visible code digits, split digits, OR a code widget that takes text and reports none
+     * all count as showing the code.
      */
-    static boolean shouldBlockScreenshot(String frontPkg, int frontWindowId, String currentSite, boolean treeReadable,
-                                         List<String> visibleTexts, List<String> editableTexts,
-                                         FilledState state, long nowMs) {
-        if (state == null || !state.active(nowMs)) return false;
-        if (!eq(clean(frontPkg), state.pkg)) return false;
-        if (state.site != null && currentSite != null && !state.site.equalsIgnoreCase(currentSite.trim())) return false;
-        if (state.windowId >= 0 && frontWindowId >= 0 && state.windowId != frontWindowId) return false;
-        if (!treeReadable) return true;
+    static boolean windowShowsCode(FilledState state, String currentSite, boolean treeReadable,
+                                   List<String> visibleTexts, List<String> editableTexts, List<Box> pageBoxes) {
+        if (state == null) return false;
+        boolean differentSite = state.site != null && currentSite != null
+                && !state.site.equalsIgnoreCase(currentSite.trim());
+        if (!treeReadable) return !differentSite;
         if (visibleTexts != null) {
             for (String t : visibleTexts) {
                 if (t != null && !t.equals(redactExact(t, state))) return true;
@@ -686,41 +692,66 @@ final class OtpRules {
         }
         if (editableTexts != null) {
             for (String t : editableTexts) {
-                if (t == null) continue;
-                if (!t.equals(redactExact(t, state))) return true;
-                String trimmed = t.trim();
-                if (state.split && trimmed.length() == 1
-                        && (state.compactCode.indexOf(trimmed.charAt(0)) >= 0 || Character.isDigit(trimmed.charAt(0)))) {
-                    return true;
-                }
+                if (t != null && !t.equals(scrubText(t, state, true))) return true;
             }
         }
-        return false;
+        if (differentSite) return false;
+        return hasCodeWidgetOnPage(pageBoxes, state);
     }
 
-    static boolean shouldBlockScreenshot(String frontPkg, boolean treeReadable,
+    static boolean hasCodeWidgetOnPage(List<Box> pageBoxes, FilledState state) {
+        if (pageBoxes == null || pageBoxes.isEmpty()) return false;
+        List<Box> usable = new ArrayList<>(pageBoxes.size());
+        int matched = 0;
+        for (Box b : pageBoxes) {
+            if (b == null || !b.visible) continue;
+            if (state != null && state.matchesBox(b)) matched++;
+            if (b.editable && !b.multiLine) {
+                usable.add(b.enabled ? b : new Box(b.index, b.viewId, b.className, b.hint, b.desc, b.label,
+                        b.autofillHint, b.text, b.left, b.top, b.right, b.bottom, b.maxLen,
+                        b.focused, b.password, true, true, true, b.inWeb, false));
+            }
+        }
+        if (state != null && matched > 0 && (!state.split || matched >= 4)) return true;
+        return !selectCodeBoxes(usable, "", state == null ? 0 : state.compactCode.length()).isEmpty();
+    }
+
+    static boolean shouldBlockScreenshot(String frontPkg, int frontWindowId, String currentSite, boolean treeReadable,
+                                         List<String> visibleTexts, List<String> editableTexts, List<Box> pageBoxes,
+                                         FilledState state, long nowMs) {
+        return state != null && state.active(nowMs)
+                && state.matchesScreen(frontPkg, frontWindowId, currentSite)
+                && windowShowsCode(state, currentSite, treeReadable, visibleTexts, editableTexts, pageBoxes);
+    }
+
+    static boolean shouldBlockScreenshot(String frontPkg, int frontWindowId, String currentSite, boolean treeReadable,
                                          List<String> visibleTexts, List<String> editableTexts,
                                          FilledState state, long nowMs) {
-        return shouldBlockScreenshot(frontPkg, -1, state == null ? null : state.site, treeReadable,
-                visibleTexts, editableTexts, state, nowMs);
+        return shouldBlockScreenshot(frontPkg, frontWindowId, currentSite, treeReadable,
+                visibleTexts, editableTexts, Collections.<Box>emptyList(), state, nowMs);
     }
 
     /**
-     * True when the filled screen is gone (another non-Maya app is in front, browser navigated to another site,
-     * the filled window closed, or the app is readable without the filled code) or 10 minutes have elapsed.
+     * Positively true ONLY when 10 minutes passed, the window closed, or the same window is readable and shows
+     * another site or a page without that code field/widget and without the code. Another app in front, hidden URL bar,
+     * unknown site, or a code field reporting no text NEVER ends the fill.
      */
+    static boolean shouldEndFill(String frontPkg, int frontWindowId, String currentSite, boolean treeReadable,
+                                 List<String> visibleTexts, List<String> editableTexts, List<Box> pageBoxes,
+                                 boolean windowClosed, FilledState state, long nowMs) {
+        if (state == null) return false;
+        if (!state.active(nowMs) || windowClosed) return true;
+        String pkg = clean(frontPkg);
+        if (pkg == null || !eq(pkg, state.pkg)) return false;
+        if (state.windowId >= 0 && frontWindowId >= 0 && state.windowId != frontWindowId) return false;
+        return !windowShowsCode(state, currentSite, treeReadable, visibleTexts, editableTexts, pageBoxes);
+    }
+
     static boolean shouldEndFill(String frontPkg, int frontWindowId, String currentSite, boolean treeReadable,
                                  List<String> visibleTexts, List<String> editableTexts,
                                  FilledState state, long nowMs) {
-        if (state == null) return false;
-        if (!state.active(nowMs)) return true;
-        String pkg = clean(frontPkg);
-        if (pkg != null && !eq(pkg, state.pkg)) return true;
-        if (pkg == null) return false;
-        if (state.site != null && currentSite != null && !state.site.equalsIgnoreCase(currentSite.trim())) return true;
-        if (state.windowId >= 0 && frontWindowId >= 0 && state.windowId != frontWindowId) return true;
-        return treeReadable && !shouldBlockScreenshot(frontPkg, frontWindowId, currentSite, true,
-                visibleTexts, editableTexts, state, nowMs);
+        return shouldEndFill(frontPkg, frontWindowId, currentSite, treeReadable,
+                visibleTexts, editableTexts, Collections.<Box>emptyList(), false, state, nowMs);
     }
 
     private static Pattern spacedPattern(String compact) {
@@ -841,21 +872,8 @@ final class OtpRules {
 
     // ------------------------------------------------------------------ helpers
 
-    private static boolean isBlank(String s) {
-        return s == null || s.trim().isEmpty();
-    }
-
-    private static String clean(String s) {
-        if (s == null) return null;
-        String t = s.trim();
-        return t.isEmpty() ? null : t;
-    }
-
-    private static String safe(String s) {
-        return s == null ? "" : s;
-    }
-
-    private static boolean eq(String a, String b) {
-        return a == null ? b == null : a.equals(b);
-    }
+    private static boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }
+    private static String clean(String s) { return isBlank(s) ? null : s.trim(); }
+    private static String safe(String s) { return s == null ? "" : s; }
+    private static boolean eq(String a, String b) { return a == null ? b == null : a.equals(b); }
 }

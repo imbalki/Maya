@@ -75,8 +75,8 @@ final class OtpCopy {
     private static volatile String clipDigest;
     private static ClipboardManager.OnPrimaryClipChangedListener clipWatch;
 
-    /** In-memory state of the last directly filled code for post-fill redaction; never logged or persisted. */
-    private static volatile OtpRules.FilledState lastFilled;
+    /** Active directly-filled codes keyed by "displayId:windowId"; never logged or persisted. */
+    private static final Map<String, OtpRules.FilledState> activeFills = new ConcurrentHashMap<>();
     /** Codes seen recently (for 10-minute scam warning even after notification dismissal); never logged or persisted. */
     private static final Map<String, Long> recentSeenCodes = new ConcurrentHashMap<>();
     /** Kept screenshots known to show a code (keyed by chat|filename -> timestamp). */
@@ -85,14 +85,10 @@ final class OtpCopy {
     private static final long PENDING_PIC_TTL_MS = 15 * 60_000L;
 
     private static final class PendingPic {
-        final String targetPkg;
-        final String fileName;
+        final String targetPkg, fileName;
         final long atMs;
-
         PendingPic(String targetPkg, String fileName, long atMs) {
-            this.targetPkg = targetPkg;
-            this.fileName = fileName;
-            this.atMs = atMs;
+            this.targetPkg = targetPkg; this.fileName = fileName; this.atMs = atMs;
         }
     }
 
@@ -163,57 +159,24 @@ final class OtpCopy {
 
     static final class Hit {
         final long date;
-        final String service;
-        final String payment;
-        private final String code;
-        private final String body;
+        final String service, payment;
+        private final String code, body;
 
-        Hit(long date, String service, String payment, String code) {
-            this(date, service, payment, code, null);
-        }
-
+        Hit(long date, String service, String payment, String code) { this(date, service, payment, code, null); }
         Hit(long date, String service, String payment, String code, String body) {
-            this.date = date;
-            this.service = service;
-            this.payment = payment;
-            this.code = code;
-            this.body = body;
+            this.date = date; this.service = service; this.payment = payment; this.code = code; this.body = body;
         }
 
-        String bodyText() {
-            return body;
-        }
-
-        String codeDigits() {
-            return code;
-        }
-
-        @Override
-        public String toString() {
-            return service;
-        }
+        @Override public String toString() { return service; }
     }
 
     static final class Pick {
         final Hit one;
         final List<Hit> which;
-
-        private Pick(Hit one, List<Hit> which) {
-            this.one = one;
-            this.which = which;
-        }
-
-        static Pick none() {
-            return new Pick(null, null);
-        }
-
-        static Pick one(Hit h) {
-            return new Pick(h, null);
-        }
-
-        static Pick which(List<Hit> hits) {
-            return new Pick(null, hits);
-        }
+        private Pick(Hit one, List<Hit> which) { this.one = one; this.which = which; }
+        static Pick none() { return new Pick(null, null); }
+        static Pick one(Hit h) { return new Pick(h, null); }
+        static Pick which(List<Hit> hits) { return new Pick(null, hits); }
     }
 
     static String hide(String body) {
@@ -422,74 +385,142 @@ final class OtpCopy {
 
     // ------------------------------------------------------------------ post-fill redaction & recent codes
 
-    static void rememberFilled(String pkg, String rawCode, String typedCode, boolean split, long nowMs) {
-        rememberFilled(pkg, -1, null, rawCode, typedCode, split, nowMs);
+    private static String fillKey(int displayId, int windowId) { return displayId + ":" + windowId; }
+
+    private static void pruneFills(long nowMs) {
+        activeFills.entrySet().removeIf(e -> !e.getValue().active(nowMs));
     }
 
     static void rememberFilled(String pkg, int windowId, String site, String rawCode, String typedCode,
                                boolean split, long nowMs) {
-        lastFilled = new OtpRules.FilledState(pkg, windowId, site, rawCode, typedCode, split, nowMs);
+        rememberFilled(0, windowId, pkg, site, Collections.<OtpRules.Box>emptyList(), rawCode, typedCode, split, nowMs);
+    }
+
+    static void rememberFilled(int displayId, int windowId, String pkg, String site, List<OtpRules.Box> boxes,
+                               String rawCode, String typedCode, boolean split, long nowMs) {
+        pruneFills(nowMs);
+        activeFills.put(fillKey(displayId, windowId),
+                new OtpRules.FilledState(displayId, windowId, pkg, site, boxes, rawCode, typedCode, split, nowMs));
         rememberRecentCode(rawCode, nowMs);
         rememberRecentCode(typedCode, nowMs);
     }
 
-    static void forgetFilled() {
-        lastFilled = null;
+    static void forgetFilled() { activeFills.clear(); }
+    static void forgetWindow(int displayId, int windowId) { activeFills.remove(fillKey(displayId, windowId)); }
+    static void forgetDisplay(int displayId) { activeFills.entrySet().removeIf(e -> e.getValue().displayId == displayId); }
+
+    static void moveDisplay(int fromDisplay, int toDisplay) {
+        if (fromDisplay == toDisplay) return;
+        for (Map.Entry<String, OtpRules.FilledState> e : activeFills.entrySet()) {
+            OtpRules.FilledState s = e.getValue();
+            if (s.displayId == fromDisplay && activeFills.remove(e.getKey(), s)) {
+                activeFills.put(fillKey(toDisplay, -1), new OtpRules.FilledState(toDisplay, -1, s.pkg, s.site,
+                        Collections.<OtpRules.Box>emptyList(), s.rawCode, s.compactCode, s.split, s.filledAt));
+            }
+        }
     }
 
     static boolean hasActiveFill() {
-        OtpRules.FilledState s = lastFilled;
-        if (s == null) return false;
-        if (!s.active(System.currentTimeMillis())) {
-            lastFilled = null;
-            return false;
+        if (activeFills.isEmpty()) return false;
+        pruneFills(System.currentTimeMillis());
+        return !activeFills.isEmpty();
+    }
+
+    static boolean hasActiveFillOnDisplay(int displayId) {
+        return hasActiveFillOnDisplay(displayId, System.currentTimeMillis());
+    }
+
+    private static boolean hasActiveFillOnDisplay(int displayId, long nowMs) {
+        if (activeFills.isEmpty()) return false;
+        pruneFills(nowMs);
+        for (OtpRules.FilledState s : activeFills.values()) if (s.displayId == displayId) return true;
+        return false;
+    }
+
+    static boolean needsWindowInspection(int displayId, int windowId, String pkg) {
+        for (OtpRules.FilledState s : activeFills.values()) {
+            if (s.displayId == displayId && (s.windowId == windowId || (pkg != null && pkg.trim().equals(s.pkg)))) return true;
         }
-        return true;
+        return false;
+    }
+
+    static boolean matchesActiveBoxViewId(int displayId, String pkg, String viewId) {
+        if (viewId == null) return false;
+        for (OtpRules.FilledState s : activeFills.values()) {
+            if (s.displayId == displayId && (pkg == null || pkg.equals(s.pkg)) && s.hasViewId(viewId)) return true;
+        }
+        return false;
+    }
+
+    /** Single unified read gate for all screen/window/toast text reads. */
+    static String scrubRead(String text, int displayId, int windowId, String pkg, String site, boolean editableValue) {
+        return scrubRead(text, displayId, windowId, pkg, site, editableValue, System.currentTimeMillis());
+    }
+
+    static String scrubRead(String text, int displayId, int windowId, String pkg, String site,
+                            boolean editableValue, long nowMs) {
+        if (text == null || text.isEmpty() || activeFills.isEmpty()) return text;
+        pruneFills(nowMs);
+        String out = text;
+        for (OtpRules.FilledState s : activeFills.values()) {
+            if (s.matchesWindow(displayId, windowId, pkg, site)) out = OtpRules.scrubText(out, s, editableValue);
+        }
+        return out;
     }
 
     static String redactFilled(String text) {
-        return OtpRules.redact(text, lastFilled, System.currentTimeMillis());
+        if (text == null || text.isEmpty() || activeFills.isEmpty()) return text;
+        long now = System.currentTimeMillis();
+        pruneFills(now);
+        String out = text;
+        for (OtpRules.FilledState s : activeFills.values()) out = OtpRules.redact(out, s, now);
+        return out;
     }
 
-    static String redactFilledForScreen(String text, String pkg, int windowId, String site) {
-        return OtpRules.redactForScreen(text, pkg, windowId, site, lastFilled, System.currentTimeMillis());
-    }
-
-    static boolean shouldHideNodeText(String nodePkg, int windowId, String site, boolean editable, String nodeText) {
-        return OtpRules.shouldHideNodeText(nodePkg, windowId, site, editable, nodeText,
-                lastFilled, System.currentTimeMillis());
-    }
-
-    static boolean shouldHideNodeText(String nodePkg, boolean editable, String nodeText) {
-        return OtpRules.shouldHideNodeText(nodePkg, editable, nodeText, lastFilled, System.currentTimeMillis());
+    /** Single unified picture & window-state gate for a display (fails closed while an active filled window is on it). */
+    static boolean blocksDisplayPicture(int displayId, List<OtpRules.WindowSnap> windowsOnDisplay, long nowMs) {
+        if (!hasActiveFillOnDisplay(displayId, nowMs)) return false;
+        if (windowsOnDisplay == null) return true;
+        boolean blocked = false;
+        for (Map.Entry<String, OtpRules.FilledState> e : activeFills.entrySet()) {
+            OtpRules.FilledState s = e.getValue();
+            if (s.displayId != displayId) continue;
+            OtpRules.WindowSnap exact = null;
+            List<OtpRules.WindowSnap> samePkg = null;
+            for (OtpRules.WindowSnap w : windowsOnDisplay) {
+                if (w == null) continue;
+                if (!w.readable && w.pkg == null) {
+                    if (s.windowId < 0 || w.windowId == s.windowId) exact = w;
+                } else if (s.windowId >= 0 && w.windowId == s.windowId) {
+                    exact = w;
+                    break;
+                } else if (w.pkg != null && w.pkg.equals(s.pkg)) {
+                    if (s.windowId < 0) { exact = w; break; }
+                    if (samePkg == null) samePkg = new ArrayList<>(2);
+                    samePkg.add(w);
+                }
+            }
+            if (exact != null) {
+                if (exact.pkg != null && !exact.pkg.equals(s.pkg)) activeFills.remove(e.getKey(), s);
+                else if (OtpRules.windowShowsCode(s, exact.site, exact.readable, exact.visibleTexts, exact.editableTexts, exact.boxes)) blocked = true;
+                else activeFills.remove(e.getKey(), s);
+            } else if (samePkg != null) {
+                boolean anyShows = false;
+                for (OtpRules.WindowSnap w : samePkg) {
+                    anyShows |= OtpRules.windowShowsCode(s, w.site, w.readable, w.visibleTexts, w.editableTexts, w.boxes);
+                }
+                if (anyShows) blocked = true;
+                else activeFills.remove(e.getKey(), s);
+            }
+        }
+        return blocked;
     }
 
     static boolean shouldBlockScreenshot(String frontPkg, int windowId, String site, boolean treeReadable,
                                          List<String> visibleTexts, List<String> editableTexts) {
-        OtpRules.FilledState s = lastFilled;
-        if (s == null) return false;
-        long now = System.currentTimeMillis();
-        if (OtpRules.shouldEndFill(frontPkg, windowId, site, treeReadable, visibleTexts, editableTexts, s, now)) {
-            lastFilled = null;
-            return false;
-        }
-        return OtpRules.shouldBlockScreenshot(frontPkg, windowId, site, treeReadable, visibleTexts, editableTexts, s, now);
-    }
-
-    static boolean shouldBlockScreenshot(String frontPkg, boolean treeReadable,
-                                         List<String> visibleTexts, List<String> editableTexts) {
-        return shouldBlockScreenshot(frontPkg, -1, lastFilled == null ? null : lastFilled.site,
-                treeReadable, visibleTexts, editableTexts);
-    }
-
-    static void checkAndExpireFill(String frontPkg, int windowId, String site, boolean treeReadable,
-                                   List<String> visibleTexts, List<String> editableTexts) {
-        OtpRules.FilledState s = lastFilled;
-        if (s == null) return;
-        if (OtpRules.shouldEndFill(frontPkg, windowId, site, treeReadable, visibleTexts, editableTexts,
-                s, System.currentTimeMillis())) {
-            lastFilled = null;
-        }
+        if (frontPkg == null) return hasActiveFillOnDisplay(0);
+        return blocksDisplayPicture(0, Collections.singletonList(new OtpRules.WindowSnap(windowId, frontPkg, site,
+                treeReadable, visibleTexts, editableTexts, Collections.<OtpRules.Box>emptyList())), System.currentTimeMillis());
     }
 
     static void rememberRecentCode(String code, long nowMs) {
@@ -499,46 +530,34 @@ final class OtpCopy {
     }
 
     private static void rememberRecentHits(List<Hit> hits, long nowMs) {
-        if (hits == null) return;
-        for (Hit h : hits) if (h != null) rememberRecentCode(h.code, nowMs);
+        if (hits != null) for (Hit h : hits) if (h != null) rememberRecentCode(h.code, nowMs);
     }
 
-    static void forgetRecentCodes() {
-        recentSeenCodes.clear();
-    }
+    static void forgetRecentCodes() { recentSeenCodes.clear(); }
 
     private static void pruneRecent(long nowMs) {
-        for (Map.Entry<String, Long> e : recentSeenCodes.entrySet()) {
-            if (nowMs - e.getValue() > WINDOW_MS || nowMs < e.getValue()) {
-                recentSeenCodes.remove(e.getKey(), e.getValue());
-            }
+        recentSeenCodes.entrySet().removeIf(e -> nowMs - e.getValue() > WINDOW_MS || nowMs < e.getValue());
+    }
+
+    private static void addRowCodes(List<String[]> rows, long minTime, Set<String> out) {
+        if (rows == null) return;
+        for (String[] r : rows) {
+            if (r == null || r.length < 5 || num(r[0]) < minTime) continue;
+            String c = firstCode(r[4]);
+            if (c != null) out.add(c);
         }
     }
 
     /** Recent one-time codes from notifications Maya can see, alive SMS helper, and recent OtpCopy memory. */
     static List<String> recentCodes(MayaService svc) {
-        long now = System.currentTimeMillis();
+        long now = System.currentTimeMillis(), from = now - WINDOW_MS;
         pruneRecent(now);
         Set<String> out = new LinkedHashSet<>(recentSeenCodes.keySet());
         if (svc != null) {
-            List<String[]> notif = notificationRows(svc, now);
-            if (notif != null) {
-                for (String[] r : notif) {
-                    if (r == null || r.length < 5 || num(r[0]) < now - WINDOW_MS) continue;
-                    String c = firstCode(r[4]);
-                    if (c != null) out.add(c);
-                }
-            }
+            addRowCodes(notificationRows(svc, now), from, out);
             try {
                 if (Background.setUp(svc) && Background.alive(svc)) {
-                    List<String[]> sms = new PhoneTools(svc).inboxSms(now - WINDOW_MS, 15, new String[1]);
-                    if (sms != null) {
-                        for (String[] r : sms) {
-                            if (r == null || r.length < 5 || num(r[0]) < now - WINDOW_MS) continue;
-                            String c = firstCode(r[4]);
-                            if (c != null) out.add(c);
-                        }
-                    }
+                    addRowCodes(new PhoneTools(svc).inboxSms(from, 15, new String[1]), from, out);
                 }
             } catch (Exception ignored) {
             }
@@ -715,39 +734,26 @@ final class OtpCopy {
         return null;
     }
 
-    /**
-     * Fill-in flow when the user's own words asked to use or fill in the code.
-     * Bank/payment/unsure or missing/mismatched field stays copy-only with a one-line reason.
-     */
     private static String fillOrCopy(MayaService svc, FillDriver driver, Hit hit) throws Exception {
         String compact = hit.code == null ? "" : hit.code.replaceAll("[ -]", "");
         OtpRules.FillTarget target = driver.readTarget(compact.length());
         boolean money = target != null && target.pkg != null && driver.isMoneyApp(target.pkg);
         boolean messaging = target != null && target.pkg != null && driver.isMessagingApp(target.pkg);
         String reason = OtpRules.copyOnlyReason(target, hit.service, hit.body, money, messaging);
-        if (reason != null) {
-            String localized = localizedCopyOnlyReason(svc, reason);
-            String res = copyAfterCard(svc, hit, localized);
-            return COPIED.equals(res) ? localized + " " + res : res;
-        }
-        if (target == null || !target.hasField()) {
-            String res = copyAfterCard(svc, hit, OtpRules.REASON_NO_FIELD);
-            return COPIED.equals(res) ? OtpRules.REASON_NO_FIELD + " " + res : res;
-        }
+        if (reason != null) return copyWithReason(svc, hit, localizedCopyOnlyReason(svc, reason));
+        if (target == null || !target.hasField()) return copyWithReason(svc, hit, OtpRules.REASON_NO_FIELD);
         String toType = OtpRules.codeCharsForBoxes(hit.code, target.boxes.size(), target.split, target.screenText);
-        if (toType == null) {
-            String res = copyAfterCard(svc, hit, OtpRules.REASON_BOX_MISMATCH);
-            return COPIED.equals(res) ? OtpRules.REASON_BOX_MISMATCH + " " + res : res;
-        }
+        if (toType == null) return copyWithReason(svc, hit, OtpRules.REASON_BOX_MISMATCH);
         String card = OtpRules.fillCardText(svc.getString(R.string.card_otp_fill), hit.service, target.destLabel());
-        List<String> options = new ArrayList<>();
-        options.add(svc.getString(R.string.card_just_this_time));
-        options.add(svc.getString(R.string.card_no));
+        String yes = svc.getString(R.string.card_just_this_time);
         MayaCards.next(MayaCards.Action.QUESTION);
-        String t = svc.askQuestion(card, options, false, null);
-        String said = quoted(t);
-        if (!said.equals(svc.getString(R.string.card_just_this_time))) return NOT_FILLED;
-        return driver.fillDirect(target, hit.code, toType, hit.service, hit.body);
+        String t = svc.askQuestion(card, java.util.Arrays.asList(yes, svc.getString(R.string.card_no)), false, null);
+        return quoted(t).equals(yes) ? driver.fillDirect(target, hit.code, toType, hit.service, hit.body) : NOT_FILLED;
+    }
+
+    private static String copyWithReason(MayaService svc, Hit hit, String why) throws Exception {
+        String res = copyAfterCard(svc, hit, why);
+        return COPIED.equals(res) ? why + " " + res : res;
     }
 
     private static String localizedCopyOnlyReason(MayaService svc, String reason) {
@@ -761,13 +767,11 @@ final class OtpCopy {
     }
 
     private static String copyAfterCard(MayaService svc, Hit hit, String copyOnlyReason) throws Exception {
-        List<String> options = new ArrayList<>();
-        options.add(svc.getString(R.string.card_just_this_time));
-        options.add(svc.getString(R.string.card_no));
+        String yes = svc.getString(R.string.card_just_this_time);
         MayaCards.next(MayaCards.Action.QUESTION);
-        String t = svc.askQuestion(cardText(hit, copyOnlyReason), options, false, null);
-        String said = quoted(t);
-        if (!said.equals(svc.getString(R.string.card_just_this_time))) return NOT_COPIED;
+        String t = svc.askQuestion(cardText(hit, copyOnlyReason),
+                java.util.Arrays.asList(yes, svc.getString(R.string.card_no)), false, null);
+        if (!quoted(t).equals(yes)) return NOT_COPIED;
         String err = putClip(svc, hit.code);
         return err == null ? COPIED : "Couldn't copy: " + err;
     }

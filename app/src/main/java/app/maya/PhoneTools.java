@@ -1023,7 +1023,7 @@ final class PhoneTools {
         for (String[] r : rows) {
             long type = num(r[2]);
             boolean sent = type > android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX; // (or a draft, failed, on its way)
-            String body = hideCodes(r[4], codes);
+            String body = OtpCopy.redactFilled(hideCodes(r[4], codes));
             if (body != null && body.length() > 1000) body = body.substring(0, 1000) + "…";
             b.append("- ").append(when.format(new Date(num(r[0])))).append(sent ? " · to " : " · from ")
                     .append(r[3]).append(num(r[1]) == 0 && !sent ? " · unread" : "")
