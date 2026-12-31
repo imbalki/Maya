@@ -64,6 +64,7 @@ final class Bubble implements ChatHub.Listener {
 
     private final MayaService svc;
     private final Context winCtx;
+    private Context uiCtx;
     private final WindowManager wm;
     private final Vibrator vibrator;
     /** Maya's chat look for the floating chat (MayaChatStyle, never Buddy's shared palette). */
@@ -76,11 +77,15 @@ final class Bubble implements ChatHub.Listener {
     private final Rect appliedScreen = new Rect();
     private float appliedFontScale = -1f;
     private int appliedDensityDpi = -1;
-    private final Runnable settleConfigCheck = this::syncConfiguration;
+    private float appliedMayaScale = -1f;
+    private int appliedOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
+    private int pendingOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
+    private boolean syncingConfig;
+    private android.view.ViewTreeObserver.OnGlobalLayoutListener fitHeightListener;
     private final android.content.ComponentCallbacks windowCallbacks = new android.content.ComponentCallbacks() {
         @Override
         public void onConfigurationChanged(android.content.res.Configuration newConfig) {
-            Bubble.this.onConfigurationChanged();
+            Bubble.this.onConfigurationChanged(newConfig);
         }
 
         @Override
@@ -471,9 +476,10 @@ final class Bubble implements ChatHub.Listener {
             @Override
             protected void onConfigurationChanged(android.content.res.Configuration newConfig) {
                 super.onConfigurationChanged(newConfig);
-                Bubble.this.onConfigurationChanged();
+                Bubble.this.onConfigurationChanged(newConfig);
             }
         };
+        refreshUiCtx(null, currentFontScale(null), currentDensityDpi(null));
         st = MayaChatStyle.of(svc);
         buildCollapsed();
         buildPanel();
@@ -528,7 +534,10 @@ final class Bubble implements ChatHub.Listener {
             CodexLive.removeUi(liveUi);
             liveUi = null;
         }
-        if (root != null) root.removeCallbacks(settleConfigCheck);
+        if (root != null && fitHeightListener != null) {
+            root.getViewTreeObserver().removeOnGlobalLayoutListener(fitHeightListener);
+            fitHeightListener = null;
+        }
         if (arcs != null) {
             try {
                 wm.removeView(arcs);
@@ -636,7 +645,7 @@ final class Bubble implements ChatHub.Listener {
         pill = new TextView(svc);
         pill.setTextDirection(Ui.contentTextDirection(svc)); // (not the anchor's RTL layout: ".1,200 = 25 × 48" bug)
         pill.setTextColor(st.text);
-        st.size(pill, winCtx, 13f);
+        st.size(pill, uiCtx(), 13f);
         pill.setTypeface(st.sans(svc, 500));
         pill.setMaxWidth(dp(250));
         pill.setMaxLines(2); // status lines are often longer than one line
@@ -682,7 +691,7 @@ final class Bubble implements ChatHub.Listener {
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));
         titles.setOnClickListener(v -> toggleSessionList());
-        header = MayaLook.heading(winCtx, st.look, "Maya", 19f);
+        header = MayaLook.heading(uiCtx(), st.look, "Maya", 19f);
         header.setSingleLine(true);
         header.setEllipsize(TextUtils.TruncateAt.END);
         header.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ms_expand_more, 0);
@@ -788,7 +797,7 @@ final class Bubble implements ChatHub.Listener {
         android.widget.ProgressBar spinner = Ui.spinner(svc, 16);
         spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(st.accent));
         strip.addView(spinner);
-        stripText = st.text(svc, "", 13f, 400, st.text);
+        stripText = st.text(uiCtx(), "", 13f, 400, st.text);
         stripText.setMaxLines(2); // (the engine's progress: how far, the time left and the speed)
         stripText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         stripText.setFontFeatureSettings("tnum");
@@ -882,14 +891,14 @@ final class Bubble implements ChatHub.Listener {
         confirmCard.setOrientation(LinearLayout.VERTICAL);
         confirmCard.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
         confirmCard.setBackground(rounded(st.card, 18, Theme.withAlpha(st.accent, 0x73), 1));
-        cardShell = new CardViews.Shell(winCtx, st, () -> panel.cardInnerCap());
+        cardShell = new CardViews.Shell(uiCtx(), st, () -> panel.cardInnerCap());
         confirmCard.addView(cardShell.view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout cardBody = cardShell.body;
         confirmLabel = new TextView(svc);
         confirmLabel.setText(R.string.card_label_approval);
         confirmLabel.setLetterSpacing(0.06f);
-        st.size(confirmLabel, winCtx, 12f);
+        st.size(confirmLabel, uiCtx(), 12f);
         confirmLabel.setTextColor(st.accentText);
         confirmLabel.setTypeface(st.sans(svc, 600));
         // a card on its own has no header with the panel's X: its own one hides the panel, the card waits in the pill
@@ -902,12 +911,12 @@ final class Bubble implements ChatHub.Listener {
         cardBody.addView(labelRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         confirmText = new TextView(svc);
-        st.field(confirmText, winCtx, 14f, 400, st.text, st.text2);
+        st.field(confirmText, uiCtx(), 14f, 400, st.text, st.text2);
         confirmText.setPaddingRelative(0, dp(6), 0, dp(10));
         cardBody.addView(confirmText, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         // a question's answers, packed once on card build (two short choices side by side, order kept)
-        cardChoices = new CardViews.Choices(winCtx, dp(6), dp(6), false);
+        cardChoices = new CardViews.Choices(uiCtx(), dp(6), dp(6), false);
         cardChoices.view.setVisibility(View.GONE);
         cardBody.addView(cardChoices.view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -917,7 +926,7 @@ final class Bubble implements ChatHub.Listener {
         heardRow.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
         heardRow.setBackground(rounded(st.card2, 14, Theme.withAlpha(st.accent, 0x40), 1));
         heardLabel = new TextView(svc);
-        st.field(heardLabel, winCtx, 14f, 400, st.text, st.text2);
+        st.field(heardLabel, uiCtx(), 14f, 400, st.text, st.text2);
         heardLabel.setPaddingRelative(0, 0, 0, dp(6));
         heardRow.addView(heardLabel, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -950,7 +959,7 @@ final class Bubble implements ChatHub.Listener {
         countdownRow.addView(countdownBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(6)));
         countdownText = new TextView(svc);
         countdownText.setTextColor(st.muted);
-        st.size(countdownText, winCtx, 12f);
+        st.size(countdownText, uiCtx(), 12f);
         countdownText.setTypeface(st.sans(svc, 500));
         countdownText.setPaddingRelative(0, dp(6), 0, 0);
         countdownRow.addView(countdownText);
@@ -1051,7 +1060,7 @@ final class Bubble implements ChatHub.Listener {
         field.onImages(this::pasteImages); // from the keyboard's clipboard, say (issue #6)
         input = field;
         input.setHint(svc.getString(R.string.chat_input_hint, "Maya")); // (the chat's, once it is loaded: paintHint)
-        st.field(input, winCtx, 15f, 400, st.text, st.text2);
+        st.field(input, uiCtx(), 15f, 400, st.text, st.text2);
         input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
@@ -1305,6 +1314,7 @@ final class Bubble implements ChatHub.Listener {
         });
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             applyIme(insets);
+            syncConfiguration(null);
             return insets;
         });
     }
@@ -1551,97 +1561,228 @@ final class Bubble implements ChatHub.Listener {
      * panel is made to end just above the navigation bar.
      */
     private void fitPanelHeight() {
-        root.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+        if (fitHeightListener != null) {
+            root.getViewTreeObserver().removeOnGlobalLayoutListener(fitHeightListener);
+        }
+        fitHeightListener = new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
             @Override
             public void onGlobalLayout() {
                 root.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                if (fitHeightListener == this) fitHeightListener = null;
                 if (!expanded || cardOnly) return; // a card on its own takes the room it needs
                 int[] loc = new int[2];
                 root.getLocationOnScreen(loc);
                 int h = Math.max(dp(220), usable().bottom - dp(8) - loc[1]);
                 if (Math.abs(h - lp.height) <= 1) return;
                 lp.height = h;
-                wm.updateViewLayout(root, lp);
+                try {
+                    wm.updateViewLayout(root, lp);
+                } catch (Exception ignored) {
+                }
             }
-        });
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(fitHeightListener);
     }
 
-    private float currentFontScale() {
-        return winCtx.getResources().getConfiguration().fontScale;
+    private Context uiCtx() {
+        return uiCtx != null ? uiCtx : svc;
     }
 
-    private int currentDensityDpi() {
-        return winCtx.getResources().getConfiguration().densityDpi;
+    private void refreshUiCtx(android.content.res.Configuration incoming, float fs, int dpi) {
+        android.content.res.Configuration base = new android.content.res.Configuration(
+                incoming != null ? incoming : svc.getResources().getConfiguration());
+        if (fs > 0f) base.fontScale = fs;
+        if (dpi > 0) base.densityDpi = dpi;
+        try {
+            uiCtx = svc.createConfigurationContext(base);
+        } catch (Throwable ignored) {
+            uiCtx = svc;
+        }
+    }
+
+    /**
+     * Resolves the screen size in pixels immediately on rotation: prefers real display bounds when present, and
+     * rotates them to match pendingOrientation whenever WindowMetrics/Display still report the previous axis.
+     */
+    static int[] resolveScreenSize(int wmW, int wmH, int realW, int realH, int pendingOrientation) {
+        int w = realW > 0 && realH > 0 ? realW : wmW;
+        int h = realW > 0 && realH > 0 ? realH : wmH;
+        if (w <= 0 || h <= 0) return new int[]{Math.max(1, w), Math.max(1, h)};
+        if (pendingOrientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && w < h) {
+            return new int[]{h, w};
+        }
+        if (pendingOrientation == android.content.res.Configuration.ORIENTATION_PORTRAIT && w > h) {
+            return new int[]{h, w};
+        }
+        return new int[]{w, h};
+    }
+
+    /**
+     * Resolves the usable screen rect (excluding system bars and cutout) immediately on rotation, falling back to
+     * safe top/bottom bar padding until WindowMetrics flips to the new axis and delivers the new insets.
+     */
+    static int[] resolveUsableRect(int wmW, int wmH, int inL, int inT, int inR, int inB,
+                                   int realW, int realH, int pendingOrientation, int fallbackInsetPx) {
+        int[] sc = resolveScreenSize(wmW, wmH, realW, realH, pendingOrientation);
+        int w = sc[0], h = sc[1];
+        boolean wmMatchesAxis = wmW > 0 && wmH > 0 && (wmW > wmH) == (w > h);
+        if (wmMatchesAxis) {
+            int left = Math.max(0, inL);
+            int top = Math.max(0, inT);
+            int right = Math.max(left + 1, w - Math.max(0, inR));
+            int bottom = Math.max(top + 1, h - Math.max(0, inB));
+            return new int[]{left, top, right, bottom};
+        }
+        int pad = Math.max(0, fallbackInsetPx);
+        int cap = Math.min(pad, Math.max(0, h / 4));
+        int bottom = Math.max(cap + 1, h - cap);
+        return new int[]{0, cap, Math.max(1, w), bottom};
+    }
+
+    /** Picks the freshest fontScale across incoming Configuration, service resources, and overlay WindowContext. */
+    static float resolveFontScale(float applied, float incoming, float svcScale, float winScale) {
+        if (incoming > 0f) return incoming;
+        if (applied > 0f) {
+            if (svcScale > 0f && Float.compare(svcScale, applied) != 0) return svcScale;
+            if (winScale > 0f && Float.compare(winScale, applied) != 0) return winScale;
+        }
+        return svcScale > 0f ? svcScale : winScale > 0f ? winScale : 1f;
+    }
+
+    /** Picks the freshest densityDpi across incoming Configuration, service resources, and overlay WindowContext. */
+    static int resolveDensityDpi(int applied, int incoming, int svcDpi, int winDpi) {
+        if (incoming > 0) return incoming;
+        if (applied > 0) {
+            if (svcDpi > 0 && svcDpi != applied) return svcDpi;
+            if (winDpi > 0 && winDpi != applied) return winDpi;
+        }
+        return svcDpi > 0 ? svcDpi : winDpi > 0 ? winDpi : 0;
+    }
+
+    private static int axisOrientation(Rect r) {
+        if (r == null || r.width() <= 0 || r.height() <= 0) {
+            return android.content.res.Configuration.ORIENTATION_UNDEFINED;
+        }
+        return r.width() > r.height()
+                ? android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                : android.content.res.Configuration.ORIENTATION_PORTRAIT;
+    }
+
+    private float currentFontScale(android.content.res.Configuration incoming) {
+        float inc = incoming == null ? 0f : incoming.fontScale;
+        float svcFs = svc.getResources().getConfiguration().fontScale;
+        float winFs = winCtx.getResources().getConfiguration().fontScale;
+        return resolveFontScale(appliedFontScale, inc, svcFs, winFs);
+    }
+
+    private int currentDensityDpi(android.content.res.Configuration incoming) {
+        int inc = incoming == null ? 0 : incoming.densityDpi;
+        int svcDpi = svc.getResources().getConfiguration().densityDpi;
+        int winDpi = winCtx.getResources().getConfiguration().densityDpi;
+        return resolveDensityDpi(appliedDensityDpi, inc, svcDpi, winDpi);
     }
 
     private void snapshotAppliedConfig() {
-        appliedUsable.set(usable());
-        appliedScreen.set(screen());
-        appliedFontScale = currentFontScale();
-        appliedDensityDpi = currentDensityDpi();
+        Rect us = usable();
+        Rect sc = screen();
+        appliedUsable.set(us);
+        appliedScreen.set(sc);
+        appliedOrientation = axisOrientation(sc);
+        appliedFontScale = currentFontScale(null);
+        appliedDensityDpi = currentDensityDpi(null);
+        appliedMayaScale = MayaLook.style(svc).scale;
     }
 
-    /** Rotation, screen size or font changed: lay out the bubble anew now and recheck once window insets settle. */
+    /** Rotation, screen size or font changed: lay out or restyle the bubble immediately for the next layout pass. */
     void onConfigurationChanged() {
+        onConfigurationChanged(null);
+    }
+
+    void onConfigurationChanged(android.content.res.Configuration newConfig) {
         if (root == null || removed) return;
-        syncConfiguration();
-        root.removeCallbacks(settleConfigCheck);
-        root.postDelayed(settleConfigCheck, 120);
-        root.postDelayed(settleConfigCheck, 350);
+        syncConfiguration(newConfig);
     }
 
     /** The screen rotated: size the panel (or place the bubble) for the new orientation. */
     void onRotated() {
-        onConfigurationChanged();
+        onConfigurationChanged(null);
     }
 
-    private void syncConfiguration() {
-        if (root == null || removed) return;
-        Rect us = usable();
-        Rect sc = screen();
-        float fs = currentFontScale();
-        int dpi = currentDensityDpi();
-        boolean styleChanged = themeDirty || Float.compare(fs, appliedFontScale) != 0 || dpi != appliedDensityDpi;
-        boolean boundsChanged = !us.equals(appliedUsable) || !sc.equals(appliedScreen);
-        if (!styleChanged && !boundsChanged) return;
-        appliedUsable.set(us);
-        appliedScreen.set(sc);
-        appliedFontScale = fs;
-        appliedDensityDpi = dpi;
-        if (boundsChanged) {
-            imeTop = 0;
-            imeFloating = false;
-            keyboardDue = 0;
-            questionTyping.reset();
-            root.removeCallbacks(keyboardLate);
-            if (controlStrip != null) controlStrip.onRotated();
-        }
-        if (styleChanged) {
-            restyle();
-            return;
-        }
-        if (cardChoices != null && pendingConfirm != null && asking) {
-            cardChoices.repackNow(cardChoiceWidthGuess());
-        }
-        if (expanded) {
-            placePanel(); // compact's chat heads are for portrait only
-            applyExpandedParams();
-            fitKeyboard();
-        } else {
-            applyCollapsedParams();
-        }
+    private void syncConfiguration(android.content.res.Configuration newConfig) {
+        if (root == null || removed || syncingConfig) return;
+        syncingConfig = true;
         try {
-            wm.updateViewLayout(root, lp);
-        } catch (Exception ignored) {
-        }
-        updateThumb();
-        if (expanded) {
-            fitPanelHeight();
-            if (cardShell != null) {
-                cardShell.recheckCap();
-                root.post(cardShell::sync);
+            if (newConfig != null) {
+                int ori = newConfig.orientation;
+                if ((ori == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                        || ori == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+                        && ori != appliedOrientation) {
+                    pendingOrientation = ori;
+                }
             }
-            if (!cardShownHere()) scrollToEnd();
+            Rect real = realDisplayBounds();
+            Rect wmBounds = new Rect(wm.getCurrentWindowMetrics().getBounds());
+            if (pendingOrientation != android.content.res.Configuration.ORIENTATION_UNDEFINED) {
+                int liveOri = axisOrientation(real != null ? real : wmBounds);
+                if (liveOri == pendingOrientation) {
+                    pendingOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
+                }
+            }
+            Rect us = usable();
+            Rect sc = screen();
+            float fs = currentFontScale(newConfig);
+            int dpi = currentDensityDpi(newConfig);
+            float mayaScale = MayaLook.style(svc).scale;
+            boolean styleChanged = themeDirty
+                    || Float.compare(fs, appliedFontScale) != 0
+                    || dpi != appliedDensityDpi
+                    || Float.compare(mayaScale, appliedMayaScale) != 0;
+            boolean boundsChanged = !us.equals(appliedUsable) || !sc.equals(appliedScreen);
+            if (!styleChanged && !boundsChanged) return;
+            appliedUsable.set(us);
+            appliedScreen.set(sc);
+            appliedOrientation = axisOrientation(sc);
+            appliedFontScale = fs;
+            appliedDensityDpi = dpi;
+            appliedMayaScale = mayaScale;
+            if (boundsChanged) {
+                imeTop = 0;
+                imeFloating = false;
+                keyboardDue = 0;
+                questionTyping.reset();
+                root.removeCallbacks(keyboardLate);
+                if (controlStrip != null) controlStrip.onRotated();
+            }
+            if (styleChanged) {
+                refreshUiCtx(newConfig, fs, dpi);
+                restyle();
+                return;
+            }
+            if (cardChoices != null && pendingConfirm != null && asking) {
+                cardChoices.repackNow(cardChoiceWidthGuess());
+            }
+            if (expanded) {
+                placePanel(); // compact's chat heads are for portrait only
+                applyExpandedParams();
+                fitKeyboard();
+            } else {
+                applyCollapsedParams();
+            }
+            try {
+                wm.updateViewLayout(root, lp);
+            } catch (Exception ignored) {
+            }
+            updateThumb();
+            if (expanded) {
+                fitPanelHeight();
+                if (cardShell != null) {
+                    cardShell.recheckCap();
+                    root.post(cardShell::sync);
+                }
+                if (!cardShownHere()) scrollToEnd();
+            }
+        } finally {
+            syncingConfig = false;
         }
     }
 
@@ -1752,20 +1893,23 @@ final class Bubble implements ChatHub.Listener {
         wm.updateViewLayout(root, lp);
         applyEnabled();
         popIn();
-        if (themeDirty) restyle();
+        if (themeDirty) syncConfiguration(null);
     }
 
     private boolean themeDirty;
 
     /** Appearance changed: rebuild the panel in place (preserving any open card or typed draft). */
     void applyTheme() {
+        applyTheme(null);
+    }
+
+    void applyTheme(android.content.res.Configuration newConfig) {
         themeDirty = true;
-        if (root != null && !removed) restyle();
+        if (root != null && !removed) syncConfiguration(newConfig);
     }
 
     private void restyle() {
         themeDirty = false;
-        snapshotAppliedConfig();
         st = MayaChatStyle.of(svc);
         // The mic's recording pauses (its words still coming land in the new box) and comes back in the new panel;
         // the old panel's own listening (its bar goes with it) ends; any other (a chat's, talk, a card's) goes on
@@ -1782,7 +1926,7 @@ final class Bubble implements ChatHub.Listener {
         quoting.set(quoted);
         if (manualMic.active()) manualMic.reshow();
         pill.setTextColor(st.text);
-        st.size(pill, winCtx, 13f);
+        st.size(pill, uiCtx(), 13f);
         pill.setTypeface(st.sans(svc, 500));
         pill.setBackground(rounded(st.bg, 18, st.accent, 1));
         if (thumb != null) thumb.restyle();
@@ -1805,6 +1949,10 @@ final class Bubble implements ChatHub.Listener {
             } catch (Exception ignored) {
             }
             fitPanelHeight();
+            if (cardShell != null) {
+                cardShell.recheckCap();
+                root.post(cardShell::sync);
+            }
         } else if (root != null) {
             applyCollapsedParams();
             try {
@@ -3443,7 +3591,7 @@ final class Bubble implements ChatHub.Listener {
         col.setPaddingRelative(dp(14), 0, 0, 0);
         LinearLayout first = new LinearLayout(svc);
         first.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.single(st.title(svc, ses.label(), 15f));
+        TextView title = Ui.single(st.title(uiCtx(), ses.label(), 15f));
         first.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         if (ses.pinned && !ses.archived) {
             ImageView pin = Ui.icon(svc, R.drawable.ms_push_pin, st.muted, 14);
@@ -3459,7 +3607,7 @@ final class Bubble implements ChatHub.Listener {
             cp.setMarginStart(dp(8));
             first.addView(clock, cp);
         }
-        TextView time = st.monoText(svc, MainActivity.ago(ses.updated), 12f, st.muted);
+        TextView time = st.monoText(uiCtx(), MainActivity.ago(ses.updated), 12f, st.muted);
         time.setPaddingRelative(dp(8), 0, 0, 0);
         first.addView(time);
         if (ses.unread) {
@@ -3469,7 +3617,7 @@ final class Bubble implements ChatHub.Listener {
         }
         col.addView(first, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView meta = Ui.single(st.text(svc, "", 12f, 400, st.text2));
+        TextView meta = Ui.single(st.text(uiCtx(), "", 12f, 400, st.text2));
         android.text.SpannableStringBuilder mb = new android.text.SpannableStringBuilder(Account.nameOf(ses.backend) + " · ");
         int ms = mb.length();
         mb.append(Models.shownModel(ses).toLowerCase(Ui.locale(svc)));
@@ -3478,7 +3626,7 @@ final class Bubble implements ChatHub.Listener {
         meta.setPaddingRelative(0, dp(2), 0, 0);
         col.addView(meta);
         if (ses.running) {
-            TextView s = Ui.single(st.monoText(svc, waitingIn(ses) ? svc.getString(R.string.main_chat_waiting)
+            TextView s = Ui.single(st.monoText(uiCtx(), waitingIn(ses) ? svc.getString(R.string.main_chat_waiting)
                     : ses.status.isEmpty() ? svc.getString(R.string.main_chat_working) : ses.status, 12f, st.accentText));
             s.setPaddingRelative(0, dp(4), 0, dp(6));
             col.addView(s);
@@ -3494,7 +3642,7 @@ final class Bubble implements ChatHub.Listener {
                 }
             }
             if (!last.isEmpty()) {
-                TextView l = st.text(svc, last, 14f, 400, st.text2);
+                TextView l = st.text(uiCtx(), last, 14f, 400, st.text2);
                 l.setLineSpacing(0, 1.1f);
                 l.setMaxLines(2);
                 l.setEllipsize(TextUtils.TruncateAt.END);
@@ -4994,7 +5142,7 @@ final class Bubble implements ChatHub.Listener {
                     root.postDelayed(bgHide, BG_PILL_MS - (t - bgAt) + 50);
                 }
             } else bgShown = null;
-            st.size(pill, winCtx, small ? 11f : 13f);
+            st.size(pill, uiCtx(), small ? 11f : 13f);
             pill.setPaddingRelative(dp(small ? 9 : 12), dp(small ? 4 : 8), dp(small ? 9 : 12), dp(small ? 4 : 8));
             pill.setMaxWidth(dp(small ? 170 : 250));
             pill.setMaxLines(small ? 1 : 2);
@@ -5950,7 +6098,7 @@ final class Bubble implements ChatHub.Listener {
      * with in a box over it. As wide as the panel lets it (the panel isn't measured while folded).
      */
     private View userBubble(String text) {
-        return st.userBubble(svc, text, 0, this::collapse, tv -> {
+        return st.userBubble(uiCtx(), text, 0, this::collapse, tv -> {
             Ui.linkifyForService(tv, this::collapse);
             tv.setLinkTextColor(st.accentText);
         });
@@ -6022,7 +6170,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** A reply's text (or the text between its tables): Markdown, links tappable, a long press copies it. */
     private TextView replyText(String text) {
-        TextView tv = st.text(svc, text, 15f, 400, st.text);
+        TextView tv = st.text(uiCtx(), text, 15f, 400, st.text);
         CharSequence md = Ui.markdown(text, this::collapse, st); // **bold**, lists, `code`, [text](url) as a link…
         tv.setText(md);
         tv.setLineSpacing(0, 1.25f);
@@ -6245,7 +6393,7 @@ final class Bubble implements ChatHub.Listener {
         b.setText(label);
         b.setAllCaps(false);
         b.setTextColor(st.muted);
-        st.size(b, winCtx, 13f);
+        st.size(b, uiCtx(), 13f);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setMinHeight(0);
@@ -6266,7 +6414,7 @@ final class Bubble implements ChatHub.Listener {
         b.setAllCaps(false);
         b.setTextColor(st.text);
         b.setTypeface(st.sans(svc, 600));
-        st.size(b, winCtx, 16f);
+        st.size(b, uiCtx(), 16f);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
         b.setPaddingRelative(dp(16), dp(10), dp(16), dp(10));
@@ -6308,8 +6456,9 @@ final class Bubble implements ChatHub.Listener {
     private Rect screen() {
         Rect b = new Rect(wm.getCurrentWindowMetrics().getBounds());
         Rect real = realDisplayBounds();
-        if (real != null && (b.width() != real.width() || b.height() != real.height())) return real;
-        return b;
+        int[] sz = resolveScreenSize(b.width(), b.height(),
+                real == null ? 0 : real.width(), real == null ? 0 : real.height(), pendingOrientation);
+        return new Rect(0, 0, sz[0], sz[1]);
     }
 
     /** Navigation with Back/Home/Recents buttons (3- or 2-button), not gestures: the bar is a full button row. */
@@ -6326,30 +6475,13 @@ final class Bubble implements ChatHub.Listener {
         android.graphics.Insets in = m.getWindowInsets().getInsetsIgnoringVisibility(
                 android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
         Rect real = realDisplayBounds();
-        if (real != null && (b.width() != real.width() || b.height() != real.height())) {
-            Rect r = new Rect(real);
-            boolean sameAxis = (b.width() > b.height()) == (real.width() > real.height());
-            if (sameAxis) {
-                r.left += in.left;
-                r.top += in.top;
-                r.right -= in.right;
-                r.bottom -= in.bottom;
-            } else {
-                r.top += dp(24);
-                r.bottom -= dp(24);
-            }
-            return r;
-        }
-        Rect r = new Rect(b);
-        r.left += in.left;
-        r.top += in.top;
-        r.right -= in.right;
-        r.bottom -= in.bottom;
-        return r;
+        int[] u = resolveUsableRect(b.width(), b.height(), in.left, in.top, in.right, in.bottom,
+                real == null ? 0 : real.width(), real == null ? 0 : real.height(), pendingOrientation, dp(24));
+        return new Rect(u[0], u[1], u[2], u[3]);
     }
 
     private int dp(int v) {
-        return Math.round(v * winCtx.getResources().getDisplayMetrics().density);
+        return Math.round(v * uiCtx().getResources().getDisplayMetrics().density);
     }
 
     private static String clip(String s, int n) {

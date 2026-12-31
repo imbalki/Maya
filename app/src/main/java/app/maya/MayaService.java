@@ -788,12 +788,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         boolean themed = Theme.load(this);
         if (handBackBar != null) handBackBar.rebuild(); // (another text size or shape of the screen too)
         orientation = newConfig.orientation;
-        main.post(() -> {
-            if (bubble != null) {
-                if (themed) bubble.applyTheme();
-                else bubble.onConfigurationChanged();
-            }
-        });
+        if (bubble != null) {
+            if (themed) bubble.applyTheme(newConfig);
+            else bubble.onConfigurationChanged(newConfig);
+        }
     }
 
     // ---------------------------------------- Claude / Antigravity sign-in (built-in Linux)

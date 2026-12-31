@@ -326,4 +326,73 @@ public class SmoothFixesTest {
         assertTrue("fitKeyboard restores choices when IME closes externally with nothing typed",
                 fitKb.contains("questionTyping.onKeyboardState(") && fitKb.contains("endChange()"));
     }
+
+    // ---------------------------------------------------------------- Point 5: Rotation and live font scale
+
+    @Test
+    public void point5RotationFitsImmediatelyWithoutSettleTimersAndFontScaleUpdatesLive() throws Exception {
+        // 1. Even when WindowMetrics and Display.getRealSize still report portrait (1080x2400) right when
+        //    onConfigurationChanged(LANDSCAPE) arrives, resolveScreenSize/resolveUsableRect immediately return landscape!
+        int[] landScreen = Bubble.resolveScreenSize(1080, 2400, 1080, 2400,
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE);
+        assertEquals(2400, landScreen[0]);
+        assertEquals(1080, landScreen[1]);
+
+        int[] landUsableEarly = Bubble.resolveUsableRect(1080, 2400, 0, 84, 0, 126, 1080, 2400,
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE, 72);
+        assertEquals("landscape width immediately available", 2400, landUsableEarly[2] - landUsableEarly[0]);
+        assertEquals("landscape height uses safe inset estimate until WindowMetrics flips",
+                1080 - 144, landUsableEarly[3] - landUsableEarly[1]);
+
+        // Once WindowMetrics flips to landscape and delivers exact rotated insets, usable uses exact insets.
+        int[] landUsableSettled = Bubble.resolveUsableRect(2400, 1080, 84, 60, 126, 48, 2400, 1080,
+                android.content.res.Configuration.ORIENTATION_UNDEFINED, 72);
+        assertEquals(84, landUsableSettled[0]);
+        assertEquals(60, landUsableSettled[1]);
+        assertEquals(2400 - 126, landUsableSettled[2]);
+        assertEquals(1080 - 48, landUsableSettled[3]);
+
+        // Rotating back to portrait while metrics still report landscape flips back immediately.
+        int[] portScreen = Bubble.resolveScreenSize(2400, 1080, 2400, 1080,
+                android.content.res.Configuration.ORIENTATION_PORTRAIT);
+        assertEquals(1080, portScreen[0]);
+        assertEquals(2400, portScreen[1]);
+
+        // If Display already flipped to landscape before onConfigurationChanged (pendingOrientation=UNDEFINED), keep it.
+        int[] displayFirst = Bubble.resolveScreenSize(1080, 2400, 2400, 1080,
+                android.content.res.Configuration.ORIENTATION_UNDEFINED);
+        assertEquals(2400, displayFirst[0]);
+        assertEquals(1080, displayFirst[1]);
+
+        // 2. Font scale and density pick up incoming Configuration or service changes even when winCtx lags behind.
+        assertEquals("incoming fontScale wins immediately even if winCtx still reports 1.0",
+                1.5f, Bubble.resolveFontScale(1.0f, 1.5f, 1.5f, 1.0f), 0.0001f);
+        assertEquals("service fontScale change detected even when incoming is 0 and winCtx lags",
+                1.3f, Bubble.resolveFontScale(1.0f, 0f, 1.3f, 1.0f), 0.0001f);
+        assertEquals("winCtx fontScale change detected when service lags",
+                1.4f, Bubble.resolveFontScale(1.0f, 0f, 1.0f, 1.4f), 0.0001f);
+        assertEquals("incoming densityDpi wins immediately",
+                480, Bubble.resolveDensityDpi(420, 480, 480, 420));
+        assertEquals("service densityDpi change detected when winCtx lags",
+                480, Bubble.resolveDensityDpi(420, 0, 480, 420));
+
+        // 3. Wiring: no settleConfigCheck timers, OnApplyWindowInsets triggers syncConfiguration,
+        //    MayaService delivers newConfig synchronously without main.post delay, and uiCtx tracks fontScale.
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertFalse("arbitrary settleConfigCheck timers removed", bubble.contains("settleConfigCheck"));
+        assertTrue("newConfig passed into onConfigurationChanged(Configuration)",
+                bubble.contains("void onConfigurationChanged(android.content.res.Configuration newConfig)"));
+        assertTrue("window insets trigger syncConfiguration for exact rotated insets",
+                bubble.contains("applyIme(insets);\n            syncConfiguration(null);"));
+        assertTrue("uiCtx created via createConfigurationContext so font-size updates apply live",
+                bubble.contains("createConfigurationContext("));
+
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        String svcConfig = svc.substring(svc.indexOf("public void onConfigurationChanged("),
+                svc.indexOf("private final Runnable codeWatch"));
+        assertTrue("MayaService passes newConfig directly to Bubble without main.post delay",
+                svcConfig.contains("bubble.onConfigurationChanged(newConfig)")
+                        && svcConfig.contains("bubble.applyTheme(newConfig)")
+                        && !svcConfig.contains("main.post("));
+    }
 }
