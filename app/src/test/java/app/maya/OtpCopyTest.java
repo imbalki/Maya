@@ -233,7 +233,7 @@ public class OtpCopyTest {
     @Test
     public void stillSameClearsOnlyTheSameCode() {
         OtpCopy.rememberClip(AMAZON);
-        assertTrue(OtpCopy.stillSame(null));
+        assertFalse(OtpCopy.stillSame(null));
         assertTrue(OtpCopy.held());
         assertTrue(OtpCopy.stillSame(AMAZON));
         assertTrue(OtpCopy.held());

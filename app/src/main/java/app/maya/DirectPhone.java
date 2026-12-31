@@ -375,17 +375,24 @@ final class DirectPhone implements DirectRules.Phone {
     }
 
     @Override
+    public boolean hasCode(String text) {
+        return OtpCopy.textHasCode(svc, text);
+    }
+
+    @Override
     public DirectRules.Answer card(SendRules.Channel ch, DirectRules.Target t, String text, DirectRules.Went earlier) throws InterruptedException {
         List<DirectRules.Target> about = java.util.Collections.singletonList(t);
         boolean call = ch == SendRules.Channel.CALL;
+        boolean codeWarn = !call && hasCode(text);
         String before = earlier == DirectRules.Went.OUT ? svc.getString(R.string.maya_direct_again) + "\n"
                 : earlier == DirectRules.Went.UNSURE ? svc.getString(R.string.maya_direct_maybe) + "\n" : "";
         String question = call ? svc.getString(R.string.maya_contact_card_call, who(t))
                 : before + svc.getString(R.string.maya_direct_card, who(t), text);
+        if (codeWarn) question = OtpRules.withScamWarning(svc.getString(R.string.card_otp_scam_warning), question);
         List<String> options = new ArrayList<>();
         List<DirectRules.Pick> picks = new ArrayList<>();
         add(options, picks, R.string.maya_contact_this_time, DirectRules.Pick.THIS_TIME);
-        if (DirectRules.offersAlways(DirectRules.ASK_EVERY_MESSAGE, ch, t)) {
+        if (!codeWarn && DirectRules.offersAlways(DirectRules.ASK_EVERY_MESSAGE, ch, t)) {
             add(options, picks, R.string.maya_contact_always_this, DirectRules.Pick.ALWAYS);
         }
         if (!call) add(options, picks, R.string.maya_direct_change, DirectRules.Pick.CHANGE);
