@@ -348,6 +348,44 @@ try {
     }
     check("normal use made no /notes?account calls", accountCalls === callsBefore);
   }
+
+  // 8. Storage ask hint before first shop websearch: returned once, never twice, never on ordinary web searches.
+  {
+    const prevReads = process.env.MAYA_PAGE_READS, prevShop = process.env.MAYA_SHOPPING;
+    const mod = await import("../maya-opencode-notes.js?storage=" + Date.now());
+    let bfn;
+    await mod.default.setup({
+      tool: { hook(name, fn) { if (name === "execute.before") bfn = fn; } },
+      session: { async get() { return { parentID: "" }; } },
+    });
+    let storageCalls = 0;
+    setFetch(async (url) => {
+      if (String(url).includes("storage")) {
+        storageCalls++;
+        return respond(200, "Ask storage once with buttons before searching.");
+      }
+      return respond(200, "");
+    });
+    // Ordinary web search (no MAYA_SHOPPING): zero /notes?storage calls and no error.
+    delete process.env.MAYA_PAGE_READS;
+    delete process.env.MAYA_SHOPPING;
+    let err = "";
+    try { await bfn({ tool: "websearch", input: { query: "weather today" } }); } catch (e) { err = e.message; }
+    check("ordinary web search makes no /notes?storage call", err === "" && storageCalls === 0);
+
+    // Shopping look-up: first websearch gets the storage hint once; second websearch goes through with no second call.
+    process.env.MAYA_PAGE_READS = "5";
+    process.env.MAYA_SHOPPING = "1";
+    err = "";
+    try { await bfn({ tool: "websearch", input: { query: "Nova X10 phone price" } }); } catch (e) { err = e.message; }
+    check("first shop websearch receives storage hint once", err.includes("Ask storage once") && storageCalls === 1);
+    err = "";
+    try { await bfn({ tool: "websearch", input: { query: "Nova X10 256GB price" } }); } catch (e) { err = e.message; }
+    check("second shop websearch proceeds without repeating storage check", err === "" && storageCalls === 1);
+
+    if (prevReads === undefined) delete process.env.MAYA_PAGE_READS; else process.env.MAYA_PAGE_READS = prevReads;
+    if (prevShop === undefined) delete process.env.MAYA_SHOPPING; else process.env.MAYA_SHOPPING = prevShop;
+  }
 } finally {
   globalThis.fetch = origFetch;
   if (origUrl === undefined) delete process.env.MAYA_NOTES_URL; else process.env.MAYA_NOTES_URL = origUrl;

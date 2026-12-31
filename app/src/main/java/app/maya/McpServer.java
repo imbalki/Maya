@@ -570,6 +570,9 @@ final class McpServer {
                 if ("reads".equals(query)) { // (has "keep looking" lifted the page reads?)
                     send(out, 200, "text/plain",
                             current && ChatHub.get(MayaApp.context()).wantsAllResults(chat) ? "lifted" : "");
+                } else if ("storage".equals(query)) { // (ask storage once before first shop search when missing)
+                    String hint = current ? ChatHub.get(MayaApp.context()).takeStorageHint(chat) : null;
+                    send(out, 200, "text/plain", hint == null ? "" : hint);
                 } else if ("account".equals(query)) { // (one-shot explicit account confirm for this run)
                     String target = new String(body, StandardCharsets.UTF_8);
                     send(out, 200, "text/plain",

@@ -321,7 +321,10 @@ final class Tools {
                         + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm. "
                         + "For a broad product request (like \"2 TB SSD\" or \"a fridge\"), before searching ask ONE question "
                         + "card with 2 to 4 tappable kinds that change the result (e.g. Inside the computer / Portable / Any), "
-                        + "only when the kinds really differ and the user did not say it; never a second question. An exact model is not asked about.",
+                        + "only when the kinds really differ and the user did not say it; never a second question. An exact model "
+                        + "is not asked about for product kind, but for a price look-up or buying a phone, tablet or laptop whose "
+                        + "storage was not named, ask ONE question with storage buttons before searching (if the user skips or "
+                        + "says any, carry on and say which size each price is for).",
                 props().put("question", strProp("The question, short and clear"))
                         .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
                                 + "how to answer is added."))
@@ -2586,6 +2589,10 @@ final class Tools {
             return openLocalHtml(url);
         }
         boolean mail = MailFlow.isMailto(url);
+        if (!mail && !SearchWatch.site(url).isEmpty()) {
+            String askStorage = ChatHub.get(svc).takeStorageHint(McpServer.CALLER_CHAT.get());
+            if (askStorage != null) return askStorage;
+        }
         String bgBlocked = backgroundScreenBlockMessage(background() && !mail,
                 mail ? "the mail app" : ShopPage.shopDisplayName(url, SearchWatch.site(url)));
         if (bgBlocked != null) return bgBlocked;
@@ -6574,10 +6581,12 @@ final class Tools {
      */
     private String readShopPage(String url) {
         if (ruleRun()) return "Could not be read: a notification rule's run does not read web pages.";
-        String host = Uri.parse(url == null ? "" : url).getHost();
-        svc.showActivity(svc.getString(R.string.hub_tool_web_fetch, host == null || host.isEmpty() ? String.valueOf(url) : host), null);
         String caller = McpServer.CALLER_CHAT.get();
         ChatHub hub = ChatHub.get(svc);
+        String askStorage = hub.takeStorageHint(caller);
+        if (askStorage != null) return askStorage;
+        String host = Uri.parse(url == null ? "" : url).getHost();
+        svc.showActivity(svc.getString(R.string.hub_tool_web_fetch, host == null || host.isEmpty() ? String.valueOf(url) : host), null);
         boolean browserAllowedOnce = hub.consumeShopBrowserAllow(caller, SearchWatch.site(url));
         AutoPause ap = svc.autoPauser();
         if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));

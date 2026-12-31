@@ -45,6 +45,11 @@ final class SearchWatch {
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
             + "shop's own page (sorted search pages first) before giving a price. Any price only seen in search "
             + "results must be called 'seen in search results, not checked', never 'cheapest'.";
+    /** Given once at the first shop search or page read when a phone, tablet or laptop model lacks storage. */
+    static final String STORAGE_ASK_HINT = "The user named a phone, tablet or laptop model without its storage size, "
+            + "and storage changes the price. Before searching or reading shops, call ask ONCE with 2 to 4 tappable "
+            + "storage buttons (including Any) — this rule counts for price look-ups as well as buying. If the user "
+            + "skips or says any, carry on and say which size each price is for.";
     /** One line under a shop or travel answer whose price was only seen in search results, not checked on a live page. */
     static final String UNCONFIRMED = "Seen in search results, not checked on the live page.";
     private static final Pattern CHEAPEST = Pattern.compile("(?iu)\\bcheapest\\b");
@@ -93,6 +98,77 @@ final class SearchWatch {
     private static final Pattern SEARCH_HOST = Pattern.compile("(?i)^(?:www\\.|m\\.)?(?:google\\.[a-z.]+|bing\\.com|"
             + "duckduckgo\\.com|search\\.yahoo\\.com|yahoo\\.com|yandex\\.[a-z.]+|search\\.brave\\.com|brave\\.com|"
             + "ecosia\\.org|startpage\\.com|baidu\\.com|qwant\\.com)$");
+    /** Storage already named by the user (capacity, RAM/storage pair, or explicit any/base/all). */
+    private static final Pattern STORAGE_SPEC = Pattern.compile("(?iu)"
+            + "(?:\\b(?:32|64|128|256|512)\\s*gb\\b"
+            + "|\\b[1-9](?:\\.\\d+)?\\s*tb\\b"
+            + "|\\b(?:4|6|8|12|16|18|24|32|36|48|64)\\s*(?:gb)?\\s*[/+]\\s*(?:64|128|256|512|1024)\\s*(?:gb)?\\b"
+            + "|\\b(?:64|128|256|512)\\s*(?:gb)?\\s*(?:storage|rom|ssd|variant|model|version)\\b"
+            + "|\\b(?:any|base|entry|smallest|lowest|cheapest|all)\\s+(?:storage|size|sizes|capacity|variant|variants)\\b"
+            + "|\\bany\\s+size\\b)");
+    /** Accessories and non-storage products around a device name (e.g. "iPhone 16 case", "MacBook charger"). */
+    private static final Pattern STORAGE_ACCESSORY = Pattern.compile("(?iu)\\b(?:"
+            + "cases?|covers?|chargers?|cables?|adapters?|screen\\s*(?:guards?|protectors?)|tempered\\s*glass|"
+            + "skins?|pouch(?:es)?|sleeves?|bags?|backpacks?|stands?|mounts?|docks?|hubs?|stylus(?:es)?|pencils?|"
+            + "pens?|keyboards?|m(?:ouse|ice)|batter(?:y|ies)|replacements?|repairs?|lens(?:es)?|tripods?|straps?|"
+            + "bands?|earbuds?|headphones?|buds|airpods?|watch(?:es)?|smartwatch(?:es)?|speakers?|power\\s*banks?|"
+            + "gimbals?)\\b");
+    /** Known phone, tablet and laptop model families whose price varies by storage. */
+    private static final Pattern STORAGE_DEVICE_FAMILY = Pattern.compile("(?iu)\\b(?:"
+            + "iphone(?:\\s+(?:\\d+[a-z]?|se|air|mini|pro|plus|max|e))?"
+            + "|galaxy\\s+(?:s\\d+|a\\d+|m\\d+|f\\d+|z\\s*(?:fold|flip)|note\\s*\\d+|tab\\s*[a-z0-9]+|book\\s*[a-z0-9]+)"
+            + "|s2[0-9](?:\\s*(?:ultra|plus|fe|edge))?"
+            + "|pixel\\s*(?:\\d+[a-z]?|fold|tablet)"
+            + "|oneplus\\s*(?:\\d+[a-z]?|nord\\b|open|pad\\b)"
+            + "|nord\\s*(?:ce\\s*\\d*|\\d+)"
+            + "|redmi\\s*(?:note\\s*\\d+|pad\\b|\\d+[a-z]?|[a-z]\\d+)"
+            + "|poco\\s*[a-z]\\d+"
+            + "|xiaomi\\s*(?:pad\\b|\\d+[a-z]?|[a-z]\\d+)"
+            + "|realme\\s*(?:narzo\\s*\\d*|gt\\s*\\d*|p\\d+|c\\d+|\\d+)"
+            + "|narzo\\s*\\d+"
+            + "|nothing\\s+phone(?:\\s*\\(?\\d+[a-z]?\\)?)?"
+            + "|cmf\\s+phone(?:\\s*\\d+)?"
+            + "|iqoo\\s*(?:neo\\s*\\d*|z\\d+|\\d+)"
+            + "|moto\\s*(?:g\\d+|e\\d+|edge\\s*\\d*|razr\\s*\\d*)"
+            + "|motorola\\s*(?:edge\\s*\\d*|razr\\s*\\d*|g\\d+)"
+            + "|vivo\\s*(?:v\\d+|x\\d+|t\\d+|y\\d+)"
+            + "|oppo\\s*(?:reno\\s*\\d+|find\\s*[a-z]?\\d+|f\\d+|a\\d+|k\\d+)"
+            + "|reno\\s*\\d+"
+            + "|honor\\s*(?:magic\\s*\\d*|\\d+)"
+            + "|xperia\\s*\\d+"
+            + "|zenfone\\s*\\d+"
+            + "|rog\\s+phone\\s*\\d*"
+            + "|ipad(?:\\s+(?:pro|air|mini|\\d+))?"
+            + "|lenovo\\s+tab\\s*[a-z0-9]+"
+            + "|surface\\s+(?:pro|go|laptop)(?:\\s*\\d+)?"
+            + "|macbook(?:\\s+(?:air|pro))?"
+            + "|thinkpad(?:\\s+[a-z0-9]+)?"
+            + "|ideapad(?:\\s+[a-z0-9]+)?"
+            + "|thinkbook(?:\\s+[a-z0-9]+)?"
+            + "|yoga\\s*(?:slim|pro|book|\\d+)"
+            + "|legion\\s*(?:pro|slim|\\d+)"
+            + "|dell\\s+(?:xps|inspiron|latitude|vostro|g\\d+)"
+            + "|xps\\s*\\d+"
+            + "|inspiron(?:\\s*\\d+)?"
+            + "|latitude\\s*\\d+"
+            + "|alienware(?:\\s*[a-z]\\d+)?"
+            + "|hp\\s+(?:spectre|envy|pavilion|omen|victus|elitebook|probook|aero)"
+            + "|spectre\\s*x?360"
+            + "|zenbook(?:\\s*[a-z0-9]+)?"
+            + "|vivobook(?:\\s*[a-z0-9]+)?"
+            + "|rog\\s+(?:strix|zephyrus|flow)"
+            + "|tuf\\s+(?:gaming|dash|a\\d+|f\\d+)"
+            + "|acer\\s+(?:swift|aspire|predator|nitro)"
+            + "|lg\\s+gram(?:\\s*\\d+)?"
+            + "|framework\\s+laptop(?:\\s*\\d+)?"
+            + ")\\b");
+    private static final Pattern GENERIC_DEVICE_NOUN = Pattern.compile(
+            "(?iu)\\b(?:phones?|smartphones?|tablets?|laptops?|notebooks?|ultrabooks?)\\b");
+    private static final Pattern BUDGET_OR_NET = Pattern.compile("(?iu)"
+            + "(?:(?:under|below|above|over|around|within|between|upto|up\\s+to)\\s+(?:₹|rs\\.?|inr|[$€£])?\\s*\\d[\\d,]*(?:\\s*k)?"
+            + "|(?:₹|rs\\.?|inr|[$€£])\\s*\\d[\\d,]*(?:\\s*k)?"
+            + "|\\b(?:5g|4g|3g|lte|wi-?fi)\\b)");
+    private static final Pattern MODEL_TOKEN = Pattern.compile("(?iu)\\b(?:[a-z]+\\d+[a-z0-9]*|\\d+[a-z]+|[a-z]{2,}\\s+\\d{1,2})\\b");
     /** A short reply that only says what the agent will do next is not an answer. */
     private static final Pattern NEXT_STEP = Pattern.compile("(?iu)"
             + "(?:^\\s*(?:let me|let's|i'?ll|i will|i'?m going to|i am going to|i'?m checking|i am checking"
@@ -102,11 +178,11 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, backgroundOnly, shopLookUpKind;
+    private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, backgroundOnly, shopLookUpKind, askStorage;
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
-    private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked;
+    private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked, storagePrompted;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
     /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
@@ -156,6 +232,32 @@ final class SearchWatch {
         this.travel = travel(q);
         this.backgroundOnly = ShopPage.backgroundOnly(q);
         this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !this.travel);
+        this.askStorage = !shopLookUp && !this.wantsAll && !this.keepLooking && needsStorageAsk(q);
+    }
+
+    /** True when the text already names a storage size (or says any/base/all storage). */
+    static boolean hasStorageSpecified(String text) {
+        return text != null && STORAGE_SPEC.matcher(text).find();
+    }
+
+    /**
+     * True when the user's words are a price look-up or shopping request naming a phone, tablet or laptop model
+     * without storage (never for ordinary web questions, travel, accessories, broad category asks, or when storage
+     * was already given).
+     */
+    static boolean needsStorageAsk(String request) {
+        if (request == null) return false;
+        String q = request.toLowerCase(Locale.ROOT).trim();
+        if (q.isEmpty() || travel(q) || saysKeepLooking(q)) return false;
+        if (!SHOP.matcher(q).find()) return false;
+        if (hasStorageSpecified(q)) return false;
+        if (STORAGE_ACCESSORY.matcher(q).find()) return false;
+        if (STORAGE_DEVICE_FAMILY.matcher(q).find()) return true;
+        if (GENERIC_DEVICE_NOUN.matcher(q).find()) {
+            String stripped = BUDGET_OR_NET.matcher(q).replaceAll(" ");
+            return MODEL_TOKEN.matcher(stripped).find();
+        }
+        return false;
     }
 
     /** Look-up plus send/open/etc: the look-up part is watched. A command that is only open/set is not. */
@@ -330,16 +432,29 @@ final class SearchWatch {
     }
 
     /**
-     * Before searching in a shopping look-up, at most ONE pre-search question card (for example broad product kinds)
-     * is allowed; a second pre-search question before any search runs is refused so the agent starts searching.
+     * Before searching in a shopping look-up, at most ONE pre-search question card (for example broad product kinds
+     * or missing device storage) is allowed; a second pre-search question before any search runs is refused so the
+     * agent starts searching.
      */
     synchronized String claimPreSearchAsk(boolean handsOn) {
+        if (!handsOn) storagePrompted = true;
         if (!(shop || (watch && !travel)) || searching || handsOn) return null;
         if (preSearchAsked) {
             return "You already asked one question before searching. Never ask a second question; start searching now with what the user answered.";
         }
         preSearchAsked = true;
         return null;
+    }
+
+    /**
+     * Returns {@link #STORAGE_ASK_HINT} at most once, at the first shop search or page read of a job whose request
+     * named a phone, tablet or laptop model without storage (and only if the AI has not already asked).
+     */
+    synchronized String takeStorageHint() {
+        if (!askStorage || storagePrompted || preSearchAsked || answered || keepLooking
+                || pageRead || !found.isEmpty() || !sites.isEmpty()) return null;
+        storagePrompted = true;
+        return STORAGE_ASK_HINT;
     }
 
     /** A web search or a page was opened: this request is really searching (not only acting in apps). */
@@ -397,6 +512,7 @@ final class SearchWatch {
     /** The user wrote something while the search runs (a note): "keep looking" stops the reminder. */
     synchronized void userSaid(String text) {
         if (saysKeepLooking(text)) keepLooking = true;
+        if (hasStorageSpecified(text)) storagePrompted = true;
     }
 
     /** Any reply used to count as the answer; kept for callers with no words. */

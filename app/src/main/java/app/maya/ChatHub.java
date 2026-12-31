@@ -4617,6 +4617,12 @@ final class ChatHub {
         return w == null ? null : w.claimPreSearchAsk(handsOn);
     }
 
+    /** Gives the AI the ask-storage instruction once before the first shop search or page read when storage is missing. */
+    String takeStorageHint(String chat) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        return w == null ? null : w.takeStorageHint();
+    }
+
     /** Handles {@code show_prices(items)} on this chat's search watch (any thread). */
     String showPrices(String chat, JSONArray items) {
         return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items);

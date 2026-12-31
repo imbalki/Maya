@@ -110,9 +110,35 @@ const PRICE = /(?:₹|\brs\.?|\binr\b|[$€£])\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?
 const SEARCH_HOST = /^(?:www\.|m\.)?(?:google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|yandex\.[a-z.]+|search\.brave\.com|brave\.com|ecosia\.org|startpage\.com|baidu\.com|qwant\.com)$/i;
 let saidFirst = false;
 let shopPages = 0;
+let storageChecked = false;
+
+function isWebSearch(tool) {
+  return tool === "websearch" || tool === "web_search";
+}
 
 function isWebFetch(tool) {
   return tool === "webfetch" || tool === "web_fetch";
+}
+
+function shouldCheckStorage(event) {
+  return !storageChecked && !!event && shoppingLookUp() && (isWebSearch(event.tool) || isWebFetch(event.tool));
+}
+
+async function checkStorageBeforeSearch() {
+  storageChecked = true;
+  const ep = endpoint();
+  if (!ep) return;
+  let hint = "";
+  try {
+    const res = await fetch(ep.url + (ep.url.includes("?") ? "&" : "?") + "storage", {
+      headers: { Authorization: "Bearer " + ep.token },
+      signal: timeout(3000),
+    });
+    if (res && res.ok) hint = (await res.text()).trim();
+  } catch (e) {
+    return;
+  }
+  if (hint) throw new Error(hint);
 }
 
 function isShopPageTool(tool) {
@@ -306,6 +332,7 @@ export default {
     try {
       await ctx.tool.hook("execute.before", async (event) => {
         if (needsAccountApproval(event)) await refuseUnlessAccountApproved(accountTarget(event));
+        if (shouldCheckStorage(event)) await checkStorageBeforeSearch();
         if (redirectShopWebfetch(event)) throw new Error(USE_SHOP_TOOL);
         try {
           limitPageRead(event);
