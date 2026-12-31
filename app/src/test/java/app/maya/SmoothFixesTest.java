@@ -172,8 +172,9 @@ public class SmoothFixesTest {
 
         // Wiring in MayaService.java: onAccessibilityEvent never calls getWindows/getRoot directly.
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
-        String onEvent = svc.substring(svc.indexOf("public void onAccessibilityEvent("),
-                svc.indexOf("private WindowSnapshot readWindowSnapshot()"));
+        int onEventStart = svc.indexOf("public void onAccessibilityEvent(");
+        int onEventEnd = svc.indexOf("/** Reads IME bounds", onEventStart);
+        String onEvent = svc.substring(onEventStart, onEventEnd);
         assertFalse("onAccessibilityEvent must not call getWindows on main thread", onEvent.contains("getWindows("));
         assertFalse("onAccessibilityEvent must not call getRoot on main thread", onEvent.contains("getRoot("));
         assertTrue("onAccessibilityEvent delegates to windowPoller", onEvent.contains("windowPoller.request()"));

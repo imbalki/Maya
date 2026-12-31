@@ -6098,10 +6098,12 @@ final class Bubble implements ChatHub.Listener {
      * with in a box over it. As wide as the panel lets it (the panel isn't measured while folded).
      */
     private View userBubble(String text) {
-        return st.userBubble(uiCtx(), text, 0, this::collapse, tv -> {
+        View v = st.userBubble(svc, text, 0, this::collapse, tv -> {
+            st.size(tv, uiCtx(), 17f);
             Ui.linkifyForService(tv, this::collapse);
             tv.setLinkTextColor(st.accentText);
         });
+        return v;
     }
 
     /**
