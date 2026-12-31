@@ -24,6 +24,27 @@ final class WaitingScreens {
         return mainShown || chatOnScreen || setupShown || activityShowsWaiting || taskShowsWaiting;
     }
 
+    /** Widened check including Home (which shows its own "Waiting for you" entry and running task Stop). */
+    static boolean listedInFront(boolean mainShown, boolean chatOnScreen, boolean setupShown,
+                                 boolean activityShowsWaiting, boolean taskShowsWaiting, boolean homeShown) {
+        return listedInFront(mainShown, chatOnScreen, setupShown, activityShowsWaiting, taskShowsWaiting) || homeShown;
+    }
+
+    /**
+     * On Maya screens that have no waiting UI of their own (You, Saved, Settings sub-screens, Activity's Planned/Done
+     * tabs, or another chat's Task/Chat screen), keep only the helper face reachable and hide the wide "Waiting for
+     * your answer" pill so it never covers buttons or text.
+     */
+    static boolean hideCollapsedPillInMaya(boolean inMayaScreen, boolean expanded, boolean cardUp,
+                                           boolean handsOn, boolean noteListening, boolean controlling) {
+        return inMayaScreen && !expanded && cardUp && !handsOn && !noteListening && !controlling;
+    }
+
+    /** Drops a Maya screen count kept over screen-off if unlocking did not resume any Maya screen. */
+    static boolean shouldClearStaleCountOnUnlock(boolean keptOverScreenOff, boolean anyMayaResumed) {
+        return keptOverScreenOff && !anyMayaResumed;
+    }
+
     /**
      * Whether an open card in the full chat hides the collapsed penguin: only when this chat itself shows the
      * waiting/pending card, never when another chat has a pending card.

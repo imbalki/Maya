@@ -1772,11 +1772,12 @@ final class Bubble implements ChatHub.Listener {
         boolean fullChatCardOpen = fullChat
                 && WaitingScreens.fullChatCardHidesBubble(((ChatActivity) Screen.current()).hasOpenCard(),
                         pendingConfirm != null, ((ChatActivity) Screen.current()).showsChat(cardChat));
-        boolean cardListed = pendingConfirm != null && (inMaya || fullChat) && waitingVisibleOnTop(cardChat);
+        boolean listed = waitingVisibleOnTop(cardChat);
+        boolean cardListed = pendingConfirm != null && listed;
         // (the assistant asked on the lock screen: it stays up there till that listening is done, issue #160)
         boolean show = talkLocked || (!locked && !(fullChatCardOpen && !expanded)
                 && (WaitingScreens.bubbleWanted(Prefs.bubbleEnabled(svc) || controlling,
-                        inMaya, fullChat, pendingConfirm != null, cardListed)
+                        inMaya, fullChat || listed, pendingConfirm != null, cardListed)
                 || expanded
                 || (liveNowShow && !liveOnOwnScreen) // live voice always lets the bubble end it
                 || (svc.paused() && !hiddenInPause) || talkListening)); // (it listens: it stays till that's done)
@@ -1787,6 +1788,8 @@ final class Bubble implements ChatHub.Listener {
         if (!show) {
             showDismissTarget(false);
             if (locked) stopTalk(); // locked while listening: its waves stayed on screen (issue #71)
+        } else if (!expanded && pendingConfirm != null) {
+            refreshStatus();
         }
         updateThumb();
         refreshControlStrip();
@@ -1814,8 +1817,10 @@ final class Bubble implements ChatHub.Listener {
                 || (chat != null && top instanceof ChatActivity && ((ChatActivity) top).showsChat(chat));
         boolean setupShown = top instanceof SetupActivity;
         boolean activityShows = top instanceof MayaActivityActivity && ((MayaActivityActivity) top).showsWaiting();
-        boolean taskShows = top instanceof MayaTaskActivity && ((MayaTaskActivity) top).showsWaitingFor(chat);
-        return WaitingScreens.listedInFront(mainShown, chatOnScreen, setupShown, activityShows, taskShows);
+        boolean taskShows = top instanceof MayaTaskActivity && (((MayaTaskActivity) top).showsWaitingFor(chat)
+                || (sessions != null && waitingIn(sessions.find(((MayaTaskActivity) top).taskChatId()))));
+        boolean homeShown = top instanceof MayaHomeActivity;
+        return WaitingScreens.listedInFront(mainShown, chatOnScreen, setupShown, activityShows, taskShows, homeShown);
     }
 
     /** An agent is operating the phone: show the bubble (even if hidden) in its "in control" state. */
@@ -1841,6 +1846,7 @@ final class Bubble implements ChatHub.Listener {
         if (locked == on) return;
         locked = on;
         applyEnabled();
+        if (!on) Screen.onUnlocked();
         boolean open = openUnlocked;
         openUnlocked = false;
         if (!on && open) {
@@ -4891,6 +4897,11 @@ final class Bubble implements ChatHub.Listener {
                 : svc.getString(asking ? R.string.bubble_pill_waiting_answer : R.string.bubble_pill_waiting_approval);
         // (its chat is in front: the card is there, and the label would cover what is being approved)
         if (pendingConfirm != null && !handsOn && hub.viewing(cardChat)) text = null;
+        // On Maya's own screens without a waiting UI, keep only the small face reachable without a covering pill label.
+        if (WaitingScreens.hideCollapsedPillInMaya(Screen.anyOpen() || Screen.current() != null,
+                expanded, pendingConfirm != null, handsOn, noteListening, controlling)) {
+            text = null;
+        }
         if (paused && pendingConfirm == null) {
             text = HandBack.taken() ? null : svc.getString(R.string.bubble_pill_paused); // (HandBackBar says it then)
         } else if (controlling && pendingConfirm == null) {
@@ -4993,8 +5004,9 @@ final class Bubble implements ChatHub.Listener {
      */
     private void refreshControlStrip() {
         if (controlStrip == null) return;
+        boolean fullChatInFront = Screen.current() instanceof ChatActivity;
         boolean on = controlling && pendingConfirm == null && !svc.paused() && !locked
-                && root != null && root.getVisibility() == View.VISIBLE;
+                && root != null && !removed && (root.getVisibility() == View.VISIBLE || !fullChatInFront);
         if (!on) {
             controlStrip.hide();
             return;

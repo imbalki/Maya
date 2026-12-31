@@ -338,6 +338,10 @@ public class MayaTaskActivity extends Activity {
         return cardChat != null && !chatId.isEmpty() && chatId.equals(cardChat.id);
     }
 
+    String taskChatId() {
+        return chatId;
+    }
+
     private void openWaitingCard() {
         if (!guard.tryAcquire()) return;
         try {

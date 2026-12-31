@@ -49,6 +49,8 @@ abstract class Screen extends Activity {
 
     /** The Maya screen in front right now (most recently resumed), or null. Main thread. */
     private static Activity front;
+    private static Runnable pendingBubble;
+    private static boolean keptOverScreenOff;
 
     static Activity current() {
         return front;
@@ -69,13 +71,18 @@ abstract class Screen extends Activity {
     }
 
     static void activityResumed(Activity a) {
-        if (a != null && COUNTED.containsKey(a)) front = a;
-        if (a instanceof ChatActivity) bubbleFollows(0); // it stays off the full chat (see Bubble.applyEnabled)
+        if (a != null && COUNTED.containsKey(a)) {
+            front = a;
+            keptOverScreenOff = false;
+            bubbleFollows(0);
+        }
     }
 
     static void activityPaused(Activity a) {
-        if (front == a) front = null;
-        if (a instanceof ChatActivity) bubbleFollows(300);
+        if (front == a) {
+            front = null;
+            bubbleFollows(300);
+        }
     }
 
     /**
@@ -86,6 +93,7 @@ abstract class Screen extends Activity {
     static void activityStarted(Activity a) {
         if (a == null || !fullScreen(a) || COUNTED.containsKey(a)) return; // (it stayed counted while the screen was off)
         COUNTED.put(a, Boolean.TRUE);
+        keptOverScreenOff = false;
         if (open++ == 0) bubbleFollows(0);
     }
 
@@ -95,8 +103,17 @@ abstract class Screen extends Activity {
         // the phone's screen went off with Maya in front: it is still the screen the user comes back to, and uncounted
         // the bubble would pop in over it at the unlock, before onStart counts it again
         android.os.PowerManager pm = a.getSystemService(android.os.PowerManager.class);
-        if (!a.isFinishing() && !a.isChangingConfigurations() && pm != null && !pm.isInteractive()) return;
+        if (!a.isFinishing() && !a.isChangingConfigurations() && pm != null && !pm.isInteractive()) {
+            keptOverScreenOff = true;
+            return;
+        }
         uncount(a);
+    }
+
+    /** Screen unlocked: if Maya stayed counted across screen-off and did not resume, drop the stale count. */
+    static void onUnlocked() {
+        if (!keptOverScreenOff || front != null) return;
+        bubbleFollows(300, true);
     }
 
     /** A Maya activity was destroyed (including one kept counted over a dark screen). */
@@ -111,6 +128,7 @@ abstract class Screen extends Activity {
         // Going from one of Maya's screens to the next needs no wait: the next one starts before this one stops.
         if (--open <= 0) {
             open = 0;
+            keptOverScreenOff = false;
             bubbleFollows(300);
         }
     }
@@ -129,10 +147,24 @@ abstract class Screen extends Activity {
     }
 
     private static void bubbleFollows(long ms) {
+        bubbleFollows(ms, false);
+    }
+
+    private static void bubbleFollows(long ms, boolean clearStale) {
         MayaService svc = MayaService.get();
-        if (svc != null) svc.mainHandler().postDelayed(() -> {
+        if (svc == null) return;
+        if (pendingBubble != null) svc.mainHandler().removeCallbacks(pendingBubble);
+        pendingBubble = () -> {
+            pendingBubble = null;
+            if (clearStale && WaitingScreens.shouldClearStaleCountOnUnlock(keptOverScreenOff, front != null)) {
+                COUNTED.clear();
+                open = 0;
+                keptOverScreenOff = false;
+            }
             if (MayaService.get() == svc) svc.applyBubbleSetting();
-        }, ms);
+        };
+        if (ms <= 0) svc.mainHandler().post(pendingBubble);
+        else svc.mainHandler().postDelayed(pendingBubble, ms);
     }
 
     /** Re-apply the theme in place (after a change made on this screen). */

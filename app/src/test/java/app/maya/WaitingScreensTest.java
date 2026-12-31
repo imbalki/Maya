@@ -55,4 +55,46 @@ public class WaitingScreensTest {
                 bubble.contains("WaitingScreens.fullChatCardHidesBubble(((ChatActivity) Screen.current()).hasOpenCard(),")
                         && bubble.contains("((ChatActivity) Screen.current()).showsChat(cardChat)"));
     }
+
+    @Test
+    public void smallHelperHidesOnHomeActivityTaskAndKeepsFaceOnlyWithoutPillOnOtherMayaScreens() throws Exception {
+        // Home shows "Waiting for you" and running task Stop -> hides small helper even before hadReply or bubbleHideInApp.
+        assertTrue("Home is listed in front", WaitingScreens.listedInFront(false, false, false, false, false, true));
+        assertFalse("Home hides small helper when a card waits",
+                WaitingScreens.bubbleWanted(true, false, true, true, true));
+        assertFalse("Home hides small helper when idle",
+                WaitingScreens.bubbleWanted(true, false, true, false, false));
+
+        // On Maya screens without a waiting UI (You, Saved, Settings sub-screens, Activity Planned/Done,
+        // or another chat's Task/Chat screen), cardListed is false so the helper face stays reachable,
+        // while the wide "Waiting for your answer" pill is hidden so it never covers buttons or text.
+        assertTrue("card stays reachable when screen does not list it",
+                WaitingScreens.bubbleWanted(true, true, false, true, false));
+        assertTrue("pill label hides on Maya screens when collapsed with a waiting card",
+                WaitingScreens.hideCollapsedPillInMaya(true, false, true, false, false, false));
+        assertFalse("pill label returns when leaving Maya to another app, home screen, or Recents",
+                WaitingScreens.hideCollapsedPillInMaya(false, false, true, false, false, false));
+        assertFalse("hands-on prompt keeps its pill",
+                WaitingScreens.hideCollapsedPillInMaya(true, false, true, true, false, false));
+        assertFalse("note dictation keeps its pill",
+                WaitingScreens.hideCollapsedPillInMaya(true, false, true, false, true, false));
+
+        // Unlock after screen-off drops stale Maya screen count if Maya did not resume.
+        assertTrue(WaitingScreens.shouldClearStaleCountOnUnlock(true, false));
+        assertFalse(WaitingScreens.shouldClearStaleCountOnUnlock(true, true));
+        assertFalse(WaitingScreens.shouldClearStaleCountOnUnlock(false, false));
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("Bubble includes MayaHomeActivity and queued task cards in waitingVisibleOnTop",
+                bubble.contains("top instanceof MayaHomeActivity")
+                        && bubble.contains("((MayaTaskActivity) top).taskChatId()")
+                        && bubble.contains("WaitingScreens.hideCollapsedPillInMaya(")
+                        && bubble.contains("Screen.onUnlocked();"));
+
+        String screen = TestFiles.read("src/main/java/app/maya/Screen.java");
+        assertTrue("Screen refreshes bubble on every Maya screen resume/pause without flicker and on unlock",
+                screen.contains("pendingBubble")
+                        && screen.contains("static void onUnlocked()")
+                        && screen.contains("WaitingScreens.shouldClearStaleCountOnUnlock("));
+    }
 }
