@@ -933,4 +933,47 @@ public class ShopPageTest {
         assertTrue("unavailable PDP does not trigger false conflict",
                 wUnavail.showPrices(bazaarRow, "chosen", new JSONArray()).contains("Price list ready (1)"));
     }
+
+    @Test
+    public void priceListSortsLowestPriceFirstAcrossVariantsAndProductBeforeSearchOnTie() throws Exception {
+        String shopASearch = "https://www.shopa.example/search?q=running+shoes";
+        String shopBCat = "https://www.shopb.example/c/running-shoes-100";
+        String shopBPdp = "https://www.shopb.example/p/run-entry";
+        ShopPage.Result rA = readHtml(shopASearch,
+                "<html><body><div>Runner Lite ₹300</div><div>Runner Pro ₹1,039</div></body></html>");
+        ShopPage.Result rB = readHtml(shopBCat,
+                "<html><body><div>Run 50 Purple ₹999</div></body></html>");
+
+        SearchWatch w = new SearchWatch("running shoes, any size is fine", T0);
+        w.recordShopPage(rA);
+        w.recordShopPage(rB);
+
+        // Input order: Men ₹300, Men ₹1,039, Women ₹999 -> must sort 300, 999, 1,039 (not grouped by variant) and keep variant labels.
+        JSONArray items = new JSONArray()
+                .put(new JSONObject().put("url", shopASearch).put("name", "Runner Lite").put("variant", "Men").put("price", "₹300"))
+                .put(new JSONObject().put("url", shopASearch).put("name", "Runner Pro").put("variant", "Men").put("price", "₹1,039"))
+                .put(new JSONObject().put("url", shopBCat).put("name", "Run 50").put("variant", "Women, Purple").put("price", "₹999"));
+        String ok = w.showPrices(items, "any", new JSONArray());
+        assertTrue(ok.contains("Price list ready (3)"));
+        String out = w.formatShopAnswer("Prices checked.");
+        String[] lines = out.split("\n");
+        assertTrue("L1 is ₹300 with Men variant: " + lines[2], lines[2].startsWith("L1  ₹300") && lines[2].contains("(Men)"));
+        assertTrue("L2 is ₹999 with Women, Purple variant: " + lines[3], lines[3].startsWith("L2  ₹999") && lines[3].contains("(Women, Purple)"));
+        assertTrue("L3 is ₹1,039 with Men variant: " + lines[4], lines[4].startsWith("L3  ₹1,039") && lines[4].contains("(Men)"));
+
+        // Tie on current price: product page comes before search/listing page.
+        ShopPage.Result rBPdp = readHtml(shopBPdp,
+                "<html><body><h1>Run 50</h1><div>₹999</div></body></html>");
+        SearchWatch wTie = new SearchWatch("running shoes any size", T0);
+        wTie.recordShopPage(rB);
+        wTie.recordShopPage(rBPdp);
+        JSONArray tied = new JSONArray()
+                .put(new JSONObject().put("url", shopBCat).put("name", "Run 50 Listing").put("variant", "Women").put("price", "₹999"))
+                .put(new JSONObject().put("url", shopBPdp).put("name", "Run 50 Direct").put("variant", "Women").put("price", "₹999"));
+        assertTrue(wTie.showPrices(tied, "any", new JSONArray()).contains("Price list ready (2)"));
+        String tieOut = wTie.formatShopAnswer("Tied.");
+        String[] tieLines = tieOut.split("\n");
+        assertTrue("L1 is product page on tie: " + tieLines[2], tieLines[2].startsWith("L1  ₹999") && tieLines[2].contains(shopBPdp));
+        assertTrue("L2 is search/listing page on tie: " + tieLines[3], tieLines[3].startsWith("L2  ₹999") && tieLines[3].contains(shopBCat));
+    }
 }

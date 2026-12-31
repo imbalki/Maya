@@ -1754,14 +1754,11 @@ final class ShopPage {
         }
         if (accepted.isEmpty()) return new ShowPricesResult(null, "Refused: " + (refusals.isEmpty() ? "no valid items" : String.join("; ", refusals))
                 + ". Check the page text and call show_prices once with the real price.");
-        final Map<String, Integer> variantOrder = new LinkedHashMap<>();
-        if (enforced && "any".equals(choice)) {
-            for (Offer o : accepted) variantOrder.putIfAbsent(normalizeVariant(o.variant), variantOrder.size());
-            if (variantOrder.size() <= 1) variantOrder.clear();
-        }
         Collections.sort(accepted, (a, b) -> {
-            int c = Integer.compare(variantOrder.getOrDefault(normalizeVariant(a.variant), 0), variantOrder.getOrDefault(normalizeVariant(b.variant), 0));
-            return c != 0 ? c : (c = Long.compare(a.price, b.price)) != 0 ? c : Boolean.compare(a.fromSearch, b.fromSearch);
+            int c = Long.compare(a.price, b.price);
+            if (c != 0) return c;
+            c = Boolean.compare(a.fromSearch || isSearchListingUrl(a.url), b.fromSearch || isSearchListingUrl(b.url));
+            return c != 0 ? c : Boolean.compare(a.fromSearch, b.fromSearch);
         });
         Set<String> distinctShops = new LinkedHashSet<>(), exShops = new LinkedHashSet<>();
         for (Offer o : accepted) distinctShops.add(!o.site.isEmpty() ? o.site : o.shop.toLowerCase(Locale.ROOT));
