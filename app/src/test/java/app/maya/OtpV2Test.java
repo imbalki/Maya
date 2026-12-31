@@ -256,6 +256,165 @@ public class OtpV2Test {
         assertFalse("fill state cleared once screen left", OtpCopy.hasActiveFill());
     }
 
+    @Test
+    public void browserHidingFailsClosedWhenAddressBarIsHidden() {
+        OtpRules.Box otpBox = box(0, "id/otp", "Enter code", null, 50, 300, 850, 420, 6, true, false);
+        OtpCopy.rememberFilled(0, 5, "com.android.chrome", "example.com",
+                Collections.singletonList(otpBox), CODE, CODE, true, NOW);
+
+        // URL bar hidden by scrolling / fullscreen -> site is null: must still hide code, split digits, masked reveal & toasts
+        assertEquals("Code: [code hidden]",
+                OtpCopy.scrubRead("Code: " + CODE, 0, 5, "com.android.chrome", null, false, NOW + 500));
+        assertEquals("[code hidden]",
+                OtpCopy.scrubRead("4", 0, 5, "com.android.chrome", null, true, NOW + 500));
+        assertEquals("[code hidden]",
+                OtpCopy.scrubRead("•••••7", 0, 5, "com.android.chrome", null, true, NOW + 500));
+        assertEquals("Toast [code hidden]",
+                OtpCopy.scrubRead("Toast " + CODE, 0, -1, "com.android.chrome", null, false, NOW + 500));
+
+        OtpRules.WindowSnap hiddenBarSnap = new OtpRules.WindowSnap(5, "com.android.chrome", null, true,
+                Collections.singletonList("Verify"), Collections.emptyList(), Collections.singletonList(otpBox));
+        assertTrue("hidden URL bar must not end fill or allow screenshot",
+                OtpCopy.blocksDisplayPicture(0, Collections.singletonList(hiddenBarSnap), NOW + 500));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(0));
+
+        // Navigating to a known different site ends the fill
+        OtpRules.WindowSnap otherSiteSnap = new OtpRules.WindowSnap(5, "com.android.chrome", "other.example", true,
+                Collections.singletonList("Welcome"), Collections.emptyList(), Collections.singletonList(otpBox));
+        assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(otherSiteSnap), NOW + 1000));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(0));
+    }
+
+    @Test
+    public void perDisplayAndWindowFillsProtectParallelScreensWithoutCrossClearing() {
+        String codeA = "482917", codeB = "739120", codeWeb = "615243";
+        OtpRules.Box boxA = box(0, "com.alpha:id/otp", "OTP", null, 40, 300, 800, 420, 6, true, false);
+        OtpRules.Box boxB = box(0, "com.beta:id/otp", "OTP", null, 40, 300, 800, 420, 6, true, false);
+        OtpRules.Box boxW = box(0, "id/otp", "OTP", null, 40, 300, 800, 420, 6, true, false);
+
+        OtpCopy.rememberFilled(2, 10, "com.alpha.app", null, Collections.singletonList(boxA), codeA, codeA, false, NOW);
+        OtpCopy.rememberFilled(3, 20, "com.beta.app", null, Collections.singletonList(boxB), codeB, codeB, false, NOW);
+        OtpCopy.rememberFilled(0, 5, "com.android.chrome", "example.com", Collections.singletonList(boxW), codeWeb, codeWeb, false, NOW);
+
+        // Foreground phone opens Calculator fullscreen: allowed & untouched, and does NOT clear display 0, 2 or 3
+        OtpRules.WindowSnap calcSnap = new OtpRules.WindowSnap(99, "com.android.calculator2", null, true,
+                Arrays.asList(codeA, codeB, codeWeb), Collections.emptyList(), Collections.emptyList());
+        assertFalse("Calculator screenshot allowed when filled window is not on display 0",
+                OtpCopy.blocksDisplayPicture(0, Collections.singletonList(calcSnap), NOW + 500));
+        assertEquals(codeWeb, OtpCopy.scrubRead(codeWeb, 0, 99, "com.android.calculator2", null, false, NOW + 500));
+        assertTrue("display 0 fill stays active behind Calculator", OtpCopy.hasActiveFillOnDisplay(0));
+        assertTrue("display 2 fill untouched by foreground check", OtpCopy.hasActiveFillOnDisplay(2));
+        assertTrue("display 3 fill untouched by foreground check", OtpCopy.hasActiveFillOnDisplay(3));
+
+        // Split-screen on display 0 (Chrome window 5 + Calculator window 99): picture blocked, Chrome scrubbed, Calculator untouched
+        OtpRules.WindowSnap webSnap = new OtpRules.WindowSnap(5, "com.android.chrome", null, true,
+                Collections.singletonList("Verify"), Collections.emptyList(), Collections.singletonList(boxW));
+        assertTrue("split-screen with filled window blocks display screenshot",
+                OtpCopy.blocksDisplayPicture(0, Arrays.asList(calcSnap, webSnap), NOW + 600));
+        assertEquals("[code hidden]", OtpCopy.scrubRead(codeWeb, 0, 5, "com.android.chrome", null, false, NOW + 600));
+        assertEquals(codeWeb, OtpCopy.scrubRead(codeWeb, 0, 99, "com.android.calculator2", null, false, NOW + 600));
+
+        // Background display 2 and display 3 operate independently
+        OtpRules.WindowSnap snapA = new OtpRules.WindowSnap(10, "com.alpha.app", null, true,
+                Collections.singletonList("Enter code"), Collections.emptyList(), Collections.singletonList(boxA));
+        OtpRules.WindowSnap snapB = new OtpRules.WindowSnap(20, "com.beta.app", null, true,
+                Collections.singletonList("Enter code"), Collections.emptyList(), Collections.singletonList(boxB));
+        assertTrue(OtpCopy.blocksDisplayPicture(2, Collections.singletonList(snapA), NOW + 700));
+        assertTrue(OtpCopy.blocksDisplayPicture(3, Collections.singletonList(snapB), NOW + 700));
+        assertEquals("[code hidden]", OtpCopy.scrubRead(codeA, 2, 10, "com.alpha.app", null, false, NOW + 700));
+        assertEquals(codeA, OtpCopy.scrubRead(codeA, 3, 20, "com.beta.app", null, false, NOW + 700));
+        assertEquals("[code hidden]", OtpCopy.scrubRead(codeB, 3, 20, "com.beta.app", null, false, NOW + 700));
+
+        // Closing display 2 clears only display 2; closing window 20 on display 3 clears only display 3
+        OtpCopy.forgetDisplay(2);
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(2));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(3));
+        OtpRules.WindowSnap betaAfterClose = new OtpRules.WindowSnap(21, "com.beta.app", null, true,
+                Collections.singletonList("Home"), Collections.emptyList(), Collections.emptyList());
+        assertFalse(OtpCopy.blocksDisplayPicture(3, Collections.singletonList(betaAfterClose), NOW + 800));
+        assertFalse("closed OTP window on display 3 ended", OtpCopy.hasActiveFillOnDisplay(3));
+        assertTrue("display 0 fill still active", OtpCopy.hasActiveFillOnDisplay(0));
+    }
+
+    @Test
+    public void silentCodeWidgetReportingNoTextCountsAsShowingCode() {
+        // Custom single-box OTP widget that accepts ACTION_SET_TEXT (editable=true) but reports no text (text=null),
+        // even if it disables itself while verifying
+        OtpRules.Box silentWidget = new OtpRules.Box(0, "com.example:id/pin_view", "com.example.PinView",
+                "Enter OTP", null, null, null, null, 50, 300, 850, 420, 6, false, false, true, false, true, false, false);
+        OtpCopy.rememberFilled(0, 7, "com.example.app", null,
+                Collections.singletonList(silentWidget), CODE, CODE, false, NOW);
+
+        OtpRules.WindowSnap stillOnOtpPage = new OtpRules.WindowSnap(7, "com.example.app", null, true,
+                Arrays.asList("Verify your account", "Continue"), Collections.emptyList(),
+                Collections.singletonList(silentWidget));
+        assertTrue("silent code widget reporting no text must block screenshots",
+                OtpCopy.blocksDisplayPicture(0, Collections.singletonList(stillOnOtpPage), NOW + 500));
+        assertTrue("silent code widget must not prematurely end fill", OtpCopy.hasActiveFillOnDisplay(0));
+
+        // 6-box silent split widget reporting no text also blocks screenshots
+        List<OtpRules.Box> silentSplit = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            silentSplit.add(box(i, null, null, null, 60 + i * 120, 400, 150 + i * 120, 520, 1, i == 5, false));
+        }
+        OtpCopy.rememberFilled(2, 11, "com.split.app", null, silentSplit, CODE, CODE, true, NOW);
+        OtpRules.WindowSnap splitSnap = new OtpRules.WindowSnap(11, "com.split.app", null, true,
+                Collections.singletonList("Enter 6-digit code"), Collections.emptyList(), silentSplit);
+        assertTrue("silent split boxes reporting no text must block pictures",
+                OtpCopy.blocksDisplayPicture(2, Collections.singletonList(splitSnap), NOW + 500));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(2));
+
+        // Once the window moves to a readable page without that widget (e.g. search bar on Home), fill ends
+        OtpRules.Box searchBox = box(0, "com.example:id/search", "Search", null, 40, 80, 900, 180, -1, false, false);
+        OtpRules.WindowSnap homeSnap = new OtpRules.WindowSnap(7, "com.example.app", null, true,
+                Collections.singletonList("Welcome back"), Collections.emptyList(), Collections.singletonList(searchBox));
+        assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(homeSnap), NOW + 1000));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(0));
+    }
+
+    @Test
+    public void selfUseCopyRequestsStayCopyOnlyAndEveryReadAndPicturePathUsesUnifiedGates() throws Exception {
+        // Point 5: "Copy the code so I can use it myself" is a copy request, not a fill request
+        for (String copyReq : new String[]{
+                "Copy the code so I can use it myself",
+                "Copy the OTP so I can enter it",
+                "Get the code, I'll type it in myself",
+                "Copy the verification code for me to put in",
+                "Copy the code to use later",
+                "Put the code on the clipboard"
+        }) {
+            assertTrue("must be allowed as a code request: " + copyReq, OtpRules.asksForCode(copyReq));
+            assertFalse("must be copy-only, not fill: " + copyReq, OtpRules.asksToFill(copyReq));
+        }
+        for (String fillReq : new String[]{
+                "Fill in the code", "Enter the OTP for me", "Put the code in", "Use the verification code"
+        }) {
+            assertTrue("must fill when user asks Maya to do it: " + fillReq, OtpRules.asksToFill(fillReq));
+        }
+
+        // Point 3: One read gate (readNode/readWin/readToast -> OtpCopy.scrubRead) and one picture gate (Tools.otpBlocksPicture)
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("windows() syncs OTP window state on every look",
+                tools.substring(tools.indexOf("private List<AccessibilityWindowInfo> windows()"),
+                        tools.indexOf("private String toScreen(")).contains("syncOtpRead(d, out)"));
+        for (String slice : new String[]{
+                tools.substring(tools.indexOf("private void walk("), tools.indexOf("private static final class Cover")),
+                tools.substring(tools.indexOf("private void texts("), tools.indexOf("private AccessibilityNodeInfo findText(")),
+                tools.substring(tools.indexOf("private void findIn("), tools.indexOf("private String waitFor(")),
+                tools.substring(tools.indexOf("private void allIn("), tools.indexOf("private List<AccessibilityNodeInfo> byId(")),
+                tools.substring(tools.indexOf("private static String ownText("), tools.indexOf("private static AccessibilityNodeInfo textBelow(")),
+                tools.substring(tools.indexOf("private String find("), tools.indexOf("private String activity(")),
+                tools.substring(tools.indexOf("private void print("), tools.indexOf("private static boolean mailSend(")),
+                tools.substring(tools.indexOf("private String typeText("), tools.indexOf("private static String box("))
+        }) {
+            assertTrue("every screen read path goes through unified readNode/matchableNodeText gate",
+                    slice.contains("readNode(") || slice.contains("matchableNodeText("));
+        }
+        assertTrue("afterAction toast goes through unified readToast gate",
+                tools.substring(tools.indexOf("private String afterAction("), tools.indexOf("private String screenPrint()"))
+                        .contains("readToast("));
+    }
+
     // ------------------------------------------------------------------ 3. Strict positive target match + Hindi/Tamil/English payment copy-only
 
     @Test
