@@ -187,4 +187,91 @@ public class SmoothFixesTest {
                 && apply.contains("LeaveSpeech.hush(")
                 && apply.contains("lastOtherAppElapsed"));
     }
+
+    // ---------------------------------------------------------------- Point 3: Approved text start wait
+
+    @Test
+    public void point3ApprovedTextWaitsForRealResultOnceBegunCancelsImmediatelyAndNeverSendsLate() throws Exception {
+        // 1. Once a step has begun just before startMs expires, wait for its real result instead of returning UNSURE.
+        CountDownLatch begun = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        AtomicInteger runs = new AtomicInteger();
+        Thread worker = new Thread(() -> {
+            try {
+                begun.await(2, TimeUnit.SECONDS);
+                Thread.sleep(120); // longer than the 40 ms startMs window
+                finish.countDown();
+            } catch (InterruptedException ignored) {
+            }
+        });
+        worker.start();
+        NewNote.Start result = NewNote.start(r -> {
+            new Thread(r).start();
+            try {
+                begun.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }, () -> {
+            begun.countDown();
+            try {
+                finish.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            runs.incrementAndGet();
+        }, 40L, () -> false);
+        assertEquals("once begun, must wait for real REQUESTED result rather than UNSURE",
+                NewNote.Start.REQUESTED, result);
+        assertEquals("runs exactly once", 1, runs.get());
+
+        // 2. If Stop/pause/gone triggers AFTER the step already began, still waits for the real result (no lie).
+        CountDownLatch begun2 = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean goneAfterBegin = new java.util.concurrent.atomic.AtomicBoolean(false);
+        NewNote.Start resultAfterGone = NewNote.start(r -> {
+            new Thread(r).start();
+            try {
+                begun2.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }, () -> {
+            goneAfterBegin.set(true);
+            begun2.countDown();
+            try {
+                Thread.sleep(80);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            runs.incrementAndGet();
+        }, 40L, goneAfterBegin::get);
+        assertEquals(NewNote.Start.REQUESTED, resultAfterGone);
+        assertEquals(2, runs.get());
+
+        // 3. Before the step begins, Stop/pause cancels immediately and a late dequeue NEVER sends.
+        Runnable[] queued = {null};
+        java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean(false);
+        long t0 = System.nanoTime();
+        new Thread(() -> {
+            try {
+                Thread.sleep(60);
+            } catch (InterruptedException ignored) {
+            }
+            stopped.set(true);
+        }).start();
+        NewNote.Start cancelled = NewNote.start(r -> queued[0] = r, runs::incrementAndGet, 30_000L, stopped::get);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        assertEquals(NewNote.Start.TOO_LATE, cancelled);
+        assertTrue("cancelled promptly on Stop/pause: " + elapsedMs + " ms", elapsedMs < 1500L);
+        queued[0].run(); // main thread finally wakes up later -> must NOT run!
+        assertEquals("never sends after TOO_LATE / Not sent", 2, runs.get());
+
+        // 4. DirectPhone uses >= 30 s start wait and stops immediately on over/paused/locked.
+        assertTrue("DirectPhone.START_MS is at least 30 s", DirectPhone.START_MS >= 30_000L);
+        String direct = TestFiles.read("src/main/java/app/maya/DirectPhone.java");
+        String nowMethod = direct.substring(direct.indexOf("private DirectRules.Went now("),
+                direct.indexOf("public void notedAlways("));
+        assertTrue("DirectPhone.now cancels on over, paused, or locked",
+                nowMethod.contains("over()") && nowMethod.contains("paused()") && nowMethod.contains("locked()"));
+    }
 }
