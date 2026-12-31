@@ -378,18 +378,18 @@ public class SignInGuardTest {
         SignInGuard.Analysis aStart = SignInGuard.evaluate("run-flow", "Check orders", false, startBtn, 1000L);
         assertEquals(SignInGuard.Decision.ASK_SIGN_IN, aStart.decision);
         SignInGuard.recordApprovedPress("run-flow", aStart, null, 1000L);
-        assertTrue(SignInGuard.hasActiveFlow("run-flow"));
+        assertTrue(SignInGuard.hasActiveFlow("run-flow", 1000L));
 
         // Second press on federated button is NOT covered and clears the flow!
         assertEquals("start press cannot be reused for a second federated press", SignInGuard.Decision.ASK_SIGN_IN,
                 SignInGuard.evaluate("run-flow", "Check orders", false, startBtn, 1500L).decision);
-        assertFalse(SignInGuard.hasActiveFlow("run-flow"));
+        assertFalse(SignInGuard.hasActiveFlow("run-flow", 1500L));
 
         // Direct sign-in after federated press (lands on signed-in page, not picker or consent) ends flow immediately!
         SignInGuard.recordApprovedPress("run-direct", aStart, null, 1000L);
         SignInGuard.afterPress("run-direct", "browser", "https://shop.example.com/orders",
                 Arrays.asList("ShopZone", "Your Orders", "Order #1042"), 1500L);
-        assertFalse("direct sign-in must clear flow with nothing left over", SignInGuard.hasActiveFlow("run-direct"));
+        assertFalse("direct sign-in must clear flow with nothing left over", SignInGuard.hasActiveFlow("run-direct", 1500L));
 
         List<String> oneAcctPicker = Arrays.asList("Choose an account", "to continue to ShopZone", ACCT_1);
         SignInGuard.Press picker1 = SignInGuard.Press.tap(
@@ -454,7 +454,7 @@ public class SignInGuardTest {
                 SignInGuard.evaluate("run-full", "Check orders", false, consentBtn, 2500L).decision);
         assertTrue(SignInGuard.consumeFlowStep("run-full", aStart.realKey, false, true, null,
                 Collections.singletonList(ACCT_1), Collections.<String>emptyList(), false, false, 2500L));
-        assertFalse("consent step consumes the rest of the flow", SignInGuard.hasActiveFlow("run-full"));
+        assertFalse("consent step consumes the rest of the flow", SignInGuard.hasActiveFlow("run-full", 2500L));
         assertEquals("second consent press asks again", SignInGuard.Decision.ASK_SIGN_IN,
                 SignInGuard.evaluate("run-full", "Check orders", false, consentBtn, 2600L).decision);
 

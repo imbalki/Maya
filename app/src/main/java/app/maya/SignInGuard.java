@@ -258,7 +258,7 @@ final class SignInGuard {
                     + "google|apple|microsoft|github|facebook|(?:choose|select|pick)\\s+an?\\s+account|"
                     + "(?:to\\s+)?continue\\s+to\\s+.{2,60}|sign\\s*-?\\s*in\\s+to\\s+.{2,60}|"
                     + "use\\s+your\\s+(?:google|microsoft|apple|samsung)\\s+account|"
-                    + ".{1,60}\\s+wants\\s+(?:additional\\s+)?access\\s+to\\s+your\\s+(?:google\\s+|microsoft\\s+|apple\\s+|github\\s+)?account\\.?|"
+                    + ".{1,60}\\s+wants\\s+(?:to\\s+access|(?:additional\\s+)?access\\s+to)\\s+your\\s+(?:google\\s+|microsoft\\s+|apple\\s+|github\\s+)?account\\.?|"
                     + "this\\s+will\\s+allow\\s+.{1,60}\\s+to\\s*:?|(?:choose|select)\\s+what\\s+.{1,60}\\s+can\\s+access\\s*:?|"
                     + "services\\s+and\\s+info\\s+you\\s+let\\s+.{1,60}\\s+access\\s*:?|(?:permissions?\\s+requested|requested\\s+permissions?)\\s*:?|"
                     + "make\\s+sure\\s+you\\s+trust\\b.*|(?:before\\s+using\\s+this\\s+app|see\\b|review\\b).*\\b(?:privacy\\s+policy|terms\\s+of\\s+service)\\b.*|"
@@ -824,7 +824,11 @@ final class SignInGuard {
     }
 
     static boolean hasActiveFlow(String runKey) {
-        return activeFlow(runKey, System.currentTimeMillis()) != null;
+        return hasActiveFlow(runKey, System.currentTimeMillis());
+    }
+
+    static boolean hasActiveFlow(String runKey, long nowMs) {
+        return activeFlow(runKey, nowMs) != null;
     }
 
     static void noteOrigin(String runKey, String display, String realKey, long nowMs) {
