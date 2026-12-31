@@ -274,4 +274,56 @@ public class SmoothFixesTest {
         assertTrue("DirectPhone.now cancels on over, paused, or locked",
                 nowMethod.contains("over()") && nowMethod.contains("paused()") && nowMethod.contains("locked()"));
     }
+
+    // ---------------------------------------------------------------- Point 4: Question card keyboard close
+
+    @Test
+    public void point4QuestionCardRestoresChoicesOnEmptyKeyboardCloseAndKeepsTypedWordsHidden() throws Exception {
+        Bubble.QuestionTyping qt = new Bubble.QuestionTyping();
+
+        // 1. After "Type my own answer", before the keyboard opens, kb=false must NOT restore choices prematurely.
+        qt.start();
+        assertFalse("before keyboard opens, stay in typing mode", qt.onKeyboardState(false, false, true, true, false));
+
+        // 2. Keyboard opens, then closes via IME down-arrow with nothing typed -> restores choices at once.
+        assertFalse(qt.onKeyboardState(true, false, true, true, false));
+        assertTrue("IME close with empty box restores choices at once",
+                qt.onKeyboardState(false, false, true, true, false));
+
+        // 3. Single Back while keyboard is visible with nothing typed -> restores choices in ONE Back.
+        qt.start();
+        assertTrue("single Back with empty box restores choices without a second Back",
+                qt.onDirectKeyboardClose(true, true, false));
+
+        // 4. With words typed, closing keyboard (Back or IME close) keeps words typed and choices hidden.
+        qt.start();
+        assertFalse(qt.onKeyboardState(true, false, true, true, true));
+        assertFalse("IME close with typed words keeps choices hidden",
+                qt.onKeyboardState(false, false, true, true, true));
+        assertFalse("Back closing keyboard with typed words keeps choices hidden until user goes back",
+                qt.onDirectKeyboardClose(true, true, true));
+
+        // 5. Rotation resets keyboardSeen so synthetic imeTop=0 does not falsely restore choices.
+        qt.start();
+        assertFalse(qt.onKeyboardState(true, false, true, true, false));
+        qt.reset();
+        assertFalse(qt.onKeyboardState(false, false, true, true, false));
+
+        // 6. Approval card (asking=false) is unaffected.
+        qt.start();
+        assertFalse(qt.onDirectKeyboardClose(false, true, false));
+        assertFalse(qt.onKeyboardState(true, false, false, true, false));
+        assertFalse(qt.onKeyboardState(false, false, false, true, false));
+
+        // Wiring in Bubble.java: both onBack and fitKeyboard restore choices via questionTyping.
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        String onBack = bubble.substring(bubble.indexOf("private void onBack()"),
+                bubble.indexOf("private void hideKeyboard()"));
+        assertTrue("onBack restores choices at once on empty keyboard close",
+                onBack.contains("questionTyping.onDirectKeyboardClose(") && onBack.contains("endChange()"));
+        String fitKb = bubble.substring(bubble.indexOf("private void fitKeyboard()"),
+                bubble.indexOf("private void refit()"));
+        assertTrue("fitKeyboard restores choices when IME closes externally with nothing typed",
+                fitKb.contains("questionTyping.onKeyboardState(") && fitKb.contains("endChange()"));
+    }
 }

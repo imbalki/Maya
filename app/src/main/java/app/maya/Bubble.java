@@ -833,7 +833,10 @@ final class Bubble implements ChatHub.Listener {
         scroll = new ScrollView(svc) {
             @Override
             public boolean dispatchTouchEvent(MotionEvent e) {
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN && keyboardVisible()) hideKeyboard();
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN && keyboardVisible()) {
+                    hideKeyboard();
+                    if (questionTyping.onDirectKeyboardClose(asking, changing, hasTypedText())) endChange();
+                }
                 return super.dispatchTouchEvent(e);
             }
         };
@@ -1416,6 +1419,11 @@ final class Bubble implements ChatHub.Listener {
             root.setPaddingRelative(0, 0, 0, pad);
             followEnd();
         }
+        boolean pendingOpen = SystemClock.uptimeMillis() < keyboardDue;
+        boolean kbUp = kb > 0 || keyboardVisible();
+        if (root.hasWindowFocus() && questionTyping.onKeyboardState(kbUp, pendingOpen, asking, changing, hasTypedText())) {
+            endChange();
+        }
     }
 
     /** Maya's text field or window gained or lost focus: check the composer is above the keyboard. */
@@ -1604,6 +1612,7 @@ final class Bubble implements ChatHub.Listener {
             imeTop = 0;
             imeFloating = false;
             keyboardDue = 0;
+            questionTyping.reset();
             root.removeCallbacks(keyboardLate);
             if (controlStrip != null) controlStrip.onRotated();
         }
@@ -1784,6 +1793,7 @@ final class Bubble implements ChatHub.Listener {
         if (showingList && expanded) renderSessionListNow(true);
         if (pendingConfirm != null && shownCard != null) {
             changing = wasChanging;
+            questionTyping.reset();
             paintShownCard(shownCard, wasChanging);
         }
         if (expanded) {
@@ -2181,8 +2191,10 @@ final class Bubble implements ChatHub.Listener {
 
     private void onBack() {
         root.removeCallbacks(outsideCollapse);
-        if (keyboardVisible()) hideKeyboard();
-        else if (messageMenu != null) closeMessageMenu(); // (as Back closes the chat screen's sheet)
+        if (keyboardVisible()) {
+            hideKeyboard();
+            if (questionTyping.onDirectKeyboardClose(asking, changing, hasTypedText())) endChange();
+        } else if (messageMenu != null) closeMessageMenu(); // (as Back closes the chat screen's sheet)
         else if (changing) endChange();
         else ownerCollapse();
     }
@@ -3992,14 +4004,53 @@ final class Bubble implements ChatHub.Listener {
         return pendingConfirm != null && answerChange(cardId, change, CardAnswer.Origin.REMOTE);
     }
 
+    /**
+     * Tracks "Type my own answer" on a question card: closing the keyboard with nothing typed restores all choices
+     * at once (no second Back needed), while typed words stay typed and keep the choices hidden until the user goes
+     * back. Never fires before the keyboard has actually appeared after "Type my own answer" was tapped.
+     */
+    static final class QuestionTyping {
+        private boolean keyboardSeen;
+
+        void start() {
+            keyboardSeen = false;
+        }
+
+        void reset() {
+            keyboardSeen = false;
+        }
+
+        boolean onDirectKeyboardClose(boolean asking, boolean changing, boolean hasTypedText) {
+            keyboardSeen = false;
+            return asking && changing && !hasTypedText;
+        }
+
+        boolean onKeyboardState(boolean visible, boolean pendingOpen, boolean asking, boolean changing, boolean hasTypedText) {
+            if (!asking || !changing) {
+                keyboardSeen = false;
+                return false;
+            }
+            if (visible) {
+                keyboardSeen = true;
+                return false;
+            }
+            if (pendingOpen || !keyboardSeen) return false;
+            keyboardSeen = false;
+            return !hasTypedText;
+        }
+    }
+
     /** The user tapped Change: the composer (typing or the mic) now answers the card with what to change. */
     private boolean changing;
+    private final QuestionTyping questionTyping = new QuestionTyping();
 
     private void startChange() {
         if (pendingConfirm == null) return;
         CodexLive.stopSpeech();
         stopCountdown();
         changing = true;
+        questionTyping.start();
+        if (keyboardVisible()) questionTyping.onKeyboardState(true, false, asking, changing, hasTypedText());
         // the answer buttons make the card too tall to leave the text field above the keyboard
         cardChoices.view.setVisibility(View.GONE);
         confirmOwn.setVisibility(View.GONE);
@@ -4018,6 +4069,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void endChange() {
         changing = false;
+        questionTyping.reset();
         if (cardOnly && composer != null) composer.setVisibility(View.GONE);
         paintHint();
         hideKeyboard();
@@ -4027,6 +4079,10 @@ final class Bubble implements ChatHub.Listener {
         }
         paintHeard();
         confirmCard.requestLayout();
+        if (cardShell != null) {
+            cardShell.recheckCap();
+            if (root != null) root.post(cardShell::sync);
+        }
     }
 
     /** The showing card, only when this answer belongs to it and a physical tap is outside the double-tap guard. */
