@@ -737,6 +737,8 @@
     <string name="live_sound">Live voice sound</string>
     <string name="live_sound_on">Live voice will speak aloud</string>
     <string name="live_sound_off">Live voice is silent. Replies show in the chat</string>
+    <string name="live_voice_off">Maya\'s voice is off</string>
+    <string name="live_turn_on">Turn on</string>
     <!-- Small tag next to a language Claude's dictation doesn't support: the phone's own speech recognition is used. -->
     <string name="chat_phone_voice">phone voice</string>
 

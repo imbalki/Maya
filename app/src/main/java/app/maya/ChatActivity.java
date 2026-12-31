@@ -4435,8 +4435,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         @Override
         public void onStatus(String status) {
-            if (CodexLive.on(ses)) liveBar.setLiveStatus(status);
-            else paintLive(); // ended: the composer comes back at once
+            if (CodexLive.on(ses)) {
+                liveBar.setLiveStatus(status);
+                paintSpeaker();
+            } else paintLive(); // ended: the composer comes back at once
         }
     };
 

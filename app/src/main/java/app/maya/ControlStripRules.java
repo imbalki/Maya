@@ -35,6 +35,49 @@ final class ControlStripRules {
         }
     }
 
+    /** Strip band coordinates derived from screen bounds and ignoring-visibility system/cutout insets. */
+    static final class Band {
+        final int x, y, width, height;
+
+        Band(int x, int y, int width, int height) {
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    /**
+     * Places the strip directly below the status bar and any top display cutout, and inset horizontally from
+     * side cutouts and navigation bars (landscape).
+     */
+    static Band band(int screenWidth, int statusBarTop, int safeTop, int safeLeft, int safeRight, int fallbackHeight) {
+        int h = Math.max(1, statusBarTop > 0 ? statusBarTop : fallbackHeight);
+        int y = Math.max(h, Math.max(0, safeTop));
+        int x = Math.max(0, safeLeft);
+        int right = Math.max(0, safeRight);
+        int w = Math.max(1, screenWidth - x - right);
+        return new Band(x, y, w, h);
+    }
+
+    /**
+     * Filters display cutouts to those intersecting the strip's vertical band [topY, topY + height), shifting
+     * coordinates to be relative to the strip window.
+     */
+    static int[][] bandCutouts(int[][] cutouts, int topY, int height, int leftOffset, int bandWidth) {
+        if (cutouts == null || cutouts.length == 0) return null;
+        int bottomY = topY + Math.max(1, height);
+        java.util.List<int[]> hit = new java.util.ArrayList<>();
+        for (int[] r : cutouts) {
+            if (r == null || r.length < 4 || r[2] <= r[0] || r[3] <= r[1]) continue;
+            if (r[3] <= topY || r[1] >= bottomY) continue;
+            int l = Math.max(0, r[0] - leftOffset);
+            int rr = Math.min(bandWidth, r[2] - leftOffset);
+            if (rr > l) hit.add(new int[]{l, Math.max(0, r[1] - topY), rr, Math.min(height, r[3] - topY)});
+        }
+        return hit.isEmpty() ? null : hit.toArray(new int[0][]);
+    }
+
     /**
      * Treats a cutout as an edge cutout only when it is near that edge (within 15% of the width). A middle hole
      * (a camera in the top middle) does not move Stop; it shortens the label's end so the words stay clear of the

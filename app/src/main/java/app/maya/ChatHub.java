@@ -490,6 +490,7 @@ final class ChatHub {
     /** afterCut: the unfinished request just sent; these new words are added to it, not a new request. */
     String sendSpokenByVoice(Sessions.Session ses, String text, String afterCut) {
         clearRetryOnNewMessage(ses);
+        ses.spokenAsk = true; // (spoken in live voice; set before send so a reply after the call ends still reads aloud)
         boolean was = userSend;
         userSend = true;
         String prevCaveat = spokenNote;
@@ -511,6 +512,7 @@ final class ChatHub {
 
     /** Caveat added to a running chat's spoken note only when the agent gets it, not shown in the chat. */
     private String spokenNote;
+    private boolean autoLaunch;
 
     /** Sends a message with attachments (ids from Attachments); the helper fetches them before the agent runs. */
     String send(final Sessions.Session ses, String text, List<String> files) {
@@ -738,7 +740,7 @@ final class ChatHub {
 
     String sendFromUser(Sessions.Session ses, String text, List<String> files, List<String> linux, java.util.Collection<String> to) {
         lastNotePlace = JobWait.NotePlace.SENT;
-        CodexLive.stopSpeech(); // the person sent: nothing older may speak
+        if (!autoLaunch) CodexLive.stopSpeech(); // the person sent: nothing older may speak
         clearRetryOnNewMessage(ses);
         NotifyPrompt.markPending(app);
         Sessions.Session lead = ses.member.isEmpty() ? null : sessions.find(ses.parent);
@@ -3622,7 +3624,15 @@ final class ChatHub {
         synchronized (ses.jobQueue) {
             next = JobWait.startNextWaiting(ses.jobQueue, ses.jobQueuePaused, "stopped".equals(ses.outcome), ses.running);
         }
-        return next == null ? null : launchItem(ses, next);
+        if (next == null) return null;
+        Hush.keepReading(ses.id);
+        boolean was = autoLaunch;
+        autoLaunch = true;
+        try {
+            return launchItem(ses, next);
+        } finally {
+            autoLaunch = was;
+        }
     }
 
     /** Sends a claimed (RUNNING) list item as the owner's message; when it can't start, it is not finished. */
@@ -3645,7 +3655,7 @@ final class ChatHub {
 
     /** A spoken list item starts as the owner's message, and its agent gets the "came through a microphone" note. */
     private String sendSpokenItem(Sessions.Session ses, String text) {
-        CodexLive.stopSpeech();
+        if (!autoLaunch) CodexLive.stopSpeech();
         clearRetryOnNewMessage(ses);
         ses.spokenAsk = true; // (said, not typed; set before the send: the reply may come at once)
         boolean was = userSend;

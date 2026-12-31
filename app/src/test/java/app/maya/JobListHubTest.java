@@ -139,4 +139,26 @@ public class JobListHubTest {
         assertFalse("no outcome check on the owner's tap", start.contains("\"stopped\""));
         assertTrue(start.contains("JobWait.ownerStart("));
     }
+
+    @Test
+    public void automaticQueuedStartDoesNotStopOrCutOffEarlierSpokenAnswer() throws Exception {
+        Hush.stop();
+        int first = Hush.reply("chat-auto");
+        assertFalse(Hush.stale(first));
+        Hush.keepReading("chat-auto");
+        int second = Hush.reply("chat-auto");
+        assertFalse("earlier job answer continues until finished", Hush.stale(first));
+        assertFalse("new job answer queues after it", Hush.stale(second));
+        Hush.stop();
+        assertTrue("user stop cancels both answers", Hush.stale(first) && Hush.stale(second));
+
+        String hub = hub();
+        String auto = method(hub, "private String launchNextQueuedJob(Sessions.Session ses) {");
+        assertTrue("auto-start preserves earlier speech ticket", auto.contains("Hush.keepReading(ses.id)"));
+        assertTrue("auto-start sets autoLaunch around launchItem", auto.contains("autoLaunch = true;"));
+        String spoken = method(hub, "private String sendSpokenItem(Sessions.Session ses, String text) {");
+        assertTrue("sendSpokenItem stops speech only on manual tap", spoken.contains("if (!autoLaunch) CodexLive.stopSpeech();"));
+        String send = method(hub, "String sendFromUser(");
+        assertTrue("sendFromUser skips stopping on automatic queued item", send.contains("if (!autoLaunch) CodexLive.stopSpeech();"));
+    }
 }

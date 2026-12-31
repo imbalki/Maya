@@ -1739,10 +1739,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final AtomicReference<Boolean> answer = new AtomicReference<>();
         final AtomicReference<String> change = new AtomicReference<>();
         final java.util.concurrent.atomic.AtomicBoolean auto = new java.util.concurrent.atomic.AtomicBoolean();
+        final CardAnswer.Gate gate = new CardAnswer.Gate();
         final int touches = cardTouches;
         final Bubble.ConfirmCallback cb = new Bubble.ConfirmCallback() {
             @Override
             public void onAnswer(CardAnswer.Answer ans) {
+                if (!gate.tryAnswer()) return;
                 answer.set(ans.approved);
                 change.set(ans.text);
                 done.countDown();
@@ -1750,8 +1752,14 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
             @Override
             public void onAutoApproved() {
+                if (!gate.isOpen()) return;
                 auto.set(true);
                 onAnswer(new CardAnswer.Answer(true, null, CardAnswer.Origin.AUTOMATIC));
+            }
+
+            @Override
+            public boolean isOpen() {
+                return gate.isOpen();
             }
         };
         // from outside Maya: the card says which computer asks, and Stop on that session denies it
@@ -1786,6 +1794,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         }
         if (cardTouches != touches) rereadNeeded = true; // they used the screen meanwhile: ids may be stale
         if (ended != null) {
+            gate.tryClose();
             main.post(() -> {
                 bubble.cancelConfirm(cb);
                 if (phoneOnly) WebDevices.cardGone(text);
@@ -1872,9 +1881,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 }
                 return null;
             }, card, say);
-            if (!over.get() || !UNANSWERED.equals(a.text)) {
+            if (!over.get()) {
                 Tools.recordPhoneScreenTap(a, options);
-                return a.text; // (answered, or closed, at the last moment)
+                return a.text; // (answered, or closed, before the clock ran out)
             }
             Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
             return "NO ANSWER in " + AskRules.NO_ANSWER_MS / 1000 + " seconds: go on with \u201c" + fallback + "\u201d and tell the "
@@ -1910,11 +1919,21 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                     + "them. Don't guess; say in your last reply what you need to know.", CardAnswer.Origin.UNKNOWN);
         }
         final int touches = cardTouches;
-        final Bubble.ConfirmCallback cb = ans -> {
-            picked.set(ans.approved);
-            answer.set(ans.text);
-            origin.set(ans.origin);
-            done.countDown();
+        final CardAnswer.Gate gate = new CardAnswer.Gate();
+        final Bubble.ConfirmCallback cb = new Bubble.ConfirmCallback() {
+            @Override
+            public void onAnswer(CardAnswer.Answer ans) {
+                if (!gate.tryAnswer()) return;
+                picked.set(ans.approved);
+                answer.set(ans.text);
+                origin.set(ans.origin);
+                done.countDown();
+            }
+
+            @Override
+            public boolean isOpen() {
+                return gate.isOpen();
+            }
         };
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
@@ -1927,29 +1946,36 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         cardsOpen(chat, 1);
         boolean answered;
         try {
-            answered = awaitAnswer(done, rule ? 60_000L : 5 * 60_000L, stepDone);
+            answered = awaitAnswer(done, rule ? 60_000L : AskRules.QUESTION_WAIT_MS, stepDone);
         } finally {
             if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }
         boolean usedScreen = handsOn || cardTouches != touches;
         if (usedScreen) rereadNeeded = true;
-        if (!answered && card != null) { // the card goes first: an answer that came just before still counts
-            final CountDownLatch closed = new CountDownLatch(1);
-            main.post(() -> {
-                bubble.cancelConfirm(cb);
-                closed.countDown();
-            });
-            closed.await(3, TimeUnit.SECONDS);
-            if (done.getCount() > 0) return new QuestionAnswer(UNANSWERED, CardAnswer.Origin.UNKNOWN);
-        } else if (!answered) {
-            main.post(() -> bubble.cancelConfirm(cb));
-            String step = stepDone == null ? null : stepDone.get();
-            if (step != null) {
-                return new QuestionAnswer(step + " Maya saw it and closed the question for them. Call read_screen before going on.",
-                        CardAnswer.Origin.UNKNOWN);
+        if (!answered) {
+            boolean closedNow = gate.tryClose();
+            if (card != null) {
+                final CountDownLatch closed = new CountDownLatch(1);
+                main.post(() -> {
+                    bubble.cancelConfirm(cb);
+                    closed.countDown();
+                });
+                closed.await(3, TimeUnit.SECONDS);
+                if (closedNow || !done.await(1, TimeUnit.SECONDS)) {
+                    return new QuestionAnswer(UNANSWERED, CardAnswer.Origin.UNKNOWN);
+                }
+            } else if (closedNow) {
+                main.post(() -> bubble.cancelConfirm(cb));
+                String step = stepDone == null ? null : stepDone.get();
+                if (step != null) {
+                    return new QuestionAnswer(step + " Maya saw it and closed the question for them. Call read_screen before going on.",
+                            CardAnswer.Origin.UNKNOWN);
+                }
+                return new QuestionAnswer("NO ANSWER: the user did not answer within " + (rule ? "a minute" : AskRules.QUESTION_WAIT_WORDS)
+                        + ". Don't guess; stop and ask in your reply.", CardAnswer.Origin.UNKNOWN);
+            } else {
+                done.await(1, TimeUnit.SECONDS);
             }
-            return new QuestionAnswer("NO ANSWER: the user did not answer within " + (rule ? "a minute" : "5 minutes")
-                    + ". Don't guess; stop and ask in your reply.", CardAnswer.Origin.UNKNOWN);
         }
         if (answer.get() == null) {
             String stopped = key == null ? null : Background.outsideStopped(key);

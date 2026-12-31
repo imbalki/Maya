@@ -214,6 +214,8 @@ final class SearchWatch {
     private final Map<String, ShopPage.Result> readPages = new LinkedHashMap<>();
     /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
     private final Set<String> searchUrls = new LinkedHashSet<>();
+    /** Shop-specific exchange amounts seen in this job's web search snippets (for products missing it on the opened page). */
+    private final List<ShopPage.SearchExchange> searchExchanges = new ArrayList<>();
     /** Verified clean https links read in this job (for link verification on the AI's short text). */
     private final Set<String> allowedLinks = new LinkedHashSet<>();
     /** Failed shop reads in this job (by site), turned into persistent chat button rows under the results. */
@@ -673,13 +675,18 @@ final class SearchWatch {
             readPages.put(finalKey, r);
             allowedLinks.add(finalKey);
         }
-        cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange);
+        cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
     }
 
-    /** Records canonical {@code https://} shop URLs seen in web search output for this job. */
+    /** Records canonical {@code https://} shop URLs and shop-specific exchange snippets seen in web search output for this job. */
     synchronized void recordSearchUrls(String text) {
         if (text == null || text.isEmpty()) return;
         searchUrls.addAll(ShopPage.extractShopUrls(text));
+        List<ShopPage.SearchExchange> found = ShopPage.extractSearchExchanges(text);
+        if (!found.isEmpty()) {
+            searchExchanges.addAll(found);
+            if (!shopPages.isEmpty()) cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
+        }
     }
 
     /**
@@ -688,7 +695,7 @@ final class SearchWatch {
      */
     synchronized String showPrices(JSONArray items) {
         usedShopTools = true;
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange);
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, searchExchanges);
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;
@@ -705,7 +712,7 @@ final class SearchWatch {
         usedShopTools = true;
         ShopPage.VariantRule rule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
                 saidAny || skippedQuestion, openNudged, labelNudged, otherVariants);
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule);
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule, searchExchanges);
         if (res.nudge == 1) openNudged = true;
         else if (res.nudge == 2) labelNudged = true;
         if (res.list != null) {
@@ -745,7 +752,7 @@ final class SearchWatch {
     synchronized void recordApprovedRealExchange(long amount) {
         if (amount > 0) {
             approvedRealExchange.add(amount);
-            cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange);
+            cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
         }
     }
 

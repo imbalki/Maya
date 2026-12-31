@@ -157,6 +157,22 @@ public class MayaHomeLogicTest {
     }
 
     @Test
+    public void waitingRowShowsOnlyWhenUnshownWaitingCardsExistAndNeverCutOffAtBottomOfTalk() throws Exception {
+        assertFalse(MayaHomeLogic.showWaitingRow(0, 0));
+        assertFalse("task card on Home already shows its waiting card", MayaHomeLogic.showWaitingRow(1, 1));
+        assertFalse(MayaHomeLogic.showWaitingRow(2, 2));
+        assertTrue("pending reply or other-chat card still shows waiting row", MayaHomeLogic.showWaitingRow(1, 0));
+        assertTrue("extra waiting card beyond task card shows waiting row", MayaHomeLogic.showWaitingRow(2, 1));
+
+        String home = new String(Files.readAllBytes(
+                repoFile("src/main/java/app/maya/MayaHomeActivity.java").toPath()), StandardCharsets.UTF_8);
+        assertTrue(home.contains("MayaHomeLogic.showWaitingRow("));
+        String talk = home.substring(home.indexOf("private void talk("), home.indexOf("private void chat("));
+        assertTrue("Talk places waitingButton inside field above hero so it stays visible",
+                talk.contains("waitingButton(task, waiting)") && !talk.contains("addWaiting(suggestions"));
+    }
+
+    @Test
     public void homeSourceGuardsForVoiceDraftViewingAndInstallResume() throws Exception {
         String home = new String(Files.readAllBytes(
                 repoFile("src/main/java/app/maya/MayaHomeActivity.java").toPath()), StandardCharsets.UTF_8);

@@ -135,4 +135,31 @@ public class LiveVoiceSmoothTest {
         assertFalse("no fixed mute timer or fixed false value", live.contains("sound(false)"));
         assertTrue(live.contains("taskPause(true)"));
     }
+
+    @Test
+    public void mutedLiveBarShowsVoiceOffMessageAndTurnOnButtonWithoutPushingEndOff() throws Exception {
+        assertTrue(VoiceBar.showVoiceOff(true, false));
+        assertFalse(VoiceBar.showVoiceOff(true, true));
+        assertFalse(VoiceBar.showVoiceOff(false, false));
+        assertFalse(VoiceBar.showVoiceOff(false, true));
+
+        String strings = source("app/src/main/res/values/strings.xml");
+        assertTrue(strings.contains("<string name=\"live_voice_off\">Maya\\'s voice is off</string>"));
+        assertTrue(strings.contains("<string name=\"live_turn_on\">Turn on</string>"));
+
+        String bar = source("app/src/main/java/app/maya/VoiceBar.java");
+        assertTrue(bar.contains("R.string.live_voice_off"));
+        assertTrue(bar.contains("R.string.live_turn_on"));
+        assertTrue(bar.contains("mutedNote.setMaxLines(2)"));
+        assertTrue(bar.contains("new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1)"));
+        assertTrue(bar.contains("CodexLive.setLiveSound(c, true)"));
+        assertTrue(bar.contains("end.setMinWidth(0)"));
+        assertTrue(bar.contains("turnOnButton.setMinWidth(0)"));
+        assertTrue(bar.contains("refreshSound();"));
+
+        String chat = source("app/src/main/java/app/maya/ChatActivity.java");
+        String bubble = source("app/src/main/java/app/maya/Bubble.java");
+        assertTrue(chat.contains("liveBar.setLiveStatus(status);\n                paintSpeaker();"));
+        assertTrue(bubble.contains("liveBar.setLiveStatus(status);\n                    paintSpeakerIcon();"));
+    }
 }

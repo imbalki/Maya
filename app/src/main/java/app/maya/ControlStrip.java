@@ -147,14 +147,20 @@ final class ControlStrip {
     private void add() {
         WindowManager wmX = wm;
         android.view.WindowMetrics wmx = wmX.getCurrentWindowMetrics();
-        int width = wmx.getBounds().width();
+        int screenWidth = wmx.getBounds().width();
         WindowInsets wi = wmx.getWindowInsets();
-        int status = wi.getInsets(WindowInsets.Type.statusBars()).top;
+        int status = wi.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top;
+        android.graphics.Insets safe = wi.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        int fallbackH = 0;
         if (status <= 0) {
             int id = svc.getResources().getIdentifier("status_bar_height", "dimen", "android");
-            status = id > 0 ? svc.getResources().getDimensionPixelSize(id) : dp(24);
+            fallbackH = id > 0 ? svc.getResources().getDimensionPixelSize(id) : dp(24);
         }
-        height = Math.max(1, status);
+        ControlStripRules.Band band = ControlStripRules.band(
+                screenWidth, status, safe.top, safe.left, safe.right, fallbackH);
+        height = band.height;
+        int width = band.width;
         safeLeft = 0;
         safeRight = 0;
         DisplayCutout dc = wi.getDisplayCutout();
@@ -168,8 +174,9 @@ final class ControlStrip {
             }
         }
         stopWidth = dp(72);
-        ControlStripRules.Place where = ControlStripRules.place(width, height, rects,
-                dc == null ? 0 : dc.getSafeInsetLeft(), dc == null ? 0 : dc.getSafeInsetRight(), stopWidth, dp(8));
+        ControlStripRules.Place where = ControlStripRules.place(width, height,
+                ControlStripRules.bandCutouts(rects, band.y, height, band.x, width),
+                0, 0, stopWidth, dp(8));
         safeLeft = where.safeLeft;
         safeRight = where.safeRight;
         shortTitle = where.shortTitle;
@@ -192,14 +199,15 @@ final class ControlStrip {
                 : ControlStripRules.text(svc.getString(R.string.control_title), shownStep));
         stripWindow.addView(label, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
-        WindowManager.LayoutParams slp = new WindowManager.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, height,
+        WindowManager.LayoutParams slp = new WindowManager.LayoutParams(width, height,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
         slp.gravity = Gravity.TOP | Gravity.START;
-        slp.x = 0;
-        slp.y = 0;
+        slp.x = band.x;
+        slp.y = band.y;
+        slp.setFitInsetsTypes(0);
         slp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         try {
             wm.addView(stripWindow, slp);
@@ -239,8 +247,9 @@ final class ControlStrip {
                         | (passThrough ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0),
                 PixelFormat.TRANSLUCENT);
         stopLp.gravity = Gravity.TOP | Gravity.START;
-        stopLp.x = where.stopX;
-        stopLp.y = 0;
+        stopLp.x = band.x + where.stopX;
+        stopLp.y = band.y;
+        stopLp.setFitInsetsTypes(0);
         stopLp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         try {
             wm.addView(stopWindow, stopLp);

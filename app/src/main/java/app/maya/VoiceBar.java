@@ -31,6 +31,9 @@ final class VoiceBar extends LinearLayout {
     private final TextView heard, status;
     private final android.widget.ScrollView heardBox;
     private final Wave wave;
+    private final boolean liveCall;
+    private TextView mutedNote;
+    private android.widget.Button turnOnButton;
     /** Maya's chat palette when shown inside ChatActivity or the bubble; null keeps Buddy's old look. */
     private final MayaChatStyle st;
     private final int cText, cMuted, cAccent, cOnAccent, cCard, cCard2, cOutline, cErr, cErrSoft, cBg;
@@ -96,6 +99,7 @@ final class VoiceBar extends LinearLayout {
 
     VoiceBar(Context c, Actions a, boolean live, MayaChatStyle style) {
         super(c);
+        liveCall = live;
         st = style;
         cText = st != null ? st.text : TEXT;
         cMuted = st != null ? st.muted : MUTED;
@@ -257,22 +261,67 @@ final class VoiceBar extends LinearLayout {
         status.setSingleLine(true);
         row.addView(status, wrap());
         if (live) {
+            mutedNote = t(c, c.getString(R.string.live_voice_off), 12, cText);
+            mutedNote.setSingleLine(false);
+            mutedNote.setMaxLines(2);
+            mutedNote.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LayoutParams mnp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
+            mnp.setMarginStart(dp(c, 8));
+            mnp.setMarginEnd(dp(c, 4));
+            row.addView(mutedNote, mnp);
+
+            turnOnButton = st != null ? st.outlinedButton(c, c.getString(R.string.live_turn_on), cAccent)
+                    : outlinedButton(c, c.getString(R.string.live_turn_on), cAccent);
+            turnOnButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            turnOnButton.setSingleLine(true);
+            turnOnButton.setMinWidth(0);
+            turnOnButton.setMinimumWidth(0);
+            turnOnButton.setMinHeight(dp(c, 34));
+            turnOnButton.setMinimumHeight(dp(c, 34));
+            turnOnButton.setPaddingRelative(dp(c, 10), 0, dp(c, 10), 0);
+            turnOnButton.setOnClickListener(v -> {
+                CodexLive.setLiveSound(c, true);
+                refreshSound();
+            });
+            LayoutParams top = new LayoutParams(LayoutParams.WRAP_CONTENT, dp(c, 34));
+            top.setMarginStart(dp(c, 4));
+            row.addView(turnOnButton, top);
+
             android.widget.Button end = st != null ? st.outlinedButton(c, c.getString(R.string.live_end), cErr)
                     : button(c, c.getString(R.string.live_end), false);
             end.setTextColor(cErr);
             end.setBackground(rounded(c, cErrSoft, 10));
+            end.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            end.setSingleLine(true);
+            end.setMinWidth(0);
+            end.setMinimumWidth(0);
             end.setMinHeight(dp(c, 34));
             end.setMinimumHeight(dp(c, 34));
-            end.setPaddingRelative(dp(c, 14), 0, dp(c, 14), 0);
+            end.setPaddingRelative(dp(c, 10), 0, dp(c, 10), 0);
             end.setOnClickListener(v -> a.cancel());
             LayoutParams ep = new LayoutParams(LayoutParams.WRAP_CONTENT, dp(c, 34));
-            ep.setMarginStart(dp(c, 8));
+            ep.setMarginStart(dp(c, 6));
             ep.setMarginEnd(dp(c, 4));
             row.addView(end, ep);
             addView(row, full());
             setBackground(outlined(c, cCard, 26, cErr, 1));
+            refreshSound();
             return;
         }
+    }
+
+    /** Whether the live voice bar shows "Maya's voice is off" + "Turn on" instead of wave and status. */
+    static boolean showVoiceOff(boolean live, boolean liveSound) {
+        return live && !liveSound;
+    }
+
+    private void refreshSound() {
+        if (!liveCall) return;
+        boolean muted = showVoiceOff(true, CodexLive.liveSound(getContext()));
+        wave.setVisibility(muted ? GONE : VISIBLE);
+        status.setVisibility(muted ? GONE : VISIBLE);
+        if (mutedNote != null) mutedNote.setVisibility(muted ? VISIBLE : GONE);
+        if (turnOnButton != null) turnOnButton.setVisibility(muted ? VISIBLE : GONE);
     }
 
     /** Recording starts now (or once a status like "Starting Claude…" is cleared). */
@@ -299,6 +348,7 @@ final class VoiceBar extends LinearLayout {
         heardBox.setVisibility(GONE);
         hold(false);
         wave.reset();
+        refreshSound();
         tick();
     }
 
@@ -325,6 +375,7 @@ final class VoiceBar extends LinearLayout {
     /** A live call's status (Listening…, Speaking…): shown beside the timer, the waveform stays live. */
     void setLiveStatus(String s) {
         liveStatus = s;
+        refreshSound();
         boolean taps = CodexLive.on(); // a tap resumes a paused task, or interrupts the phone's voice
         if (taps != isClickable()) {
             OnClickListener tap = taps ? v -> CodexLive.tapped() : null;

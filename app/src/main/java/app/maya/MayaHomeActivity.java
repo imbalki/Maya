@@ -494,9 +494,9 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
             unavailableMic = MayaLook.fieldButton(this, look, getString(R.string.maya_home_speak), v -> tapVoice());
             hero.addView(unavailableMic);
         }
-        body.addView(MayaLook.field(this, look, header(greeting(), true), notice(), runningCard(task), answerCard(), hero));
+        body.addView(MayaLook.field(this, look, header(greeting(), true), notice(), runningCard(task),
+                waitingButton(task, waiting), answerCard(), hero));
         LinearLayout suggestions = insetColumn();
-        addWaiting(suggestions, waiting);
         if (availability == MayaHomeLogic.Availability.READY) {
             suggestions.addView(MayaLook.secondary(this, look, getString(R.string.maya_home_try)));
             suggestions.addView(suggestion("play", R.string.maya_home_try_music));
@@ -513,7 +513,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         LinearLayout content = insetColumn();
         addIfPresent(content, notice());
         addIfPresent(content, runningCard(task));
-        addWaiting(content, waiting);
+        addIfPresent(content, waitingButton(task, waiting));
         if (messages.isEmpty()) content.addView(MayaLook.secondary(this, look, getString(R.string.maya_home_chat_empty)));
         for (MayaChats.Message m : messages) {
             if (!showMessage(m)) continue;
@@ -725,9 +725,10 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
                 words, controls);
     }
 
-    private void addWaiting(LinearLayout column, int count) {
-        if (count > 0) column.addView(MayaLook.secondaryButton(this, look,
-                getString(R.string.maya_home_waiting), v -> open(MayaActivityActivity.class)));
+    private View waitingButton(MayaChats.TaskInfo task, int waiting) {
+        if (!MayaHomeLogic.showWaitingRow(waiting, task == null ? 0 : task.waitingCardCount)) return null;
+        return MayaLook.secondaryButton(this, look,
+                getString(R.string.maya_home_waiting), v -> open(MayaActivityActivity.class));
     }
 
     private void showStyles() {

@@ -122,6 +122,15 @@ final class CardAnswer {
         }
     }
 
+    /** Single-shot open/answered/closed state for a card so a late tap can never resolve a timed-out card. */
+    static final class Gate {
+        private final java.util.concurrent.atomic.AtomicBoolean settled = new java.util.concurrent.atomic.AtomicBoolean();
+
+        boolean tryAnswer() { return settled.compareAndSet(false, true); }
+        boolean tryClose() { return settled.compareAndSet(false, true); }
+        boolean isOpen() { return !settled.get(); }
+    }
+
     private static String enc(String s) {
         try {
             return URLEncoder.encode(s, StandardCharsets.UTF_8.name());

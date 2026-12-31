@@ -80,6 +80,24 @@ public class ControlStripRulesTest {
     }
 
     @Test
+    public void bandSitsBelowStatusBarAndCutoutsInPortraitAndLandscape() throws Exception {
+        // Portrait with status bar 72px and taller middle punch-hole cutout 84px.
+        ControlStripRules.Band portrait = ControlStripRules.band(1080, 72, 84, 0, 0, 48);
+        assertTrue(portrait.x == 0 && portrait.y == 84 && portrait.width == 1080 && portrait.height == 72);
+        // Cutout above the strip band is filtered out, so the full title shows below the status bar.
+        assertTrue(ControlStripRules.bandCutouts(new int[][]{{492, 0, 610, 84}}, portrait.y, portrait.height, portrait.x, portrait.width) == null);
+
+        // Landscape with side camera cutout (left=90), navigation bar (right=96), and status bar (48).
+        ControlStripRules.Band landscape = ControlStripRules.band(2400, 48, 48, 90, 96, 48);
+        assertTrue(landscape.x == 90 && landscape.y == 48 && landscape.width == 2400 - 90 - 96 && landscape.height == 48);
+        assertTrue(ControlStripRules.bandCutouts(new int[][]{{0, 480, 90, 600}}, landscape.y, landscape.height, landscape.x, landscape.width) == null);
+
+        String strip = read("src/main/java/app/maya/ControlStrip.java");
+        assertTrue("uses ignoring-visibility window insets",
+                strip.contains("getInsetsIgnoringVisibility") && strip.contains("setFitInsetsTypes(0)"));
+    }
+
+    @Test
     public void colourAndOverlayPropertiesHold() throws Exception {
         String colors = read("src/main/res/values/colors.xml");
         assertTrue(colors.contains("name=\"control_strip_border\""));

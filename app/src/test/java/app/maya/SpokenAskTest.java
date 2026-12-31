@@ -38,4 +38,19 @@ public class SpokenAskTest {
         assertTrue(hub.contains("SpokenAsk.aloud(app, ses) && !CodexLive.on()"));
         assertTrue(hub.contains("ses.spokenAsk = SpokenAsk.matches(text);"));
     }
+
+    @Test
+    public void liveVoiceSendMarksSpokenAskBeforeSendAndLaterTypedStaysSilent() throws Exception {
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        int start = hub.indexOf("String sendSpokenByVoice(Sessions.Session ses, String text, String afterCut) {");
+        assertTrue(start > 0);
+        String body = hub.substring(start, hub.indexOf("\n    }", start));
+        int spokenAt = body.indexOf("ses.spokenAsk = true;");
+        int sendAt = body.indexOf("sendWithKind(");
+        assertTrue("sendSpokenByVoice sets ses.spokenAsk = true before sendWithKind",
+                spokenAt > 0 && sendAt > spokenAt);
+
+        SpokenAsk.used();
+        assertFalse("later typed message does not match SpokenAsk", SpokenAsk.matches("check status"));
+    }
 }

@@ -206,6 +206,11 @@ final class MayaHomeLogic {
         return t.replaceAll("[ \\t]{2,}", " ").trim();
     }
 
+    /** Whether Home's extra "Waiting for your OK" row is needed alongside the running task card. */
+    static boolean showWaitingRow(int totalWaiting, int shownTaskWaiting) {
+        return totalWaiting > Math.max(0, shownTaskWaiting);
+    }
+
     /** The chat Home currently shows, which should be marked viewed: only Chat style while resumed. */
     static String viewedChat(Style style, String chatId, boolean resumed) {
         if (!resumed || style != Style.CHAT || chatId == null || chatId.isEmpty()) return null;

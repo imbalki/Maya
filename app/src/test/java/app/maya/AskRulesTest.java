@@ -107,4 +107,13 @@ public class AskRulesTest {
         String card = svc.substring(svc.indexOf("private String card(String text"), svc.indexOf("static final class QuestionAnswer"));
         assertFalse("approval cards have no such time", card.contains("AskRules"));
     }
+
+    @Test
+    public void questionWaitTimeAndWordingMatch() throws Exception {
+        assertEquals(3 * 60_000L, AskRules.QUESTION_WAIT_MS);
+        assertEquals("3 minutes", AskRules.QUESTION_WAIT_WORDS);
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        assertTrue(svc.contains("awaitAnswer(done, rule ? 60_000L : AskRules.QUESTION_WAIT_MS, stepDone)"));
+        assertTrue(svc.contains("within \" + (rule ? \"a minute\" : AskRules.QUESTION_WAIT_WORDS)"));
+    }
 }

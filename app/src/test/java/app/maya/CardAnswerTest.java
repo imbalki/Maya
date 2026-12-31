@@ -160,4 +160,28 @@ public class CardAnswerTest {
                         && chat.contains("out.putInt(\"card_input_at\",")
                         && chat.contains("savedCardDraft.matches(cardId)"));
     }
+
+    @Test
+    public void closedGateRejectsLateAnswerAndBubbleAndServiceEnforceIt() throws Exception {
+        CardAnswer.Gate timedOut = new CardAnswer.Gate();
+        assertTrue(timedOut.isOpen());
+        assertTrue(timedOut.tryClose());
+        assertFalse(timedOut.isOpen());
+        assertFalse("late tap after close must be ignored", timedOut.tryAnswer());
+        assertFalse(timedOut.tryClose());
+
+        CardAnswer.Gate answeredFirst = new CardAnswer.Gate();
+        assertTrue(answeredFirst.tryAnswer());
+        assertFalse(answeredFirst.isOpen());
+        assertFalse("close after timely answer does not win", answeredFirst.tryClose());
+        assertFalse("second answer is ignored", answeredFirst.tryAnswer());
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("Bubble checks ConfirmCallback.isOpen() in answerable",
+                bubble.contains("!shownCard.cb.isOpen()"));
+
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        assertTrue("MayaService askWithFallback never accepts tap after clock expired",
+                svc.contains("if (!over.get()) {"));
+    }
 }

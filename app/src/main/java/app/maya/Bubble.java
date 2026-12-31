@@ -59,6 +59,11 @@ final class Bubble implements ChatHub.Listener {
         default void onAutoApproved() {
             onAnswer(new CardAnswer.Answer(true, null, CardAnswer.Origin.AUTOMATIC));
         }
+
+        /** False once the caller already closed or settled this card so a late tap is ignored. */
+        default boolean isOpen() {
+            return true;
+        }
     }
 
 
@@ -1266,8 +1271,10 @@ final class Bubble implements ChatHub.Listener {
 
             @Override
             public void onStatus(String status) {
-                if (CodexLive.on(sessions.current)) liveBar.setLiveStatus(status);
-                else paintLive(); // ended: the composer comes back at once
+                if (CodexLive.on(sessions.current)) {
+                    liveBar.setLiveStatus(status);
+                    paintSpeakerIcon();
+                } else paintLive(); // ended: the composer comes back at once
             }
         };
         CodexLive.addUi(liveUi);
@@ -4347,6 +4354,10 @@ final class Bubble implements ChatHub.Listener {
     /** The showing card, only when this answer belongs to it and a physical tap is outside the double-tap guard. */
     private Card answerable(String cardId, CardAnswer.Origin origin) {
         if (pendingConfirm == null || shownCard == null || pendingConfirm != shownCard.cb) return null;
+        if (!shownCard.cb.isOpen()) {
+            cancelConfirm(pendingConfirm);
+            return null;
+        }
         return CardAnswer.accepts(shownCard.id, cardId, origin, shownCard.shownAt, SystemClock.elapsedRealtime())
                 ? shownCard : null;
     }
@@ -4952,6 +4963,7 @@ final class Bubble implements ChatHub.Listener {
         if (cardFold.holdingForPress(SystemClock.elapsedRealtime())) return;
         while (pendingConfirm == null && !queued.isEmpty()) {
             Card next = queued.poll();
+            if (!next.cb.isOpen()) continue;
             if (next.chat != null && sessions.find(next.chat) == null || next.unless != null && next.unless.getAsBoolean())
                 next.cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.UNKNOWN));
             else showCard(next);

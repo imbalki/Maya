@@ -191,4 +191,22 @@ public class ExchangeGuardTest {
                 hub.contains("ses.liveFilter = new ShopPage.LiveFilter()")
                         && hub.contains("ses.liveFilter.append(delta, guard)"));
     }
+
+    @Test
+    public void guardBlocksSubtractedSearchExchangePerProductWithoutCarryingAcrossShops() throws Exception {
+        String shop1Url = "https://shop1.example/dp/B0X10MATCH";
+        String shop2Url = "https://shop2.example/nova-x10";
+        SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
+        w.recordSearchUrls(shop1Url + "\nNova X10 (512 GB) — ₹1,24,999. Exchange offer Up to ₹28,000.");
+        w.recordShopPage(readHtml(shop1Url, "<html><body><h1>Nova X10 (512 GB)</h1><div>₹1,24,999</div></body></html>"));
+        w.recordShopPage(readHtml(shop2Url, "<html><body><h1>Nova X10 (512 GB)</h1><div>₹1,30,000</div></body></html>"));
+        w.showPrices(new JSONArray()
+                .put(new JSONObject().put("url", shop1Url).put("name", "Nova X10").put("variant", "512 GB").put("price", "₹1,24,999"))
+                .put(new JSONObject().put("url", shop2Url).put("name", "Nova X10").put("variant", "512 GB").put("price", "₹1,30,000")));
+
+        ShopPage.ExchangeGuard guard = w.exchangeGuard();
+        assertTrue(guard.active());
+        assertTrue("blocks shop1 price - shop1 search exchange (124999 - 28000 = 96999)", guard.hasForbidden("₹96,999"));
+        assertFalse("does NOT carry shop1 exchange onto shop2 (130000 - 28000 = 102000)", guard.hasForbidden("₹1,02,000"));
+    }
 }

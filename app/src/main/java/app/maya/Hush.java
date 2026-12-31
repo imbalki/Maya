@@ -46,6 +46,11 @@ final class Hush {
         return ticket;
     }
 
+    /** Detaches any active reading of {@code chat} so the next job's reply follows instead of cutting it off. */
+    static void keepReading(String chat) {
+        if (chat != null) LATEST.remove(chat);
+    }
+
     /** True when a reading that took this count before a stop is now stale. */
     static boolean stale(int seen) {
         if (seen >= 0) return seen != STOPS.get();
