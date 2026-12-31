@@ -1621,18 +1621,19 @@ final class Tools {
         }
         if (Triggers.userAnswered(chat)) return answeredItself(n);
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
-        boolean mail = SendRules.mailApp(n.pkg);
+        boolean isMail = SendRules.mailApp(n.pkg);
         boolean codeWarn = OtpCopy.textHasCode(svc, text);
+        boolean mail = isMail || codeWarn; // neither mail nor a one-time code may auto-approve
         String beforePkg = n.pkg, beforeWho = n.who(), beforeSig = n.sig();
         // like a tap on Send: no earlier yes counts; for mail or a one-time code, always a card (never auto-approved)
         if (codeWarn || !Guard.takeApproval(Guard.Must.SEND, true, text, false)) {
             final String forChat = chat;
             MayaCards.next(MayaCards.Action.MESSAGE);
-            String card = mail ? MailFlow.notifyReplyCard(n.app, n.who(), text)
+            String card = isMail ? MailFlow.notifyReplyCard(n.app, n.who(), text)
                     : svc.getString(R.string.tools_card_reply, n.who(), n.app, text);
             if (codeWarn) card = OtpRules.withScamWarning(svc.getString(R.string.card_otp_scam_warning), card);
             String answer = svc.askRuleReply(card, chat,
-                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat), !mail && !codeWarn);
+                    () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat), !mail);
             if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
             if (answer.startsWith(MayaService.LATER)) {
                 Triggers.later(svc, chat, text, answer.substring(MayaService.LATER.length()));
