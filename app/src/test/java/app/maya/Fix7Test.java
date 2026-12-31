@@ -81,6 +81,48 @@ public class Fix7Test {
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         assertTrue("openUrlChecked checks alreadyReadShopReply", tools.contains("alreadyReadShopReply("));
         assertTrue("browser tap/scroll/find check alreadyReadBrowserShop", tools.contains("alreadyReadBrowserShop()"));
+        assertTrue("readShopPage checks searchEngineReadReply", tools.contains("searchEngineReadReply("));
+        assertTrue("readShopPage skips phone browser for search engines", tools.contains("skipPhoneBrowserForSearchEngine("));
+        assertTrue("screen-acting tools wait boundedly for phone browser return", tools.contains("awaitPhoneBrowserIdle("));
+    }
+
+    @Test
+    public void searchEnginesNeverUsePhoneBrowserAndStopAfterTwoShops() {
+        assertTrue(SearchWatch.isSearchEngineUrl("https://html.duckduckgo.com/html/?q=running+shoes"));
+        assertTrue(SearchWatch.isSearchEngineUrl("https://lite.duckduckgo.com/lite/?q=shoes"));
+        assertTrue(SearchWatch.isSearchEngineUrl("https://www.google.co.in/search?q=shoes"));
+        assertTrue(SearchWatch.isSearchEngineUrl("https://in.search.yahoo.com/search?p=shoes"));
+        assertEquals("", SearchWatch.site("https://html.duckduckgo.com/html/?q=running+shoes"));
+        assertFalse(SearchWatch.isSearchEngineUrl("https://www.flipkart.com/search?q=shoes"));
+        assertFalse(SearchWatch.isSearchEngineUrl("https://evil-duckduckgo.com/search?q=shoes"));
+
+        assertTrue("search engine skips phone browser in shop look-up",
+                ShopPage.skipPhoneBrowserForSearchEngine("https://html.duckduckgo.com/html/?q=shoes", true));
+        assertFalse("normal shop still allows phone browser",
+                ShopPage.skipPhoneBrowserForSearchEngine("https://www.flipkart.com/search?q=shoes", true));
+        assertFalse("non-shop look-up unchanged",
+                ShopPage.skipPhoneBrowserForSearchEngine("https://html.duckduckgo.com/html/?q=shoes", false));
+
+        SearchWatch w = new SearchWatch("Find cheapest running shoes", T0);
+        ShopPage.Result s1 = readHtml("https://www.shopalpha.example/search?q=shoes",
+                "<html><body><a href='/p/itm111'>Running Shoes</a><div>₹999</div></body></html>");
+        ShopPage.Result s2 = readHtml("https://www.shopbeta.example/s?k=shoes",
+                "<html><body><a href='/dp/B0SHOE0001'>Running Shoes</a><div>₹1,199</div></body></html>");
+        w.recordShopPage(s1);
+        assertNull("before two shops, search engine read is still allowed (HTTP only)",
+                w.searchEngineReadReply("https://html.duckduckgo.com/html/?q=shoes"));
+        w.recordShopPage(s2);
+        assertEquals(SearchWatch.TWO_SHOPS_SEARCH_ENGINE,
+                w.searchEngineReadReply("https://html.duckduckgo.com/html/?q=site%3Aflipkart.com+shoes"));
+        assertEquals(SearchWatch.TWO_SHOPS_SEARCH_ENGINE,
+                w.searchEngineReadReply("https://www.google.com/search?q=shoes"));
+        assertNull("ordinary shop is not a search engine",
+                w.searchEngineReadReply("https://www.shopgamma.example/search?q=shoes"));
+
+        // Same exceptions as already-read rule: keep looking / user action / named page.
+        w.userSaid("keep looking");
+        assertNull("keep looking lifts search-engine stop",
+                w.searchEngineReadReply("https://html.duckduckgo.com/html/?q=shoes"));
     }
 
     // ---------------------------------------------------------------- Point 2: Never end empty-handed
@@ -219,13 +261,15 @@ public class Fix7Test {
         CountDownLatch lockHeld = new CountDownLatch(1);
         AtomicBoolean releaseLock = new AtomicBoolean(false);
         Thread holder = new Thread(() -> {
-            ShopPage.phoneBrowserLockForTests().lock();
             try {
+                ShopPage.phoneBrowserLockForTests().acquire();
                 lockHeld.countDown();
                 long end = System.currentTimeMillis() + 10_000;
                 while (!releaseLock.get() && System.currentTimeMillis() < end) sleepQuiet(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             } finally {
-                ShopPage.phoneBrowserLockForTests().unlock();
+                ShopPage.phoneBrowserLockForTests().release();
             }
         });
         holder.setDaemon(true);
@@ -265,6 +309,125 @@ public class Fix7Test {
 
         // 4. Default total read budget constant is strictly under 8 s.
         assertTrue("TOTAL_READ_BUDGET_MS < 8 s", ShopPage.TOTAL_READ_BUDGET_MS < 8_000);
+    }
+
+    @Test
+    public void blockingInsideOpenReadOrReturnStillReturnsToCallerUnderBudgetAndFreesLock() throws Exception {
+        java.util.List<String> logs = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        ShopPage.setTimingLogger(logs::add);
+        try {
+            // (a) Uninterruptible block INSIDE open: caller returns at deadline, no late result used, lock freed afterwards.
+            CountDownLatch releaseOpen = new CountDownLatch(1);
+            AtomicBoolean lateReadRan = new AtomicBoolean(false);
+            long tA = System.currentTimeMillis();
+            ShopPage.Result rA = ShopPage.read("https://www.blockedshop.example/open-hang", PUBLIC_DNS,
+                    (u, ms) -> new ShopPage.HttpReply(202, "", "", "robot check or verification page"),
+                    new ShopPage.PhoneFallback() {
+                        @Override public ShopPage.PhoneReply read(String u, int ms) { throw new AssertionError(); }
+                        @Override public ShopPage.PhoneReply read(String u, ShopPage.PhoneRun run) {
+                            long o0 = System.currentTimeMillis();
+                            awaitUninterruptibly(releaseOpen, 3_000);
+                            run.mark("open", System.currentTimeMillis() - o0);
+                            if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
+                            lateReadRan.set(true);
+                            return ShopPage.PhoneReply.success(u, "₹999");
+                        }
+                    }, () -> false, 700);
+            long dtA = System.currentTimeMillis() - tA;
+            assertFalse(rA.ok);
+            assertTrue("caller answered under budget despite open hang: " + dtA + "ms", dtA < 1_300);
+            assertTrue("says could not be read in 8 s: " + rA.reason, rA.reason.contains("could not be read in 8 s"));
+            assertFalse("lock still held while worker is in open", ShopPage.awaitPhoneBrowserIdle(80, () -> false));
+            releaseOpen.countDown();
+            assertTrue("lock comes free after worker exits", ShopPage.awaitPhoneBrowserIdle(2_000, () -> false));
+            assertFalse("no late read after deadline", lateReadRan.get());
+
+            // (b) Uninterruptible block INSIDE one screen read: caller returns at deadline, worker goes back & frees lock.
+            CountDownLatch releaseRead = new CountDownLatch(1);
+            AtomicBoolean secondReadRan = new AtomicBoolean(false);
+            AtomicBoolean returnRan = new AtomicBoolean(false);
+            long tB = System.currentTimeMillis();
+            ShopPage.Result rB = ShopPage.read("https://www.blockedshop.example/read-hang", PUBLIC_DNS,
+                    (u, ms) -> new ShopPage.HttpReply(202, "", "", "robot check or verification page"),
+                    new ShopPage.PhoneFallback() {
+                        @Override public ShopPage.PhoneReply read(String u, int ms) { throw new AssertionError(); }
+                        @Override public ShopPage.PhoneReply read(String u, ShopPage.PhoneRun run) {
+                            run.mark("open", 10);
+                            try {
+                                long rd0 = System.currentTimeMillis();
+                                awaitUninterruptibly(releaseRead, 3_000);
+                                run.mark("read1", System.currentTimeMillis() - rd0);
+                                if (!run.deadlinePassed()) secondReadRan.set(true);
+                                return ShopPage.PhoneReply.success(u, "₹999");
+                            } finally {
+                                long rt0 = System.currentTimeMillis();
+                                returnRan.set(true);
+                                run.mark("return", System.currentTimeMillis() - rt0);
+                            }
+                        }
+                    }, () -> false, 700);
+            long dtB = System.currentTimeMillis() - tB;
+            assertFalse("late result after deadline must not be used", rB.ok);
+            assertTrue("caller answered under budget despite screen read hang: " + dtB + "ms", dtB < 1_300);
+            assertFalse("lock held while read is finishing", ShopPage.awaitPhoneBrowserIdle(80, () -> false));
+            releaseRead.countDown();
+            assertTrue("lock comes free after return", ShopPage.awaitPhoneBrowserIdle(2_000, () -> false));
+            assertFalse("no second read after deadline", secondReadRan.get());
+            assertTrue("clean return ran", returnRan.get());
+
+            // (c) Uninterruptible block INSIDE return: caller returns at deadline without waiting for return;
+            //     next screen tool waits boundedly until return finishes and releases lock.
+            CountDownLatch inReturn = new CountDownLatch(1);
+            CountDownLatch releaseReturn = new CountDownLatch(1);
+            long tC = System.currentTimeMillis();
+            ShopPage.Result rC = ShopPage.read("https://www.blockedshop.example/return-hang", PUBLIC_DNS,
+                    (u, ms) -> new ShopPage.HttpReply(202, "", "", "robot check or verification page"),
+                    new ShopPage.PhoneFallback() {
+                        @Override public ShopPage.PhoneReply read(String u, int ms) { throw new AssertionError(); }
+                        @Override public ShopPage.PhoneReply read(String u, ShopPage.PhoneRun run) {
+                            run.mark("open", 5);
+                            run.mark("read1", 10);
+                            try {
+                                return ShopPage.PhoneReply.fail("page could not be read in 8 s");
+                            } finally {
+                                long rt0 = System.currentTimeMillis();
+                                inReturn.countDown();
+                                awaitUninterruptibly(releaseReturn, 3_000);
+                                run.mark("return", System.currentTimeMillis() - rt0);
+                            }
+                        }
+                    }, () -> false, 700);
+            long dtC = System.currentTimeMillis() - tC;
+            assertFalse(rC.ok);
+            assertTrue("caller answered under budget despite return hang: " + dtC + "ms", dtC < 1_300);
+            assertTrue(inReturn.await(1, TimeUnit.SECONDS));
+            assertFalse("next screen tool sees lock busy while worker returns", ShopPage.awaitPhoneBrowserIdle(80, () -> false));
+            releaseReturn.countDown();
+            assertTrue("lock comes free as soon as return finishes", ShopPage.awaitPhoneBrowserIdle(2_000, () -> false));
+
+            // Timing logs recorded without any URL/address or page text.
+            String joined = String.join("\n", logs);
+            assertTrue("logs contain http/lock timings: " + joined, joined.contains("http=") && joined.contains("lock="));
+            assertTrue("logs contain open/read/return timings: " + joined,
+                    joined.contains("open=") && joined.contains("read1=") && joined.contains("return="));
+            assertFalse("logs never contain shop host/URL", joined.contains("blockedshop.example"));
+            assertFalse("logs never contain page prices", joined.contains("₹999"));
+        } finally {
+            ShopPage.setTimingLogger(null);
+        }
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch, long maxMs) {
+        long end = System.currentTimeMillis() + maxMs;
+        while (true) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) return;
+            try {
+                if (latch.await(left, TimeUnit.MILLISECONDS)) return;
+            } catch (InterruptedException ignored) {
+                // simulates an uninterruptible Binder IPC call
+            }
+        }
     }
 
     private static void sleepQuiet(long ms) {

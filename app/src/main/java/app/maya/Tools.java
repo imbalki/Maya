@@ -966,6 +966,11 @@ final class Tools {
             if (held != null) return text(held);
             // (Settings → Routines' Run has no agent to tell: it just begins once the person is done)
             if (screenKey() != null && (svc.owesScreen() || waited || before != HandBack.takeovers())) return handedBack(name, false);
+            if (SCREEN.contains(name)) {
+                ShopPage.awaitPhoneBrowserIdle(4_000L, () -> stoppedNow() != null);
+                String stAfterWait = stoppedNow();
+                if (stAfterWait != null) return text(stAfterWait);
+            }
             boolean acted;
             try {
                 HandBack.begin();
@@ -6748,10 +6753,13 @@ final class Tools {
      */
     private String readShopPage(String url) {
         if (ruleRun()) return "Could not be read: a notification rule's run does not read web pages.";
+        ShopPage.setTimingLogger(msg -> android.util.Log.i("MayaShop", msg));
         String caller = McpServer.CALLER_CHAT.get();
         ChatHub hub = ChatHub.get(svc);
         String askStorage = hub.takeStorageHint(caller);
         if (askStorage != null) return askStorage;
+        String twoShopsSearch = hub.searchEngineReadReply(caller, url);
+        if (twoShopsSearch != null) return twoShopsSearch;
         boolean browserAllowedOnce = hub.consumeShopBrowserAllow(caller, SearchWatch.site(url));
         if (!browserAllowedOnce) {
             String blocked = hub.blockedShopReply(caller, url);
@@ -6759,16 +6767,32 @@ final class Tools {
         }
         String host = Uri.parse(url == null ? "" : url).getHost();
         svc.showActivity(svc.getString(R.string.hub_tool_web_fetch, host == null || host.isEmpty() ? String.valueOf(url) : host), null);
-        AutoPause ap = svc.autoPauser();
-        if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
-        ShopPage.Result res;
-        try {
-            res = ShopPage.read(url,
-                    (u, timeoutMs) -> readShopPageInBrowser(u, timeoutMs, browserAllowedOnce),
-                    () -> shopBrowserStopped(caller));
-        } finally {
-            if (ap != null) svc.runOnMain(() -> ap.questionWaits(false));
-        }
+        boolean noPhoneBrowser = ShopPage.skipPhoneBrowserForSearchEngine(url, hub.isShopLookUp(caller));
+        final String callerRun = McpServer.CALLER_RUN.get();
+        final String callerKey = McpServer.CALLER_KEY.get();
+        final java.util.function.BooleanSupplier callerGone = McpServer.CALLER_GONE.get();
+        ShopPage.PhoneFallback fallback = noPhoneBrowser ? null : new ShopPage.PhoneFallback() {
+            @Override
+            public ShopPage.PhoneReply read(String u, int timeoutMs) {
+                return read(u, new ShopPage.PhoneRun(System.currentTimeMillis() + timeoutMs, () -> shopBrowserStopped(caller)));
+            }
+            @Override
+            public ShopPage.PhoneReply read(String u, ShopPage.PhoneRun run) {
+                McpServer.CALLER_CHAT.set(caller);
+                McpServer.CALLER_RUN.set(callerRun);
+                McpServer.CALLER_KEY.set(callerKey);
+                McpServer.CALLER_GONE.set(callerGone);
+                try {
+                    return readShopPageInBrowser(u, run, browserAllowedOnce);
+                } finally {
+                    McpServer.CALLER_CHAT.remove();
+                    McpServer.CALLER_RUN.remove();
+                    McpServer.CALLER_KEY.remove();
+                    McpServer.CALLER_GONE.remove();
+                }
+            }
+        };
+        ShopPage.Result res = ShopPage.read(url, fallback, () -> shopBrowserStopped(caller));
         hub.noteShopPage(caller, res);
         if (res.ok) {
             String first = hub.takeFirstShopPage(caller, res);
@@ -6881,11 +6905,12 @@ final class Tools {
         return ChatHub.get(svc).alreadyReadShopReply(caller, barUrl);
     }
 
-    /** Phone-browser fallback for {@link ShopPage}: skipped if background/without-apps, user active, card open, or locked. */
-    private ShopPage.PhoneReply readShopPageInBrowser(String url, int timeoutMs, boolean browserAllowedOnce) {
+    /** Phone-browser fallback for {@link ShopPage}: runs on its own worker thread; never opens after deadline, always cleans up. */
+    private ShopPage.PhoneReply readShopPageInBrowser(String url, ShopPage.PhoneRun run, boolean browserAllowedOnce) {
+        long preT0 = android.os.SystemClock.elapsedRealtime();
         String caller = McpServer.CALLER_CHAT.get();
-        if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
-        if (timeoutMs < 400) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
+        if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+        if (run.deadlinePassed() || run.leftMs() < 400) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
         if (Helpers.is(svc, caller) || Helpers.works(svc, caller)) {
             return ShopPage.PhoneReply.skipped("skipped because a helper has no phone screen");
         }
@@ -6921,6 +6946,10 @@ final class Tools {
                 android.os.SystemClock.uptimeMillis(), touchBefore)) {
             return ShopPage.PhoneReply.skipped("skipped because you are using the phone");
         }
+        run.mark("pre", android.os.SystemClock.elapsedRealtime() - preT0);
+        if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+        if (run.deadlinePassed() || run.leftMs() < 400) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
+
         long takeoversBefore = HandBack.takeovers();
         String openedSite = SearchWatch.site(url);
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -6931,9 +6960,12 @@ final class Tools {
         String bestScreen = "";
         String bestUrl = "";
         boolean opened = false;
+        if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
         try {
             HandBack.begin();
-            if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+            if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+            if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
+            long openT0 = android.os.SystemClock.elapsedRealtime();
             CodexLive.taskOpens(caller);
             LeaveSpeech.mayaNav();
             hub.noteMayaOpenedApp(caller, browserPkg);
@@ -6941,29 +6973,37 @@ final class Tools {
             svc.onToolActivity("open_url", false);
             try {
                 HandBack.act();
-                if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+                if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+                if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
                 svc.startActivity(i);
                 opened = true;
             } catch (Exception e) {
                 return ShopPage.PhoneReply.fail("could not open phone browser");
+            } finally {
+                run.mark("open", android.os.SystemClock.elapsedRealtime() - openT0);
             }
+            if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
 
-            long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(0, timeoutMs - 400);
-            long firstSleep = Math.min(ShopPage.PHONE_POLL_MS, Math.max(0, deadline - android.os.SystemClock.elapsedRealtime()));
+            long firstSleep = Math.min(ShopPage.PHONE_POLL_MS, run.leftMs());
             if (firstSleep > 0) Thread.sleep(firstSleep);
             String prevReadyFp = "";
-            while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+            int readIdx = 0;
+            while (!run.deadlinePassed()) {
+                if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
                 if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
                     return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                 }
                 HandBack.look();
+                long readT0 = android.os.SystemClock.elapsedRealtime();
                 String front = frontPkg();
                 boolean inBrowser = front != null && Guard.browser(svc, front);
-                if (inBrowser) {
+                if (inBrowser && !run.deadlinePassed()) {
                     String barUrl = browserUrlBar(front);
-                    if (barUrl.isEmpty() || ShopPage.sameShopSite(openedSite, barUrl)) {
+                    if (!run.deadlinePassed() && (barUrl.isEmpty() || ShopPage.sameShopSite(openedSite, barUrl))) {
                         String screen = readScreen();
+                        readIdx++;
+                        run.mark("read" + readIdx, android.os.SystemClock.elapsedRealtime() - readT0);
+                        if (run.deadlinePassed()) break;
                         HandBack.look();
                         if (screen != null && !screen.trim().isEmpty()) {
                             String blocked = ShopPage.detectScreenBlock(screen);
@@ -6984,11 +7024,12 @@ final class Tools {
                         }
                     }
                 }
-                long left = deadline - android.os.SystemClock.elapsedRealtime();
-                if (left <= 0) break;
+                long left = run.leftMs();
+                if (left <= 0 || run.deadlinePassed()) break;
                 Thread.sleep(Math.min(ShopPage.PHONE_POLL_MS, left));
             }
-            if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+            if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
+            if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
             HandBack.look();
             if (!bestScreen.trim().isEmpty() && ShopPage.hasLivePhonePrice(bestScreen)) {
                 return ShopPage.PhoneReply.success(bestUrl, bestScreen);
@@ -6999,18 +7040,24 @@ final class Tools {
                     ? "skipped because you took over or a card opened"
                     : "skipped because you are using the phone");
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return ShopPage.PhoneReply.fail("interrupted");
+            if (!run.callerGone.get()) Thread.currentThread().interrupt();
+            return ShopPage.PhoneReply.fail(run.callerGone.get() ? "page could not be read in 8 s" : "interrupted");
         } finally {
             try {
                 if (opened) {
+                    // Caller timeout interrupts sleeping loops, not clean return: clear interrupt unless user stopped.
+                    run.returning = true;
+                    if (run.callerGone.get() && !run.userStopped()) Thread.interrupted();
+                    long retT0 = android.os.SystemClock.elapsedRealtime();
                     returnAfterShopBrowser(caller, browserPkg, prevPkg, prevClass, openedSite, SearchWatch.site(bestUrl),
                             touchBefore, takeoversBefore);
+                    run.mark("return", android.os.SystemClock.elapsedRealtime() - retT0);
                 }
             } catch (HandBack.Taken ignored) {
                 // owner took control meanwhile: leave the screen alone
             } finally {
                 HandBack.end();
+                if (ap != null) svc.runOnMain(() -> ap.questionWaits(false));
             }
         }
     }

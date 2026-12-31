@@ -35,13 +35,67 @@ import java.util.zip.InflaterInputStream;
  */
 final class ShopPage {
     static final String TOOL = "read_shop_page", SHOW_PRICES_TOOL = "show_prices";
-    private static final java.util.concurrent.locks.ReentrantLock PHONE_BROWSER_LOCK = new java.util.concurrent.locks.ReentrantLock();
+    private static final java.util.concurrent.Semaphore PHONE_BROWSER_LOCK = new java.util.concurrent.Semaphore(1, true);
     static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 8_000, TOTAL_READ_BUDGET_MS = 7_500, PHONE_POLL_MS = 500, MAX_REDIRECTS = 5;
     static final int PRODUCT_CHECK_TIMEOUT_MS = 8_000;
     static final int MAX_HTML_BYTES = 2 * 1024 * 1024, MAX_CHARS = 6_000, MAX_PRICE_ITEMS = 3, MAX_PRICE_CANDIDATES = 5, MAX_FALLBACK_ITEMS = 5;
     static final String PAGE_NOT_CONFIRMED_NOTE = "price not confirmed, open to check";
+    private static volatile java.util.function.Consumer<String> timingLogger;
 
-    static java.util.concurrent.locks.ReentrantLock phoneBrowserLockForTests() { return PHONE_BROWSER_LOCK; }
+    static java.util.concurrent.Semaphore phoneBrowserLockForTests() { return PHONE_BROWSER_LOCK; }
+    static void setTimingLogger(java.util.function.Consumer<String> logger) { timingLogger = logger; }
+
+    /** Waits boundedly while a background phone-browser worker is still finishing its clean return. */
+    static boolean awaitPhoneBrowserIdle(long maxWaitMs, java.util.function.BooleanSupplier stopped) {
+        if (PHONE_BROWSER_LOCK.availablePermits() > 0) return true;
+        long end = System.currentTimeMillis() + Math.max(0L, maxWaitMs);
+        while (true) {
+            if (stopped != null && stopped.getAsBoolean()) return false;
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) return PHONE_BROWSER_LOCK.availablePermits() > 0;
+            try {
+                if (PHONE_BROWSER_LOCK.tryAcquire(Math.min(50L, left), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    PHONE_BROWSER_LOCK.release();
+                    return true;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    /** True when a search-engine page must not use the phone browser during a shop look-up. */
+    static boolean skipPhoneBrowserForSearchEngine(String url, boolean shopLookUp) {
+        return shopLookUp && SearchWatch.isSearchEngineUrl(url);
+    }
+
+    static final class PhoneRun {
+        final long deadlineMs;
+        final java.util.concurrent.atomic.AtomicBoolean callerGone = new java.util.concurrent.atomic.AtomicBoolean(false);
+        volatile boolean returning;
+        final java.util.function.BooleanSupplier stopped;
+        private final StringBuilder marks = new StringBuilder();
+        PhoneRun(long deadlineMs, java.util.function.BooleanSupplier stopped) {
+            this.deadlineMs = deadlineMs;
+            this.stopped = stopped;
+        }
+        boolean deadlinePassed() { return callerGone.get() || System.currentTimeMillis() >= deadlineMs; }
+        boolean userStopped() { return stopped != null && stopped.getAsBoolean(); }
+        long leftMs() { return Math.max(0L, deadlineMs - System.currentTimeMillis()); }
+        synchronized void mark(String part, long ms) {
+            if (marks.length() > 0) marks.append(' ');
+            marks.append(part).append('=').append(Math.max(0L, ms)).append("ms");
+        }
+        synchronized String timingSummary() { return marks.toString(); }
+    }
+
+    private static void logTiming(String line) {
+        java.util.function.Consumer<String> log = timingLogger;
+        if (log != null && line != null) {
+            try { log.accept(line); } catch (RuntimeException ignored) {}
+        }
+    }
     static final long ROUND_TOLERANCE = 100L;
     static final String SEARCH_ONLY_NOTE = "seen in search results, not checked";
     static final String SEARCH_PAGE_NOTE = "price from the search page, check before buying";
@@ -53,7 +107,12 @@ final class ShopPage {
 
     interface Resolver { InetAddress[] resolve(String host) throws UnknownHostException; }
     interface HttpClient { HttpReply get(String url, int timeoutMs) throws IOException; }
-    interface PhoneFallback { PhoneReply read(String url, int timeoutMs); }
+    interface PhoneFallback {
+        PhoneReply read(String url, int timeoutMs);
+        default PhoneReply read(String url, PhoneRun run) {
+            return read(url, (int) Math.min(PHONE_TIMEOUT_MS, Math.max(0L, run.leftMs())));
+        }
+    }
     interface ProductChecker { Result read(String url, int timeoutMs, java.util.function.BooleanSupplier stopped); }
 
     enum FailureKind { NONE, NEEDS_BROWSER, BROWSER_FAILED, SAFETY_BLOCKED }
@@ -524,7 +583,8 @@ final class ShopPage {
         int budget = phoneFallback != null
                 ? Math.max(500, Math.min(TOTAL_READ_BUDGET_MS, httpTimeoutMs))
                 : Math.max(500, Math.min(HTTP_TIMEOUT_MS, httpTimeoutMs));
-        long deadline = System.currentTimeMillis() + budget;
+        final long readStart = System.currentTimeMillis();
+        long deadline = readStart + budget;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
             long left = deadline - System.currentTimeMillis();
@@ -582,50 +642,146 @@ final class ShopPage {
             }
             String shownAsked = !shortTarget.isEmpty() ? currentUrl : askedUrl;
             Result parsed = buildResult(shownAsked, currentUrl, siteOf(currentUrl, activeSite), "http", rep.body, struckHtml, decoded, true);
-            if (parsed.ok) return parsed;
+            if (parsed.ok) {
+                logTiming("shop_read outcome=http_ok total=" + (System.currentTimeMillis() - readStart) + "ms http=" + (System.currentTimeMillis() - readStart) + "ms");
+                return parsed;
+            }
             httpFailure = parsed.reason;
             if ("empty page".equalsIgnoreCase(parsed.reason)) directBlocked = true;
             break;
         }
+        final long httpMs = System.currentTimeMillis() - readStart;
         if (!safetyBlocked && !shortTarget.isEmpty() && !sameShopSite(shortTarget, currentUrl)) {
             safetyBlocked = true;
             if (httpFailure.isEmpty()) httpFailure = "short link did not land on " + shortTarget;
         }
-        if (safetyBlocked) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.SAFETY_BLOCKED);
-        if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
-        if (phoneFallback == null) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.NEEDS_BROWSER, directBlocked);
+        if (safetyBlocked) {
+            logTiming("shop_read outcome=safety total=" + httpMs + "ms http=" + httpMs + "ms");
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.SAFETY_BLOCKED);
+        }
+        if (stopped != null && stopped.getAsBoolean()) {
+            logTiming("shop_read outcome=stopped total=" + httpMs + "ms http=" + httpMs + "ms");
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
+        }
+        if (phoneFallback == null) {
+            logTiming("shop_read outcome=http_only_fail total=" + httpMs + "ms http=" + httpMs + "ms");
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.NEEDS_BROWSER, directBlocked);
+        }
 
         PhoneReply pr;
         long preLeft = deadline - System.currentTimeMillis();
         if (preLeft < 200) {
+            logTiming("shop_read outcome=http_budget_used total=" + httpMs + "ms http=" + httpMs + "ms");
             return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
-                    httpFailure.isEmpty() ? "timed out" : httpFailure, FailureKind.BROWSER_FAILED, directBlocked);
+                    httpFailure.isEmpty() ? "page could not be read in 8 s" : httpFailure + "; page could not be read in 8 s",
+                    FailureKind.BROWSER_FAILED, directBlocked);
         }
-        boolean locked = false;
+        long lockStart = System.currentTimeMillis();
+        boolean acquired = false;
         try {
-            while (!locked) {
-                if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
+            while (!acquired) {
+                if (stopped != null && stopped.getAsBoolean()) {
+                    logTiming("shop_read outcome=stopped total=" + (System.currentTimeMillis() - readStart) + "ms http=" + httpMs + "ms lock=" + (System.currentTimeMillis() - lockStart) + "ms");
+                    return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
+                }
                 long waitLeft = deadline - System.currentTimeMillis();
                 if (waitLeft <= 0) {
+                    long lockMs = System.currentTimeMillis() - lockStart;
+                    logTiming("shop_read outcome=lock_timeout total=" + (System.currentTimeMillis() - readStart) + "ms http=" + httpMs + "ms lock=" + lockMs + "ms");
                     return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
                             httpFailure.isEmpty() ? "phone browser busy" : httpFailure + "; phone browser busy",
                             FailureKind.BROWSER_FAILED, directBlocked);
                 }
-                locked = PHONE_BROWSER_LOCK.tryLock(Math.min(50L, waitLeft), java.util.concurrent.TimeUnit.MILLISECONDS);
+                acquired = PHONE_BROWSER_LOCK.tryAcquire(Math.min(50L, waitLeft), java.util.concurrent.TimeUnit.MILLISECONDS);
             }
-            if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
-            long phoneLeft = deadline - System.currentTimeMillis();
-            if (phoneLeft < 200) {
-                return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
-                        httpFailure.isEmpty() ? "timed out" : httpFailure, FailureKind.BROWSER_FAILED, directBlocked);
-            }
-            pr = phoneFallback.read(currentUrl, (int) Math.min(PHONE_TIMEOUT_MS, phoneLeft));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "interrupted", FailureKind.BROWSER_FAILED);
-        } finally {
-            if (locked) PHONE_BROWSER_LOCK.unlock();
         }
+        final long lockMs = System.currentTimeMillis() - lockStart;
+        if (stopped != null && stopped.getAsBoolean()) {
+            PHONE_BROWSER_LOCK.release();
+            logTiming("shop_read outcome=stopped total=" + (System.currentTimeMillis() - readStart) + "ms http=" + httpMs + "ms lock=" + lockMs + "ms");
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
+        }
+        if (deadline - System.currentTimeMillis() < 200) {
+            PHONE_BROWSER_LOCK.release();
+            logTiming("shop_read outcome=lock_budget_used total=" + (System.currentTimeMillis() - readStart) + "ms http=" + httpMs + "ms lock=" + lockMs + "ms");
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                    httpFailure.isEmpty() ? "page could not be read in 8 s" : httpFailure + "; page could not be read in 8 s",
+                    FailureKind.BROWSER_FAILED, directBlocked);
+        }
+
+        // Run the phone browser on its own worker thread so the caller NEVER waits past the shared deadline
+        // (even if open, readScreen, or returnAfterShopBrowser blocks). The worker holds PHONE_BROWSER_LOCK until
+        // its clean return is finished, and always releases the lock in finally.
+        final PhoneRun phoneRun = new PhoneRun(deadline, stopped);
+        final String targetUrl = currentUrl;
+        final java.util.concurrent.atomic.AtomicReference<PhoneReply> replyRef = new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.CountDownLatch workerDone = new java.util.concurrent.CountDownLatch(1);
+        final long workerStart = System.currentTimeMillis();
+        Thread worker = new Thread(() -> {
+            try {
+                PhoneReply r = phoneFallback.read(targetUrl, phoneRun);
+                if (!phoneRun.callerGone.get()) replyRef.set(r);
+            } catch (Throwable ignored) {
+                if (!phoneRun.callerGone.get()) replyRef.set(PhoneReply.fail("phone browser error"));
+            } finally {
+                if (phoneRun.callerGone.get()) {
+                    String extra = phoneRun.timingSummary();
+                    logTiming("shop_read_worker_done total=" + (System.currentTimeMillis() - workerStart) + "ms"
+                            + (extra.isEmpty() ? "" : " " + extra));
+                }
+                PHONE_BROWSER_LOCK.release();
+                workerDone.countDown();
+            }
+        }, "maya-shop-browser");
+        worker.setDaemon(true);
+        try {
+            worker.start();
+        } catch (Throwable t) {
+            PHONE_BROWSER_LOCK.release();
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                    httpFailure.isEmpty() ? "phone browser could not start" : httpFailure + "; phone browser could not start",
+                    FailureKind.BROWSER_FAILED, directBlocked);
+        }
+
+        boolean finished = false;
+        try {
+            while (!finished) {
+                if (stopped != null && stopped.getAsBoolean()) {
+                    phoneRun.callerGone.set(true);
+                    worker.interrupt();
+                    String extra = phoneRun.timingSummary();
+                    logTiming("shop_read outcome=stopped total=" + (System.currentTimeMillis() - readStart)
+                            + "ms http=" + httpMs + "ms lock=" + lockMs + "ms" + (extra.isEmpty() ? "" : " " + extra));
+                    return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
+                }
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
+                finished = workerDone.await(Math.min(40L, left), java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            phoneRun.callerGone.set(true);
+            worker.interrupt();
+            Thread.currentThread().interrupt();
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "interrupted", FailureKind.BROWSER_FAILED);
+        }
+        if (!finished) {
+            phoneRun.callerGone.set(true);
+            if (!phoneRun.returning) worker.interrupt();
+            String extra = phoneRun.timingSummary();
+            logTiming("shop_read outcome=timeout total=" + (System.currentTimeMillis() - readStart)
+                    + "ms http=" + httpMs + "ms lock=" + lockMs + "ms" + (extra.isEmpty() ? "" : " " + extra));
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                    httpFailure.isEmpty() ? "page could not be read in 8 s" : httpFailure + "; page could not be read in 8 s",
+                    FailureKind.BROWSER_FAILED, directBlocked);
+        }
+        pr = replyRef.get();
+        String extra = phoneRun.timingSummary();
+        logTiming("shop_read outcome=" + (pr != null && pr.ok ? "phone_ok" : "phone_fail")
+                + " total=" + (System.currentTimeMillis() - readStart) + "ms http=" + httpMs + "ms lock=" + lockMs + "ms"
+                + (extra.isEmpty() ? "" : " " + extra));
         if (pr == null || !pr.ok) {
             String why = pr != null && !pr.reason.isEmpty() ? pr.reason : "phone browser could not read it";
             return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure.isEmpty() ? why : httpFailure + "; " + why,

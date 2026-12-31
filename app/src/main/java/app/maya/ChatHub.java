@@ -4586,6 +4586,18 @@ final class ChatHub {
         return w == null ? null : w.alreadyReadShopReply(urlOrSite);
     }
 
+    /** In a shop look-up with 2+ shops read, answers a search-engine read without fetching, else null. */
+    String searchEngineReadReply(String chat, String url) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        return w == null ? null : w.searchEngineReadReply(url);
+    }
+
+    /** True when this chat's active run is a shop look-up. */
+    boolean isShopLookUp(String chat) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        return w != null && (w.shopping() || w.usedShopTools());
+    }
+
     /** The chat's request asks for everything (false when it isn't known). */
     boolean wantsAllResults(String chat) {
         Sessions.Session s = byId(chat);

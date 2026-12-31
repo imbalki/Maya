@@ -36,6 +36,8 @@ final class SearchWatch {
             + "to keep looking.";
     /** Returned when a shop look-up already read 2+ shops and tries to browse a shop already read in this run. */
     static final String ALREADY_READ_SHOP = "already read; call show_prices now with what you have";
+    /** Returned when a shop look-up already read 2+ shops and tries to read a search-engine page. */
+    static final String TWO_SHOPS_SEARCH_ENGINE = "you have two shops; call show_prices now";
     /** Early warning in a tool answer before search time runs out. */
     static final String TIME_NEARLY_UP = "Time is nearly up; call show_prices now with what you have.";
     static final long NEAR_LIMIT_AFTER_HANDED_MS = 20_000, NEAR_LIMIT_AFTER_DUE_MS = 35_000;
@@ -111,9 +113,17 @@ final class SearchWatch {
     private static final Pattern EXCHANGE = Pattern.compile("(?iu)\\bexchang");
     private static final Pattern SCREENSHOT = Pattern.compile("(?iu)\\bscreenshots?\\b");
     private static final Pattern DELIVERY = Pattern.compile("(?iu)\\bdeliver(?:y|ies|ed|ing)?\\b");
-    private static final Pattern SEARCH_HOST = Pattern.compile("(?i)^(?:www\\.|m\\.)?(?:google\\.[a-z.]+|bing\\.com|"
-            + "duckduckgo\\.com|search\\.yahoo\\.com|yahoo\\.com|yandex\\.[a-z.]+|search\\.brave\\.com|brave\\.com|"
-            + "ecosia\\.org|startpage\\.com|baidu\\.com|qwant\\.com)$");
+    private static final Pattern SEARCH_HOST = Pattern.compile("(?i)^(?:"
+            + "(?:www\\.|m\\.|search\\.|shopping\\.)?google\\.[a-z.]+"
+            + "|(?:www\\.|m\\.)?bing\\.com"
+            + "|(?:[a-z0-9-]+\\.)?duckduckgo\\.com"
+            + "|(?:(?:[a-z0-9-]+\\.)*search\\.|www\\.|m\\.)?yahoo\\.com"
+            + "|(?:www\\.|m\\.)?yandex\\.[a-z.]+"
+            + "|(?:www\\.|m\\.|search\\.)?brave\\.com"
+            + "|(?:www\\.|m\\.)?ecosia\\.org"
+            + "|(?:www\\.|m\\.)?startpage\\.com"
+            + "|(?:www\\.|m\\.)?baidu\\.com"
+            + "|(?:www\\.|m\\.)?qwant\\.com)$");
     /** Storage already named by the user (capacity, RAM/storage pair, or explicit any/base/all). */
     private static final Pattern STORAGE_SPEC = Pattern.compile("(?iu)"
             + "(?:\\b(?:32|64|128|256|512)\\s*gb\\b"
@@ -468,6 +478,15 @@ final class SearchWatch {
             "(?iu)(?:https?://|\\b(?:another|other|next|second|third|specific)\\s+page\\b|\\bpage\\s*[2-9]\\b|"
                     + "\\b[a-z0-9-]+\\.(?:com|in|co\\.in|org|net)/\\S+)");
 
+    private boolean canStopWandering() {
+        if (!shop || !watch || basket || keepLooking || wantsAll || userStopped) return false;
+        if (found.size() < 2) return false;
+        String req = userWords();
+        String stripped = NEGATED.matcher(req).replaceAll(" ");
+        if (!shopLookUpKind && (USER_SHOP_ACTION.matcher(stripped).find() || asksToBuy(stripped))) return false;
+        return !NAMED_PAGE_HINT.matcher(req).find();
+    }
+
     /**
      * In a shop look-up, once two shops have been read, opening or interacting in the browser with a shop that was
      * already read successfully in this run returns {@link #ALREADY_READ_SHOP} without opening anything.
@@ -475,15 +494,20 @@ final class SearchWatch {
      * the shop could not be read.
      */
     synchronized String alreadyReadShopReply(String urlOrSite) {
-        if (!shop || !watch || basket || keepLooking || wantsAll || userStopped) return null;
-        String req = userWords();
-        String stripped = NEGATED.matcher(req).replaceAll(" ");
-        if (!shopLookUpKind && (USER_SHOP_ACTION.matcher(stripped).find() || asksToBuy(stripped))) return null;
-        if (found.size() < 2) return null;
+        if (!canStopWandering()) return null;
         String h = site(urlOrSite);
         if (h.isEmpty() || !found.contains(h)) return null;
-        if (NAMED_PAGE_HINT.matcher(req).find()) return null;
         return ALREADY_READ_SHOP;
+    }
+
+    /**
+     * In a shop look-up, once two shops have been read well, a page read of a search engine is answered
+     * {@link #TWO_SHOPS_SEARCH_ENGINE} without fetching (same exceptions as {@link #alreadyReadShopReply}).
+     */
+    synchronized String searchEngineReadReply(String url) {
+        if (!isSearchEngineUrl(url)) return null;
+        if (!canStopWandering()) return null;
+        return TWO_SHOPS_SEARCH_ENGINE;
     }
 
     /** True when the early "time is nearly up, call show_prices now" warning is ready to hand to the AI. */
@@ -1023,8 +1047,13 @@ final class SearchWatch {
         return clean + "\n" + UNCONFIRMED;
     }
 
-    /** A URL's site name (parsed URI host without www/m/dl or port), or "" for links that aren't a public web site. */
-    static String site(String url) {
+    /** True when the URL's parsed host is a search engine (e.g. Google, Bing, DuckDuckGo incl. html/lite, Yahoo). */
+    static boolean isSearchEngineUrl(String url) {
+        String h = parsedHost(url);
+        return !h.isEmpty() && SEARCH_HOST.matcher(h).matches();
+    }
+
+    private static String parsedHost(String url) {
         if (url == null) return "";
         String u = url.trim();
         if (u.isEmpty()) return "";
@@ -1059,6 +1088,15 @@ final class SearchWatch {
         h = h.toLowerCase(Locale.ROOT);
         while (h.startsWith(".")) h = h.substring(1);
         while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        if (h.isEmpty() || !h.contains(".") || h.contains("..") || h.matches("[0-9.]+")) return "";
+        return h;
+    }
+
+    /** A URL's site name (parsed URI host without www/m/dl or port), or "" for links that aren't a public web site. */
+    static String site(String url) {
+        String h = parsedHost(url);
+        if (h.isEmpty()) return "";
+        if (SEARCH_HOST.matcher(h).matches()) return "";
         if (h.startsWith("www.")) h = h.substring(4);
         else if (h.startsWith("m.")) h = h.substring(2);
         else if (h.startsWith("dl.")) h = h.substring(3);
