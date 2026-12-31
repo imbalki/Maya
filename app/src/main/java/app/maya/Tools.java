@@ -158,7 +158,7 @@ final class Tools {
                 "Show up to 3 matching price results under your answer (lowest price first, each row naming its variant beside the name, with verified links and exchange lines). "
                         + "Call once after a price look-up, then write only one or two short sentences without repeating the list. "
                         + "Each item needs variant, and the call needs one top-level choice: said (variant words are in the user's own words), "
-                        + "chosen (a question was answered in this job), any (user said any/all, picked Any/Show all, or skipped), or single (only one kind). "
+                        + "chosen (a question was answered in this job and the chosen words are in the variant), any (user said any/all, picked Any/Show all, or skipped), or single (only one kind). "
                         + "Optional other_variants lists the real options seen on pages with prices. Maya checks variant, price, bank_price, "
                         + "exchange_up_to and seller against the page text; a wrong variant or a claim that does not hold is refused in one line "
                         + "with the real options and a reminder to call ask now, so you can ask once and retry.",
@@ -332,7 +332,7 @@ final class Tools {
                         + "Ask with options the shop really offers and has in stock; if not sure what exists, take ONE quick look first "
                         + "(search result or product page), then ask with those real options as buttons; never a made-up option. "
                         + "One message, at most three short questions, most important first, only what is missing; always include \"Any\" or \"Show all\". "
-                        + "Never ask what they already said; a saved answer is offered as \"Same size as last time?\". "
+                        + "Never ask what they already said; a saved answer is offered with its value in the button, like \"UK 8, same as last time\". "
                         + "Do not ask when only one variant exists, the choice changes nothing, or the request already says it (a book: nothing). "
                         + "For a price look-up or buying a phone, tablet or laptop whose storage was not named, ask once with real storage options; "
                         + "if the user skips or says any, carry on and say which size each price is for. "

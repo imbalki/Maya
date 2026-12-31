@@ -50,6 +50,19 @@ public class VariantPricingTest {
                 + "]}</script></body></html>";
     }
 
+    private static String groupPage(String... namesAndPrices) {
+        StringBuilder vars = new StringBuilder();
+        for (int i = 0; i + 1 < namesAndPrices.length; i += 2) {
+            if (i > 0) vars.append(',');
+            vars.append("{\"@type\":\"Product\",\"name\":\"").append(namesAndPrices[i]).append("\",")
+                    .append("\"offers\":{\"@type\":\"Offer\",\"price\":\"").append(namesAndPrices[i + 1])
+                    .append("\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}");
+        }
+        return "<html><body><h1>Product</h1><div>In stock</div>"
+                + "<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"ProductGroup\","
+                + "\"name\":\"Product\",\"hasVariant\":[" + vars + "]}</script></body></html>";
+    }
+
     private static JSONObject item(String url, String name, String variant, String price) {
         try {
             JSONObject o = new JSONObject().put("url", url).put("name", name).put("price", price);
@@ -271,5 +284,301 @@ public class VariantPricingTest {
         assertNull("hands-on questions never counted", w.claimPreSearchAsk(true));
         w.sawSearch();
         assertNotNull("still refused after search", w.claimPreSearchAsk(false));
+    }
+
+    @Test
+    public void sharedMatcherComparesWholeTokensInOrder() {
+        ShopPage.Result p128 = readHtml(SHOP_A, singleHtml("Nova X10 5G (128 GB)", "24,999", "InStock"));
+        assertTrue(ShopPage.variantOnPage(p128, "128 GB"));
+        assertTrue(ShopPage.variantOnPage(p128, "128gb"));
+        assertTrue(ShopPage.variantOnPage(p128, "128-GB"));
+        assertFalse("8 is not part of 128", ShopPage.variantOnPage(p128, "8 GB"));
+        assertTrue(ShopPage.variantSaid("128 GB", "128gb"));
+        assertTrue(ShopPage.variantSaid("128 GB", "128-GB"));
+        assertFalse(ShopPage.variantSaid("8 GB", "128 GB"));
+        assertFalse("1.5 is not 15", ShopPage.variantSaid("1.5", "15"));
+        assertFalse("1.5 is not 5", ShopPage.variantSaid("1.5", "5"));
+        assertTrue(ShopPage.variantSaid("1.5 ton", "1.5 ton"));
+        assertFalse(ShopPage.variantSaid("1 kg", "11 kg"));
+        assertFalse(ShopPage.variantSaid("UK 1", "UK 10"));
+        ShopPage.Result p10 = readHtml(SHOP_B, singleHtml("Shoe (UK 10)", "999", "InStock"));
+        assertFalse(ShopPage.variantOnPage(p10, "UK 1"));
+        assertTrue(ShopPage.variantOnPage(p10, "UK 10"));
+        ShopPage.Result p11 = readHtml(SHOP_B, singleHtml("Rice (11 kg)", "999", "InStock"));
+        assertFalse(ShopPage.variantOnPage(p11, "1 kg"));
+        assertTrue(ShopPage.variantOnPage(p11, "11 kg"));
+    }
+
+    @Test
+    public void variantSaidRegionGenderAndBareSizes() {
+        assertTrue(ShopPage.variantSaid("UK 8", "size 8"));
+        assertTrue(ShopPage.variantSaid("UK 8", "I need size 8 shoes"));
+        assertFalse(ShopPage.variantSaid("UK 8", "size US 8"));
+        assertTrue(ShopPage.variantSaid("UK 8 men", "size 8 men"));
+        assertFalse(ShopPage.variantSaid("UK 8 men", "size 8"));
+        assertFalse(ShopPage.variantSaid("UK 8 men", "size 8 women"));
+        assertTrue(ShopPage.variantSaid("UK 8 women", "size 8 for women"));
+        assertTrue(ShopPage.variantSaid("UK 8 kids", "size 8 kids"));
+        assertFalse(ShopPage.variantSaid("UK 8 kids", "size 8 men"));
+        assertTrue(ShopPage.variantSaid("M", "size M"));
+        assertFalse(ShopPage.variantSaid("M", "medium"));
+        assertTrue(ShopPage.variantSaid("L", "size L"));
+        assertFalse(ShopPage.variantSaid("L", "large"));
+        assertTrue(ShopPage.variantSaid("XL", "XL"));
+        assertFalse(ShopPage.variantSaid("XL", "XXL"));
+    }
+
+    @Test
+    public void variantNamingMoreThanUserIsAcceptedOnlyWhenNoOtherVariantFitsAtDifferentPrice() {
+        ShopPage.Result unique = readHtml(SHOP_A, groupPage(
+                "Nova X10 5G (8 GB RAM, 128 GB)", "24,999",
+                "Nova X10 5G (8 GB RAM, 256 GB)", "27,999"));
+        SearchWatch w1 = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        w1.recordShopPage(unique);
+        String ok = w1.showPrices(new JSONArray().put(item(SHOP_A, "Nova X10 5G", "8 GB RAM, 256 GB", "₹27,999")),
+                "said", new JSONArray());
+        assertTrue("unique longer label accepted: " + ok, ok.contains("Price list ready (1)"));
+
+        ShopPage.Result ambiguous = readHtml(SHOP_A, groupPage(
+                "Nova X10 5G (8 GB RAM, 256 GB)", "27,999",
+                "Nova X10 5G (12 GB RAM, 256 GB)", "31,999"));
+        SearchWatch w2 = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        w2.recordShopPage(ambiguous);
+        String refused = w2.showPrices(new JSONArray().put(item(SHOP_A, "Nova X10 5G", "8 GB RAM, 256 GB", "₹27,999")),
+                "said", new JSONArray());
+        assertTrue("ambiguous longer label refused: " + refused,
+                refused.startsWith("Refused:") && refused.contains("still open") && refused.contains("Call ask now"));
+    }
+
+    @Test
+    public void crossShopAgreementAndDoesNotHaveOnlyWhenPageShowsIt() {
+        ShopPage.Result a = readHtml(SHOP_A, phonePage("256 GB", "27,999", "InStock"));
+        ShopPage.Result bFull = readHtml(SHOP_B, singleHtml("Nova X10 5G (8 GB RAM, 256 GB)", "27,499", "InStock"));
+        SearchWatch w = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        w.recordShopPage(a);
+        w.recordShopPage(bFull);
+        String ok = w.showPrices(new JSONArray()
+                        .put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999"))
+                        .put(item(SHOP_B, "Nova X10 5G", "8 GB RAM, 256 GB", "₹27,499")),
+                "said", new JSONArray());
+        assertTrue("256 GB and longer label agree across shops: " + ok, ok.contains("Price list ready (2)"));
+
+        ShopPage.Result both = readHtml(SHOP_B, groupPage(
+                "Nova X10 5G (256 GB)", "27,999",
+                "Nova X10 5G (512 GB)", "32,999"));
+        SearchWatch wBoth = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        wBoth.recordShopPage(a);
+        wBoth.recordShopPage(both);
+        String refusedPresent = wBoth.showPrices(new JSONArray()
+                        .put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999"))
+                        .put(item(SHOP_B, "Nova X10 5G", "512 GB", "₹32,999")),
+                "said", new JSONArray());
+        assertTrue("mixed variants refused: " + refusedPresent, refusedPresent.startsWith("Refused:"));
+        assertFalse("page shows 256 GB, so never says shop does not have it: " + refusedPresent,
+                refusedPresent.contains("does not have 256 GB"));
+        assertTrue("says what the item says instead: " + refusedPresent, refusedPresent.contains("item says 512 GB"));
+
+        ShopPage.Result only512 = readHtml(SHOP_B, phonePage("512 GB", "32,999", "InStock"));
+        SearchWatch wLack = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        wLack.recordShopPage(a);
+        wLack.recordShopPage(only512);
+        String refusedLack = wLack.showPrices(new JSONArray()
+                        .put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999"))
+                        .put(item(SHOP_B, "Nova X10 5G", "256 GB", "₹32,999")),
+                "said", new JSONArray());
+        assertTrue("page lacks 256 GB and says so: " + refusedLack, refusedLack.contains("Amazon does not have 256 GB"));
+    }
+
+    @Test
+    public void pageVariantsPrefersJsonLdAndSkipsNoiseAndSearchPages() {
+        String jsonLdPlusBody = "<html><body><h1>Nova X10 5G</h1>"
+                + "<div>Nova X10 5G 256 GB ₹27,999</div><div>Nova X10 5G 512 GB ₹32,999</div>"
+                + ldProduct("Nova X10 5G (256 GB)", "27,999", "InStock") + "</body></html>";
+        ShopPage.Result ld = readHtml(SHOP_A, jsonLdPlusBody);
+        int count = 0;
+        for (ShopPage.PageVariant v : ShopPage.pageVariants(ld)) { count++; assertEquals("256 GB", v.label); }
+        assertEquals("JSON-LD variants win over plain lines", 1, count);
+
+        ShopPage.Result plain = readHtml(SHOP_A, "<html><body><div>Nova X10 5G 512 GB ₹32,999</div></body></html>");
+        boolean saw512 = false;
+        for (ShopPage.PageVariant v : ShopPage.pageVariants(plain)) if ("512 GB".equals(v.label)) saw512 = true;
+        assertTrue("plain lines still work when JSON-LD has no variant", saw512);
+
+        String noisy = "<html><body>"
+                + "<div>Basmati Rice 5 kg ₹600</div>"
+                + "<div>Basmati Rice / 100 g ₹12</div>"
+                + "<div>Basmati Rice per kg ₹120</div>"
+                + "<div>Basmati Rice 2 kg ₹250 delivery charge</div>"
+                + "<div>Basmati Rice 3 kg ₹350 add-on</div>"
+                + "<div>Similar product Basmati Rice 10 kg ₹900</div>"
+                + "<div>Sponsored Basmati Rice 20 kg ₹1500</div>"
+                + "<div>Recommended Basmati Rice 30 kg ₹2000</div>"
+                + "</body></html>";
+        ShopPage.Result noise = readHtml(SHOP_A, noisy);
+        int noiseLabels = 0;
+        for (ShopPage.PageVariant v : ShopPage.pageVariants(noise)) {
+            noiseLabels++;
+            assertEquals("only the real rice pack", "5 kg", v.label);
+        }
+        assertEquals("per-unit, delivery, add-on and similar rows skipped", 1, noiseLabels);
+
+        String searchUrl = "https://www.flipkart.example/search?q=rice";
+        String searchHtml = "<html><body><h1>Search results for rice</h1>"
+                + "<div>Basmati Rice 5 kg ₹600</div><div>Basmati Rice 10 kg ₹1100</div></body></html>";
+        ShopPage.Result search = readHtml(searchUrl, searchHtml);
+        assertTrue("search page has no single-product variants", ShopPage.pageVariants(search).isEmpty());
+        SearchWatch wSearch = new SearchWatch("Find Basmati Rice price", T0);
+        wSearch.recordShopPage(search);
+        String okSingle = wSearch.showPrices(new JSONArray().put(item(searchUrl, "Basmati Rice", "", "₹600")),
+                "single", new JSONArray());
+        assertTrue("search results page does not make single fail: " + okSingle, okSingle.contains("Price list ready (1)"));
+    }
+
+    @Test
+    public void anyChoiceNeedsClearVariantWordsInRequestButBareAnswerCounts() {
+        ShopPage.Result page = readHtml(SHOP_A, phonePage("256 GB", "27,999", "InStock"));
+        JSONArray one = new JSONArray().put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999"));
+        String[] clearRequests = {
+                "Find Nova X10 5G price any size",
+                "Find Nova X10 5G price any colour",
+                "Show me all variants for Nova X10 5G",
+                "Find Nova X10 5G price show all",
+                "Find Nova X10 5G price doesn't matter"
+        };
+        for (String req : clearRequests) {
+            SearchWatch w = new SearchWatch(req, T0);
+            w.recordShopPage(page);
+            String ok = w.showPrices(one, "any", new JSONArray());
+            assertTrue("clear any request accepted: " + req + " -> " + ok, ok.contains("Price list ready (1)"));
+        }
+        String[] nonClear = {"Find Nova X10 5G price any offers", "Compare all shops for Nova X10 5G price"};
+        for (String req : nonClear) {
+            SearchWatch w = new SearchWatch(req, T0);
+            w.recordShopPage(page);
+            String refused = w.showPrices(one, "any", new JSONArray());
+            assertTrue("non-variant any/all request refused: " + req + " -> " + refused,
+                    refused.startsWith("Refused:") && refused.contains("did not say any/all"));
+        }
+        for (String ans : new String[]{"Any", "All", "Show all"}) {
+            SearchWatch w = new SearchWatch("Find Nova X10 5G price", T0);
+            w.recordShopPage(page);
+            w.userAnswered(ans);
+            String ok = w.showPrices(one, "any", new JSONArray());
+            assertTrue("bare answer " + ans + " counts: " + ok, ok.contains("Price list ready (1)"));
+        }
+        SearchWatch noteOnly = new SearchWatch("Find Nova X10 5G price", T0);
+        noteOnly.recordShopPage(page);
+        noteOnly.userSaid("Any");
+        String refusedNote = noteOnly.showPrices(one, "any", new JSONArray());
+        assertTrue("bare Any in a note is not a clear request: " + refusedNote, refusedNote.startsWith("Refused:"));
+    }
+
+    @Test
+    public void forceModeDropsUnconfirmedVariantAndAskPrefixesAreNeitherAnswerNorSkip() throws Exception {
+        String html = groupPage("Nova X10 5G (128 GB)", "24,999", "Nova X10 5G (256 GB)", "27,999")
+                .replace("</body>", "<div>Price: ₹30,000</div></body>");
+        ShopPage.Result page = readHtml(SHOP_A, html);
+        SearchWatch w = new SearchWatch("Find Nova X10 5G 512 GB price", T0);
+        w.recordShopPage(page);
+        JSONArray items = new JSONArray().put(item(SHOP_A, "Nova X10 5G", "512 GB", "₹30,000"));
+        String first = w.showPrices(items, "said", new JSONArray());
+        String second = w.showPrices(items, "said", new JSONArray());
+        String third = w.showPrices(items, "said", new JSONArray());
+        assertTrue("first claim refused: " + first, first.startsWith("Refused:"));
+        assertTrue("second claim refused: " + second, second.startsWith("Refused:"));
+        assertTrue("force mode shows list: " + third, third.contains("Price list ready (1)"));
+        String rows = w.formatShopAnswer("Prices.");
+        assertFalse("force mode shows no unconfirmed variant label: " + rows, rows.contains("512 GB"));
+        assertFalse("force mode row has no made-up variant parentheses: " + rows, rows.contains("Nova X10 5G ("));
+
+        String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
+        assertTrue("Nothing was asked and NO ANSWER: Refused are neither answer nor skip",
+                hub.contains("a.startsWith(\"Nothing was asked:\") || a.startsWith(\"NO ANSWER: Refused:\")"));
+        assertTrue("plain NO ANSWER still skips", hub.contains("else if (a.startsWith(\"NO ANSWER\")) w.userSkipped();"));
+    }
+
+    @Test
+    public void promptsDescribeChosenVariantWordsAndSavedChoiceValue() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("show_prices says chosen needs chosen words in the variant",
+                tools.contains("chosen (a question was answered in this job and the chosen words are in the variant)"));
+        assertTrue("ask text offers saved answer with its value",
+                tools.contains("a saved answer is offered with its value in the button, like \\\"UK 8, same as last time\\\""));
+        for (String path : new String[]{"linux/system-prompt.md", "linux/lite-prompt.md"}) {
+            String p = TestFiles.read(path);
+            assertTrue(path, p.contains("a saved answer is offered with its value in the button, like \"UK 8, same as last time\""));
+            assertFalse(path, p.contains("Same size as last time"));
+        }
+        String sys = TestFiles.read("linux/system-prompt.md");
+        assertTrue(sys.contains("chosen (a question was answered in this job and the chosen words are in the variant)"));
+    }
+
+    @Test
+    public void wholeCasesRunThroughShowPrices() {
+        ShopPage.Result shoes = readHtml(SHOP_A, singleHtml("Running Shoe (UK 8 men)", "2,999", "InStock"));
+        SearchWatch wShoes = new SearchWatch("What is the price of Running Shoe size 8 men?", T0);
+        wShoes.recordShopPage(shoes);
+        String shoeOk = wShoes.showPrices(new JSONArray().put(item(SHOP_A, "Running Shoe", "UK 8 men", "₹2,999")),
+                "said", new JSONArray());
+        assertTrue("shoes size 8 men accepted: " + shoeOk, shoeOk.contains("Price list ready (1)"));
+        SearchWatch wShoesWrong = new SearchWatch("What is the price of Running Shoe US 8 men?", T0);
+        wShoesWrong.recordShopPage(shoes);
+        String shoeBad = wShoesWrong.showPrices(new JSONArray().put(item(SHOP_A, "Running Shoe", "UK 8 men", "₹2,999")),
+                "said", new JSONArray());
+        assertTrue("US 8 refuses UK 8: " + shoeBad, shoeBad.startsWith("Refused:"));
+
+        ShopPage.Result tv = readHtml(SHOP_A, singleHtml("Smart TV (55 inch)", "45,000", "InStock"));
+        SearchWatch wTv = new SearchWatch("What is the price of Smart TV 55 inch?", T0);
+        wTv.recordShopPage(tv);
+        String tvOk = wTv.showPrices(new JSONArray().put(item(SHOP_A, "Smart TV", "55 inch", "₹45,000")),
+                "said", new JSONArray());
+        assertTrue("TV 55 inch accepted: " + tvOk, tvOk.contains("Price list ready (1)"));
+
+        ShopPage.Result ac = readHtml(SHOP_A, singleHtml("Split AC (1.5 ton, 5 star)", "35,000", "InStock"));
+        SearchWatch wAc = new SearchWatch("What is the price of Split AC 1.5 ton 5 star?", T0);
+        wAc.recordShopPage(ac);
+        String acOk = wAc.showPrices(new JSONArray().put(item(SHOP_A, "Split AC", "1.5 ton, 5 star", "₹35,000")),
+                "said", new JSONArray());
+        assertTrue("AC 1.5 ton 5 star accepted: " + acOk, acOk.contains("Price list ready (1)"));
+
+        String riceHtml = "<html><body><h1>Basmati Rice</h1>"
+                + "<div>Basmati Rice 5 kg ₹600</div>"
+                + "<div>Basmati Rice / 100 g ₹12</div>"
+                + "<div>Basmati Rice per kg ₹120</div>"
+                + ldProduct("Basmati Rice", "600", "InStock") + "</body></html>";
+        ShopPage.Result rice = readHtml(SHOP_A, riceHtml);
+        boolean onlyFiveKg = true;
+        int riceVariants = 0;
+        for (ShopPage.PageVariant v : ShopPage.pageVariants(rice)) {
+            riceVariants++;
+            if (!"5 kg".equals(v.label)) onlyFiveKg = false;
+        }
+        assertTrue("rice page keeps only the 5 kg pack", onlyFiveKg && riceVariants == 1);
+        SearchWatch wRice = new SearchWatch("What is the price of Basmati Rice 5 kg?", T0);
+        wRice.recordShopPage(rice);
+        String riceOk = wRice.showPrices(new JSONArray().put(item(SHOP_A, "Basmati Rice", "5 kg", "₹600")),
+                "said", new JSONArray());
+        assertTrue("rice 5 kg accepted despite per-unit lines: " + riceOk, riceOk.contains("Price list ready (1)"));
+
+        ShopPage.Result phoneA = readHtml(SHOP_A, phonePage("256 GB", "27,999", "InStock"));
+        ShopPage.Result phoneB = readHtml(SHOP_B, singleHtml("Nova X10 5G (8 GB RAM, 256 GB)", "27,499", "InStock"));
+        SearchWatch wPhone = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        wPhone.recordShopPage(phoneA);
+        wPhone.recordShopPage(phoneB);
+        String phoneOk = wPhone.showPrices(new JSONArray()
+                        .put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999"))
+                        .put(item(SHOP_B, "Nova X10 5G", "8 GB RAM, 256 GB", "₹27,499")),
+                "said", new JSONArray());
+        assertTrue("256 GB and 8 GB RAM, 256 GB agree across shops: " + phoneOk, phoneOk.contains("Price list ready (2)"));
+
+        ShopPage.Result phoneC = readHtml(SHOP_B, phonePage("512 GB", "32,999", "InStock"));
+        SearchWatch wLack = new SearchWatch("What is the price of Nova X10 5G 256 GB?", T0);
+        wLack.recordShopPage(phoneA);
+        wLack.recordShopPage(phoneC);
+        String lackOk = wLack.showPrices(new JSONArray()
+                        .put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999"))
+                        .put(item(SHOP_B, "Nova X10 5G", "256 GB", "₹32,999")),
+                "said", new JSONArray());
+        assertTrue("shop lacking variant is named: " + lackOk, lackOk.contains("Amazon does not have 256 GB"));
     }
 }

@@ -4568,7 +4568,10 @@ final class ChatHub {
         SearchWatch w = s == null ? null : s.search;
         if (w != null && answer != null) {
             String a = answer.trim();
-            if (a.startsWith("NO ANSWER")) w.userSkipped();
+            if (a.startsWith("Nothing was asked:") || a.startsWith("NO ANSWER: Refused:")
+                    || a.startsWith("NO ANSWER: Not for a sub-agent")) {
+                // not a user answer and not a user skip
+            } else if (a.startsWith("NO ANSWER")) w.userSkipped();
             else if (!a.isEmpty() && !a.startsWith("Refused:") && !a.startsWith("You already asked")
                     && !a.startsWith("NOT ANSWERED") && !a.startsWith("Give 2 to 4 options")) {
                 w.userAnswered(a);
@@ -6003,7 +6006,9 @@ final class ChatHub {
                     return a >= 0 && b > a ? MayaApp.str(R.string.hub_tool_answered_text, said(full, ans.substring(a + 1, b), 80))
                             : MayaApp.str(R.string.hub_tool_answered);
                 }
-                if (ans.startsWith("NO ANSWER")) return MayaApp.str(R.string.hub_tool_question_skipped);
+                if (ans.startsWith("NO ANSWER") && !ans.startsWith("NO ANSWER: Refused:")
+                        && !ans.startsWith("NO ANSWER: Not for a sub-agent"))
+                    return MayaApp.str(R.string.hub_tool_question_skipped);
                 return MayaApp.str(R.string.hub_tool_asking, said(full, in.optString("question"), 80));
             }
             case "point_out": {

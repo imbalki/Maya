@@ -54,9 +54,11 @@ final class SearchWatch {
     /** Up to three short shopping question cards in one shopping job (before or after the one quick look). */
     static final int MAX_SHOP_ASKS = 3;
     /** The user said any/all or skipped the question: prices may show each variant. */
-    private static final Pattern ANY_CHOICE = Pattern.compile("(?iu)(?:\\bany(?:\\s+(?:size|storage|variant|colour|color|model))?\\b"
-            + "|\\bshow\\s+all\\b|\\ball\\b"
+    private static final Pattern ANY_CHOICE = Pattern.compile("(?iu)(?:\\bany\\s+(?:size|sizes|storage|variant|variants|colou?rs?|model|models|capacity|fit)\\b"
+            + "|\\ball\\s+(?:variants?|sizes?|storage|colou?rs?|models?|options?)\\b"
+            + "|\\bshow\\s+all\\b"
             + "|\\bdoesn'?t\\s+matter\\b|\\bno\\s+preference\\b|\\bwhatever\\b|\\banything\\b|\\bskip(?:\\s+this)?\\b)");
+    private static final Pattern BARE_ANY_ANSWER = Pattern.compile("(?iu)^\\s*(?:any|all|show\\s+all)\\s*[.!]?\\s*$");
     /** One line under a shop or travel answer whose price was only seen in search results, not checked on a live page. */
     static final String UNCONFIRMED = "Seen in search results, not checked on the live page.";
     private static final Pattern CHEAPEST = Pattern.compile("(?iu)\\bcheapest\\b");
@@ -249,7 +251,7 @@ final class SearchWatch {
         this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !this.travel);
         this.askStorage = !shopLookUp && !this.wantsAll && !this.keepLooking && needsStorageAsk(q);
         if (!q.isEmpty()) saidWords.add(q);
-        if (ANY_CHOICE.matcher(q).find()) saidAny = true;
+        if (saysAnyChoice(q, false)) saidAny = true;
     }
 
     /** True when the text already names a storage size (including bare 64/128/256/512 tokens, or any/base/all storage). */
@@ -532,13 +534,20 @@ final class SearchWatch {
         if (saysKeepLooking(text)) keepLooking = true;
         if (hasStorageSpecified(text)) storagePrompted = true;
         if (text != null && !text.trim().isEmpty()) saidWords.add(text.trim());
-        if (text != null && ANY_CHOICE.matcher(text).find()) saidAny = true;
+        if (saysAnyChoice(text, false)) saidAny = true;
+    }
+
+    private static boolean saysAnyChoice(String text, boolean answer) {
+        if (text == null) return false;
+        if (ANY_CHOICE.matcher(text).find()) return true;
+        return answer && BARE_ANY_ANSWER.matcher(text).matches();
     }
 
     /** The user's real answer to a question card (not NO ANSWER and not a refusal). */
     synchronized void userAnswered(String text) {
         if (text == null || text.trim().isEmpty()) return;
         userSaid(text);
+        if (saysAnyChoice(text, true)) saidAny = true;
         questionAnswered = true;
     }
 
