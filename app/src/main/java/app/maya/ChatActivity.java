@@ -284,6 +284,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private CardViews.Shell approvalShell;
     private EditText cardInput;
     private String cardInputId;
+    private boolean cardInputAnswering;
+    private Runnable cardInputBack;
+    private Object cardBackCallback;
+    private boolean cardBackOn;
     private CardAnswer.Draft savedCardDraft;
     private boolean resumed;
 
@@ -503,9 +507,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             android.view.WindowInsets in = root.getRootWindowInsets();
             boolean up = in != null && in.isVisible(android.view.WindowInsets.Type.ime());
             if (up == keyboardUp) return;
+            boolean wasUp = keyboardUp;
             keyboardUp = up;
             foldHelpers();
             paintWindow();
+            syncKeyboardClosed(wasUp, up);
             if (following) scroll.post(this::scrollToEnd); // (the keyboard resized the chat: keep the card above it)
         });
 
@@ -4655,6 +4661,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         approvalShell = null;
         cardInput = null;
         cardInputId = null;
+        cardInputAnswering = false;
+        cardInputBack = null;
+        syncCardBack();
         if (waiting != null) approval.addView(WaitingActivity.card(this, waiting, true), full());
         if (ask == null) {
             if (savedCardDraft != null && (svc == null || svc.bubble() == null || !svc.bubble().hasCard(savedCardDraft.cardId))) {
@@ -4833,6 +4842,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         EditText what = new EditText(this);
         cardInput = what;
         cardInputId = cardId;
+        cardInputAnswering = answering;
         chatStyle.caret(what);
         what.setHint(words ? R.string.maya_direct_write : answering ? R.string.chat_answer_hint : R.string.chat_change_hint);
         chatStyle.field(what, this, 17f, 400, chatStyle.text, chatStyle.text2);
@@ -4881,10 +4891,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             final CardViews.Shell s = approvalShell;
             what.post(() -> s.scroll.scrollTo(0, s.body.getHeight()));
         }
-        back.setOnClickListener(v -> {
+        Runnable exitChange = () -> {
             cardInput = null;
             cardInputId = null;
+            cardInputAnswering = false;
+            cardInputBack = null;
             savedCardDraft = null;
+            syncCardBack();
             host.removeView(what);
             host.removeView(row);
             btns.setVisibility(View.VISIBLE);
@@ -4892,7 +4905,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 shownApproval = null;
                 renderApproval();
             }
-        });
+        };
+        cardInputBack = exitChange;
+        syncCardBack();
+        back.setOnClickListener(v -> exitChange.run());
         send.setOnClickListener(v -> {
             CodexLive.stopSpeech();
             String text = what.getText().toString().trim();
@@ -4902,7 +4918,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             cardInput = null;
             cardInputId = null;
+            cardInputAnswering = false;
+            cardInputBack = null;
             savedCardDraft = null;
+            syncCardBack();
             MayaService svc = MayaService.get();
             if (svc != null && svc.bubble() != null) svc.bubble().changeFromApp(cardId, text);
             renderApproval();
@@ -4910,6 +4929,58 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         what.requestFocus();
         what.postDelayed(() -> getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .showSoftInput(what, 0), 150);
+    }
+
+    private boolean hasCardTypedText() {
+        return cardInput != null && !cardInput.getText().toString().trim().isEmpty();
+    }
+
+    private void syncKeyboardClosed(boolean wasUp, boolean up) {
+        if (CardLayout.restoreChoicesOnKeyboardClose(wasUp, up, cardInput != null, cardInputAnswering, hasCardTypedText())
+                && cardInputBack != null) {
+            cardInputBack.run();
+        }
+    }
+
+    private boolean handleCardBack() {
+        if (cardInput == null) return false;
+        switch (CardLayout.backAction(keyboardUp, false, true, cardInputAnswering, hasCardTypedText())) {
+            case HIDE_KEYBOARD_AND_END_CHANGE:
+                hideCardKeyboard();
+                if (cardInputBack != null) cardInputBack.run();
+                return true;
+            case HIDE_KEYBOARD:
+                hideCardKeyboard();
+                return true;
+            case END_CHANGE:
+                if (cardInputBack != null) cardInputBack.run();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void hideCardKeyboard() {
+        if (cardInput == null) return;
+        cardInput.clearFocus();
+        android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (ime != null) ime.hideSoftInputFromWindow(cardInput.getWindowToken(), 0);
+    }
+
+    private void syncCardBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        boolean want = cardInput != null;
+        if (want == cardBackOn) return;
+        cardBackOn = want;
+        if (cardBackCallback == null) cardBackCallback = (android.window.OnBackInvokedCallback) this::handleCardBack;
+        android.window.OnBackInvokedCallback cb = (android.window.OnBackInvokedCallback) cardBackCallback;
+        if (want) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+        else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(cb);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!handleCardBack()) super.onBackPressed();
     }
 
     /** A notification rule's countdown on the card, as in the bubble: it approves itself at the end; a tap stops it. */

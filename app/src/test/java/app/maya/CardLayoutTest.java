@@ -437,4 +437,23 @@ public class CardLayoutTest {
                         && bubble.contains("CardLayout.backAction(")
                         && bubble.contains("syncKeyboardClosed();"));
     }
+
+    @Test
+    public void fullChatOwnAnswerRestoresChoicesOnEmptyKeyboardCloseOrOneBackWithoutLeaving() throws Exception {
+        assertTrue("empty own-answer in full chat restores choices on keyboard close",
+                CardLayout.restoreChoicesOnKeyboardClose(true, false, true, true, false));
+        assertFalse("typed own-answer in full chat keeps words on keyboard close",
+                CardLayout.restoreChoicesOnKeyboardClose(true, false, true, true, true));
+        assertEquals("one Back after keyboard close brings choices back in full chat",
+                CardLayout.BackAction.END_CHANGE,
+                CardLayout.backAction(false, false, true, true, true));
+
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("ChatActivity wires syncKeyboardClosed and Back handling to CardLayout",
+                chat.contains("syncKeyboardClosed(wasUp, up);")
+                        && chat.contains("CardLayout.restoreChoicesOnKeyboardClose(")
+                        && chat.contains("CardLayout.backAction(")
+                        && chat.contains("handleCardBack()")
+                        && chat.contains("syncCardBack();"));
+    }
 }
