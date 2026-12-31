@@ -97,16 +97,20 @@ public class StorageAskTest {
     public void neverAsksAfterAiAlreadyAskedOrUserAddedStorageOrShopChoiceFollowUp() {
         // AI followed the prompt and called ask before searching -> no interruption on first search.
         SearchWatch askedFirst = new SearchWatch("What is the price of Pixel 9 on Shop A and Shop B?", T0);
-        assertNull("first pre-search ask allowed", askedFirst.claimPreSearchAsk(false));
+        assertNull("first shopping ask allowed", askedFirst.claimPreSearchAsk(false));
         assertNull("no storage hint after AI already asked", askedFirst.takeStorageHint());
-        assertNotNull("still enforces at most one pre-search question", askedFirst.claimPreSearchAsk(false));
+        assertNull("second shopping ask allowed", askedFirst.claimPreSearchAsk(false));
+        assertNull("third shopping ask allowed", askedFirst.claimPreSearchAsk(false));
+        assertNotNull("fourth shopping ask refused", askedFirst.claimPreSearchAsk(false));
 
-        // AI tried searching first -> gets instruction once -> then calls ask (still allowed once) -> search runs.
+        // AI tried searching first -> gets instruction once -> then calls ask (still allowed) -> search runs.
         SearchWatch nudged = new SearchWatch("What is the price of Pixel 9 on Shop A and Shop B?", T0);
         assertEquals(SearchWatch.STORAGE_ASK_HINT, nudged.takeStorageHint());
-        assertNull("allowed to call ask once after receiving hint", nudged.claimPreSearchAsk(false));
+        assertNull("allowed to call ask after receiving hint", nudged.claimPreSearchAsk(false));
         assertNull("subsequent search runs without second hint", nudged.takeStorageHint());
-        assertNotNull("second pre-search ask still blocked", nudged.claimPreSearchAsk(false));
+        assertNull("second shopping ask allowed", nudged.claimPreSearchAsk(false));
+        assertNull("third shopping ask allowed", nudged.claimPreSearchAsk(false));
+        assertNotNull("fourth shopping ask blocked", nudged.claimPreSearchAsk(false));
 
         // User adds storage in a note before first search -> no ask needed.
         SearchWatch noted = new SearchWatch("What is the price of Pixel 9 on Shop A?", T0);

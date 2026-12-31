@@ -274,31 +274,37 @@ public class OwnerFaultsFixTest {
     // ---------------------------------------------------------------- Fault 4: broad product one question card
 
     @Test
-    public void fault4AtMostOnePreSearchQuestionInShoppingLookUp() throws Exception {
+    public void fault4AtMostThreeShoppingQuestionsAndNoSecondStorageAsk() throws Exception {
         SearchWatch shop = new SearchWatch("Find prices for a 2 TB SSD", 10_000L);
-        assertNull("first pre-search question is allowed", shop.claimPreSearchAsk(false));
-        String second = shop.claimPreSearchAsk(false);
-        assertNotNull("second pre-search question is refused", second);
-        assertTrue(second.toLowerCase().contains("never ask a second question")
-                || second.toLowerCase().contains("already asked"));
+        assertNull("first shopping question is allowed", shop.claimPreSearchAsk(false));
+        assertNull("second shopping question is allowed", shop.claimPreSearchAsk(false));
+        assertNull("third shopping question is allowed", shop.claimPreSearchAsk(false));
+        String fourth = shop.claimPreSearchAsk(false);
+        assertNotNull("fourth question is refused", fourth);
+        assertTrue(fourth.toLowerCase().contains("already asked three")
+                || fourth.toLowerCase().contains("ask no more"));
         assertNull("hands-on highlight questions are never blocked", shop.claimPreSearchAsk(true));
         shop.sawSearch();
-        assertNull("post-search questions are allowed once searching started", shop.claimPreSearchAsk(false));
+        assertNotNull("fourth question stays refused after search", shop.claimPreSearchAsk(false));
 
         SearchWatch broadFind = new SearchWatch("Find me a 2 TB SSD", 10_000L);
-        assertNull("broad product find without price keyword gets one pre-search ask", broadFind.claimPreSearchAsk(false));
-        assertNotNull("second pre-search ask on broad product find is refused", broadFind.claimPreSearchAsk(false));
+        assertNull("first broad product question is allowed", broadFind.claimPreSearchAsk(false));
+        assertNull("second broad product question is allowed", broadFind.claimPreSearchAsk(false));
+        assertNull("third broad product question is allowed", broadFind.claimPreSearchAsk(false));
+        assertNotNull("fourth broad product ask is refused", broadFind.claimPreSearchAsk(false));
 
         SearchWatch travel = new SearchWatch("Find flights from Delhi to Mumbai", 10_000L);
-        assertNull("travel is not restricted by shopping pre-search guard", travel.claimPreSearchAsk(false));
-        assertNull(travel.claimPreSearchAsk(false));
+        assertNull("travel is not restricted by shopping ask guard", travel.claimPreSearchAsk(false));
+        assertNull("travel stays unrestricted", travel.claimPreSearchAsk(false));
 
         for (String path : new String[]{"linux/system-prompt.md", "linux/lite-prompt.md"}) {
             String p = TestFiles.read(path);
-            assertTrue(path, p.contains("2 TB SSD"));
-            assertTrue(path, p.contains("Inside the computer / Portable / Any"));
-            assertTrue(path, p.contains("never a second question"));
-            assertTrue(path, p.contains("An exact model is not asked about"));
+            assertTrue(path, p.contains("Shopping questions: think what kind of product"));
+            assertTrue(path, p.contains("ONE quick look first"));
+            assertTrue(path, p.contains("real options"));
+            assertTrue(path, p.contains("Any") && p.contains("Show all"));
+            assertTrue(path, p.contains("medicine"));
+            assertTrue(path, p.contains("a book: nothing"));
         }
     }
 

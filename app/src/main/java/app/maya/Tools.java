@@ -141,22 +141,36 @@ final class Tools {
         JSONObject priceItem = new JSONObject().put("type", "object")
                 .put("properties", props()
                         .put("url", strProp("Exact product or shop page address from read_shop_page or this job's search results"))
-                        .put("name", strProp("Product name with version (model, storage, colour)"))
+                        .put("name", strProp("Product name (model, colour)"))
+                        .put("variant", strProp("Required short variant label for this price, e.g. \"256 GB\", \"1.5 ton, 5 star\", \"UK 9 men\"; empty only when the page has one kind (e.g. a book)"))
                         .put("price", strProp("Current selling price as shown on the page (not struck-out, not minus exchange)"))
                         .put("bank_price", strProp("Optional lower price with a bank or card offer (shown on the page or price minus a bank/card discount on the page)"))
                         .put("bank_note", strProp("Optional short bank or card offer note"))
                         .put("exchange_up_to", strProp("Optional exchange 'up to' amount from an exchange line on the page (never subtracted)"))
                         .put("seller", strProp("Optional seller name as shown on the page")))
-                .put("required", new JSONArray().put("url").put("price"));
+                .put("required", new JSONArray().put("url").put("price").put("variant"));
+        JSONObject otherVariant = new JSONObject().put("type", "object")
+                .put("properties", props()
+                        .put("variant", strProp("Real variant seen on a page (e.g. \"256 GB\")"))
+                        .put("price", strProp("Its price as shown on the page")))
+                .put("required", new JSONArray().put("variant"));
         t.put(tool(ShopPage.SHOW_PRICES_TOOL,
-                "Show up to 3 matching price results under your answer (lowest price first, with verified links and exchange lines). "
+                "Show up to 3 matching price results under your answer (lowest price first, each row naming its variant beside the name, with verified links and exchange lines). "
                         + "Call once after a price look-up, then write only one or two short sentences without repeating the list. "
-                        + "For pages read with read_shop_page, Maya checks price, bank_price, exchange_up_to and seller against the page text; "
-                        + "a wrong price refuses the item so you can check once, and a wrong extra is left out.",
+                        + "Each item needs variant, and the call needs one top-level choice: said (variant words are in the user's own words), "
+                        + "chosen (a question was answered in this job and the chosen words are in the variant), any (user said any/all, picked Any/Show all, or skipped), or single (only one kind). "
+                        + "Optional other_variants lists the real options seen on pages with prices. Maya checks variant, price, bank_price, "
+                        + "exchange_up_to and seller against the page text; a wrong variant or a claim that does not hold is refused in one line "
+                        + "with the real options and a reminder to call ask now, so you can ask once and retry.",
                 props().put("items", new JSONObject().put("type", "array").put("minItems", 1)
-                        .put("maxItems", ShopPage.MAX_PRICE_ITEMS).put("items", priceItem)
-                        .put("description", "Up to 3 results that really match the asked product")),
-                "items"));
+                                .put("maxItems", ShopPage.MAX_PRICE_ITEMS).put("items", priceItem)
+                                .put("description", "Up to 3 results that really match the asked product"))
+                        .put("choice", new JSONObject().put("type", "string")
+                                .put("enum", new JSONArray().put("said").put("chosen").put("any").put("single"))
+                                .put("description", "Where the variant came from: said, chosen, any or single"))
+                        .put("other_variants", new JSONObject().put("type", "array").put("items", otherVariant)
+                                .put("description", "Optional real options seen on pages, with prices")),
+                "items", "choice"));
         t.put(tool("open_url",
                 "Open a link on the phone the way tapping it would. For a named service, check list_apps first and "
                         + "use its app if it is installed; if the person named an app or site, use that one. https:// pages open in the user's browser or "
@@ -310,21 +324,20 @@ final class Tools {
                         + "captcha): e.g. \"Type your password, then tap Done\" with options [\"Done\", \"I can't\"] and the "
                         + "field in highlight. Returns ANSWER with the option picked, ANSWER (typed) with the user's own "
                         + "words, or NO ANSWER. It is not an approval: still call confirm before anything outward-facing. "
-                        + "Every question to the user goes through ask, never as plain text at the end of a reply. When a page "
-                        + "offers options the user didn't mention and they change the price or the result, ask once, right then, "
-                        + "in one short question that groups the related choices: first the answer that keeps what is included, then the "
-                        + "real alternatives with the price difference, e.g. \"Storage: 512 GB is included. Keep that, or go bigger?\" "
-                        + "Looking up a price counts: once what the user named is picked, look at the next choice on that page (after "
-                        + "memory comes storage) and ask at once, with the prices shown; never select dearer options to try them. "
-                        + "Don't ask about trivial things, things already said or answered, or things you can find by looking. "
+                        + "Every question to the user goes through ask, never as plain text at the end of a reply. "
+                        + "Shopping questions: think what kind of product they mean and which choices change what they get or pay "
+                        + "(phone model and storage, shoes size and men/women/children, TV screen size, AC tonnage and stars, laptop memory and storage, "
+                        + "groceries pack size, fridge litres; medicine: only confirm the strength and pack the user named, no advice on what to take). "
+                        + "Colour only if it changes the price or they are buying. A name that fits several products (\"Galaxy S25\") is settled first. "
+                        + "Ask with options the shop really offers and has in stock; if not sure what exists, take ONE quick look first "
+                        + "(search result or product page), then ask with those real options as buttons; never a made-up option. "
+                        + "One message, at most three short questions, most important first, only what is missing; always include \"Any\" or \"Show all\". "
+                        + "Never ask what they already said; a saved answer is offered with its value in the button, like \"UK 8, same as last time\". "
+                        + "Do not ask when only one variant exists, the choice changes nothing, or the request already says it (a book: nothing). "
+                        + "For a price look-up or buying a phone, tablet or laptop whose storage was not named, ask once with real storage options; "
+                        + "if the user skips or says any, carry on and say which size each price is for. "
                         + "When a name sounds misheard, offer the 2 or 3 likely meanings. Before a long shopping or "
-                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm. "
-                        + "For a broad product request (like \"2 TB SSD\" or \"a fridge\"), before searching ask ONE question "
-                        + "card with 2 to 4 tappable kinds that change the result (e.g. Inside the computer / Portable / Any), "
-                        + "only when the kinds really differ and the user did not say it; never a second question. An exact model "
-                        + "is not asked about for product kind, but for a price look-up or buying a phone, tablet or laptop whose "
-                        + "storage was not named, ask ONE question with storage buttons before searching (if the user skips or "
-                        + "says any, carry on and say which size each price is for).",
+                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm.",
                 props().put("question", strProp("The question, short and clear"))
                         .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
                                 + "how to answer is added."))
@@ -884,7 +897,8 @@ final class Tools {
         if (ShopPage.SHOW_PRICES_TOOL.equals(name)) {
             svc.onToolActivity(name, false);
             WENT.set(true);
-            return text(showPrices(a.optJSONArray("items")));
+            return text(showPrices(a.optJSONArray("items"), a.optString("choice", ""),
+                    a.optJSONArray("other_variants")));
         }
         // a chat in background mode works on a display of its own: it needs no unlocked screen and no turn at it; so
         // do sessions outside Maya when the user switched that on
@@ -6602,10 +6616,10 @@ final class Tools {
         return sb.toString();
     }
 
-    private String showPrices(JSONArray items) {
+    private String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
         if (ruleRun()) return "Refused: a notification rule's run does not show price lists.";
         String caller = McpServer.CALLER_CHAT.get();
-        return ChatHub.get(svc).showPrices(caller, items);
+        return ChatHub.get(svc).showPrices(caller, items, choice, otherVariants);
     }
 
     static JSONObject readShopPageToolSchema() throws JSONException {
@@ -6615,9 +6629,10 @@ final class Tools {
                         + "the address once in the phone's browser and reads the screen (20 s), pressing nothing, then "
                         + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
                         + "accounts. Returns the page's visible plain text (at most ~6000 chars, struck-out amounts "
-                        + "marked '(was ...)', JSON-LD product info first when present, links left out). Read the page "
-                        + "text and take the current price of the exact asked version, not a struck-out price, add-on, "
-                        + "or similar product.",
+                        + "marked '(was ...)', JSON-LD product info first when present including the page's own variants "
+                        + "(name, variant, price, in stock or not) compactly when the page data has them, links left out). "
+                        + "Read the page text and take the current price of the exact asked version, not a struck-out "
+                        + "price, add-on, or similar product.",
                 props().put("url", strProp("Public https address of a shop's search or product page")), "url");
     }
 
