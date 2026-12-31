@@ -976,4 +976,42 @@ public class ShopPageTest {
         assertTrue("L1 is product page on tie: " + tieLines[2], tieLines[2].startsWith("L1  ₹999") && tieLines[2].contains(shopBPdp));
         assertTrue("L2 is search/listing page on tie: " + tieLines[3], tieLines[3].startsWith("L2  ₹999") && tieLines[3].contains(shopBCat));
     }
+
+    @Test
+    public void allStruckOutFormsAndWholeTagBoundariesWorkAccurately() throws Exception {
+        String url = "https://www.shopa.example/item/p/strike1";
+        String html = "<html><head><titlebar>Ignore</titlebar><title>Widget Pro</title>"
+                + "<scripts>Keep not script</scripts><script>var secret = 99999;</script></head><body>"
+                + "<header>Site Header</header><h10>Not H1</h10><h1>Widget Pro</h1>"
+                + "<div><strong>₹1,000</strong> <strike>₹2,000</strike></div>"
+                + "<div><STRIKE style=\"color:gray\">₹2,100</STRIKE ></div>"
+                + "<div><s>₹2,200</s> <S data-a=\"1\">₹2,300</S></div>"
+                + "<div><del>₹2,400</del> <DEL class=\"mrp\">₹2,500</DEL></div>"
+                + "<div><strike><span>₹2,600</span></strike></div>"
+                + "<div><span class=\"strike\"><span>₹2,700</span></span></div>"
+                + "<div><span style=\"text-decoration: line-through\">₹2,800</span></div>"
+                + "<div><DIV style=\"text-decoration-line: line-through\"><div>₹2,900</div></DIV></div>"
+                + "<pre>PreBlock</pre><p>ParaBlock</p><table><thead><tr><th>Head</th></tr></thead></table>"
+                + "<ul><li>ItemOne</li></ul><link rel=\"canonical\" href=\"/x\"/>"
+                + "</body></html>";
+        ShopPage.Result r = readHtml(url, html);
+        assertTrue(r.ok);
+        assertEquals("Widget Pro", r.title);
+        assertFalse("script stripped", r.plainText.contains("99999"));
+        assertTrue("current price in strong kept un-struck", r.plainText.contains("₹1,000") && !r.plainText.contains("(was ₹1,000)"));
+        for (String old : new String[]{"₹2,000", "₹2,100", "₹2,200", "₹2,300", "₹2,400", "₹2,500", "₹2,600", "₹2,700", "₹2,800", "₹2,900"}) {
+            assertTrue("marked struck-out: " + old + " in " + r.plainText, r.plainText.contains("(was " + old + ")"));
+        }
+
+        // show_prices must refuse the <strike> price as struck-out and accept the current price.
+        SearchWatch w = new SearchWatch("Find Widget Pro price", T0);
+        w.recordShopPage(r);
+        String refused = w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url).put("name", "Widget Pro").put("price", "₹2,000")));
+        assertTrue("<strike> price refused as struck-out: " + refused,
+                refused.startsWith("Refused:") && refused.contains("struck-out"));
+        String ok = w.showPrices(new JSONArray().put(new JSONObject()
+                .put("url", url).put("name", "Widget Pro").put("price", "₹1,000")));
+        assertTrue("current price accepted: " + ok, ok.contains("Price list ready (1)"));
+    }
 }

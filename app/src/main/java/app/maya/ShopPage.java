@@ -908,13 +908,20 @@ final class ShopPage {
         return -1;
     }
 
+    private static int tagNameEnd(String html, int from) {
+        int n = html.length(), i = from;
+        while (i < n && isAsciiWordChar(html.charAt(i))) i++;
+        return i;
+    }
+
     private static String matchTagName(String html, int from, String[] names) {
-        int n = html.length();
-        if (from >= n) return null;
+        int end = tagNameEnd(html, from);
+        int len = end - from;
+        if (len <= 0) return null;
         char c0 = asciiLower(html.charAt(from));
         for (String name : names) {
-            if (name.charAt(0) == c0 && from + name.length() <= n
-                    && html.regionMatches(true, from, name, 0, name.length())) return name;
+            if (name.length() == len && name.charAt(0) == c0
+                    && html.regionMatches(true, from, name, 0, len)) return name;
         }
         return null;
     }
@@ -980,7 +987,7 @@ final class ShopPage {
                 p = lt + 1; continue;
             }
             int after = lt + 1 + tlen;
-            if (requireWordBoundary && isAsciiWordChar(html.charAt(after))) { p = after; continue; }
+            if (isAsciiWordChar(html.charAt(after))) { p = after; continue; }
             int gt = html.indexOf('>', after);
             if (gt < 0) return "";
             int close = findExactCloseTagStart(html, tag, gt + 1);
@@ -1246,7 +1253,8 @@ final class ShopPage {
         while (p < n && out.size() < MAX_LD_LINES) {
             int lt = html.indexOf('<', p);
             if (lt < 0 || lt + 7 >= n) break;
-            if (asciiLower(html.charAt(lt + 1)) != 's' || !html.regionMatches(true, lt + 1, "script", 0, 6)) {
+            if (asciiLower(html.charAt(lt + 1)) != 's' || !html.regionMatches(true, lt + 1, "script", 0, 6)
+                    || isAsciiWordChar(html.charAt(lt + 7))) {
                 p = lt + 1; continue;
             }
             int gt = html.indexOf('>', lt + 7);
