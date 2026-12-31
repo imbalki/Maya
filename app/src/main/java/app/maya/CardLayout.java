@@ -47,6 +47,33 @@ final class CardLayout {
     }
 
     /**
+     * Minimum card height needed so a docked answer box and its Send button stay fully visible above the keyboard
+     * (giving up state lines above the card first, never exceeding room).
+     */
+    static int dockedCardFloor(int room, int cardCap, int chrome, int dockedHeight) {
+        int need = Math.min(Math.max(1, room), Math.max(0, chrome) + Math.max(0, dockedHeight));
+        return Math.max(Math.max(1, cardCap), need);
+    }
+
+    /**
+     * Room left for the card's question scroller when an answer/change box and Send button are docked below it
+     * inside the same card: the box and Send button keep their full room and the question shrinks or collapses to 0.
+     */
+    static int questionCap(int cardCap, int chrome, int dockedHeight) {
+        return Math.max(0, Math.max(0, cardCap) - Math.max(0, chrome) - Math.max(0, dockedHeight));
+    }
+
+    /**
+     * Maximum pixel height for a multi-line docked answer EditText so that the box (scrolling internally around the
+     * cursor line once full) and the Send button row below it both fit completely above the keyboard.
+     */
+    static int inputMaxHeight(int cardRoom, int chrome, int sendRowHeight, int inputChrome, int minInputHeight) {
+        int avail = Math.max(0, cardRoom) - Math.max(0, chrome) - Math.max(0, sendRowHeight) - Math.max(0, inputChrome);
+        if (avail <= 0) return Math.max(1, minInputHeight);
+        return Math.max(Math.min(Math.max(1, minInputHeight), avail), avail);
+    }
+
+    /**
      * How much height each state line keeps within stateBudget, given in give-up order (index 0 gives up its room
      * first; the last index is kept longest). A shrinkable state box (e.g. a state scroller) takes partial remaining
      * room; a fixed state bar folds cleanly to 0 when its full height and margins do not fit.

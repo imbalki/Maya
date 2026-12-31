@@ -2111,7 +2111,8 @@ final class Bubble implements ChatHub.Listener {
         if (!on) Screen.onUnlocked();
         boolean open = openUnlocked;
         openUnlocked = false;
-        if (!on && open) {
+        if (!on && open && (pendingConfirm == null || WaitingScreens.autoExpandCard(true, hub.onScreen(cardChat),
+                hidingInMaya(), waitingVisibleOnTop(cardChat), Screen.current() instanceof ChatActivity, expanded))) {
             boolean wasOpen = expanded;
             expand();
             cardFold.unlocked(wasOpen, expanded, pendingConfirm != null);
@@ -4713,9 +4714,10 @@ final class Bubble implements ChatHub.Listener {
         refreshStatus();
         vibrate(60);
         if (!open) collapse(); // the screen stays free for the step; the pill asks
-        // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41)
-        // and not over a Maya screen that itself shows the waiting card (Chats list, Activity, task banner, Settings)
-        else if (!hub.onScreen(cardChat) && !(hidingInMaya() && waitingVisibleOnTop(cardChat))) {
+        // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41),
+        // not over another full chat in front, and not over a Maya screen that itself shows the waiting card
+        else if (WaitingScreens.autoExpandCard(true, hub.onScreen(cardChat), hidingInMaya(),
+                waitingVisibleOnTop(cardChat), Screen.current() instanceof ChatActivity, expanded)) {
             boolean wasOpen = expanded;
             expand();
             cardFold.cardRequestedOpen(wasOpen, expanded, openUnlocked);

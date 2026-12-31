@@ -54,6 +54,21 @@ final class WaitingScreens {
     }
 
     /**
+     * Whether a newly shown (or next-queued) card should open the floating bubble panel by itself.
+     * Never opens over Maya's own full chat while the bubble is closed (the other chat's question stays in the
+     * Waiting count, on Home, and on the small helper sign), nor over a screen that already lists or shows the card.
+     * From another app or when the user is already inside the open bubble, everything stays as it is.
+     */
+    static boolean autoExpandCard(boolean open, boolean cardChatOnScreen, boolean hidingInMaya,
+                                  boolean waitingVisibleOnTop, boolean fullChatInFront, boolean alreadyExpanded) {
+        if (!open) return false;
+        if (cardChatOnScreen) return false;
+        if (hidingInMaya && waitingVisibleOnTop) return false;
+        if (fullChatInFront && !alreadyExpanded) return false;
+        return true;
+    }
+
+    /**
      * True when a Task screen in front shows or leads to the shown waiting card itself: only when the Task screen
      * belongs to that card's own chat and that chat has a waiting card (never when another chat's card is shown,
      * even if this task also has a card queued behind it).

@@ -66,7 +66,8 @@ final class CardViews {
         final LinearLayout body;
         final TextView more;
         private final IntSupplier cap;
-        private int measuredCap = -1;
+        private int measuredCap = -2;
+        private boolean dockedBelow;
 
         Shell(Context c, MayaChatStyle st, IntSupplier cap) {
             this.cap = cap;
@@ -75,9 +76,11 @@ final class CardViews {
             scroll = new ScrollView(c) {
                 @Override
                 protected void onMeasure(int w, int h) {
-                    int most = Shell.this.cap == null ? 0 : Shell.this.cap.getAsInt();
+                    int most = Shell.this.cap == null ? -1 : Shell.this.cap.getAsInt();
                     measuredCap = most;
-                    if (most > 0) {
+                    if (most == 0) {
+                        h = MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY);
+                    } else if (most > 0) {
                         int size = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? most
                                 : Math.min(most, MeasureSpec.getSize(h));
                         h = MeasureSpec.makeMeasureSpec(Math.max(1, size), MeasureSpec.AT_MOST);
@@ -91,8 +94,10 @@ final class CardViews {
             view = new FrameLayout(c) {
                 @Override
                 protected void onMeasure(int w, int h) {
-                    int most = Shell.this.cap == null ? 0 : Shell.this.cap.getAsInt();
-                    if (most > 0) {
+                    int most = Shell.this.cap == null ? -1 : Shell.this.cap.getAsInt();
+                    if (most == 0) {
+                        h = MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY);
+                    } else if (most > 0) {
                         int size = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? most
                                 : Math.min(most, MeasureSpec.getSize(h));
                         h = MeasureSpec.makeMeasureSpec(Math.max(1, size), MeasureSpec.AT_MOST);
@@ -134,8 +139,17 @@ final class CardViews {
             updateMore(body.getMeasuredHeight(), window);
         }
 
+        /** While a reply input box is docked below this shell, keep the More below sign off when the question strip is tiny. */
+        void setDockedBelow(boolean docked) {
+            if (dockedBelow == docked) return;
+            dockedBelow = docked;
+            sync();
+        }
+
         private void updateMore(int content, int window) {
-            boolean show = window > 0 && CardLayout.moreBelow(content, window, scroll.getScrollY());
+            int moreH = Math.max(more.getHeight(), more.getMeasuredHeight());
+            boolean show = window > 0 && (!dockedBelow || window >= moreH * 2)
+                    && CardLayout.moreBelow(content, window, scroll.getScrollY());
             int want = show ? View.VISIBLE : View.INVISIBLE;
             if (more.getVisibility() != want) more.setVisibility(want);
         }
@@ -275,7 +289,11 @@ final class CardViews {
         private final Map<View, LayoutParams> savedParams = new HashMap<>();
         private View cardHost;
         private Supplier<Shell> shellSupplier;
-        private int cardInnerCap;
+        private int cardInnerCap = -1;
+        private View dockedInputHost;
+        private android.widget.EditText dockedInput;
+        private View dockedButtons;
+        private int dockedInputMax = -1;
 
         Panel(Context c, IntSupplier fallbackHeight) {
             super(c);
@@ -286,6 +304,17 @@ final class CardViews {
         void setCard(View cardHost, Supplier<Shell> shellSupplier) {
             this.cardHost = cardHost;
             this.shellSupplier = shellSupplier;
+        }
+
+        /** Docks an answer EditText and its button row below the card's question scroller inside cardHost. */
+        void setDockedInput(View host, android.widget.EditText input, View buttons) {
+            this.dockedInputHost = host;
+            this.dockedInput = input;
+            this.dockedButtons = buttons;
+            this.dockedInputMax = -1;
+            Shell shell = shellSupplier == null ? null : shellSupplier.get();
+            if (shell != null) shell.setDockedBelow(host != null && input != null && buttons != null);
+            requestLayout();
         }
 
         /** Registers a state line in give-up order: earlier entries give up their room before later ones. */
@@ -311,8 +340,8 @@ final class CardViews {
                     forcePath(e.view, this);
                 }
             }
-            if (cardInnerCap != 0) {
-                cardInnerCap = 0;
+            if (cardInnerCap != -1) {
+                cardInnerCap = -1;
                 if (shell != null) forcePath(shell.scroll, this);
             }
             super.onMeasure(w, h);
@@ -370,9 +399,37 @@ final class CardViews {
             LayoutParams cardLp = (LayoutParams) cardHost.getLayoutParams();
             int cardMargins = cardLp == null ? 0 : cardLp.topMargin + cardLp.bottomMargin;
             int room = CardLayout.cardRoom(availH, getPaddingTop() + getPaddingBottom(), taken, cardMargins);
-            int initialCap = CardLayout.cardCap(room, stateTotal, availH);
             int cardChrome = verticalChromeBetween(shell.view, cardHost);
-            int cardNatural = cardChrome + shell.body.getMeasuredHeight();
+            boolean docked = dockedInputHost != null && dockedInputHost.getVisibility() == VISIBLE
+                    && dockedInput != null && dockedButtons != null;
+            int dockedH = 0;
+            if (docked) {
+                ViewGroup.LayoutParams bgp = dockedButtons.getLayoutParams();
+                int rowMargins = bgp instanceof MarginLayoutParams
+                        ? ((MarginLayoutParams) bgp).topMargin + ((MarginLayoutParams) bgp).bottomMargin : 0;
+                int rowH = dockedButtons.getMeasuredHeight() + rowMargins;
+                ViewGroup.LayoutParams hgp = dockedInputHost.getLayoutParams();
+                int hostMargins = hgp instanceof MarginLayoutParams
+                        ? ((MarginLayoutParams) hgp).topMargin + ((MarginLayoutParams) hgp).bottomMargin : 0;
+                ViewGroup.LayoutParams igp = dockedInput.getLayoutParams();
+                int inputMargins = igp instanceof MarginLayoutParams
+                        ? ((MarginLayoutParams) igp).topMargin + ((MarginLayoutParams) igp).bottomMargin : 0;
+                int inputChrome = dockedInputHost.getPaddingTop() + dockedInputHost.getPaddingBottom()
+                        + hostMargins + inputMargins;
+                int minInputH = Math.max(MayaLook.dp(getContext(), 48),
+                        dockedInput.getLineHeight() + dockedInput.getCompoundPaddingTop() + dockedInput.getCompoundPaddingBottom());
+                int maxInputH = CardLayout.inputMaxHeight(room, cardChrome, rowH, inputChrome, minInputH);
+                if (maxInputH != dockedInputMax) {
+                    dockedInputMax = maxInputH;
+                    dockedInput.setMaxHeight(maxInputH);
+                    forcePath(dockedInput, this);
+                    super.onMeasure(w, h);
+                }
+                dockedH = dockedInputHost.getMeasuredHeight() + hostMargins;
+            }
+            int initialCap = CardLayout.cardCap(room, stateTotal, availH);
+            if (docked) initialCap = CardLayout.dockedCardFloor(room, initialCap, cardChrome, dockedH);
+            int cardNatural = cardChrome + shell.body.getMeasuredHeight() + dockedH;
             int sRoom = CardLayout.stateRoom(room, cardNatural, initialCap);
             int[] caps = CardLayout.stateCaps(naturalH, margins, sRoom, shrink);
             int keptState = 0;
@@ -394,7 +451,10 @@ final class CardViews {
                 }
             }
             int finalCardCap = CardLayout.cardCap(room, keptState, availH);
-            cardInnerCap = Math.max(1, finalCardCap - cardChrome);
+            if (docked) finalCardCap = CardLayout.dockedCardFloor(room, finalCardCap, cardChrome, dockedH);
+            cardInnerCap = docked
+                    ? CardLayout.questionCap(finalCardCap, cardChrome, dockedH)
+                    : Math.max(1, finalCardCap - cardChrome);
             if (shell.measuredCap() != cardInnerCap || cardHost.getMeasuredHeight() > finalCardCap) {
                 forcePath(shell.scroll, this);
                 changed = true;

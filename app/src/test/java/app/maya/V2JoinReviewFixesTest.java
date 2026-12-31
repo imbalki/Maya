@@ -471,15 +471,15 @@ public class V2JoinReviewFixesTest {
     public void point7bUnfocusedMultipleCodeBoxesStayCopyOnlyAndSplitRowNeedsLabelOrMaxOne() {
         // Two unfocused explicit OTP fields -> empty (copy-only, never pick explicit.get(0)).
         List<OtpRules.Box> twoUnfocused = Arrays.asList(
-                box(0, "id/email_otp", "Email verification code", null, 50, 200, 850, 320, 6, false),
-                box(1, "id/sms_otp", "SMS verification code", null, 50, 380, 850, 500, 6, false));
+                box(0, "id/otp_primary", "First verification code", null, 50, 200, 850, 320, 6, false),
+                box(1, "id/otp_secondary", "Second verification code", null, 50, 380, 850, 500, 6, false));
         assertTrue("multiple unfocused OTP fields stay copy-only",
                 OtpRules.selectCodeBoxes(twoUnfocused, "Enter codes", 6).isEmpty());
 
         // Positive: when one of the multiple OTP fields IS focused, pick that exact focused field.
         List<OtpRules.Box> secondFocused = Arrays.asList(
-                box(0, "id/email_otp", "Email verification code", null, 50, 200, 850, 320, 6, false),
-                box(1, "id/sms_otp", "SMS verification code", null, 50, 380, 850, 500, 6, true));
+                box(0, "id/otp_primary", "First verification code", null, 50, 200, 850, 320, 6, false),
+                box(1, "id/otp_secondary", "Second verification code", null, 50, 380, 850, 500, 6, true));
         List<OtpRules.Box> picked = OtpRules.selectCodeBoxes(secondFocused, "Enter codes", 6);
         assertEquals(1, picked.size());
         assertEquals(1, picked.get(0).index);
@@ -561,5 +561,110 @@ public class V2JoinReviewFixesTest {
                 tools.indexOf("private static byte[] image("));
         assertTrue("takeScreenshot uses SHOT_EXECUTOR", shotOnce.contains("svc.takeScreenshot(Display.DEFAULT_DISPLAY, SHOT_EXECUTOR,"));
         assertFalse("takeScreenshot must not run captureKeepSnap on getMainExecutor", shotOnce.contains("getMainExecutor()"));
+    }
+
+    // ------------------------------------------------------------------ Phone test Point A
+
+    @Test
+    public void pointAFullChatOwnAnswerDocksBoxAndSendAboveKeyboardAndKeepsDraftOnBack() throws Exception {
+        // 1080x2340, density 450 (2.8125 px/dp), font scale 1.3, keyboard open -> availH ~ 1220 px.
+        int availH = 1220, pad = 100, header = 174, cardMargins = 24, cardChrome = 90;
+        int room = CardLayout.cardRoom(availH, pad, header, cardMargins); // 922 px with composer pill hidden
+        int longQuestion = 1050;
+        int stateH = 360;
+
+        // Side-by-side Send row (175 px) and stacked Send row at fontScale 1.3 (338 px), input growing 2 -> 6 -> 10 lines.
+        for (int rowH : new int[]{175, 338}) {
+            int inputChrome = 24, minInputH = 150;
+            int maxInputH = CardLayout.inputMaxHeight(room, cardChrome, rowH, inputChrome, minInputH);
+            assertTrue("bounded input + Send row + chrome fit in room above keyboard",
+                    cardChrome + maxInputH + rowH + inputChrome <= room);
+
+            for (int rawInputH : new int[]{225, 420, 560, 840}) {
+                int inputH = Math.min(rawInputH, maxInputH);
+                int dockedH = inputH + rowH + inputChrome;
+                int baseCap = CardLayout.cardCap(room, stateH, availH);
+                int cap = CardLayout.dockedCardFloor(room, baseCap, cardChrome, dockedH);
+                int qCap = CardLayout.questionCap(cap, cardChrome, dockedH);
+                assertTrue("question cap is never negative", qCap >= 0);
+                assertTrue("entire card (question + answer box + Send) fits above keyboard",
+                        cardChrome + qCap + dockedH <= room);
+                assertTrue("answer box and Send row always fit inside card cap",
+                        cardChrome + dockedH <= cap);
+                if (qCap == 0) {
+                    assertFalse("collapsed question never shows More below",
+                            CardLayout.moreBelow(longQuestion, qCap, 0));
+                }
+            }
+        }
+
+        // Wiring in ChatActivity, CardViews, and Bubble untouched.
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        String askChange = chat.substring(
+                chat.indexOf("private void askChange(LinearLayout card, LinearLayout btns, boolean answering"),
+                chat.indexOf("private void syncPillForCardInput()"));
+        assertTrue("replyBox docked directly on card below Shell, not inside Shell.body",
+                askChange.contains("card.addView(replyBox,") && askChange.contains("rootPanel.setDockedInput(replyBox, what, row)"));
+        assertTrue("hides unused chat composer pill while typing card answer",
+                askChange.contains("syncPillForCardInput()"));
+        assertTrue("keeps cursor line in view as typed text grows",
+                askChange.contains("what.bringPointIntoView("));
+        assertTrue("Back once keeps typed draft without auto-reopening input",
+                askChange.contains("savedCardDraft = new CardAnswer.Draft(cardId, typed, what.getSelectionEnd())")
+                        && askChange.contains("savedCardDraftOpen = false;"));
+
+        String views = TestFiles.read("src/main/java/app/maya/CardViews.java");
+        assertTrue("Panel reserves docked input + Send row and shrinks question via CardLayout",
+                views.contains("CardLayout.inputMaxHeight(")
+                        && views.contains("CardLayout.dockedCardFloor(")
+                        && views.contains("CardLayout.questionCap("));
+        assertTrue("Shell collapses cleanly to 0 height when questionCap is 0",
+                views.contains("if (most == 0)") && views.contains("MeasureSpec.EXACTLY"));
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertFalse("Bubble left untouched for Point A", bubble.contains("setDockedInput"));
+    }
+
+    // ------------------------------------------------------------------ Phone test Point B
+
+    @Test
+    public void pointBBubbleDoesNotAutoExpandOverFullChatWhenOtherChatWaits() throws Exception {
+        // Two chats waiting; user answers Chat 1 inside Chat 1's full chat -> Chat 2's card becomes current.
+        // Bubble must NOT open over Chat 1's full chat while bubble is closed (whether bubbleHideInApp is on or off).
+        assertFalse("do not expand over full chat when hidingInMaya=false",
+                WaitingScreens.autoExpandCard(true, false, false, false, true, false));
+        assertFalse("do not expand over full chat when hidingInMaya=true",
+                WaitingScreens.autoExpandCard(true, false, true, false, true, false));
+
+        // Other chat's waiting card stays reachable on the small helper sign (without the wide pill).
+        assertTrue("small helper sign remains wanted for other chat's waiting card",
+                WaitingScreens.bubbleWanted(true, false, true, true, false));
+        assertTrue("wide pill stays hidden inside Maya so only the small sign shows",
+                WaitingScreens.hideCollapsedPillInMaya(true, false, true, false, false, false));
+
+        // Positive directions (unchanged): from another app or when already inside the open bubble, expand still runs.
+        assertTrue("from another app, bubble still opens for waiting card",
+                WaitingScreens.autoExpandCard(true, false, false, false, false, false));
+        assertTrue("from inside the open bubble itself, next waiting card still stays open",
+                WaitingScreens.autoExpandCard(true, false, false, false, true, true));
+        assertFalse("own chat on screen never opens bubble",
+                WaitingScreens.autoExpandCard(true, true, false, false, true, false));
+        assertFalse("Maya screen listing the card (Home/Chats/Activity) never opens bubble",
+                WaitingScreens.autoExpandCard(true, false, true, true, false, false));
+        assertFalse("hands-on card (open=false) never opens bubble",
+                WaitingScreens.autoExpandCard(false, false, false, false, false, false));
+
+        // Wiring in Bubble.java: showCard and setLocked both use WaitingScreens.autoExpandCard with ChatActivity check.
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        String showCard = bubble.substring(bubble.indexOf("private void showCard(Card card)"),
+                bubble.indexOf("private void paintShownCard("));
+        assertTrue("showCard gates expand() with WaitingScreens.autoExpandCard and full-chat check",
+                showCard.contains("WaitingScreens.autoExpandCard(")
+                        && showCard.contains("Screen.current() instanceof ChatActivity"));
+        String setLocked = bubble.substring(bubble.indexOf("void setLocked(boolean on)"),
+                bubble.indexOf("private boolean openUnlocked;"));
+        assertTrue("setLocked gates unlock expand() with WaitingScreens.autoExpandCard",
+                setLocked.contains("WaitingScreens.autoExpandCard(")
+                        && setLocked.contains("Screen.current() instanceof ChatActivity"));
     }
 }

@@ -391,6 +391,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private Object cardBackCallback;
     private boolean cardBackOn;
     private CardAnswer.Draft savedCardDraft;
+    private boolean savedCardDraftOpen;
+    private View cardRestoreChoices;
+    private View cardRestoreHeard;
     private boolean resumed;
 
     boolean showsChat(Sessions.Session s) {
@@ -614,6 +617,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             foldHelpers();
             paintWindow();
             syncKeyboardClosed(wasUp, up);
+            if (up && cardInput != null) {
+                if (rootPanel != null) rootPanel.requestLayout();
+                final EditText ci = cardInput;
+                ci.post(() -> {
+                    if (cardInput == ci) ci.bringPointIntoView(Math.max(0, ci.getSelectionEnd()));
+                });
+            }
             if (following) scroll.post(this::scrollToEnd); // (the keyboard resized the chat: keep the card above it)
         });
 
@@ -1017,6 +1027,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (savedId != null && !savedId.isEmpty()) {
                 savedCardDraft = new CardAnswer.Draft(savedId, state.getString("card_input"),
                         state.getInt("card_input_at", -1));
+                savedCardDraftOpen = state.getBoolean("card_input_open", true);
             }
         }
         getIntent().removeExtra("files"); // each share's files attach once; rotation keeps them in saved state
@@ -1437,13 +1448,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putStringArrayList("attached", new java.util.ArrayList<>(pending));
-        CardAnswer.Draft draft = cardInput != null && cardInputId != null && !cardInputId.isEmpty()
+        boolean cardOpen = cardInput != null && cardInputId != null && !cardInputId.isEmpty();
+        CardAnswer.Draft draft = cardOpen
                 ? new CardAnswer.Draft(cardInputId, cardInput.getText().toString(), cardInput.getSelectionEnd())
                 : savedCardDraft;
         if (draft != null) {
             out.putString("card_input_id", draft.cardId);
             out.putString("card_input", draft.text);
             out.putInt("card_input_at", draft.selection);
+            out.putBoolean("card_input_open", cardOpen || savedCardDraftOpen);
         }
         if (input == null) return;
         out.putString("typed", input.getText().toString());
@@ -4370,7 +4383,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     .hideSoftInputFromWindow(input.getWindowToken(), 0);
         }
         voiceBar.setVisibility(on ? View.VISIBLE : View.GONE);
-        pill.setVisibility(on ? View.GONE : View.VISIBLE);
+        syncPillForCardInput();
     }
 
     /** The live bar's waveform and line, while this chat has the call. */
@@ -4411,7 +4424,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             liveHint.setVisibility(View.GONE);
         } else if (shown) {
             liveBar.setVisibility(View.GONE);
-            pill.setVisibility(View.VISIBLE);
+            syncPillForCardInput();
         }
         if (approval != null && approval.getChildCount() > 0) approval.requestLayout();
         paintSpeaker();
@@ -4753,19 +4766,25 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         if (cardInput != null && cardInputId != null && !cardInputId.isEmpty()
                 && svc != null && svc.bubble() != null && svc.bubble().hasCard(cardInputId)) {
             savedCardDraft = new CardAnswer.Draft(cardInputId, cardInput.getText().toString(), cardInput.getSelectionEnd());
+            savedCardDraftOpen = true;
         }
         shownApproval = key;
         approval.removeAllViews();
         approvalShell = null;
+        if (rootPanel != null) rootPanel.setDockedInput(null, null, null);
         cardInput = null;
         cardInputId = null;
         cardInputAnswering = false;
         cardInputBack = null;
+        cardRestoreChoices = null;
+        cardRestoreHeard = null;
+        syncPillForCardInput();
         syncCardBack();
         if (waiting != null) approval.addView(WaitingActivity.card(this, waiting, true), full());
         if (ask == null) {
             if (savedCardDraft != null && (svc == null || svc.bubble() == null || !svc.bubble().hasCard(savedCardDraft.cardId))) {
                 savedCardDraft = null;
+                savedCardDraftOpen = false;
             }
             if (svc != null && svc.bubble() != null) svc.bubble().applyEnabled();
             return;
@@ -4818,8 +4837,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             body.addView(btns, full());
             deny.setOnClickListener(v -> answer(cardId, false));
             change.setOnClickListener(v -> askChange(card, btns, cardId));
-            if (savedCardDraft != null && savedCardDraft.matches(cardId)) askChange(card, btns, cardId);
-            else savedCardDraft = null;
+            if (savedCardDraft != null && savedCardDraft.matches(cardId)) {
+                if (savedCardDraftOpen) askChange(card, btns, cardId);
+            } else {
+                savedCardDraft = null;
+                savedCardDraftOpen = false;
+            }
         }
         shell.toTop();
         approval.addView(card, full());
@@ -4908,18 +4931,27 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout.LayoutParams rp = full();
         rp.topMargin = dp(this, 8);
         body.addView(btns, rp);
-        skip.setOnClickListener(v -> answer(cardId, false));
+        cardRestoreChoices = choices.view;
+        cardRestoreHeard = heardBox;
+        skip.setOnClickListener(v -> {
+            savedCardDraft = null;
+            savedCardDraftOpen = false;
+            answer(cardId, false);
+        });
         own.setOnClickListener(v -> {
             choices.view.setVisibility(View.GONE);
             if (heardBox != null) heardBox.setVisibility(View.GONE);
             askChange(card, btns, true, words, cardId);
         });
         if (savedCardDraft != null && savedCardDraft.matches(cardId)) {
-            choices.view.setVisibility(View.GONE);
-            if (heardBox != null) heardBox.setVisibility(View.GONE);
-            askChange(card, btns, true, words, cardId);
+            if (savedCardDraftOpen) {
+                choices.view.setVisibility(View.GONE);
+                if (heardBox != null) heardBox.setVisibility(View.GONE);
+                askChange(card, btns, true, words, cardId);
+            }
         } else {
             savedCardDraft = null;
+            savedCardDraftOpen = false;
         }
     }
 
@@ -4932,10 +4964,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private void askChange(LinearLayout card, LinearLayout btns, boolean answering, boolean words, String cardId) {
         CardAnswer.Draft restore = savedCardDraft != null && savedCardDraft.matches(cardId) ? savedCardDraft : null;
         savedCardDraft = null;
+        savedCardDraftOpen = false;
         if (restore == null) CodexLive.stopSpeech();
         MayaService bs = MayaService.get();
         if (bs != null && bs.bubble() != null) bs.bubble().stopCountdown(); // no approving itself while the user writes
-        final LinearLayout host = btns.getParent() instanceof LinearLayout ? (LinearLayout) btns.getParent() : card;
         btns.setVisibility(View.GONE);
         EditText what = new EditText(this);
         cardInput = what;
@@ -4946,6 +4978,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         chatStyle.field(what, this, 17f, 400, chatStyle.text, chatStyle.text2);
         what.setMinLines(2);
         what.setMaxLines(6);
+        what.setVerticalScrollBarEnabled(true);
         what.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         what.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
@@ -4970,9 +5003,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             @Override
             public void afterTextChanged(Editable s) {
                 CodexLive.stopSpeech(); // typing an answer to the card stops speech at once
+                what.post(() -> {
+                    if (cardInput == what) what.bringPointIntoView(Math.max(0, what.getSelectionEnd()));
+                });
             }
         });
-        host.addView(what, full());
+        // Dock the answer box and Send row below the question scroller so "More below" can never cover them
+        // and the question shrinks/scrolls away to keep both the cursor line and Send visible above the keyboard.
+        LinearLayout replyBox = column(this);
+        replyBox.addView(what, full());
         LinearLayout row = new FitRow(this, dp(this, 10)); // (stacked when they don't fit: issue #69)
         row.setGravity(Gravity.CENTER_VERTICAL);
         Button back = chatStyle.outlinedButton(this, getString(R.string.chat_back));
@@ -4984,29 +5023,42 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         row.addView(send, sp);
         LinearLayout.LayoutParams rp = full();
         rp.topMargin = dp(this, 10);
-        host.addView(row, rp);
-        if (approvalShell != null) {
-            final CardViews.Shell s = approvalShell;
-            what.post(() -> s.scroll.scrollTo(0, s.body.getHeight()));
-        }
+        replyBox.addView(row, rp);
+        LinearLayout.LayoutParams rbp = full();
+        rbp.topMargin = dp(this, 8);
+        card.addView(replyBox, rbp);
+        syncPillForCardInput();
+        if (rootPanel != null) rootPanel.setDockedInput(replyBox, what, row);
         Runnable exitChange = () -> {
+            String typed = what.getText().toString();
+            if (!typed.trim().isEmpty()) {
+                savedCardDraft = new CardAnswer.Draft(cardId, typed, what.getSelectionEnd());
+                savedCardDraftOpen = false;
+            } else {
+                savedCardDraft = null;
+                savedCardDraftOpen = false;
+            }
             cardInput = null;
             cardInputId = null;
             cardInputAnswering = false;
             cardInputBack = null;
-            savedCardDraft = null;
-            syncCardBack();
-            host.removeView(what);
-            host.removeView(row);
+            if (rootPanel != null) rootPanel.setDockedInput(null, null, null);
+            card.removeView(replyBox);
             btns.setVisibility(View.VISIBLE);
-            if (answering) { // redraw the answer buttons
-                shownApproval = null;
-                renderApproval();
+            if (answering) {
+                if (cardRestoreChoices != null) cardRestoreChoices.setVisibility(View.VISIBLE);
+                if (cardRestoreHeard != null) cardRestoreHeard.setVisibility(View.VISIBLE);
             }
+            syncPillForCardInput();
+            syncCardBack();
+            if (approvalShell != null) approvalShell.toTop();
         };
         cardInputBack = exitChange;
         syncCardBack();
-        back.setOnClickListener(v -> exitChange.run());
+        back.setOnClickListener(v -> {
+            hideCardKeyboard();
+            exitChange.run();
+        });
         send.setOnClickListener(v -> {
             CodexLive.stopSpeech();
             String text = what.getText().toString().trim();
@@ -5019,6 +5071,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             cardInputAnswering = false;
             cardInputBack = null;
             savedCardDraft = null;
+            savedCardDraftOpen = false;
+            if (rootPanel != null) rootPanel.setDockedInput(null, null, null);
+            syncPillForCardInput();
             syncCardBack();
             MayaService svc = MayaService.get();
             if (svc != null && svc.bubble() != null) svc.bubble().changeFromApp(cardId, text);
@@ -5027,6 +5082,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         what.requestFocus();
         what.postDelayed(() -> getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .showSoftInput(what, 0), 150);
+    }
+
+    private void syncPillForCardInput() {
+        if (pill == null) return;
+        boolean hide = cardInput != null
+                || (voiceBar != null && voiceBar.getVisibility() == View.VISIBLE)
+                || (liveBar != null && liveBar.getVisibility() == View.VISIBLE);
+        int want = hide ? View.GONE : View.VISIBLE;
+        if (pill.getVisibility() != want) pill.setVisibility(want);
     }
 
     private boolean hasCardTypedText() {
