@@ -148,9 +148,15 @@ public class McpGoneTest {
         final AtomicInteger sends = new AtomicInteger();
         final AtomicReference<String> sentText = new AtomicReference<>();
         final Runnable beforeFinalCheck;
+        final String words;
         volatile boolean sawGone;
 
         MainThreadFakePhone(BooleanSupplier gone, BooleanSupplier finalFreshGone, Runnable beforeFinalCheck) throws Exception {
+            this("text Anna Example: hello", gone, finalFreshGone, beforeFinalCheck);
+        }
+
+        MainThreadFakePhone(String words, BooleanSupplier gone, BooleanSupplier finalFreshGone, Runnable beforeFinalCheck) throws Exception {
+            this.words = words;
             this.gone = gone;
             this.finalFreshGone = finalFreshGone;
             this.beforeFinalCheck = beforeFinalCheck;
@@ -163,8 +169,8 @@ public class McpGoneTest {
 
         @Override public String chat() { return "chat-always"; }
         @Override public String mark() { return "m1"; }
-        @Override public String taskWords() { return "text Anna Example: hello"; }
-        @Override public String ownWords() { return "text Anna Example: hello"; }
+        @Override public String taskWords() { return words; }
+        @Override public String ownWords() { return words; }
         @Override public ContactNames.Read contacts(boolean ask) {
             return ContactNames.Read.of(Collections.singletonList(
                     new ContactNames.Person(FAKE_NAME, Collections.singletonList(FAKE_NUM))));
@@ -270,7 +276,7 @@ public class McpGoneTest {
             InputStream in = new BufferedInputStream(server.getInputStream());
             McpServer.GoneCheck gone = McpServer.goneWatcher(server, in);
 
-            MainThreadFakePhone phone = new MainThreadFakePhone(gone,
+            MainThreadFakePhone phone = new MainThreadFakePhone("call Anna Example", gone,
                     () -> McpServer.freshGone(gone, McpServer.FINAL_GONE_TIMEOUT_MS),
                     () -> {
                         try { client.close(); Thread.sleep(20); } catch (Exception ignored) {}

@@ -456,6 +456,12 @@ final class DirectPhone implements DirectRules.Phone {
         return false;
     }
 
+    /** Runs step on the main thread, where still is asked and step goes in one go; step leaves in how what is known of it. */
+    private DirectRules.Went now(DirectRules.Went[] how, java.util.function.BooleanSupplier still, Runnable step) throws InterruptedException {
+        java.util.function.BooleanSupplier cancelled = () -> over() || paused() || locked();
+        return runFinalStep(svc::runOnMain, still, cancelled, this::finalGone, () -> !over(), how, step);
+    }
+
     /** Runs step on the posted thread after still, a fresh background gone probe (500 ms max), and a final over check. */
     static DirectRules.Went runFinalStep(java.util.function.Consumer<Runnable> post,
                                          java.util.function.BooleanSupplier still,
@@ -472,12 +478,6 @@ final class DirectPhone implements DirectRules.Phone {
             return cancelled.getAsBoolean() ? DirectRules.Went.CHANGED : DirectRules.Went.FAILED; // (it doesn't start any more)
         }
         return start == NewNote.Start.UNSURE ? DirectRules.Went.UNSURE : how[0];
-    }
-
-    /** Runs step on the main thread, where still is asked and step goes in one go; step leaves in how what is known of it. */
-    private DirectRules.Went now(DirectRules.Went[] how, java.util.function.BooleanSupplier still, Runnable step) throws InterruptedException {
-        java.util.function.BooleanSupplier cancelled = () -> over() || paused() || locked();
-        return runFinalStep(svc::runOnMain, still, cancelled, this::finalGone, () -> !over(), how, step);
     }
 
     @Override
