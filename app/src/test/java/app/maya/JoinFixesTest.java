@@ -56,6 +56,12 @@ public class JoinFixesTest {
         assertEquals("composerInputMaxHeight never clips below one full line",
                 minInput, CardLayout.composerInputMaxHeight(240, 175, minInput));
 
+        // When typing in Bubble's composer above a landscape keyboard with a waiting card up, collapse empty card strip.
+        assertTrue("tight room below one readable card line folds card while typing in composer",
+                CardLayout.shouldCollapseCardForComposer(80, 55, 94));
+        assertFalse("ample landscape room (keyboard closed) keeps card visible",
+                CardLayout.shouldCollapseCardForComposer(470, 55, 94));
+
         // Card own-answer docked box collapses header in tight landscape so box + Send fit above keyboard.
         int tightRoom = CardLayout.cardRoom(landAvail, 0, 231, 24); // 70 px with header present
         assertTrue("docked own-answer box collapses header when room is 70 px",

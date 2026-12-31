@@ -86,6 +86,7 @@ final class Bubble implements ChatHub.Listener {
     private int appliedOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
     private int pendingOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
     private boolean syncingConfig;
+    private final Runnable configRecheck = () -> syncConfiguration(null);
     private android.view.ViewTreeObserver.OnGlobalLayoutListener fitHeightListener;
     private final android.content.ComponentCallbacks windowCallbacks = new android.content.ComponentCallbacks() {
         @Override
@@ -521,6 +522,15 @@ final class Bubble implements ChatHub.Listener {
                 super.onConfigurationChanged(newConfig);
                 Bubble.this.onConfigurationChanged(newConfig);
             }
+
+            @Override
+            protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+                super.onSizeChanged(w, h, oldw, oldh);
+                if (expanded && !removed && (w != oldw || h != oldh)) {
+                    removeCallbacks(configRecheck);
+                    post(configRecheck);
+                }
+            }
         };
         refreshUiCtx(null, currentFontScale(null), currentDensityDpi(null));
         st = MayaChatStyle.of(svc);
@@ -605,6 +615,7 @@ final class Bubble implements ChatHub.Listener {
         }
         if (breathing != null) breathing.cancel();
         root.removeCallbacks(stripTick); // (one queued would paint the panel once more)
+        root.removeCallbacks(configRecheck);
         if (ringSpin != null) ringSpin.cancel();
         faceWatch.removeCallbacks(listenCheck);
         stopTalk(); // (the waves have a window of their own)
@@ -1754,6 +1765,9 @@ final class Bubble implements ChatHub.Listener {
     void onConfigurationChanged(android.content.res.Configuration newConfig) {
         if (root == null || removed) return;
         syncConfiguration(newConfig);
+        // Display/WindowMetrics can finish flipping axes slightly after the first callback on Android 15.
+        root.removeCallbacks(configRecheck);
+        root.postDelayed(configRecheck, 250);
     }
 
     private void syncConfiguration(android.content.res.Configuration newConfig) {
@@ -1785,7 +1799,9 @@ final class Bubble implements ChatHub.Listener {
                     || Float.compare(fs, appliedFontScale) != 0
                     || dpi != appliedDensityDpi
                     || Float.compare(mayaScale, appliedMayaScale) != 0;
-            boolean boundsChanged = !us.equals(appliedUsable) || !sc.equals(appliedScreen);
+            boolean windowStale = expanded && lp != null && !cardOnly
+                    && (lp.width != expandedPanelWidth() || lp.height > sc.height());
+            boolean boundsChanged = !us.equals(appliedUsable) || !sc.equals(appliedScreen) || windowStale;
             if (!styleChanged && !boundsChanged) return;
             appliedUsable.set(us);
             appliedScreen.set(sc);

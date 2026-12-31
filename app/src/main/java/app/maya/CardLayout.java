@@ -89,6 +89,15 @@ final class CardLayout {
         return minCardContentH > 0 && Math.max(0, cardChrome) + minCardContentH > Math.max(0, room);
     }
 
+    /**
+     * True when a focused chat composer (e.g. Bubble's own-answer typing above a landscape keyboard) leaves too
+     * little room for even one readable line of the card above it, so the card folds cleanly while typing instead of
+     * drawing an empty border strip that clips the Send button.
+     */
+    static boolean shouldCollapseCardForComposer(int room, int cardChrome, int minCardLine) {
+        return Math.max(0, room) < Math.max(0, cardChrome) + Math.max(1, minCardLine);
+    }
+
     /** Maximum pixel height for a chat composer's EditText so typed text and Send stay visible above a landscape keyboard. */
     static int composerInputMaxHeight(int availH, int composerChrome, int minInputH) {
         int floor = Math.max(1, minInputH);
