@@ -354,6 +354,7 @@ final class Bubble implements ChatHub.Listener {
     private ScrollView listScroll;
     private LinearLayout sessionList;
     private final ListRefresh listRefresh = new ListRefresh();
+    private final BackgroundCheck bgCheck = new BackgroundCheck();
     private final java.util.Map<String, Object[]> sessionRowCache = new java.util.HashMap<>();
     /** The chat list's kept drafts, loaded on the background thread (see checkBackground) and kept until they change. */
     private java.util.Map<String, ChatActivity.Draft> listDrafts = java.util.Collections.emptyMap();
@@ -398,6 +399,31 @@ final class Bubble implements ChatHub.Listener {
 
         boolean isScheduled() {
             return scheduled;
+        }
+    }
+
+    /**
+     * Limits background checks to one in four seconds unless forced when a list opens, and numbers loads so an older
+     * one finishing late is ignored. Pure Java for JVM unit tests.
+     */
+    static final class BackgroundCheck {
+        static final long EVERY_MS = 4000L;
+        private long lastStartedAt = Long.MIN_VALUE;
+        private long started;
+        private long applied;
+
+        /** Returns this load's number when a check should start, or 0 when the four-second limit skips it. */
+        synchronized long start(long nowMs, boolean force) {
+            if (!force && lastStartedAt != Long.MIN_VALUE && nowMs - lastStartedAt < EVERY_MS) return 0L;
+            lastStartedAt = nowMs;
+            return ++started;
+        }
+
+        /** Returns true only when this load is not older than the last one applied. */
+        synchronized boolean apply(long seq) {
+            if (seq <= applied) return false;
+            applied = seq;
+            return true;
         }
     }
 
@@ -3280,9 +3306,11 @@ final class Bubble implements ChatHub.Listener {
 
     private void showModelPicker() {
         hideKeyboard();
+        boolean wasShowing = showingList;
         showingList = true;
         picking = false;
         pickingModel = true;
+        if (!wasShowing) checkBackground(true);
         showListMode();
         updateViewing();
         renderSessionListNow(true);
@@ -3420,10 +3448,12 @@ final class Bubble implements ChatHub.Listener {
             updateHeader();
             return;
         }
+        boolean wasShowing = showingList;
         showingList = true;
         pickingModel = false;
         picking = true;
         pickDev = Prefs.devMode(svc);
+        if (!wasShowing) checkBackground(true);
         showListMode();
         updateViewing();
         renderSessionListNow(true);
@@ -3433,10 +3463,12 @@ final class Bubble implements ChatHub.Listener {
     // ------------------------------------------------------------ sessions
 
     private void toggleSessionList() {
+        boolean wasShowing = showingList;
         showingList = !showingList || picking || pickingModel;
         picking = false;
         pickingModel = false;
         if (showingList) hideKeyboard();
+        if (showingList && !wasShowing) checkBackground(true);
         showListMode();
         updateViewing();
         if (showingList) renderSessionListNow(false);
@@ -3669,7 +3701,6 @@ final class Bubble implements ChatHub.Listener {
         sw.setPaddingRelative(dp(8), dp(4), dp(8), dp(12));
         sessionList.addView(sw, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         final boolean hasLinux = linuxInstalled;
-        if (!linuxChecked) checkBackground(true);
         final String autoAgent = hasLinux ? Auto.firstAgent(svc) : null;
         if (autoAgent != null) { // Auto (issue #32): free agents, one after the other
             LinearLayout r = listRow();
@@ -3884,8 +3915,7 @@ final class Bubble implements ChatHub.Listener {
         approvals.setVisibility(!showingList && hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
         st.paintApprovals(svc, approvals, ses.approvals);
         paintBackgroundChip();
-        // (the chat list reloads its kept drafts each time it opens; the other screens check at most every few seconds)
-        checkBackground(showingList);
+        checkBackground(false);
         paintStrip();
         paintStateBox();
         paintHint(); // (a run starting or ending, a card coming or going)
@@ -6257,17 +6287,16 @@ final class Bubble implements ChatHub.Listener {
     private volatile int bgState = -1;
     private volatile boolean linuxInstalled;
     private volatile boolean linuxChecked;
-    private long bgCheckedAt;
 
     private void checkBackground(boolean now) {
-        long t = SystemClock.elapsedRealtime();
-        if (!now && t - bgCheckedAt < 4000) return;
-        bgCheckedAt = t;
+        final long seq = bgCheck.start(SystemClock.elapsedRealtime(), now);
+        if (seq == 0L) return;
         new Thread(() -> {
             boolean hasLinux = Linux.installed(svc);
             int st = !Background.setUp(svc) ? 0 : Background.alive(svc) ? 2 : 1;
             java.util.Map<String, ChatActivity.Draft> drafts = ChatActivity.keptDrafts();
             svc.runOnMain(() -> {
+                if (!bgCheck.apply(seq)) return; // a newer load already landed
                 boolean linuxChanged = !linuxChecked || linuxInstalled != hasLinux;
                 linuxInstalled = hasLinux;
                 linuxChecked = true;

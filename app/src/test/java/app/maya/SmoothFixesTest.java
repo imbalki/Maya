@@ -149,9 +149,59 @@ public class SmoothFixesTest {
                         && bubble.contains("MainActivity.draftLine(svc, draft)"));
         String header = bubble.substring(bubble.indexOf("private void updateHeader()"),
                 bubble.indexOf("private void paintHint()"));
-        assertTrue("opening the chat list reloads drafts", header.contains("checkBackground(showingList)"));
+        assertTrue("header updates use the 4 s check limit", header.contains("checkBackground(false)"));
+        assertFalse("header updates never force a check", header.contains("checkBackground(true)"));
         assertFalse("dead ListRefresh dirty field removed", bubble.contains("private boolean dirty;"));
         assertFalse("dead Bubble.onRotated removed", bubble.contains("void onRotated() {"));
+    }
+
+    @Test
+    public void backgroundChecksAreLimitedToOnceInFourSecondsAndAlwaysStartOnListOpen() throws Exception {
+        assertEquals(4000L, Bubble.BackgroundCheck.EVERY_MS);
+        Bubble.BackgroundCheck check = new Bubble.BackgroundCheck();
+
+        long open = check.start(1000L, true);
+        assertTrue("opening the list always starts a check", open > 0L);
+        int starts = 0;
+        for (long t = 1000L; t < 5000L; t += 50L) {
+            if (check.start(t, false) != 0L) starts++;
+        }
+        assertEquals("many updates in 4 s start no extra check", 0, starts);
+        assertTrue("4 s elapsed starts the next timed check", check.start(5000L, false) > open);
+        long forced1 = check.start(5100L, true);
+        long forced2 = check.start(5200L, true);
+        assertTrue("forced list open inside the window still starts a check", forced1 > open);
+        assertTrue("each forced list open starts a check", forced2 > forced1);
+
+        assertTrue("newer result applies", check.apply(open + 1L));
+        assertFalse("older result arriving late is ignored", check.apply(open));
+        assertTrue("newer forced result applies", check.apply(open + 2L));
+        assertFalse("already applied result is ignored", check.apply(open + 1L));
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        String bg = bubble.substring(bubble.indexOf("private void checkBackground(boolean now)"),
+                bubble.indexOf("private void paintBackgroundChip()"));
+        assertTrue("background check uses counter for start and apply",
+                bg.contains("bgCheck.start(") && bg.contains("bgCheck.apply(seq)"));
+        assertTrue("older result ignored before drafts apply",
+                bg.indexOf("if (!bgCheck.apply(seq)) return;") < bg.indexOf("listDrafts = drafts"));
+        String header = bubble.substring(bubble.indexOf("private void updateHeader()"),
+                bubble.indexOf("private void paintHint()"));
+        assertTrue("panel updates use checkBackground(false)", header.contains("checkBackground(false)"));
+        assertFalse("panel updates never force checks", header.contains("checkBackground(true)"));
+        for (String openMethod : new String[]{"private void showModelPicker()", "private void showNewChat(boolean list)",
+                "private void toggleSessionList()"}) {
+            int from = bubble.indexOf(openMethod);
+            int to = bubble.indexOf("\n    }", from);
+            String body = bubble.substring(from, to);
+            assertTrue(openMethod + " forces one check on opening",
+                    body.contains("wasShowing") && body.contains("if (!wasShowing) checkBackground(true);"));
+        }
+        String expand = bubble.substring(bubble.indexOf("void expand()"), bubble.indexOf("/** The owner folded"));
+        assertTrue("panel opening on the list forces one check",
+                expand.contains("if (showingList) {") && expand.contains("checkBackground(true);"));
+        assertFalse("renderNewChat does not start a second check",
+                bubble.contains("if (!linuxChecked) checkBackground(true);"));
     }
 
     // ---------------------------------------------------------------- Point 2: Background window reads
