@@ -580,9 +580,7 @@ final class ShopPage {
         String activeSite = site;
         String askedUrl = url.trim(), currentUrl = askedUrl, httpFailure = "";
         boolean safetyBlocked = false, directBlocked = false;
-        int budget = phoneFallback != null
-                ? Math.max(500, Math.min(TOTAL_READ_BUDGET_MS, httpTimeoutMs))
-                : Math.max(500, Math.min(HTTP_TIMEOUT_MS, httpTimeoutMs));
+        int budget = Math.max(500, Math.min(TOTAL_READ_BUDGET_MS, httpTimeoutMs));
         final long readStart = System.currentTimeMillis();
         long deadline = readStart + budget;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -630,8 +628,9 @@ final class ShopPage {
             }
             if (rep.code < 200 || rep.code >= 300) { httpFailure = rep.code > 0 ? "HTTP " + rep.code : (rep.error.isEmpty() ? "request failed" : rep.error); break; }
             if (rep.body.trim().isEmpty()) { httpFailure = "empty page"; directBlocked = true; break; }
+            Set<String> struckClasses = extractStruckCssClasses(rep.body);
             String noScript = stripScriptStyle(rep.body, '\n');
-            String struckHtml = replaceStruckHtml(noScript);
+            String struckHtml = replaceStruckHtml(noScript, struckClasses);
             String decoded = decodeEntities(stripTags(struckHtml, '\n'));
             String checkReason = detectHtmlBlockPlain(currentUrl, rep.body, decoded);
             if (checkReason != null) {
@@ -814,19 +813,42 @@ final class ShopPage {
         try { return new URI(escapeUriQueryPath(base)).resolve(escapeUriQueryPath(loc.trim())).toString(); } catch (Exception e) { return null; }
     }
 
-    private static HttpReply defaultHttpGet(String url, int timeoutMs) throws IOException {
+    private static final java.util.concurrent.ScheduledExecutorService HTTP_WATCHDOG =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "maya-http-deadline");
+                t.setDaemon(true);
+                return t;
+            });
+
+    static HttpReply defaultHttpGet(String url, int timeoutMs) throws IOException {
+        final long end = System.currentTimeMillis() + Math.max(100, timeoutMs);
+        final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> conRef = new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<InputStream> rawRef = new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean(false);
+        long delayMs = Math.max(50L, end - System.currentTimeMillis());
+        java.util.concurrent.ScheduledFuture<?> watchdog = HTTP_WATCHDOG.schedule(() -> {
+            timedOut.set(true);
+            InputStream s = rawRef.get();
+            if (s != null) { try { s.close(); } catch (IOException ignored) {} }
+            HttpURLConnection c = conRef.get();
+            if (c != null) { try { c.disconnect(); } catch (RuntimeException ignored) {} }
+        }, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         HttpURLConnection con = null;
-        long end = System.currentTimeMillis() + Math.max(100, timeoutMs);
         try {
+            if (System.currentTimeMillis() >= end) throw new java.net.SocketTimeoutException("timed out");
             con = (HttpURLConnection) new URL(url).openConnection();
+            conRef.set(con);
+            if (timedOut.get() || System.currentTimeMillis() >= end) throw new java.net.SocketTimeoutException("timed out");
             con.setInstanceFollowRedirects(false); con.setUseCaches(false); con.setRequestMethod("GET");
-            int capped = Math.max(100, Math.min(timeoutMs, HTTP_TIMEOUT_MS));
-            con.setConnectTimeout(Math.min(capped, 4_000)); con.setReadTimeout(capped);
+            int rem0 = (int) Math.max(50L, Math.min(end - System.currentTimeMillis(), HTTP_TIMEOUT_MS));
+            con.setConnectTimeout(Math.min(rem0, 3_500));
+            con.setReadTimeout(rem0);
             con.setRequestProperty("User-Agent", MOBILE_UA);
             con.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
             con.setRequestProperty("Accept-Language", "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7");
             con.setRequestProperty("Accept-Encoding", "gzip, deflate"); con.setRequestProperty("Upgrade-Insecure-Requests", "1");
             int code = con.getResponseCode();
+            if (timedOut.get() || System.currentTimeMillis() >= end) throw new java.net.SocketTimeoutException("timed out");
             if (code >= 300 && code < 400) return new HttpReply(code, con.getHeaderField("Location"), "", "");
             String waf = con.getHeaderField("x-amzn-waf-action");
             if ((waf != null && !waf.trim().isEmpty()) || code == 202) {
@@ -835,17 +857,26 @@ final class ShopPage {
             if (code < 200 || code >= 300) return new HttpReply(code, "", "", "HTTP " + code);
             InputStream raw = con.getInputStream();
             if (raw == null) return new HttpReply(code, "", "", "");
+            rawRef.set(raw);
+            if (timedOut.get() || System.currentTimeMillis() >= end) throw new java.net.SocketTimeoutException("timed out");
             String enc = nn(con.getContentEncoding()).toLowerCase(Locale.ROOT);
             InputStream in = enc.contains("gzip") ? new GZIPInputStream(raw) : enc.contains("deflate") ? new InflaterInputStream(raw) : raw;
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[16 * 1024];
             for (int n; (n = in.read(buf)) > 0 && out.size() < MAX_HTML_BYTES; ) {
+                if (timedOut.get() || System.currentTimeMillis() >= end) throw new java.net.SocketTimeoutException("timed out");
                 out.write(buf, 0, Math.min(n, MAX_HTML_BYTES - out.size()));
-                if (System.currentTimeMillis() >= end) throw new java.net.SocketTimeoutException("timed out");
             }
+            if (timedOut.get()) throw new java.net.SocketTimeoutException("timed out");
             try { in.close(); } catch (IOException ignored) {}
             return new HttpReply(code, "", new String(out.toByteArray(), parseCharset(con.getContentType())), "");
-        } finally { if (con != null) con.disconnect(); }
+        } catch (IOException e) {
+            if (timedOut.get()) throw new java.net.SocketTimeoutException("timed out");
+            throw e;
+        } finally {
+            watchdog.cancel(false);
+            if (con != null) con.disconnect();
+        }
     }
 
     private static String parseCharset(String ct) {
@@ -1005,7 +1036,7 @@ final class ShopPage {
                     + "left\\s+in\\s+stock|unavailable|sold\\s+out|variant|storage|colou?r)\\b|\\b\\d+\\s*(?:gb|tb|ram|rom)\\b)");
 
     private static Result buildResult(String askedUrl, String finalUrl, String site, String source, String raw, boolean isHtml) {
-        String struck = isHtml ? replaceStruckHtml(stripScriptStyle(raw, '\n')) : null;
+        String struck = isHtml ? replaceStruckHtml(stripScriptStyle(raw, '\n'), extractStruckCssClasses(raw)) : null;
         return buildResult(askedUrl, finalUrl, site, source, raw, struck,
                 isHtml ? decodeEntities(stripTags(struck, '\n')) : null, isHtml);
     }
@@ -1036,8 +1067,13 @@ final class ShopPage {
         String cleanFinal = canonicalShopUrl(finalUrl), storedFinal = !cleanFinal.isEmpty() ? cleanFinal : finalUrl, fence = Untrusted.code();
         String pageTitle = firstLdName(ldLines);
         if (pageTitle.isEmpty()) pageTitle = !h1.isEmpty() ? h1 : (!title.isEmpty() ? title : (!bodyLines.isEmpty() ? bodyLines.get(0) : ""));
-        List<SearchCard> searchCards = isHtml && struckHtml != null && (isSearchListingUrl(shownUrl) || isSearchListingUrl(storedFinal))
-                ? extractSearchCards(struckHtml, storedFinal, site) : Collections.emptyList();
+        List<SearchCard> searchCards = Collections.emptyList();
+        if (isHtml && struckHtml != null && (isSearchListingUrl(shownUrl) || isSearchListingUrl(storedFinal))) {
+            searchCards = extractSearchCards(struckHtml, storedFinal, site);
+            if (searchCards.isEmpty()) {
+                searchCards = extractJsonLdSearchCards(raw, decodedHtml, storedFinal, site);
+            }
+        }
         Map<String, Set<Long>> linkPrices;
         if (searchCards.isEmpty()) {
             linkPrices = Collections.emptyMap();
@@ -1193,7 +1229,8 @@ final class ShopPage {
                     if (aClose + 4 > lastLinkClose) lastLinkClose = aClose + 4;
                 }
             }
-            String plainFwd = decodeEntities(stripTags(struckHtml.substring(lt, fwdEnd), '\n'));
+            int safeFwdEnd = alignOutsideTagEnd(struckHtml, lt, fwdEnd);
+            String plainFwd = decodeEntities(stripTags(struckHtml.substring(lt, safeFwdEnd), '\n'));
             String cappedPlain = plainFwd.length() <= CARD_WINDOW_PLAIN_MAX ? plainFwd : plainFwd.substring(0, CARD_WINDOW_PLAIN_MAX);
             appendCardTitle(tb, cleanLine(cappedPlain.length() <= 350 ? cappedPlain : cappedPlain.substring(0, 350)));
             Set<Long> found = nonStruckAmountsInPlain(cappedPlain);
@@ -1208,6 +1245,7 @@ final class ShopPage {
                     }
                 }
                 bwdStart = afterPrevCardBoundary(struckHtml, bwdStart, lt);
+                bwdStart = alignOutsideTagStart(struckHtml, bwdStart, lt);
                 if (bwdStart < lt) {
                     String plainBwd = decodeEntities(stripTags(struckHtml.substring(bwdStart, lt), '\n'));
                     found = nonStruckAmountsInPlain(plainBwd);
@@ -1281,20 +1319,162 @@ final class ShopPage {
         return null;
     }
 
-    private static Set<Long> nonStruckAmountsInPlain(String plain) {
-        if (plain == null || plain.isEmpty()) return Collections.emptySet();
-        Set<Long> out = new LinkedHashSet<>();
-        for (String line : plain.split("\\r?\\n")) {
-            if (line.isEmpty()) continue;
-            List<int[]> was = findWasSpans(line);
-            Matcher m = PAGE_AMOUNT.matcher(line);
-            while (m.find()) {
-                if (insideAny(m.start(), m.end(), was)) continue;
-                long val = parseMoney(m.group(1) != null ? m.group(1) : m.group(2));
-                if (val > 0) out.add(val);
+    /** Moves a slice start past any open HTML tag so we never feed half an attribute (e.g. href query) into stripTags. */
+    private static int alignOutsideTagStart(String html, int from, int limit) {
+        if (from <= 0 || from >= limit) return from;
+        int lastLt = html.lastIndexOf('<', from - 1);
+        int lastGt = html.lastIndexOf('>', from - 1);
+        if (lastLt > lastGt) {
+            int close = html.indexOf('>', from);
+            return close >= 0 && close + 1 <= limit ? close + 1 : limit;
+        }
+        return from;
+    }
+
+    /** Moves a slice end before any unclosed HTML tag start so stripTags never sees a half tag. */
+    private static int alignOutsideTagEnd(String html, int from, int end) {
+        if (end <= from || end >= html.length()) return end;
+        int lastLt = html.lastIndexOf('<', end - 1);
+        int lastGt = html.lastIndexOf('>', end - 1);
+        if (lastLt >= from && lastLt > lastGt) return lastLt;
+        return end;
+    }
+
+    /** Fallback search-card extractor for JS-rendered search pages (e.g. Flipkart mobile) that emit Schema.org ItemList JSON-LD without product <a> links. */
+    private static List<SearchCard> extractJsonLdSearchCards(String rawHtml, String decodedHtml, String baseUrl, String site) {
+        if (rawHtml == null || rawHtml.isEmpty() || decodedHtml == null || decodedHtml.isEmpty()) return Collections.emptyList();
+        List<String[]> items = new ArrayList<>(); // {canonicalUrl, name}
+        Set<String> seenKeys = new LinkedHashSet<>();
+        int n = rawHtml.length(), p = 0;
+        while (p < n && items.size() < 60) {
+            int lt = rawHtml.indexOf('<', p);
+            if (lt < 0 || lt + 7 >= n) break;
+            if (asciiLower(rawHtml.charAt(lt + 1)) != 's' || !rawHtml.regionMatches(true, lt + 1, "script", 0, 6)
+                    || isAsciiWordChar(rawHtml.charAt(lt + 7))) {
+                p = lt + 1; continue;
+            }
+            int gt = rawHtml.indexOf('>', lt + 7);
+            if (gt < 0) break;
+            if (indexOfIgnoreCase(rawHtml, "ld+json", lt + 7, gt) < 0) { p = gt + 1; continue; }
+            int close = findExactCloseTagStart(rawHtml, "script", gt + 1);
+            if (close < 0) break;
+            if (JSON_LD_TAG.matcher(rawHtml.substring(lt, close + 9)).matches()) {
+                String json = rawHtml.substring(gt + 1, close).trim();
+                try {
+                    if (json.startsWith("[")) {
+                        JSONArray a = new JSONArray(json);
+                        for (int i = 0; i < a.length() && items.size() < 60; i++) collectLdListItems(a.optJSONObject(i), baseUrl, site, items, seenKeys);
+                    } else if (json.startsWith("{")) {
+                        collectLdListItems(new JSONObject(json), baseUrl, site, items, seenKeys);
+                    }
+                } catch (Exception ignored) {}
+            }
+            p = close + 9;
+        }
+        if (items.isEmpty()) return Collections.emptyList();
+
+        // Locate each ListItem's name in the decoded visible text (preserving struck-out MRP markers).
+        List<int[]> located = new ArrayList<>(); // {textPos, itemIdx}
+        int cursor = 0;
+        for (int i = 0; i < items.size(); i++) {
+            String name = items.get(i)[1];
+            int hit = indexOfIgnoreCase(decodedHtml, name, cursor);
+            if (hit < 0 && cursor > 0) hit = indexOfIgnoreCase(decodedHtml, name, 0);
+            if (hit >= 0) {
+                located.add(new int[]{hit, i});
+                cursor = hit + name.length();
+            }
+        }
+        if (located.isEmpty()) return Collections.emptyList();
+        Collections.sort(located, (a, b) -> Integer.compare(a[0], b[0]));
+
+        List<SearchCard> out = new ArrayList<>();
+        for (int i = 0; i < located.size(); i++) {
+            int start = located.get(i)[0];
+            int itemIdx = located.get(i)[1];
+            int nextStart = i + 1 < located.size() ? located.get(i + 1)[0] : decodedHtml.length();
+            int sliceEnd = Math.min(decodedHtml.length(), Math.min(nextStart, start + CARD_WINDOW_PLAIN_MAX));
+            if (sliceEnd <= start) continue;
+            String slice = decodedHtml.substring(start, sliceEnd);
+            if (OUT_OF_STOCK_TEXT.matcher(slice).find()) continue;
+            Set<Long> prices = nonStruckAmountsInPlain(slice);
+            if (!prices.isEmpty()) {
+                out.add(new SearchCard(items.get(itemIdx)[0], items.get(itemIdx)[1], prices));
             }
         }
         return out;
+    }
+
+    private static void collectLdListItems(JSONObject obj, String baseUrl, String site,
+                                           List<String[]> out, Set<String> seenKeys) {
+        if (obj == null || out.size() >= 60) return;
+        if (isLdType(obj, "ListItem") || isLdType(obj, "Product")) {
+            JSONObject inner = obj.optJSONObject("item");
+            String name = cleanLine(inner != null && !jsonStr(inner, "name").isEmpty() ? jsonStr(inner, "name") : jsonStr(obj, "name"));
+            String rawUrl = inner != null && !jsonStr(inner, "url").isEmpty() ? jsonStr(inner, "url") : jsonStr(obj, "url");
+            String cleanUrl = cleanProductCardUrl(rawUrl, baseUrl, site);
+            if (!name.isEmpty() && cleanUrl != null && !cleanUrl.isEmpty() && seenKeys.add(productCardKey(cleanUrl))) {
+                out.add(new String[]{cleanUrl, name});
+            }
+        }
+        JSONArray graph = obj.optJSONArray("@graph"), list = obj.optJSONArray("itemListElement");
+        if (graph != null) for (int i = 0; i < graph.length() && out.size() < 60; i++) collectLdListItems(graph.optJSONObject(i), baseUrl, site, out, seenKeys);
+        if (list != null) for (int i = 0; i < list.length() && out.size() < 60; i++) collectLdListItems(list.optJSONObject(i), baseUrl, site, out, seenKeys);
+    }
+
+    private static final Pattern CARD_EMI_LINE = Pattern.compile("(?iu)(?:\\bemi\\b|/\\s*month\\b|per\\s+month\\b)");
+    private static final Pattern CARD_ADJ_BANK = Pattern.compile("(?iu)^(?:with\\s+)?(?:bank\\s+offers?|credit\\s+card|debit\\s+card|cashback|instant\\s+discount)\\b");
+    private static final Pattern CARD_ADJ_EXCHANGE = Pattern.compile("(?iu)(?:off\\s+on\\s+exchange|exchange\\s+offer|on\\s+exchange)");
+
+    private static Set<Long> nonStruckAmountsInPlain(String plain) {
+        if (plain == null || plain.isEmpty()) return Collections.emptySet();
+        String[] rawLines = plain.split("\\r?\\n");
+        List<String> lines = new ArrayList<>(rawLines.length);
+        for (String l : rawLines) {
+            String t = l.trim();
+            if (!t.isEmpty()) lines.add(t);
+        }
+        Set<Long> currencyOut = new LinkedHashSet<>(), bareOut = new LinkedHashSet<>();
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            boolean adjSkip = false;
+            if (i + 1 < lines.size()) {
+                String next = lines.get(i + 1);
+                if (next.length() <= 60 && (CARD_ADJ_BANK.matcher(next).find() || CARD_ADJ_EXCHANGE.matcher(next).find() || CARD_EMI_LINE.matcher(next).find())) adjSkip = true;
+            }
+            if (!adjSkip && i > 0) {
+                String prev = lines.get(i - 1);
+                if (prev.length() <= 30 && UP_TO_PREFIX.matcher(prev).find()) adjSkip = true;
+            }
+            List<int[]> was = findWasSpans(line);
+            List<int[]> matches = new ArrayList<>();
+            List<Long> vals = new ArrayList<>();
+            List<Boolean> isCur = new ArrayList<>();
+            Matcher m = PAGE_AMOUNT.matcher(line);
+            while (m.find()) {
+                if (insideAny(m.start(), m.end(), was)) continue;
+                boolean cur = m.group(1) != null;
+                if (!cur && m.start() > 0 && line.charAt(m.start() - 1) == '('
+                        && m.end() < line.length() && line.charAt(m.end()) == ')') continue;
+                long val = parseMoney(cur ? m.group(1) : m.group(2));
+                if (val <= 0) continue;
+                matches.add(new int[]{m.start(), m.end()});
+                vals.add(val);
+                isCur.add(cur);
+            }
+            if (matches.isEmpty()) continue;
+            for (int k = 0; k < matches.size(); k++) {
+                boolean isLast = k == matches.size() - 1;
+                if (adjSkip && isLast) continue;
+                int clauseStart = k == 0 ? 0 : matches.get(k - 1)[1];
+                int clauseEnd = isLast ? line.length() : matches.get(k + 1)[0];
+                String clause = line.substring(clauseStart, clauseEnd);
+                if (BANK_OR_CARD_LINE.matcher(clause).find() || EXCHANGE_WORD.matcher(clause).find() || CARD_EMI_LINE.matcher(clause).find()) continue;
+                if (isCur.get(k)) currencyOut.add(vals.get(k));
+                else bareOut.add(vals.get(k));
+            }
+        }
+        return !currencyOut.isEmpty() ? currencyOut : bareOut;
     }
 
     private static String selectTextForAi(List<String> headerLines, List<String> bodyLines, String title, String h1) {
@@ -1564,8 +1744,69 @@ final class ShopPage {
     }
 
     private static final String[] STRIKE_TAGS = {"span", "div", "p", "td", "li", "s", "del", "strike"};
+    private static final Pattern CSS_SIMPLE_CLASS = Pattern.compile("^\\.([A-Za-z0-9_-]+)$");
+
+    /** Collects CSS class names declared with {@code line-through} inside {@code <style>} blocks (e.g. React/Flipkart MRP classes). */
+    private static Set<String> extractStruckCssClasses(String rawHtml) {
+        if (rawHtml == null || rawHtml.isEmpty()) return Collections.emptySet();
+        Set<String> out = null;
+        int n = rawHtml.length(), p = 0;
+        while (p < n) {
+            int lt = indexOfIgnoreCase(rawHtml, "<style", p);
+            if (lt < 0 || lt + 6 >= n) break;
+            char after = rawHtml.charAt(lt + 6);
+            if (after != '>' && !isJavaWhitespace(after)) { p = lt + 6; continue; }
+            int gt = rawHtml.indexOf('>', lt + 6);
+            if (gt < 0) break;
+            int close = findExactCloseTagStart(rawHtml, "style", gt + 1);
+            if (close < 0) break;
+            int pos = gt + 1;
+            while (pos < close) {
+                int hit = indexOfIgnoreCase(rawHtml, "line-through", pos, close);
+                if (hit < 0) break;
+                int openBrace = rawHtml.lastIndexOf('{', hit);
+                if (openBrace > gt) {
+                    int ruleStart = gt + 1;
+                    for (int k = openBrace - 1; k > gt; k--) {
+                        char ch = rawHtml.charAt(k);
+                        if (ch == '}' || ch == '{' || ch == ';') { ruleStart = k + 1; break; }
+                    }
+                    String selector = rawHtml.substring(ruleStart, openBrace).trim();
+                    for (String part : selector.split(",")) {
+                        Matcher cm = CSS_SIMPLE_CLASS.matcher(part.trim());
+                        if (cm.matches()) {
+                            if (out == null) out = new LinkedHashSet<>();
+                            out.add(cm.group(1));
+                        }
+                    }
+                }
+                int closeBrace = rawHtml.indexOf('}', hit);
+                pos = closeBrace > hit && closeBrace < close ? closeBrace + 1 : hit + 12;
+            }
+            p = close + 8;
+        }
+        return out == null ? Collections.emptySet() : out;
+    }
+
+    private static boolean hasStruckClass(String html, int from, int to, Set<String> struckClasses) {
+        if (struckClasses == null || struckClasses.isEmpty()) return false;
+        String cls = extractTagAttr(html, from, to, "class");
+        if (cls == null || cls.isEmpty()) return false;
+        int len = cls.length(), i = 0;
+        while (i < len) {
+            while (i < len && isJavaWhitespace(cls.charAt(i))) i++;
+            int s = i;
+            while (i < len && !isJavaWhitespace(cls.charAt(i))) i++;
+            if (i > s && struckClasses.contains(cls.substring(s, i))) return true;
+        }
+        return false;
+    }
 
     private static String replaceStruckHtml(String html) {
+        return replaceStruckHtml(html, Collections.emptySet());
+    }
+
+    private static String replaceStruckHtml(String html, Set<String> struckClasses) {
         int n = html.length(), lt = html.indexOf('<');
         if (lt < 0) return html;
         StringBuilder sb = null;
@@ -1586,7 +1827,8 @@ final class ShopPage {
             if (tail >= attrStart && html.charAt(tail) == '/') { pos = gt + 1; continue; }
             boolean direct = "s".equals(tag) || "del".equals(tag) || "strike".equals(tag);
             if (!direct) {
-                if (!mayHaveStrikeAttr(html, attrStart, gt) || !STRIKE_ATTR.matcher(html.substring(attrStart, gt)).find()) {
+                boolean byCss = hasStruckClass(html, attrStart, gt, struckClasses);
+                if (!byCss && (!mayHaveStrikeAttr(html, attrStart, gt) || !STRIKE_ATTR.matcher(html.substring(attrStart, gt)).find())) {
                     pos = gt + 1; continue;
                 }
             }
@@ -2200,9 +2442,28 @@ final class ShopPage {
             "shop", "shops", "store", "stores", "check", "look", "lookup", "search", "buy", "buying", "where",
             "how", "much", "best", "lowest", "deal", "deals", "please", "maya", "me", "my", "get", "show", "all",
             "any", "both", "either", "whatever", "skip", "option", "options", "variant", "variants", "size", "sizes",
-            "pack", "packs", "model", "models", "amazon", "flipkart", "myntra", "decathlon", "bigbasket", "croma",
-            "jiomart", "meesho", "nykaa", "ajio", "tatacliq", "snapdeal", "reliance", "digital", "1mg", "tata",
-            "online", "india", "today", "now", "under", "below", "above", "around", "within", "between", "rs"));
+            "storage", "ram", "colour", "color", "pack", "packs", "model", "models",
+            "men", "mens", "man", "women", "womens", "woman", "ladies", "kids", "kid", "boys", "boy", "girls", "girl", "unisex", "male", "female",
+            "amazon", "flipkart", "myntra", "decathlon", "bigbasket", "croma", "jiomart", "meesho", "nykaa", "ajio",
+            "tatacliq", "snapdeal", "reliance", "digital", "1mg", "tata", "blinkit", "zepto", "instamart", "swiggy",
+            "online", "india", "today", "now", "under", "below", "above", "around", "within", "between", "what", "which"));
+
+    private static final Pattern EDITION_WORD = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\d])(fe|pro|plus|max|ultra|mini|lite|se|air)(?![\\p{L}\\d])");
+    private static final Pattern EDITION_PLUS_MODEL = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\d])([\\p{L}]+\\d+[\\p{L}]*|\\d+)\\s*\\+(?=$|[\\s,;/()\\-])");
+    private static final Pattern ACCESSORY_WORD = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\d])(cases?|covers?|protectors?|tempered\\s+glass|screen\\s+guards?|chargers?|adapters?|"
+                    + "cables?|pouches?|sleeves?|bumpers?|skins?|straps?|stands?|holders?|mounts?|stylus|docks?|replacement)(?![\\p{L}\\d])");
+    private static final Pattern FOR_COMPATIBLE_PREFIX = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\d])(?:for|compatible\\s+with|fits?)(?![\\p{L}\\d])");
+    private static final Pattern BUDGET_EXPR = Pattern.compile(
+            "(?iu)(?:\\b(?:under|below|above|around|within|rs\\.?|inr)\\s*|₹\\s*)[\\d,]+(?:\\s*k\\b)?");
+    private static final Pattern ALNUM_WORD_RE = Pattern.compile("[\\p{L}\\d]+");
+    private static final Pattern URL_GARBAGE_IN_NAME = Pattern.compile(
+            "(?i)(?:https?://|://|\\bwww\\.|[?&][a-z0-9_]+=(?:[^\\s]*)|%[0-9a-f]{2}|/(?:dp|gp/product|p/itm)/)");
+    private static final Pattern OPAQUE_TOKEN = Pattern.compile("(?<![\\p{L}\\d])(?=[\\S]*[A-Za-z])(?=[\\S]*\\d)(?=[\\S]*[_.-])[A-Za-z0-9_.-]{22,}(?![\\p{L}\\d])");
+    private static final Pattern RAM_GB_PAIR = Pattern.compile("(?iu)\\b(\\d+(?:\\.\\d+)?)\\s*gb\\s+ram\\b");
 
     private static final class FallbackCand {
         final Offer offer;
@@ -2233,12 +2494,14 @@ final class ShopPage {
         }
         if (okPages.isEmpty()) return fallbackLine(shopPages);
 
-        // Extract product-only query tokens and variant/audience constraints from the user's request + card answers.
+        // Extract product-only query tokens and variant/audience/edition/accessory constraints from request + card answers.
         String req = userWords == null ? "" : userWords;
         List<String> reqTokens = fallbackQueryTokens(req);
-        Map<String, Set<String>> reqUnits = extractUnitValues(req);
+        Map<String, Set<String>> reqUnits = extractNormalizedUnits(req);
         String reqAudience = audienceOf(req);
         Set<String> reqSizes = extractStandaloneSizes(req);
+        Set<String> reqEditions = extractEditionWords(req);
+        Set<String> reqAccessories = extractAccessoryWords(req);
 
         Map<String, FallbackCand> byKey = new LinkedHashMap<>();
         for (Result page : okPages) {
@@ -2261,7 +2524,8 @@ final class ShopPage {
                 }
                 if (price <= 0) continue;
                 String title = cleanLabel(!page.title.isEmpty() ? page.title : firstCleanLine(page.plainText), 120);
-                if (!fallbackCardFits(title + " " + cleanLabel(page.plainText, 400), reqTokens, reqUnits, reqAudience, reqSizes)) continue;
+                if (!hasCleanProductName(title)) continue;
+                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) continue;
                 boolean pref = matchesProposedItem(proposedItems, pageUrl, site, price, title);
                 Offer o = new Offer(pageUrl, site, shop, title, "", price, formatPriceLabel(price, priceLabel),
                         0, "", "", "", 0, "", false, false);
@@ -2290,9 +2554,10 @@ final class ShopPage {
                         unchecked = false;
                         String canonPdp = canonicalShopUrl(pdp.finalUrl);
                         if (!canonPdp.isEmpty()) offerUrl = canonPdp;
-                        if (title.isEmpty() && !pdp.title.isEmpty()) title = cleanLabel(pdp.title, 120);
+                        if (!hasCleanProductName(title) && !pdp.title.isEmpty()) title = cleanLabel(pdp.title, 120);
                     }
                 }
+                if (!hasCleanProductName(title)) continue;
                 if (price <= 0) {
                     long bestCardPrice = Long.MAX_VALUE;
                     for (Long p : card.prices) {
@@ -2302,7 +2567,7 @@ final class ShopPage {
                     price = bestCardPrice;
                     priceLabel = idx.amountLabels.get(price);
                 }
-                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes)) continue;
+                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) continue;
                 boolean pref = matchesProposedItem(proposedItems, offerUrl, cardSite, price, title);
                 Offer o = new Offer(offerUrl, cardSite, cardShop, title, "", price, formatPriceLabel(price, priceLabel),
                         0, "", "", "", 0, "", false, unchecked);
@@ -2436,12 +2701,95 @@ final class ShopPage {
         return out;
     }
 
+    /** True only when a card/page title is a clean human product name (never a URL, query string, or opaque token). */
+    static boolean hasCleanProductName(String title) {
+        if (title == null) return false;
+        String t = title.trim();
+        if (t.length() < 2) return false;
+        int letters = 0;
+        for (int i = 0; i < t.length(); i++) if (Character.isLetter(t.charAt(i))) letters++;
+        if (letters < 2) return false;
+        if (URL_GARBAGE_IN_NAME.matcher(t).find()) return false;
+        if (OPAQUE_TOKEN.matcher(t).find()) return false;
+        return true;
+    }
+
+    private static Set<String> extractEditionWords(String text) {
+        Set<String> out = new LinkedHashSet<>();
+        if (text == null || text.isEmpty()) return out;
+        Matcher m = EDITION_WORD.matcher(text);
+        while (m.find()) out.add(m.group(1).toLowerCase(Locale.ROOT));
+        if (EDITION_PLUS_MODEL.matcher(text).find()) out.add("plus");
+        return out;
+    }
+
+    private static Set<String> extractAccessoryWords(String text) {
+        Set<String> out = new LinkedHashSet<>();
+        if (text == null || text.isEmpty()) return out;
+        Matcher m = ACCESSORY_WORD.matcher(text);
+        while (m.find()) out.add(m.group(1).toLowerCase(Locale.ROOT).replaceAll("s$", ""));
+        return out;
+    }
+
+    private static Map<String, Set<String>> extractNormalizedUnits(String text) {
+        Map<String, Set<String>> out = new LinkedHashMap<>();
+        if (text == null || text.isEmpty()) return out;
+        Set<String> ramGb = new LinkedHashSet<>();
+        Matcher rm = RAM_GB_PAIR.matcher(text);
+        while (rm.find()) ramGb.add(normalizeNumStr(rm.group(1)));
+        Matcher m = VARIANT_UNIT_PAIR.matcher(text);
+        while (m.find()) {
+            String numStr = normalizeNumStr(m.group(1));
+            String unit = normalizeUnit(m.group(2));
+            double v;
+            try { v = Double.parseDouble(numStr); } catch (NumberFormatException e) { continue; }
+            if ("gb".equals(unit) || "tb".equals(unit) || "mb".equals(unit)) {
+                if ("gb".equals(unit) && ramGb.contains(numStr) && v <= 32.0) {
+                    // Explicit "12GB RAM" — do not treat RAM as a conflicting storage size.
+                    continue;
+                }
+                double gb = "tb".equals(unit) ? v * 1024.0 : ("mb".equals(unit) ? v / 1024.0 : v);
+                out.computeIfAbsent("storage", k -> new LinkedHashSet<>()).add(normalizeNumStr(String.format(Locale.US, "%.3f", gb)));
+            } else if ("kg".equals(unit) || "g".equals(unit)) {
+                double grams = "kg".equals(unit) ? v * 1000.0 : v;
+                out.computeIfAbsent("weight", k -> new LinkedHashSet<>()).add(normalizeNumStr(String.format(Locale.US, "%.3f", grams)));
+            } else if ("l".equals(unit) || "ml".equals(unit)) {
+                double ml = "l".equals(unit) ? v * 1000.0 : v;
+                out.computeIfAbsent("volume", k -> new LinkedHashSet<>()).add(normalizeNumStr(String.format(Locale.US, "%.3f", ml)));
+            } else {
+                out.computeIfAbsent(unit, k -> new LinkedHashSet<>()).add(numStr);
+            }
+        }
+        Matcher pm = VARIANT_PREFIX_SIZE.matcher(text);
+        while (pm.find()) {
+            String unit = pm.group(1).toLowerCase(Locale.ROOT);
+            String num = normalizeNumStr(pm.group(2));
+            out.computeIfAbsent(unit, k -> new LinkedHashSet<>()).add(num);
+        }
+        return out;
+    }
+
     private static List<String> fallbackQueryTokens(String req) {
         List<String> out = new ArrayList<>();
         if (req == null || req.trim().isEmpty()) return out;
-        // Strip possessive apostrophes and hyphens inside words ("Levi's" -> "levis", "T-shirt" -> "tshirt").
-        String norm = req.toLowerCase(Locale.ROOT).replaceAll("['\u2019]s\\b", "s").replaceAll("([a-z])-([a-z])", "$1$2");
-        Matcher m = WORD_RE.matcher(norm);
+        // Strip sizes/storage/weights/budgets and short standalone apparel-size answer lines so only product words remain.
+        StringBuilder cleaned = new StringBuilder();
+        for (String line : req.split("\\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (t.length() <= 16 && STANDALONE_APPAREL_SIZE.matcher(t).matches()) continue;
+            if (cleaned.length() > 0) cleaned.append(' ');
+            cleaned.append(t);
+        }
+        String s = cleaned.toString();
+        s = BUDGET_EXPR.matcher(s).replaceAll(" ");
+        s = VARIANT_UNIT_PAIR.matcher(s).replaceAll(" ");
+        s = VARIANT_PREFIX_SIZE.matcher(s).replaceAll(" ");
+        // Strip standalone apparel sizes preceded by "size" (e.g. "size L").
+        s = s.replaceAll("(?i)\\bsize\\s+(?:xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl)\\b", " ");
+        // Normalize possessive apostrophes ("Levi's" -> "levis") and hyphenated words ("T-shirt" -> "tshirt").
+        String norm = s.toLowerCase(Locale.ROOT).replaceAll("['\u2019]s\\b", "s").replaceAll("([\\p{L}])-([\\p{L}])", "$1$2");
+        Matcher m = ALNUM_WORD_RE.matcher(norm);
         Set<String> seen = new LinkedHashSet<>();
         while (m.find()) {
             String w = m.group().toLowerCase(Locale.ROOT);
@@ -2453,18 +2801,55 @@ final class ShopPage {
         return out;
     }
 
+    private static boolean hasDigit(String s) {
+        for (int i = 0; i < s.length(); i++) if (Character.isDigit(s.charAt(i))) return true;
+        return false;
+    }
+
+    private static int findWholeWord(String text, String word) {
+        if (text == null || word == null || word.isEmpty()) return -1;
+        int n = text.length(), wl = word.length(), p = 0;
+        while (p <= n - wl) {
+            int hit = text.indexOf(word, p);
+            if (hit < 0) return -1;
+            boolean leftOk = hit == 0 || !Character.isLetterOrDigit(text.charAt(hit - 1));
+            boolean rightOk = hit + wl == n || !Character.isLetterOrDigit(text.charAt(hit + wl));
+            if (leftOk && rightOk) return hit;
+            p = hit + 1;
+        }
+        return -1;
+    }
+
     private static boolean fallbackCardFits(String title, List<String> reqTokens,
                                             Map<String, Set<String>> reqUnits, String reqAudience,
-                                            Set<String> reqSizes) {
-        if (title == null || title.trim().isEmpty()) return false;
+                                            Set<String> reqSizes, Set<String> reqEditions,
+                                            Set<String> reqAccessories) {
+        if (!hasCleanProductName(title)) return false;
         String low = title.toLowerCase(Locale.ROOT);
-        String collapsed = low.replaceAll("['\u2019]s\\b", "s").replaceAll("[^\\p{L}\\d]+", "");
+        String normSpaced = low.replaceAll("['\u2019]s\\b", "s");
+        String normHyphen = normSpaced.replaceAll("([\\p{L}])-([\\p{L}])", "$1$2");
+
+        // 1. Audience mismatch (men vs women vs kids).
         if (!reqAudience.isEmpty()) {
             String cardAud = audienceOf(title);
             if (!cardAud.isEmpty() && !reqAudience.equals(cardAud)) return false;
         }
+        // 2. Edition words: any unasked edition word (FE, Pro, Plus, +, Max, Ultra, Mini, Lite, SE, Air) means another product.
+        Set<String> cardEditions = extractEditionWords(title);
+        for (String ed : cardEditions) {
+            if (!reqEditions.contains(ed)) return false;
+        }
+        for (String ed : reqEditions) {
+            if (!cardEditions.contains(ed)) return false;
+        }
+        // 3. Accessories: reject case/cover/protector/charger/etc. unless asked for.
+        Set<String> cardAccessories = extractAccessoryWords(title);
+        for (String acc : cardAccessories) {
+            if (!reqAccessories.contains(acc)) return false;
+        }
+        // 4. Size / storage / weight mismatch.
         if (!reqUnits.isEmpty()) {
-            Map<String, Set<String>> cardUnits = extractUnitValues(title);
+            Map<String, Set<String>> cardUnits = extractNormalizedUnits(title);
             for (Map.Entry<String, Set<String>> e : reqUnits.entrySet()) {
                 Set<String> onCard = cardUnits.get(e.getKey());
                 if (onCard != null && !onCard.isEmpty()) {
@@ -2485,16 +2870,35 @@ final class ShopPage {
             }
         }
         if (reqTokens.isEmpty()) return true;
-        int hits = 0;
+
+        // 5. Every product word in the request must appear in the item's name; digit-bearing words match as whole words.
+        int firstProductPos = Integer.MAX_VALUE;
         for (String tok : reqTokens) {
-            if (low.contains(tok) || collapsed.contains(tok)) { hits++; continue; }
-            if (tok.endsWith("s") && tok.length() > 3) {
-                String stem = tok.substring(0, tok.length() - 1);
-                if (low.contains(stem) || collapsed.contains(stem)) hits++;
+            if ("plus".equals(tok) && cardEditions.contains("plus")) continue;
+            int pos = -1;
+            if (hasDigit(tok)) {
+                pos = findWholeWord(normSpaced, tok);
+                if (pos < 0) pos = findWholeWord(normHyphen, tok);
+            } else {
+                pos = findWholeWord(normHyphen, tok);
+                if (pos < 0) pos = findWholeWord(normSpaced, tok);
+                if (pos < 0 && tok.endsWith("s") && tok.length() > 3) {
+                    String stem = tok.substring(0, tok.length() - 1);
+                    pos = findWholeWord(normHyphen, stem);
+                    if (pos < 0) pos = findWholeWord(normSpaced, stem);
+                }
+                if (pos < 0 && "tshirt".equals(tok)) {
+                    pos = findWholeWord(normSpaced, "t shirt");
+                }
             }
+            if (pos < 0) return false;
+            if (pos < firstProductPos) firstProductPos = pos;
         }
-        int need = reqTokens.size() <= 2 ? reqTokens.size() : Math.max(2, (int) Math.ceil(reqTokens.size() * 0.6));
-        return hits >= need;
+        // 6. Accessory pattern "X for <product>" when no accessory was asked: "for" before the first product word.
+        if (reqAccessories.isEmpty() && firstProductPos > 0 && firstProductPos < normSpaced.length()) {
+            if (FOR_COMPATIBLE_PREFIX.matcher(normSpaced.substring(0, firstProductPos)).find()) return false;
+        }
+        return true;
     }
 
     private static boolean matchesProposedItem(JSONArray proposed, String url, String site, long price, String title) {
@@ -3116,12 +3520,16 @@ final class ShopPage {
         return low;
     }
 
+    private static final Pattern AUD_WOMEN = Pattern.compile("(?iu)\\b(?:women|womens|woman|ladies|girls?)\\b");
+    private static final Pattern AUD_MEN = Pattern.compile("(?iu)\\b(?:men|mens|man|boys?)\\b");
+    private static final Pattern AUD_KIDS = Pattern.compile("(?iu)\\b(?:kids?|children|child|junior|youth)\\b");
+
     private static String audienceOf(String text) {
         if (text == null || text.isEmpty()) return "";
         String low = text.toLowerCase(Locale.ROOT);
-        boolean women = low.matches(".*\\b(?:women|womens|woman|ladies|girls?)\\b.*");
-        boolean men = low.matches(".*\\b(?:men|mens|man|boys?)\\b.*");
-        boolean kids = low.matches(".*\\b(?:kids?|children|child|junior|youth)\\b.*");
+        boolean women = AUD_WOMEN.matcher(low).find();
+        boolean men = AUD_MEN.matcher(low).find();
+        boolean kids = AUD_KIDS.matcher(low).find();
         int count = (women ? 1 : 0) + (men ? 1 : 0) + (kids ? 1 : 0);
         if (count != 1) return "";
         return women ? "women" : (men ? "men" : "kids");

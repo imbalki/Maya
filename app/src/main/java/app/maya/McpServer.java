@@ -434,7 +434,7 @@ final class McpServer {
                 CALLER_CHAT.set(null);
                 CALLER_KEY.set(null);
                 CALLER_REMOTE.set(null);
-                CALLER_GONE.set(() -> gone(s, in));
+                CALLER_GONE.set(upload ? () -> s.isClosed() : goneWatcher(s, in));
                 WebDevices.Reply r;
                 try {
                     r = WebDevices.handle(MayaApp.context(), method, path, q >= 0 ? rawPath.substring(q + 1) : null, auth,
@@ -452,7 +452,7 @@ final class McpServer {
                 String name = null;
                 int nq = rawPath.indexOf("name=");
                 if (nq >= 0) name = java.net.URLDecoder.decode(rawPath.substring(nq + 5).split("&")[0], "UTF-8");
-                CALLER_GONE.set(() -> gone(s, in)); // the card closes if the computer stops waiting
+                CALLER_GONE.set(goneWatcher(s, in)); // the card closes if the computer stops waiting
                 String config = Tailnet.pair(MayaApp.context(), name, s.getInetAddress(), s.getLocalAddress());
                 if (config == null) send(out, 403, "text/plain", "not paired\n");
                 else send(out, 200, "application/json", config);
@@ -477,7 +477,7 @@ final class McpServer {
                     send(out, 413, null, null);
                     return;
                 }
-                CALLER_GONE.set(() -> gone(s, in));
+                CALLER_GONE.set(goneWatcher(s, in));
                 serveMcp(method, body, out, headers.get("accept"));
                 return;
             }
@@ -519,7 +519,7 @@ final class McpServer {
                 else send(out, 413, null, null);
                 return;
             }
-            CALLER_GONE.set(() -> gone(s, in));
+            CALLER_GONE.set(goneWatcher(s, in));
 
             if (sshKey) {
                 // Settings' Termux command: a one-time code instead of the token, so a key gets in only when the user copied it
@@ -630,21 +630,34 @@ final class McpServer {
     /** True once the client of the current request (on this thread) has hung up, e.g. its tool call timed out. */
     static final ThreadLocal<java.util.function.BooleanSupplier> CALLER_GONE = new ThreadLocal<>();
 
-    /** Each connection carries one request, already read: the client sends nothing more, so EOF means it hung up. */
-    private static boolean gone(Socket s, InputStream in) {
-        try {
-            s.setSoTimeout(50);
-            return in.read() == -1;
-        } catch (java.net.SocketTimeoutException e) {
-            return false;
-        } catch (IOException e) {
-            return true;
-        } finally {
+    /**
+     * Per-connection hang-up check safe for concurrent callers (e.g. caller thread, phone-browser worker, parallel
+     * product checks): at most one thread probes the socket at a time, never restores a 30 s timeout, concurrent
+     * callers return the last known answer immediately, and hang-up stays true once seen.
+     */
+    static java.util.function.BooleanSupplier goneWatcher(Socket s, InputStream in) {
+        final java.util.concurrent.atomic.AtomicBoolean hungUp = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean(false);
+        return () -> {
+            if (hungUp.get()) return true;
+            if (!checking.compareAndSet(false, true)) return hungUp.get();
             try {
-                s.setSoTimeout(30000);
-            } catch (IOException ignored) {
+                if (hungUp.get()) return true;
+                s.setSoTimeout(50);
+                if (in.read() == -1) {
+                    hungUp.set(true);
+                    return true;
+                }
+                return false;
+            } catch (java.net.SocketTimeoutException e) {
+                return false;
+            } catch (IOException e) {
+                hungUp.set(true);
+                return true;
+            } finally {
+                checking.set(false);
             }
-        }
+        };
     }
 
     private JSONObject rpc(JSONObject req) throws JSONException {
