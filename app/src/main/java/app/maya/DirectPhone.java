@@ -32,6 +32,8 @@ final class DirectPhone implements DirectRules.Phone {
             OPEN_CHAT = OpenChat.NAME;
     private static final long SENT_MS = 60_000L;
     static final long START_MS = 30_000L;
+    /** How long after the step begins the call waits before reporting UNSURE (never "Not sent", never a retry). */
+    static final long FINISH_MS = 15_000L;
 
     private final MayaService svc;
     private final String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
@@ -423,7 +425,7 @@ final class DirectPhone implements DirectRules.Phone {
         NewNote.Start start = NewNote.start(svc::runOnMain, () -> {
             if (still.getAsBoolean()) step.run();
             else how[0] = DirectRules.Went.CHANGED;
-        }, START_MS, cancelled);
+        }, START_MS, FINISH_MS, cancelled);
         if (start == NewNote.Start.TOO_LATE) {
             return cancelled.getAsBoolean() ? DirectRules.Went.CHANGED : DirectRules.Went.FAILED; // (it doesn't start any more)
         }

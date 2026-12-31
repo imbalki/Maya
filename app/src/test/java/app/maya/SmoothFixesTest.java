@@ -30,9 +30,8 @@ public class SmoothFixesTest {
     public void point1BubbleChatListCoalescesBurstsSkipsUnchangedAndAvoidsDoubleBuildOrFileReads() throws Exception {
         Bubble.ListRefresh refresh = new Bubble.ListRefresh();
 
-        // Hidden panel: bursts never schedule a draw, just mark dirty for the next open.
+        // Hidden panel: bursts never schedule a draw; the next open draws it.
         assertEquals(-1L, refresh.scheduleDelay(1000L, false));
-        assertTrue(refresh.isDirty());
         assertFalse(refresh.isScheduled());
 
         // Visible first burst: first change schedules immediately (0 ms), rest of burst coalesces (-1).
@@ -50,7 +49,6 @@ public class SmoothFixesTest {
         // First draw builds the list.
         assertTrue(refresh.shouldDraw(keyA, false, 1000L));
         assertFalse(refresh.isScheduled());
-        assertFalse(refresh.isDirty());
 
         // Burst arriving 30 ms after a draw is throttled to the remaining window, and further bursts coalesce.
         long delay = refresh.scheduleDelay(1030L, true);
@@ -95,13 +93,65 @@ public class SmoothFixesTest {
         String render = bubble.substring(bubble.indexOf("private void renderSessionListNow("),
                 bubble.indexOf("private View chatRow("));
         assertTrue("renderSessionListNow reuses cached row views", render.contains("sessionRowCache"));
-        assertTrue("renderSessionListNow avoids ChatActivity.keptDrafts disk read",
+        assertFalse("renderSessionListNow must not pass an empty drafts map",
                 render.contains("Collections.emptyMap()"));
+        assertTrue("renderSessionListNow passes the cached list drafts",
+                render.contains("new MainActivity.ChatLists(sessions, this, listDrafts)"));
 
         String header = bubble.substring(bubble.indexOf("private void updateHeader()"),
                 bubble.indexOf("private void paintHint()"));
         assertFalse("updateHeader uses cached linuxInstalled instead of Linux.installed disk stat",
                 header.contains("Linux.installed("));
+    }
+
+    @Test
+    public void bubbleListDraftsLoadOffMainThreadShowDraftOnlyChatsAndRedrawWhenChanged() throws Exception {
+        java.util.Map<String, ChatActivity.Draft> none = Collections.emptyMap();
+        java.util.Map<String, ChatActivity.Draft> with = new java.util.HashMap<>();
+        with.put("draft-only", new ChatActivity.Draft("half typed", 0));
+        assertTrue("no drafts both ways", Bubble.sameDrafts(none, none));
+        assertTrue("same words and files are not a change", Bubble.sameDrafts(with,
+                Collections.singletonMap("draft-only", new ChatActivity.Draft("half typed", 0))));
+        assertFalse("typing a draft is a change", Bubble.sameDrafts(none, with));
+        assertFalse("clearing a draft is a change", Bubble.sameDrafts(with, none));
+        assertFalse("changing a draft is a change", Bubble.sameDrafts(with,
+                Collections.singletonMap("draft-only", new ChatActivity.Draft("other words", 0))));
+        assertFalse("attaching a file is a change", Bubble.sameDrafts(with,
+                Collections.singletonMap("draft-only", new ChatActivity.Draft("half typed", 1))));
+        assertNotEquals(Bubble.draftSignature(with.get("draft-only")),
+                Bubble.draftSignature(new ChatActivity.Draft("half typed", 1)));
+        assertNotEquals(Bubble.draftSignature(with.get("draft-only")), Bubble.draftSignature(null));
+
+        // Membership rule shared with the Chats tab: a chat with no messages shows only while its draft exists.
+        Sessions.Session draftOnly = new Sessions.Session("draft-only", "opencode");
+        assertTrue("draft-only chat kept in list", MainActivity.hasKeptDraft(draftOnly, with));
+        assertFalse("draft-only chat hidden once cleared", MainActivity.hasKeptDraft(draftOnly, none));
+        assertFalse("blank draft does not keep a chat",
+                MainActivity.hasKeptDraft(draftOnly, Collections.singletonMap("draft-only", new ChatActivity.Draft("   ", 0))));
+        assertTrue("attachments alone keep a draft-only chat",
+                MainActivity.hasKeptDraft(draftOnly, Collections.singletonMap("draft-only", new ChatActivity.Draft("", 2))));
+
+        // Wiring: drafts loaded on the list's background thread, last map kept, list redraws on change and on open.
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        String bg = bubble.substring(bubble.indexOf("private void checkBackground(boolean now)"),
+                bubble.indexOf("private void paintBackgroundChip()"));
+        assertTrue("background thread loads kept drafts", bg.contains("ChatActivity.keptDrafts()"));
+        assertTrue("drafts load before main-thread delivery", bg.indexOf("ChatActivity.keptDrafts()") < bg.indexOf("svc.runOnMain("));
+        assertTrue("last map kept and compared", bg.contains("sameDrafts(listDrafts, drafts)") && bg.contains("listDrafts = drafts"));
+        assertTrue("changed drafts redraw the open list", bg.contains("draftsChanged")
+                && bg.contains("expanded && showingList") && bg.contains("scheduleSessionListRefresh()"));
+        String render = bubble.substring(bubble.indexOf("private void renderSessionListNow("),
+                bubble.indexOf("private View chatRow("));
+        assertTrue("row signatures include the chat's draft", render.contains("draftSignature(listDrafts.get(ses.id))"));
+        assertTrue("bubble list row shows the draft-only title and line",
+                bubble.contains("chatColumn(ses, listDrafts.get(ses.id))")
+                        && bubble.contains("MainActivity.chatRowTitle(ses, draft)")
+                        && bubble.contains("MainActivity.draftLine(svc, draft)"));
+        String header = bubble.substring(bubble.indexOf("private void updateHeader()"),
+                bubble.indexOf("private void paintHint()"));
+        assertTrue("opening the chat list reloads drafts", header.contains("checkBackground(showingList)"));
+        assertFalse("dead ListRefresh dirty field removed", bubble.contains("private boolean dirty;"));
+        assertFalse("dead Bubble.onRotated removed", bubble.contains("void onRotated() {"));
     }
 
     // ---------------------------------------------------------------- Point 2: Background window reads
@@ -274,6 +324,52 @@ public class SmoothFixesTest {
                 direct.indexOf("public void notedAlways("));
         assertTrue("DirectPhone.now cancels on over, paused, or locked",
                 nowMethod.contains("over()") && nowMethod.contains("paused()") && nowMethod.contains("locked()"));
+    }
+
+    @Test
+    public void directPhoneWaitsFifteenSecondsAfterStepBeginsAndTimeoutIsUnsureNeverNotSentOrRetried() throws Exception {
+        assertEquals("DirectPhone waits 15 s after a call or send has begun", 15_000L, DirectPhone.FINISH_MS);
+
+        // Both ways: a quick result still gives its real result; no result after 15 s gives UNSURE.
+        assertEquals(NewNote.Start.REQUESTED,
+                NewNote.start(Runnable::run, () -> { }, 40L, DirectPhone.FINISH_MS, () -> false));
+        CountDownLatch finish = new CountDownLatch(1);
+        AtomicInteger runs = new AtomicInteger();
+        long t0 = System.nanoTime();
+        NewNote.Start timedOut = NewNote.start(r -> {
+            Thread worker = new Thread(r);
+            worker.setDaemon(true);
+            worker.start();
+        }, () -> {
+            runs.incrementAndGet();
+            try {
+                finish.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }, 200L, 120L, () -> false);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        finish.countDown();
+        assertEquals("no result once begun is UNSURE", NewNote.Start.UNSURE, timedOut);
+        assertEquals("times out instead of waiting for ever", 1, runs.get());
+        assertTrue("timeout returns promptly: " + elapsedMs + " ms", elapsedMs < 3000L);
+
+        String sms = DirectRules.went(SendRules.Channel.SMS, DirectRules.Went.UNSURE);
+        assertFalse("never says Not sent", sms.startsWith("Not sent"));
+        assertTrue("says the text may have been sent", sms.contains("may have been sent"));
+        assertTrue("tells Maya not to send again by herself", sms.contains("Don't send it again by yourself"));
+        String call = DirectRules.went(SendRules.Channel.CALL, DirectRules.Went.UNSURE);
+        assertFalse("never says Not called", call.startsWith("Not called"));
+        assertTrue("says the call may have been placed", call.contains("may have been placed"));
+        assertTrue("tells Maya not to call again by herself", call.contains("Don't call again by yourself"));
+
+        String direct = TestFiles.read("src/main/java/app/maya/DirectPhone.java");
+        String nowMethod = direct.substring(direct.indexOf("private DirectRules.Went now("),
+                direct.indexOf("public void notedAlways("));
+        assertTrue("DirectPhone.now passes the 15 s finish wait to NewNote.start",
+                nowMethod.contains("START_MS, FINISH_MS, cancelled"));
+        assertFalse("DirectPhone.now no longer uses the unbounded overload",
+                nowMethod.contains("START_MS, cancelled"));
     }
 
     // ---------------------------------------------------------------- Point 5: Rotation and live font scale

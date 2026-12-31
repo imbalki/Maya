@@ -355,27 +355,25 @@ final class Bubble implements ChatHub.Listener {
     private LinearLayout sessionList;
     private final ListRefresh listRefresh = new ListRefresh();
     private final java.util.Map<String, Object[]> sessionRowCache = new java.util.HashMap<>();
+    /** The chat list's kept drafts, loaded on the background thread (see checkBackground) and kept until they change. */
+    private java.util.Map<String, ChatActivity.Draft> listDrafts = java.util.Collections.emptyMap();
     private final Runnable sessionListTick = () -> {
         if (!removed && expanded && showingList) renderSessionListNow(false);
     };
 
     /**
-     * Coalesces bursts of chat updates into one list redraw, skips redrawing while hidden (marking dirty for the
-     * next open), and skips rebuilding when what the list shows has not changed. Pure Java for JVM unit tests.
+     * Coalesces bursts of chat updates into one list redraw, skips redrawing while hidden, and skips rebuilding
+     * when what the list shows has not changed. Pure Java for JVM unit tests.
      */
     static final class ListRefresh {
         static final long THROTTLE_MS = 250L;
         private boolean scheduled;
-        private boolean dirty;
         private long lastDrawnAt = -1L;
         private String lastKey;
 
         /** Returns delay in ms to post the coalesced redraw, or -1 when skipped (hidden or already queued). */
         long scheduleDelay(long nowMs, boolean visible) {
-            if (!visible) {
-                dirty = true;
-                return -1L;
-            }
+            if (!visible) return -1L;
             if (scheduled) return -1L;
             scheduled = true;
             return lastDrawnAt < 0L ? 0L : Math.max(0L, lastDrawnAt + THROTTLE_MS - nowMs);
@@ -384,7 +382,6 @@ final class Bubble implements ChatHub.Listener {
         /** Returns true only when the list should be rebuilt for key (or when forced). */
         boolean shouldDraw(String key, boolean force, long nowMs) {
             scheduled = false;
-            dirty = false;
             if (!force && key != null && key.equals(lastKey)) return false;
             lastKey = key;
             lastDrawnAt = nowMs;
@@ -393,7 +390,6 @@ final class Bubble implements ChatHub.Listener {
 
         void invalidate() {
             lastKey = null;
-            dirty = true;
         }
 
         void cancel() {
@@ -403,10 +399,23 @@ final class Bubble implements ChatHub.Listener {
         boolean isScheduled() {
             return scheduled;
         }
+    }
 
-        boolean isDirty() {
-            return dirty;
+    /** True when both kept-draft maps hold the same words and attachment counts per chat. */
+    static boolean sameDrafts(java.util.Map<String, ChatActivity.Draft> a, java.util.Map<String, ChatActivity.Draft> b) {
+        java.util.Map<String, ChatActivity.Draft> x = a == null ? java.util.Collections.emptyMap() : a;
+        java.util.Map<String, ChatActivity.Draft> y = b == null ? java.util.Collections.emptyMap() : b;
+        if (x.size() != y.size()) return false;
+        for (java.util.Map.Entry<String, ChatActivity.Draft> e : x.entrySet()) {
+            ChatActivity.Draft d = e.getValue(), o = y.get(e.getKey());
+            if (d == null ? o != null : o == null || d.files != o.files || !d.text.equals(o.text)) return false;
         }
+        return true;
+    }
+
+    /** What a chat's kept draft adds to its list-row signature (empty when it has none). */
+    static String draftSignature(ChatActivity.Draft d) {
+        return d == null ? "" : d.text + "\u0001" + d.files;
     }
 
     /** Signature of one chat row in the bubble's list; row Views are reused whenever this is unchanged. */
@@ -1695,11 +1704,6 @@ final class Bubble implements ChatHub.Listener {
         syncConfiguration(newConfig);
     }
 
-    /** The screen rotated: size the panel (or place the bubble) for the new orientation. */
-    void onRotated() {
-        onConfigurationChanged(null);
-    }
-
     private void syncConfiguration(android.content.res.Configuration newConfig) {
         if (root == null || removed || syncingConfig) return;
         syncingConfig = true;
@@ -1815,7 +1819,10 @@ final class Bubble implements ChatHub.Listener {
         // the panel's parts as they are now (folded, they aren't painted: some read files), its line's clock too
         refreshStatus();
         if (turnsStale) syncTurns();
-        if (showingList) renderSessionListNow(false);
+        if (showingList) {
+            checkBackground(true);
+            renderSessionListNow(false);
+        }
         placePanel();
         // with Back/Home/Recents buttons the keyboard would cover them (it's layered above Maya's overlay, so
         // above the navigation bar): open it only when the text field is tapped
@@ -3484,9 +3491,9 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         // the Chats tab's order: working, pinned, then recent ones (only 30 of those: there's no limit on chats). A
-        // chat a card waits in that isn't listed goes on top, as the panel has no Waiting section. Pass empty drafts
-        // so drawing never loads SharedPreferences drafts from disk on the main thread.
-        MainActivity.ChatLists lists = new MainActivity.ChatLists(sessions, this, java.util.Collections.emptyMap());
+        // chat a card waits in that isn't listed goes on top, as the panel has no Waiting section. Drafts come from
+        // the last background load so drawing never reads SharedPreferences on the main thread.
+        MainActivity.ChatLists lists = new MainActivity.ChatLists(sessions, this, listDrafts);
         java.util.List<Sessions.Session> list = new java.util.ArrayList<>(lists.working);
         list.addAll(lists.pinned);
         list.addAll(lists.recent.subList(0, Math.min(30, lists.recent.size())));
@@ -3500,7 +3507,7 @@ final class Bubble implements ChatHub.Listener {
             sigs.add(chatRowSignature(System.identityHashCode(ses), ses.label(), ses.pinned, ses.archived,
                     ses.schedule != null, ses.unread, ses.running, ses.updated, MainActivity.ago(ses.updated),
                     ses.backend, Models.shownModel(ses), ses.status, waitingIn(ses), ses.messages.size(),
-                    lastMessagePreview(ses)));
+                    lastMessagePreview(ses)) + "|" + draftSignature(listDrafts.get(ses.id)));
         }
         String key = chatListKey(ids, sigs);
         if (!listRefresh.shouldDraw(key, force, now)) return;
@@ -3542,7 +3549,7 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout r = listRow();
         r.setPaddingRelative(dp(8), dp(12), dp(8), dp(12));
         r.addView(st.agentTile(svc, ses.backend));
-        r.addView(chatColumn(ses), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        r.addView(chatColumn(ses, listDrafts.get(ses.id)), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         r.setOnClickListener(v -> {
             hub.select(ses);
             showingList = false;
@@ -3573,13 +3580,13 @@ final class Bubble implements ChatHub.Listener {
     }
 
     /** A chat row's text in Maya's bubble palette (same order and words as the app's Chats tab). */
-    private LinearLayout chatColumn(Sessions.Session ses) {
+    private LinearLayout chatColumn(Sessions.Session ses, ChatActivity.Draft draft) {
         LinearLayout col = new LinearLayout(svc);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPaddingRelative(dp(14), 0, 0, 0);
         LinearLayout first = new LinearLayout(svc);
         first.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.single(st.title(uiCtx(), ses.label(), 15f));
+        TextView title = Ui.single(st.title(uiCtx(), MainActivity.chatRowTitle(ses, draft), 15f));
         first.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         if (ses.pinned && !ses.archived) {
             ImageView pin = Ui.icon(svc, R.drawable.ms_push_pin, st.muted, 14);
@@ -3621,12 +3628,16 @@ final class Bubble implements ChatHub.Listener {
             col.addView(thinBar());
         } else {
             String last = "";
-            for (int i = ses.messages.size() - 1; i >= 0; i--) {
-                Sessions.Msg m = ses.messages.get(i);
-                if ((m.kind == Kind.MAYA || m.kind == Kind.USER) && !m.preview().isEmpty()) {
-                    String preview = Ui.linkText(m.preview()).replace('\n', ' ');
-                    last = m.kind == Kind.USER ? svc.getString(R.string.main_chat_last_you, preview) : preview;
-                    break;
+            if (MainActivity.showsKeptDraft(ses, draft)) {
+                last = MainActivity.draftLine(svc, draft);
+            } else {
+                for (int i = ses.messages.size() - 1; i >= 0; i--) {
+                    Sessions.Msg m = ses.messages.get(i);
+                    if ((m.kind == Kind.MAYA || m.kind == Kind.USER) && !m.preview().isEmpty()) {
+                        String preview = Ui.linkText(m.preview()).replace('\n', ' ');
+                        last = m.kind == Kind.USER ? svc.getString(R.string.main_chat_last_you, preview) : preview;
+                        break;
+                    }
                 }
             }
             if (!last.isEmpty()) {
@@ -3873,7 +3884,8 @@ final class Bubble implements ChatHub.Listener {
         approvals.setVisibility(!showingList && hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
         st.paintApprovals(svc, approvals, ses.approvals);
         paintBackgroundChip();
-        checkBackground(false);
+        // (the chat list reloads its kept drafts each time it opens; the other screens check at most every few seconds)
+        checkBackground(showingList);
         paintStrip();
         paintStateBox();
         paintHint(); // (a run starting or ending, a card coming or going)
@@ -6254,6 +6266,7 @@ final class Bubble implements ChatHub.Listener {
         new Thread(() -> {
             boolean hasLinux = Linux.installed(svc);
             int st = !Background.setUp(svc) ? 0 : Background.alive(svc) ? 2 : 1;
+            java.util.Map<String, ChatActivity.Draft> drafts = ChatActivity.keptDrafts();
             svc.runOnMain(() -> {
                 boolean linuxChanged = !linuxChecked || linuxInstalled != hasLinux;
                 linuxInstalled = hasLinux;
@@ -6261,7 +6274,9 @@ final class Bubble implements ChatHub.Listener {
                 bgState = st;
                 if (bgChip != null) bgChip.setVisibility(!showingList && linuxInstalled ? View.VISIBLE : View.GONE);
                 paintBackgroundChip();
-                if (linuxChanged && picking && showingList && expanded) scheduleSessionListRefresh();
+                boolean draftsChanged = !sameDrafts(listDrafts, drafts);
+                listDrafts = drafts;
+                if (expanded && showingList && (draftsChanged || linuxChanged && picking)) scheduleSessionListRefresh();
             });
         }).start();
     }
