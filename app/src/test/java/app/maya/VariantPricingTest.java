@@ -51,9 +51,13 @@ public class VariantPricingTest {
     }
 
     private static JSONObject item(String url, String name, String variant, String price) {
-        JSONObject o = new JSONObject().put("url", url).put("name", name).put("price", price);
-        if (variant != null) o.put("variant", variant);
-        return o;
+        try {
+            JSONObject o = new JSONObject().put("url", url).put("name", name).put("price", price);
+            if (variant != null) o.put("variant", variant);
+            return o;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     @Test
