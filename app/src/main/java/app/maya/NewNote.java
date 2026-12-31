@@ -57,21 +57,37 @@ final class NewNote {
     enum Start { REQUESTED, REFUSED, TOO_LATE, UNSURE }
 
     /**
-     * Runs start by way of post (on the main thread) and waits at most ms for how it went. What Android refuses ends
-     * here, not Maya. After TOO_LATE it doesn't start any more.
+     * Runs start by way of post (on the main thread), waiting at most ms for it to begin and up to ms more for how
+     * it went once begun. What Android refuses ends here, not Maya. After TOO_LATE it doesn't start any more.
      */
     static Start start(java.util.function.Consumer<Runnable> post, Runnable start, long ms) throws InterruptedException {
-        return start(post, start, ms, () -> false);
+        return start(post, start, ms, ms, () -> false);
     }
 
-    /** As above. gone (asked on this thread): nobody waits any more, so what hasn't begun doesn't begin; nor after an interrupt. */
+    /**
+     * As above, waiting at most ms for the step to begin; once begun, waits for its real result instead of reporting
+     * UNSURE early. gone (asked on this thread): nobody waits any more, so what hasn't begun doesn't begin; nor after
+     * an interrupt.
+     */
     static Start start(java.util.function.Consumer<Runnable> post, Runnable start, long ms, java.util.function.BooleanSupplier gone)
             throws InterruptedException {
+        return start(post, start, ms, -1L, gone);
+    }
+
+    /**
+     * Two-phase runner: waits up to startMs (cut short immediately by gone) for start to begin on post's thread,
+     * atomically cancelling it if startMs expires or gone turns true before it begins. Once begun, waits for the
+     * real result (unbounded when finishMs < 0, else up to finishMs before returning UNSURE).
+     */
+    static Start start(java.util.function.Consumer<Runnable> post, Runnable start, long startMs, long finishMs,
+                       java.util.function.BooleanSupplier gone) throws InterruptedException {
         java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean begun = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.atomic.AtomicReference<Start> how = new java.util.concurrent.atomic.AtomicReference<>(Start.UNSURE);
         java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         post.accept(() -> {
             if (!claimed.compareAndSet(false, true)) return;
+            begun.set(true);
             try {
                 start.run();
                 how.set(Start.REQUESTED);
@@ -81,14 +97,23 @@ final class NewNote {
                 done.countDown();
             }
         });
-        long end = System.nanoTime() + ms * 1_000_000L;
+        long end = System.nanoTime() + Math.max(0L, startMs) * 1_000_000L;
         try {
-            while (true) {
-                long left = Math.max(0, (end - System.nanoTime()) / 1_000_000L);
-                if (done.await(Math.min(left, 100), java.util.concurrent.TimeUnit.MILLISECONDS)) return how.get();
-                if ((left == 0 || gone.getAsBoolean()) && claimed.compareAndSet(false, true)) return Start.TOO_LATE;
-                if (left == 0) return how.get();
+            while (!begun.get()) {
+                if (done.await(0L, java.util.concurrent.TimeUnit.MILLISECONDS)) return how.get();
+                long left = Math.max(0L, (end - System.nanoTime()) / 1_000_000L);
+                if (left == 0L || gone.getAsBoolean()) {
+                    if (claimed.compareAndSet(false, true)) return Start.TOO_LATE;
+                    break; // already claimed by the posted runnable: wait for its real result below
+                }
+                if (done.await(Math.min(left, 50L), java.util.concurrent.TimeUnit.MILLISECONDS)) return how.get();
             }
+            if (finishMs < 0L) {
+                done.await();
+                return how.get();
+            }
+            done.await(finishMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return how.get();
         } catch (InterruptedException e) {
             claimed.set(true);
             throw e;

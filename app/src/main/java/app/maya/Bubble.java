@@ -64,6 +64,7 @@ final class Bubble implements ChatHub.Listener {
 
     private final MayaService svc;
     private final Context winCtx;
+    private Context uiCtx;
     private final WindowManager wm;
     private final Vibrator vibrator;
     /** Maya's chat look for the floating chat (MayaChatStyle, never Buddy's shared palette). */
@@ -76,11 +77,15 @@ final class Bubble implements ChatHub.Listener {
     private final Rect appliedScreen = new Rect();
     private float appliedFontScale = -1f;
     private int appliedDensityDpi = -1;
-    private final Runnable settleConfigCheck = this::syncConfiguration;
+    private float appliedMayaScale = -1f;
+    private int appliedOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
+    private int pendingOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
+    private boolean syncingConfig;
+    private android.view.ViewTreeObserver.OnGlobalLayoutListener fitHeightListener;
     private final android.content.ComponentCallbacks windowCallbacks = new android.content.ComponentCallbacks() {
         @Override
         public void onConfigurationChanged(android.content.res.Configuration newConfig) {
-            Bubble.this.onConfigurationChanged();
+            Bubble.this.onConfigurationChanged(newConfig);
         }
 
         @Override
@@ -351,6 +356,115 @@ final class Bubble implements ChatHub.Listener {
     private Sessions.Session viewingSes;
     private ScrollView listScroll;
     private LinearLayout sessionList;
+    private final ListRefresh listRefresh = new ListRefresh();
+    private final BackgroundCheck bgCheck = new BackgroundCheck();
+    private final java.util.Map<String, Object[]> sessionRowCache = new java.util.HashMap<>();
+    /** The chat list's kept drafts, loaded on the background thread (see checkBackground) and kept until they change. */
+    private java.util.Map<String, ChatActivity.Draft> listDrafts = java.util.Collections.emptyMap();
+    private final Runnable sessionListTick = () -> {
+        if (!removed && expanded && showingList) renderSessionListNow(false);
+    };
+
+    /**
+     * Coalesces bursts of chat updates into one list redraw, skips redrawing while hidden, and skips rebuilding
+     * when what the list shows has not changed. Pure Java for JVM unit tests.
+     */
+    static final class ListRefresh {
+        static final long THROTTLE_MS = 250L;
+        private boolean scheduled;
+        private long lastDrawnAt = -1L;
+        private String lastKey;
+
+        /** Returns delay in ms to post the coalesced redraw, or -1 when skipped (hidden or already queued). */
+        long scheduleDelay(long nowMs, boolean visible) {
+            if (!visible) return -1L;
+            if (scheduled) return -1L;
+            scheduled = true;
+            return lastDrawnAt < 0L ? 0L : Math.max(0L, lastDrawnAt + THROTTLE_MS - nowMs);
+        }
+
+        /** Returns true only when the list should be rebuilt for key (or when forced). */
+        boolean shouldDraw(String key, boolean force, long nowMs) {
+            scheduled = false;
+            if (!force && key != null && key.equals(lastKey)) return false;
+            lastKey = key;
+            lastDrawnAt = nowMs;
+            return true;
+        }
+
+        void invalidate() {
+            lastKey = null;
+        }
+
+        void cancel() {
+            scheduled = false;
+        }
+
+        boolean isScheduled() {
+            return scheduled;
+        }
+    }
+
+    /**
+     * Limits background checks to one in four seconds unless forced when a list opens, and numbers loads so an older
+     * one finishing late is ignored. Pure Java for JVM unit tests.
+     */
+    static final class BackgroundCheck {
+        static final long EVERY_MS = 4000L;
+        private long lastStartedAt = Long.MIN_VALUE;
+        private long started;
+        private long applied;
+
+        /** Returns this load's number when a check should start, or 0 when the four-second limit skips it. */
+        synchronized long start(long nowMs, boolean force) {
+            if (!force && lastStartedAt != Long.MIN_VALUE && nowMs - lastStartedAt < EVERY_MS) return 0L;
+            lastStartedAt = nowMs;
+            return ++started;
+        }
+
+        /** Returns true only when this load is not older than the last one applied. */
+        synchronized boolean apply(long seq) {
+            if (seq <= applied) return false;
+            applied = seq;
+            return true;
+        }
+    }
+
+    /** True when both kept-draft maps hold the same words and attachment counts per chat. */
+    static boolean sameDrafts(java.util.Map<String, ChatActivity.Draft> a, java.util.Map<String, ChatActivity.Draft> b) {
+        java.util.Map<String, ChatActivity.Draft> x = a == null ? java.util.Collections.emptyMap() : a;
+        java.util.Map<String, ChatActivity.Draft> y = b == null ? java.util.Collections.emptyMap() : b;
+        if (x.size() != y.size()) return false;
+        for (java.util.Map.Entry<String, ChatActivity.Draft> e : x.entrySet()) {
+            ChatActivity.Draft d = e.getValue(), o = y.get(e.getKey());
+            if (d == null ? o != null : o == null || d.files != o.files || !d.text.equals(o.text)) return false;
+        }
+        return true;
+    }
+
+    /** What a chat's kept draft adds to its list-row signature (empty when it has none). */
+    static String draftSignature(ChatActivity.Draft d) {
+        return d == null ? "" : d.text + "\u0001" + d.files;
+    }
+
+    /** Signature of one chat row in the bubble's list; row Views are reused whenever this is unchanged. */
+    static String chatRowSignature(int identity, String label, boolean pinned, boolean archived, boolean hasSchedule,
+                                   boolean unread, boolean running, long updated, String ago, String backend,
+                                   String shownModel, String status, boolean waiting, int msgCount, String lastPreview) {
+        return identity + "|" + label + "|" + pinned + archived + hasSchedule + unread + running + "|" + updated
+                + "|" + ago + "|" + backend + "|" + shownModel + "|" + status + "|" + waiting + "|" + msgCount
+                + "|" + lastPreview;
+    }
+
+    /** Whole-list signature from the ordered chat ids and row signatures, so unchanged bursts do no View work. */
+    static String chatListKey(java.util.List<String> ids, java.util.List<String> rowSigs) {
+        StringBuilder sb = new StringBuilder("chats");
+        int n = Math.min(ids.size(), rowSigs.size());
+        for (int i = 0; i < n; i++) {
+            sb.append('\u0001').append(ids.get(i)).append('\u0002').append(rowSigs.get(i));
+        }
+        return sb.toString();
+    }
 
     Bubble(MayaService svc) {
         this.svc = svc;
@@ -400,9 +514,10 @@ final class Bubble implements ChatHub.Listener {
             @Override
             protected void onConfigurationChanged(android.content.res.Configuration newConfig) {
                 super.onConfigurationChanged(newConfig);
-                Bubble.this.onConfigurationChanged();
+                Bubble.this.onConfigurationChanged(newConfig);
             }
         };
+        refreshUiCtx(null, currentFontScale(null), currentDensityDpi(null));
         st = MayaChatStyle.of(svc);
         buildCollapsed();
         buildPanel();
@@ -437,12 +552,14 @@ final class Bubble implements ChatHub.Listener {
         radial = new RadialMenu(svc, wm);
         sessions = hub.sessions;
         hub.addListener(this);
+        checkBackground(true);
         renderCurrent();
         applyEnabled();
     }
 
     void remove() {
         removed = true;
+        cancelSessionListRefresh();
         try {
             winCtx.unregisterComponentCallbacks(windowCallbacks);
         } catch (Exception ignored) {
@@ -455,7 +572,10 @@ final class Bubble implements ChatHub.Listener {
             CodexLive.removeUi(liveUi);
             liveUi = null;
         }
-        if (root != null) root.removeCallbacks(settleConfigCheck);
+        if (root != null && fitHeightListener != null) {
+            root.getViewTreeObserver().removeOnGlobalLayoutListener(fitHeightListener);
+            fitHeightListener = null;
+        }
         if (arcs != null) {
             try {
                 wm.removeView(arcs);
@@ -563,7 +683,7 @@ final class Bubble implements ChatHub.Listener {
         pill = new TextView(svc);
         pill.setTextDirection(Ui.contentTextDirection(svc)); // (not the anchor's RTL layout: ".1,200 = 25 × 48" bug)
         pill.setTextColor(st.text);
-        st.size(pill, winCtx, 13f);
+        st.size(pill, uiCtx(), 13f);
         pill.setTypeface(st.sans(svc, 500));
         pill.setMaxWidth(dp(250));
         pill.setMaxLines(2); // status lines are often longer than one line
@@ -609,7 +729,7 @@ final class Bubble implements ChatHub.Listener {
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));
         titles.setOnClickListener(v -> toggleSessionList());
-        header = MayaLook.heading(winCtx, st.look, "Maya", 19f);
+        header = MayaLook.heading(uiCtx(), st.look, "Maya", 19f);
         header.setSingleLine(true);
         header.setEllipsize(TextUtils.TruncateAt.END);
         header.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ms_expand_more, 0);
@@ -715,7 +835,7 @@ final class Bubble implements ChatHub.Listener {
         android.widget.ProgressBar spinner = Ui.spinner(svc, 16);
         spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(st.accent));
         strip.addView(spinner);
-        stripText = st.text(svc, "", 13f, 400, st.text);
+        stripText = st.text(uiCtx(), "", 13f, 400, st.text);
         stripText.setMaxLines(2); // (the engine's progress: how far, the time left and the speed)
         stripText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         stripText.setFontFeatureSettings("tnum");
@@ -806,14 +926,14 @@ final class Bubble implements ChatHub.Listener {
         confirmCard.setOrientation(LinearLayout.VERTICAL);
         confirmCard.setPaddingRelative(dp(12), dp(10), dp(12), dp(10));
         confirmCard.setBackground(rounded(st.card, 18, Theme.withAlpha(st.accent, 0x73), 1));
-        cardShell = new CardViews.Shell(winCtx, st, () -> panel.cardInnerCap());
+        cardShell = new CardViews.Shell(uiCtx(), st, () -> panel.cardInnerCap());
         confirmCard.addView(cardShell.view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout cardBody = cardShell.body;
         confirmLabel = new TextView(svc);
         confirmLabel.setText(R.string.card_label_approval);
         confirmLabel.setLetterSpacing(0.06f);
-        st.size(confirmLabel, winCtx, 12f);
+        st.size(confirmLabel, uiCtx(), 12f);
         confirmLabel.setTextColor(st.accentText);
         confirmLabel.setTypeface(st.sans(svc, 600));
         // a card on its own has no header with the panel's X: its own one hides the panel, the card waits in the pill
@@ -826,12 +946,12 @@ final class Bubble implements ChatHub.Listener {
         cardBody.addView(labelRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         confirmText = new TextView(svc);
-        st.field(confirmText, winCtx, 14f, 400, st.text, st.text2);
+        st.field(confirmText, uiCtx(), 14f, 400, st.text, st.text2);
         confirmText.setPaddingRelative(0, dp(6), 0, dp(10));
         cardBody.addView(confirmText, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         // a question's answers, packed once on card build (two short choices side by side, order kept)
-        cardChoices = new CardViews.Choices(winCtx, dp(6), dp(6), false);
+        cardChoices = new CardViews.Choices(uiCtx(), dp(6), dp(6), false);
         cardChoices.view.setVisibility(View.GONE);
         cardBody.addView(cardChoices.view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -841,7 +961,7 @@ final class Bubble implements ChatHub.Listener {
         heardRow.setPaddingRelative(dp(10), dp(8), dp(10), dp(8));
         heardRow.setBackground(rounded(st.card2, 14, Theme.withAlpha(st.accent, 0x40), 1));
         heardLabel = new TextView(svc);
-        st.field(heardLabel, winCtx, 14f, 400, st.text, st.text2);
+        st.field(heardLabel, uiCtx(), 14f, 400, st.text, st.text2);
         heardLabel.setPaddingRelative(0, 0, 0, dp(6));
         heardRow.addView(heardLabel, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -874,7 +994,7 @@ final class Bubble implements ChatHub.Listener {
         countdownRow.addView(countdownBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(6)));
         countdownText = new TextView(svc);
         countdownText.setTextColor(st.muted);
-        st.size(countdownText, winCtx, 12f);
+        st.size(countdownText, uiCtx(), 12f);
         countdownText.setTypeface(st.sans(svc, 500));
         countdownText.setPaddingRelative(0, dp(6), 0, 0);
         countdownRow.addView(countdownText);
@@ -975,7 +1095,7 @@ final class Bubble implements ChatHub.Listener {
         field.onImages(this::pasteImages); // from the keyboard's clipboard, say (issue #6)
         input = field;
         input.setHint(svc.getString(R.string.chat_input_hint, "Maya")); // (the chat's, once it is loaded: paintHint)
-        st.field(input, winCtx, 15f, 400, st.text, st.text2);
+        st.field(input, uiCtx(), 15f, 400, st.text, st.text2);
         input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
@@ -1229,6 +1349,7 @@ final class Bubble implements ChatHub.Listener {
         });
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             applyIme(insets);
+            syncConfiguration(null);
             return insets;
         });
     }
@@ -1481,96 +1602,222 @@ final class Bubble implements ChatHub.Listener {
      * panel is made to end just above the navigation bar.
      */
     private void fitPanelHeight() {
-        root.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+        if (fitHeightListener != null) {
+            root.getViewTreeObserver().removeOnGlobalLayoutListener(fitHeightListener);
+        }
+        fitHeightListener = new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
             @Override
             public void onGlobalLayout() {
                 root.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                if (fitHeightListener == this) fitHeightListener = null;
                 if (!expanded || cardOnly) return; // a card on its own takes the room it needs
                 int[] loc = new int[2];
                 root.getLocationOnScreen(loc);
                 int h = Math.max(dp(220), usable().bottom - dp(8) - loc[1]);
                 if (Math.abs(h - lp.height) <= 1) return;
                 lp.height = h;
-                wm.updateViewLayout(root, lp);
+                try {
+                    wm.updateViewLayout(root, lp);
+                } catch (Exception ignored) {
+                }
             }
-        });
+        };
+        root.getViewTreeObserver().addOnGlobalLayoutListener(fitHeightListener);
     }
 
-    private float currentFontScale() {
-        return winCtx.getResources().getConfiguration().fontScale;
+    private Context uiCtx() {
+        return uiCtx != null ? uiCtx : svc;
     }
 
-    private int currentDensityDpi() {
-        return winCtx.getResources().getConfiguration().densityDpi;
+    private void refreshUiCtx(android.content.res.Configuration incoming, float fs, int dpi) {
+        android.content.res.Configuration base = new android.content.res.Configuration(
+                incoming != null ? incoming : svc.getResources().getConfiguration());
+        if (fs > 0f) base.fontScale = fs;
+        if (dpi > 0) base.densityDpi = dpi;
+        try {
+            uiCtx = svc.createConfigurationContext(base);
+        } catch (Throwable ignored) {
+            uiCtx = svc;
+        }
+    }
+
+    /**
+     * Resolves the screen size in pixels immediately on rotation: prefers real display bounds when present, and
+     * rotates them to match pendingOrientation whenever WindowMetrics/Display still report the previous axis.
+     */
+    static int[] resolveScreenSize(int wmW, int wmH, int realW, int realH, int pendingOrientation) {
+        int w = realW > 0 && realH > 0 ? realW : wmW;
+        int h = realW > 0 && realH > 0 ? realH : wmH;
+        if (w <= 0 || h <= 0) return new int[]{Math.max(1, w), Math.max(1, h)};
+        if (pendingOrientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && w < h) {
+            return new int[]{h, w};
+        }
+        if (pendingOrientation == android.content.res.Configuration.ORIENTATION_PORTRAIT && w > h) {
+            return new int[]{h, w};
+        }
+        return new int[]{w, h};
+    }
+
+    /**
+     * Resolves the usable screen rect (excluding system bars and cutout) immediately on rotation, falling back to
+     * safe top/bottom bar padding until WindowMetrics flips to the new axis and delivers the new insets.
+     */
+    static int[] resolveUsableRect(int wmW, int wmH, int inL, int inT, int inR, int inB,
+                                   int realW, int realH, int pendingOrientation, int fallbackInsetPx) {
+        int[] sc = resolveScreenSize(wmW, wmH, realW, realH, pendingOrientation);
+        int w = sc[0], h = sc[1];
+        boolean wmMatchesAxis = wmW > 0 && wmH > 0 && (wmW > wmH) == (w > h);
+        if (wmMatchesAxis) {
+            int left = Math.max(0, inL);
+            int top = Math.max(0, inT);
+            int right = Math.max(left + 1, w - Math.max(0, inR));
+            int bottom = Math.max(top + 1, h - Math.max(0, inB));
+            return new int[]{left, top, right, bottom};
+        }
+        int pad = Math.max(0, fallbackInsetPx);
+        int cap = Math.min(pad, Math.max(0, h / 4));
+        int bottom = Math.max(cap + 1, h - cap);
+        return new int[]{0, cap, Math.max(1, w), bottom};
+    }
+
+    /** Picks the freshest fontScale across incoming Configuration, service resources, and overlay WindowContext. */
+    static float resolveFontScale(float applied, float incoming, float svcScale, float winScale) {
+        if (incoming > 0f) return incoming;
+        if (applied > 0f) {
+            if (svcScale > 0f && Float.compare(svcScale, applied) != 0) return svcScale;
+            if (winScale > 0f && Float.compare(winScale, applied) != 0) return winScale;
+        }
+        return svcScale > 0f ? svcScale : winScale > 0f ? winScale : 1f;
+    }
+
+    /** Picks the freshest densityDpi across incoming Configuration, service resources, and overlay WindowContext. */
+    static int resolveDensityDpi(int applied, int incoming, int svcDpi, int winDpi) {
+        if (incoming > 0) return incoming;
+        if (applied > 0) {
+            if (svcDpi > 0 && svcDpi != applied) return svcDpi;
+            if (winDpi > 0 && winDpi != applied) return winDpi;
+        }
+        return svcDpi > 0 ? svcDpi : winDpi > 0 ? winDpi : 0;
+    }
+
+    private static int axisOrientation(Rect r) {
+        if (r == null || r.width() <= 0 || r.height() <= 0) {
+            return android.content.res.Configuration.ORIENTATION_UNDEFINED;
+        }
+        return r.width() > r.height()
+                ? android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                : android.content.res.Configuration.ORIENTATION_PORTRAIT;
+    }
+
+    private float currentFontScale(android.content.res.Configuration incoming) {
+        float inc = incoming == null ? 0f : incoming.fontScale;
+        float svcFs = svc.getResources().getConfiguration().fontScale;
+        float winFs = winCtx.getResources().getConfiguration().fontScale;
+        return resolveFontScale(appliedFontScale, inc, svcFs, winFs);
+    }
+
+    private int currentDensityDpi(android.content.res.Configuration incoming) {
+        int inc = incoming == null ? 0 : incoming.densityDpi;
+        int svcDpi = svc.getResources().getConfiguration().densityDpi;
+        int winDpi = winCtx.getResources().getConfiguration().densityDpi;
+        return resolveDensityDpi(appliedDensityDpi, inc, svcDpi, winDpi);
     }
 
     private void snapshotAppliedConfig() {
-        appliedUsable.set(usable());
-        appliedScreen.set(screen());
-        appliedFontScale = currentFontScale();
-        appliedDensityDpi = currentDensityDpi();
-    }
-
-    /** Rotation, screen size or font changed: lay out the bubble anew now and recheck once window insets settle. */
-    void onConfigurationChanged() {
-        if (root == null || removed) return;
-        syncConfiguration();
-        root.removeCallbacks(settleConfigCheck);
-        root.postDelayed(settleConfigCheck, 120);
-        root.postDelayed(settleConfigCheck, 350);
-    }
-
-    /** The screen rotated: size the panel (or place the bubble) for the new orientation. */
-    void onRotated() {
-        onConfigurationChanged();
-    }
-
-    private void syncConfiguration() {
-        if (root == null || removed) return;
         Rect us = usable();
         Rect sc = screen();
-        float fs = currentFontScale();
-        int dpi = currentDensityDpi();
-        boolean styleChanged = themeDirty || Float.compare(fs, appliedFontScale) != 0 || dpi != appliedDensityDpi;
-        boolean boundsChanged = !us.equals(appliedUsable) || !sc.equals(appliedScreen);
-        if (!styleChanged && !boundsChanged) return;
         appliedUsable.set(us);
         appliedScreen.set(sc);
-        appliedFontScale = fs;
-        appliedDensityDpi = dpi;
-        if (boundsChanged) {
-            imeTop = 0;
-            imeFloating = false;
-            keyboardDue = 0;
-            root.removeCallbacks(keyboardLate);
-            if (controlStrip != null) controlStrip.onRotated();
-        }
-        if (styleChanged) {
-            restyle();
-            return;
-        }
-        if (cardChoices != null && pendingConfirm != null && asking) {
-            cardChoices.repackNow(cardChoiceWidthGuess());
-        }
-        if (expanded) {
-            placePanel(); // compact's chat heads are for portrait only
-            applyExpandedParams();
-            fitKeyboard();
-        } else {
-            applyCollapsedParams();
-        }
+        appliedOrientation = axisOrientation(sc);
+        appliedFontScale = currentFontScale(null);
+        appliedDensityDpi = currentDensityDpi(null);
+        appliedMayaScale = MayaLook.style(svc).scale;
+    }
+
+    /** Rotation, screen size or font changed: lay out or restyle the bubble immediately for the next layout pass. */
+    void onConfigurationChanged() {
+        onConfigurationChanged(null);
+    }
+
+    void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        if (root == null || removed) return;
+        syncConfiguration(newConfig);
+    }
+
+    private void syncConfiguration(android.content.res.Configuration newConfig) {
+        if (root == null || removed || syncingConfig) return;
+        syncingConfig = true;
         try {
-            wm.updateViewLayout(root, lp);
-        } catch (Exception ignored) {
-        }
-        updateThumb();
-        if (expanded) {
-            fitPanelHeight();
-            if (cardShell != null) {
-                cardShell.recheckCap();
-                root.post(cardShell::sync);
+            if (newConfig != null) {
+                int ori = newConfig.orientation;
+                if ((ori == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                        || ori == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+                        && ori != appliedOrientation) {
+                    pendingOrientation = ori;
+                }
             }
-            if (!cardShownHere()) scrollToEnd();
+            Rect real = realDisplayBounds();
+            Rect wmBounds = new Rect(wm.getCurrentWindowMetrics().getBounds());
+            if (pendingOrientation != android.content.res.Configuration.ORIENTATION_UNDEFINED) {
+                int liveOri = axisOrientation(real != null ? real : wmBounds);
+                if (liveOri == pendingOrientation) {
+                    pendingOrientation = android.content.res.Configuration.ORIENTATION_UNDEFINED;
+                }
+            }
+            Rect us = usable();
+            Rect sc = screen();
+            float fs = currentFontScale(newConfig);
+            int dpi = currentDensityDpi(newConfig);
+            float mayaScale = MayaLook.style(svc).scale;
+            boolean styleChanged = themeDirty
+                    || Float.compare(fs, appliedFontScale) != 0
+                    || dpi != appliedDensityDpi
+                    || Float.compare(mayaScale, appliedMayaScale) != 0;
+            boolean boundsChanged = !us.equals(appliedUsable) || !sc.equals(appliedScreen);
+            if (!styleChanged && !boundsChanged) return;
+            appliedUsable.set(us);
+            appliedScreen.set(sc);
+            appliedOrientation = axisOrientation(sc);
+            appliedFontScale = fs;
+            appliedDensityDpi = dpi;
+            appliedMayaScale = mayaScale;
+            if (boundsChanged) {
+                imeTop = 0;
+                imeFloating = false;
+                keyboardDue = 0;
+                root.removeCallbacks(keyboardLate);
+                if (controlStrip != null) controlStrip.onRotated();
+            }
+            if (styleChanged) {
+                refreshUiCtx(newConfig, fs, dpi);
+                restyle();
+                return;
+            }
+            if (cardChoices != null && pendingConfirm != null && asking) {
+                cardChoices.repackNow(cardChoiceWidthGuess());
+            }
+            if (expanded) {
+                placePanel(); // compact's chat heads are for portrait only
+                applyExpandedParams();
+                fitKeyboard();
+            } else {
+                applyCollapsedParams();
+            }
+            try {
+                wm.updateViewLayout(root, lp);
+            } catch (Exception ignored) {
+            }
+            updateThumb();
+            if (expanded) {
+                fitPanelHeight();
+                if (cardShell != null) {
+                    cardShell.recheckCap();
+                    root.post(cardShell::sync);
+                }
+                if (!cardShownHere()) scrollToEnd();
+            }
+        } finally {
+            syncingConfig = false;
         }
     }
 
@@ -1612,6 +1859,10 @@ final class Bubble implements ChatHub.Listener {
         // the panel's parts as they are now (folded, they aren't painted: some read files), its line's clock too
         refreshStatus();
         if (turnsStale) syncTurns();
+        if (showingList) {
+            checkBackground(true);
+            renderSessionListNow(false);
+        }
         placePanel();
         // with Back/Home/Recents buttons the keyboard would cover them (it's layered above Maya's overlay, so
         // above the navigation bar): open it only when the text field is tapped
@@ -1665,6 +1916,7 @@ final class Bubble implements ChatHub.Listener {
         expanded = false;
         cardFold.collapsed();
         closeMessageMenu();
+        cancelSessionListRefresh();
         root.removeCallbacks(stripTick);
         svc.marks().setPanelOpen(false);
         updateViewing();
@@ -1680,20 +1932,23 @@ final class Bubble implements ChatHub.Listener {
         wm.updateViewLayout(root, lp);
         applyEnabled();
         popIn();
-        if (themeDirty) restyle();
+        if (themeDirty) syncConfiguration(null);
     }
 
     private boolean themeDirty;
 
     /** Appearance changed: rebuild the panel in place (preserving any open card or typed draft). */
     void applyTheme() {
+        applyTheme(null);
+    }
+
+    void applyTheme(android.content.res.Configuration newConfig) {
         themeDirty = true;
-        if (root != null && !removed) restyle();
+        if (root != null && !removed) syncConfiguration(newConfig);
     }
 
     private void restyle() {
         themeDirty = false;
-        snapshotAppliedConfig();
         st = MayaChatStyle.of(svc);
         // The mic's recording pauses (its words still coming land in the new box) and comes back in the new panel;
         // the old panel's own listening (its bar goes with it) ends; any other (a chat's, talk, a card's) goes on
@@ -1710,13 +1965,15 @@ final class Bubble implements ChatHub.Listener {
         quoting.set(quoted);
         if (manualMic.active()) manualMic.reshow();
         pill.setTextColor(st.text);
-        st.size(pill, winCtx, 13f);
+        st.size(pill, uiCtx(), 13f);
         pill.setTypeface(st.sans(svc, 500));
         pill.setBackground(rounded(st.bg, 18, st.accent, 1));
         if (thumb != null) thumb.restyle();
         renderedFor = null;
-        if (showingList) renderSessionList();
+        sessionRowCache.clear();
+        listRefresh.invalidate();
         renderCurrent();
+        if (showingList && expanded) renderSessionListNow(true);
         if (pendingConfirm != null && shownCard != null) {
             changing = wasChanging;
             paintShownCard(shownCard, wasChanging);
@@ -1730,6 +1987,10 @@ final class Bubble implements ChatHub.Listener {
             } catch (Exception ignored) {
             }
             fitPanelHeight();
+            if (cardShell != null) {
+                cardShell.recheckCap();
+                root.post(cardShell::sync);
+            }
         } else if (root != null) {
             applyCollapsedParams();
             try {
@@ -2978,9 +3239,11 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private void deleteChat(Sessions.Session ses) {
+        sessionRowCache.remove(ses.id);
+        listRefresh.invalidate();
         hub.delete(ses);
         renderCurrent();
-        if (showingList) renderSessionList();
+        if (showingList && expanded) renderSessionListNow(true);
     }
 
     /** Whether the waiting card belongs in the panel view showing right now (never over New chat, lists or another chat). */
@@ -3050,6 +3313,10 @@ final class Bubble implements ChatHub.Listener {
      */
     private void paintStateBox() {
         if (stateBox == null) return;
+        if (showingList || cardOnly) {
+            stateScroll.setVisibility(View.GONE);
+            return;
+        }
         Sessions.Session ses = sessions.current;
         boolean recheck = Triggers.canRecheck(svc, ses);
         String key = stateBoxKey(ses, recheck, Auto.applies(svc, ses));
@@ -3080,12 +3347,14 @@ final class Bubble implements ChatHub.Listener {
 
     private void showModelPicker() {
         hideKeyboard();
+        boolean wasShowing = showingList;
         showingList = true;
         picking = false;
         pickingModel = true;
-        renderSessionList();
+        if (!wasShowing) checkBackground(true);
         showListMode();
         updateViewing();
+        renderSessionListNow(true);
         updateHeader();
     }
 
@@ -3151,7 +3420,10 @@ final class Bubble implements ChatHub.Listener {
             sessionList.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         Models.refresh(svc, () -> { // a service's list changed meanwhile: the picker again, with it
-            if (pickingModel) renderSessionList();
+            if (pickingModel) {
+                listRefresh.invalidate();
+                scheduleSessionListRefresh();
+            }
         });
         java.util.List<String[]> options = Models.options(ses.backend, true);
         Ui.Rows rows = new Ui.Rows(svc, sessionList, options.size(), 0);
@@ -3217,52 +3489,132 @@ final class Bubble implements ChatHub.Listener {
             updateHeader();
             return;
         }
+        boolean wasShowing = showingList;
         showingList = true;
         pickingModel = false;
         picking = true;
         pickDev = Prefs.devMode(svc);
-        renderSessionList();
+        if (!wasShowing) checkBackground(true);
         showListMode();
         updateViewing();
+        renderSessionListNow(true);
         updateHeader();
     }
 
     // ------------------------------------------------------------ sessions
 
     private void toggleSessionList() {
+        boolean wasShowing = showingList;
         showingList = !showingList || picking || pickingModel;
         picking = false;
         pickingModel = false;
-        if (showingList) {
-            hideKeyboard();
-            renderSessionList();
-        }
+        if (showingList) hideKeyboard();
+        if (showingList && !wasShowing) checkBackground(true);
         showListMode();
         updateViewing();
+        if (showingList) renderSessionListNow(false);
+        else cancelSessionListRefresh();
         updateHeader();
     }
 
-    private void renderSessionList() {
-        sessionList.removeAllViews();
+    private void cancelSessionListRefresh() {
+        if (root != null) root.removeCallbacks(sessionListTick);
+        listRefresh.cancel();
+    }
+
+    private void scheduleSessionListRefresh() {
+        long delay = listRefresh.scheduleDelay(SystemClock.uptimeMillis(), expanded && showingList && !removed);
+        if (delay < 0L || root == null) return;
+        root.removeCallbacks(sessionListTick);
+        if (delay == 0L) root.post(sessionListTick);
+        else root.postDelayed(sessionListTick, delay);
+    }
+
+    private String lastMessagePreview(Sessions.Session ses) {
+        if (ses.running) return "";
+        for (int i = ses.messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg m = ses.messages.get(i);
+            if ((m.kind == Kind.MAYA || m.kind == Kind.USER) && !m.preview().isEmpty()) {
+                return (m.kind == Kind.USER ? "U:" : "M:") + m.preview();
+            }
+        }
+        return "";
+    }
+
+    private void renderSessionListNow(boolean force) {
+        cancelSessionListRefresh();
+        if (sessionList == null) return;
+        long now = SystemClock.uptimeMillis();
         if (pickingModel) {
+            Sessions.Session cur = sessions.current;
+            String key = "model|" + (cur == null ? "" : cur.id + "|" + cur.backend + "|" + cur.model
+                    + "|" + cur.effort + "|" + cur.auto);
+            if (!listRefresh.shouldDraw(key, force, now)) return;
+            sessionList.removeAllViews();
             renderModelPicker();
             return;
         }
         if (picking) {
+            StringBuilder kb = new StringBuilder("new|").append(pickDev).append('|').append(linuxInstalled)
+                    .append('|').append(Prefs.backend(svc));
+            for (Account acc : Account.ALL) kb.append('|').append(Prefs.agentState(svc, acc.agent));
+            if (!listRefresh.shouldDraw(kb.toString(), force, now)) return;
+            sessionList.removeAllViews();
             renderNewChat();
             return;
         }
         // the Chats tab's order: working, pinned, then recent ones (only 30 of those: there's no limit on chats). A
-        // chat a card waits in that isn't listed goes on top, as the panel has no Waiting section.
-        MainActivity.ChatLists lists = new MainActivity.ChatLists(sessions, this);
+        // chat a card waits in that isn't listed goes on top, as the panel has no Waiting section. Drafts come from
+        // the last background load so drawing never reads SharedPreferences on the main thread.
+        MainActivity.ChatLists lists = new MainActivity.ChatLists(sessions, this, listDrafts);
         java.util.List<Sessions.Session> list = new java.util.ArrayList<>(lists.working);
         list.addAll(lists.pinned);
         list.addAll(lists.recent.subList(0, Math.min(30, lists.recent.size())));
         java.util.List<Sessions.Session> waiting = new java.util.ArrayList<>();
         for (Sessions.Session s : sessions.all) if (s.parent.isEmpty() && waitingIn(s) && !list.contains(s)) waiting.add(s);
         list.addAll(0, waiting);
-        for (final Sessions.Session ses : list) sessionList.addView(chatRow(ses), new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        java.util.List<String> ids = new java.util.ArrayList<>(list.size());
+        java.util.List<String> sigs = new java.util.ArrayList<>(list.size());
+        for (Sessions.Session ses : list) {
+            ids.add(ses.id);
+            sigs.add(chatRowSignature(System.identityHashCode(ses), ses.label(), ses.pinned, ses.archived,
+                    ses.schedule != null, ses.unread, ses.running, ses.updated, MainActivity.ago(ses.updated),
+                    ses.backend, Models.shownModel(ses), ses.status, waitingIn(ses), ses.messages.size(),
+                    lastMessagePreview(ses)) + "|" + draftSignature(listDrafts.get(ses.id)));
+        }
+        String key = chatListKey(ids, sigs);
+        if (!listRefresh.shouldDraw(key, force, now)) return;
+        java.util.Set<String> used = new java.util.HashSet<>(list.size());
+        java.util.List<View> rows = new java.util.ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            Sessions.Session ses = list.get(i);
+            String sig = sigs.get(i);
+            used.add(ses.id);
+            Object[] had = sessionRowCache.get(ses.id);
+            View row;
+            if (had != null && sig.equals(had[0])) {
+                row = (View) had[1];
+            } else {
+                row = chatRow(ses);
+                sessionRowCache.put(ses.id, new Object[]{sig, row});
+            }
+            rows.add(row);
+        }
+        sessionRowCache.keySet().retainAll(used);
+        boolean sameOrder = sessionList.getChildCount() == rows.size();
+        for (int i = 0; sameOrder && i < rows.size(); i++) {
+            if (sessionList.getChildAt(i) != rows.get(i)) sameOrder = false;
+        }
+        if (!sameOrder) {
+            sessionList.removeAllViews();
+            for (View row : rows) {
+                if (row.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) row.getParent()).removeView(row);
+                }
+                sessionList.addView(row, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+        }
     }
 
     /** A chat as the app's Chats tab shows it: agent tile, then the tab's own row text (MainActivity.chatColumn). */
@@ -3270,7 +3622,7 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout r = listRow();
         r.setPaddingRelative(dp(8), dp(12), dp(8), dp(12));
         r.addView(st.agentTile(svc, ses.backend));
-        r.addView(chatColumn(ses), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        r.addView(chatColumn(ses, listDrafts.get(ses.id)), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         r.setOnClickListener(v -> {
             hub.select(ses);
             showingList = false;
@@ -3279,11 +3631,13 @@ final class Bubble implements ChatHub.Listener {
         // long-press to delete, as in the app (asked right in the row: the bubble can't show a dialog)
         r.setOnLongClickListener(v -> {
             vibrate(20);
+            sessionRowCache.remove(ses.id);
+            listRefresh.invalidate();
             r.removeAllViews();
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.addView(st.text(svc, svc.getString(R.string.bubble_delete_chat), 15f, 400, st.text), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             Button cancel = actionButton(svc.getString(android.R.string.cancel), st.card);
-            cancel.setOnClickListener(x -> renderSessionList());
+            cancel.setOnClickListener(x -> renderSessionListNow(true));
             r.addView(cancel);
             Button del = actionButton(svc.getString(R.string.bubble_delete), st.errSoft);
             del.setTextColor(st.err);
@@ -3299,13 +3653,13 @@ final class Bubble implements ChatHub.Listener {
     }
 
     /** A chat row's text in Maya's bubble palette (same order and words as the app's Chats tab). */
-    private LinearLayout chatColumn(Sessions.Session ses) {
+    private LinearLayout chatColumn(Sessions.Session ses, ChatActivity.Draft draft) {
         LinearLayout col = new LinearLayout(svc);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPaddingRelative(dp(14), 0, 0, 0);
         LinearLayout first = new LinearLayout(svc);
         first.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.single(st.title(svc, ses.label(), 15f));
+        TextView title = Ui.single(st.title(uiCtx(), MainActivity.chatRowTitle(ses, draft), 15f));
         first.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         if (ses.pinned && !ses.archived) {
             ImageView pin = Ui.icon(svc, R.drawable.ms_push_pin, st.muted, 14);
@@ -3321,7 +3675,7 @@ final class Bubble implements ChatHub.Listener {
             cp.setMarginStart(dp(8));
             first.addView(clock, cp);
         }
-        TextView time = st.monoText(svc, MainActivity.ago(ses.updated), 12f, st.muted);
+        TextView time = st.monoText(uiCtx(), MainActivity.ago(ses.updated), 12f, st.muted);
         time.setPaddingRelative(dp(8), 0, 0, 0);
         first.addView(time);
         if (ses.unread) {
@@ -3331,7 +3685,7 @@ final class Bubble implements ChatHub.Listener {
         }
         col.addView(first, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView meta = Ui.single(st.text(svc, "", 12f, 400, st.text2));
+        TextView meta = Ui.single(st.text(uiCtx(), "", 12f, 400, st.text2));
         android.text.SpannableStringBuilder mb = new android.text.SpannableStringBuilder(Account.nameOf(ses.backend) + " · ");
         int ms = mb.length();
         mb.append(Models.shownModel(ses).toLowerCase(Ui.locale(svc)));
@@ -3340,23 +3694,27 @@ final class Bubble implements ChatHub.Listener {
         meta.setPaddingRelative(0, dp(2), 0, 0);
         col.addView(meta);
         if (ses.running) {
-            TextView s = Ui.single(st.monoText(svc, waitingIn(ses) ? svc.getString(R.string.main_chat_waiting)
+            TextView s = Ui.single(st.monoText(uiCtx(), waitingIn(ses) ? svc.getString(R.string.main_chat_waiting)
                     : ses.status.isEmpty() ? svc.getString(R.string.main_chat_working) : ses.status, 12f, st.accentText));
             s.setPaddingRelative(0, dp(4), 0, dp(6));
             col.addView(s);
             col.addView(thinBar());
         } else {
             String last = "";
-            for (int i = ses.messages.size() - 1; i >= 0; i--) {
-                Sessions.Msg m = ses.messages.get(i);
-                if ((m.kind == Kind.MAYA || m.kind == Kind.USER) && !m.preview().isEmpty()) {
-                    String preview = Ui.linkText(m.preview()).replace('\n', ' ');
-                    last = m.kind == Kind.USER ? svc.getString(R.string.main_chat_last_you, preview) : preview;
-                    break;
+            if (MainActivity.showsKeptDraft(ses, draft)) {
+                last = MainActivity.draftLine(svc, draft);
+            } else {
+                for (int i = ses.messages.size() - 1; i >= 0; i--) {
+                    Sessions.Msg m = ses.messages.get(i);
+                    if ((m.kind == Kind.MAYA || m.kind == Kind.USER) && !m.preview().isEmpty()) {
+                        String preview = Ui.linkText(m.preview()).replace('\n', ' ');
+                        last = m.kind == Kind.USER ? svc.getString(R.string.main_chat_last_you, preview) : preview;
+                        break;
+                    }
                 }
             }
             if (!last.isEmpty()) {
-                TextView l = st.text(svc, last, 14f, 400, st.text2);
+                TextView l = st.text(uiCtx(), last, 14f, 400, st.text2);
                 l.setLineSpacing(0, 1.1f);
                 l.setMaxLines(2);
                 l.setEllipsize(TextUtils.TruncateAt.END);
@@ -3383,7 +3741,8 @@ final class Bubble implements ChatHub.Listener {
                 svc.getString(R.string.chat_linux_tools_info), pickDev, on -> pickDev = on);
         sw.setPaddingRelative(dp(8), dp(4), dp(8), dp(12));
         sessionList.addView(sw, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        final String autoAgent = Auto.firstAgent(svc);
+        final boolean hasLinux = linuxInstalled;
+        final String autoAgent = hasLinux ? Auto.firstAgent(svc) : null;
         if (autoAgent != null) { // Auto (issue #32): free agents, one after the other
             LinearLayout r = listRow();
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -3411,7 +3770,9 @@ final class Bubble implements ChatHub.Listener {
         }
         String def = Prefs.backend(svc);
         for (Account acc : Account.ALL) {
-            boolean ready = SetupState.signedIn(svc, acc.agent);
+            String agentState = Prefs.agentState(svc, acc.agent);
+            boolean ready = hasLinux && "SIGNED_IN".equals(agentState);
+            boolean inst = hasLinux && agentState != null && !"NEED_INSTALL".equals(agentState);
             LinearLayout r = listRow();
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPaddingRelative(dp(8), dp(12), dp(8), dp(12));
@@ -3437,7 +3798,7 @@ final class Bubble implements ChatHub.Listener {
                 tr.addView(st.freeTag(svc), tp);
             }
             t.addView(tr);
-            t.addView(st.text(svc, ready ? acc.tagline() : svc.getString(SetupState.installed(svc, acc.agent)
+            t.addView(st.text(svc, ready ? acc.tagline() : svc.getString(inst
                     ? R.string.bubble_agent_not_signed_in : R.string.bubble_agent_not_installed), 13f, 400, st.text2));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             r.addView(Ui.icon(svc, R.drawable.ms_chevron_right, st.muted, 22));
@@ -3595,7 +3956,7 @@ final class Bubble implements ChatHub.Listener {
         }
         linuxTag.setVisibility(showingList ? View.GONE : View.VISIBLE);
         st.paintLinuxChip(svc, linuxTag, ses.dev);
-        bgChip.setVisibility(!showingList && Linux.installed(svc) ? View.VISIBLE : View.GONE);
+        bgChip.setVisibility(!showingList && linuxInstalled ? View.VISIBLE : View.GONE);
         approvals.setVisibility(!showingList && hub.approvalsEditable(ses) ? View.VISIBLE : View.GONE);
         st.paintApprovals(svc, approvals, ses.approvals);
         paintBackgroundChip();
@@ -3698,7 +4059,7 @@ final class Bubble implements ChatHub.Listener {
         // (a step's result, picture or cross come after its row; the turn folds once the run is over: while the
         // chats list shows too, so the chat is as it is when the user goes back to it)
         syncTurns();
-        if (showingList) renderSessionList();
+        if (showingList) scheduleSessionListRefresh();
         else if (expanded && renderedFor != null) restoreUnsent(renderedFor);
         syncCountdown();
     }
@@ -4966,7 +5327,7 @@ final class Bubble implements ChatHub.Listener {
                     root.postDelayed(bgHide, BG_PILL_MS - (t - bgAt) + 50);
                 }
             } else bgShown = null;
-            st.size(pill, winCtx, small ? 11f : 13f);
+            st.size(pill, uiCtx(), small ? 11f : 13f);
             pill.setPaddingRelative(dp(small ? 9 : 12), dp(small ? 4 : 8), dp(small ? 9 : 12), dp(small ? 4 : 8));
             pill.setMaxWidth(dp(small ? 170 : 250));
             pill.setMaxLines(small ? 1 : 2);
@@ -5923,10 +6284,12 @@ final class Bubble implements ChatHub.Listener {
      * with in a box over it. As wide as the panel lets it (the panel isn't measured while folded).
      */
     private View userBubble(String text) {
-        return st.userBubble(svc, text, 0, this::collapse, tv -> {
+        View v = st.userBubble(svc, text, 0, this::collapse, tv -> {
+            st.size(tv, uiCtx(), 17f);
             Ui.linkifyForService(tv, this::collapse);
             tv.setLinkTextColor(st.accentText);
         });
+        return v;
     }
 
     /**
@@ -5995,7 +6358,7 @@ final class Bubble implements ChatHub.Listener {
 
     /** A reply's text (or the text between its tables): Markdown, links tappable, a long press copies it. */
     private TextView replyText(String text) {
-        TextView tv = st.text(svc, text, 15f, 400, st.text);
+        TextView tv = st.text(uiCtx(), text, 15f, 400, st.text);
         CharSequence md = Ui.markdown(text, this::collapse, st); // **bold**, lists, `code`, [text](url) as a link…
         tv.setText(md);
         tv.setLineSpacing(0, 1.25f);
@@ -6122,17 +6485,27 @@ final class Bubble implements ChatHub.Listener {
     private LinearLayout approvals;
     /** -1 not asked yet, 0 not set up, 1 paired but its helper isn't running, 2 connected (as in ChatActivity). */
     private volatile int bgState = -1;
-    private long bgCheckedAt;
+    private volatile boolean linuxInstalled;
+    private volatile boolean linuxChecked;
 
     private void checkBackground(boolean now) {
-        long t = SystemClock.elapsedRealtime();
-        if (!now && t - bgCheckedAt < 4000) return;
-        bgCheckedAt = t;
+        final long seq = bgCheck.start(SystemClock.elapsedRealtime(), now);
+        if (seq == 0L) return;
         new Thread(() -> {
+            boolean hasLinux = Linux.installed(svc);
             int st = !Background.setUp(svc) ? 0 : Background.alive(svc) ? 2 : 1;
+            java.util.Map<String, ChatActivity.Draft> drafts = ChatActivity.keptDrafts();
             svc.runOnMain(() -> {
+                if (!bgCheck.apply(seq)) return; // a newer load already landed
+                boolean linuxChanged = !linuxChecked || linuxInstalled != hasLinux;
+                linuxInstalled = hasLinux;
+                linuxChecked = true;
                 bgState = st;
+                if (bgChip != null) bgChip.setVisibility(!showingList && linuxInstalled ? View.VISIBLE : View.GONE);
                 paintBackgroundChip();
+                boolean draftsChanged = !sameDrafts(listDrafts, drafts);
+                listDrafts = drafts;
+                if (expanded && showingList && (draftsChanged || linuxChanged && picking)) scheduleSessionListRefresh();
             });
         }).start();
     }
@@ -6210,7 +6583,7 @@ final class Bubble implements ChatHub.Listener {
         b.setText(label);
         b.setAllCaps(false);
         b.setTextColor(st.muted);
-        st.size(b, winCtx, 13f);
+        st.size(b, uiCtx(), 13f);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setMinHeight(0);
@@ -6231,7 +6604,7 @@ final class Bubble implements ChatHub.Listener {
         b.setAllCaps(false);
         b.setTextColor(st.text);
         b.setTypeface(st.sans(svc, 600));
-        st.size(b, winCtx, 16f);
+        st.size(b, uiCtx(), 16f);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
         b.setPaddingRelative(dp(16), dp(10), dp(16), dp(10));
@@ -6273,8 +6646,9 @@ final class Bubble implements ChatHub.Listener {
     private Rect screen() {
         Rect b = new Rect(wm.getCurrentWindowMetrics().getBounds());
         Rect real = realDisplayBounds();
-        if (real != null && (b.width() != real.width() || b.height() != real.height())) return real;
-        return b;
+        int[] sz = resolveScreenSize(b.width(), b.height(),
+                real == null ? 0 : real.width(), real == null ? 0 : real.height(), pendingOrientation);
+        return new Rect(0, 0, sz[0], sz[1]);
     }
 
     /** Navigation with Back/Home/Recents buttons (3- or 2-button), not gestures: the bar is a full button row. */
@@ -6291,30 +6665,13 @@ final class Bubble implements ChatHub.Listener {
         android.graphics.Insets in = m.getWindowInsets().getInsetsIgnoringVisibility(
                 android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
         Rect real = realDisplayBounds();
-        if (real != null && (b.width() != real.width() || b.height() != real.height())) {
-            Rect r = new Rect(real);
-            boolean sameAxis = (b.width() > b.height()) == (real.width() > real.height());
-            if (sameAxis) {
-                r.left += in.left;
-                r.top += in.top;
-                r.right -= in.right;
-                r.bottom -= in.bottom;
-            } else {
-                r.top += dp(24);
-                r.bottom -= dp(24);
-            }
-            return r;
-        }
-        Rect r = new Rect(b);
-        r.left += in.left;
-        r.top += in.top;
-        r.right -= in.right;
-        r.bottom -= in.bottom;
-        return r;
+        int[] u = resolveUsableRect(b.width(), b.height(), in.left, in.top, in.right, in.bottom,
+                real == null ? 0 : real.width(), real == null ? 0 : real.height(), pendingOrientation, dp(24));
+        return new Rect(u[0], u[1], u[2], u[3]);
     }
 
     private int dp(int v) {
-        return Math.round(v * winCtx.getResources().getDisplayMetrics().density);
+        return Math.round(v * uiCtx().getResources().getDisplayMetrics().density);
     }
 
     private static String clip(String s, int n) {

@@ -557,7 +557,7 @@ final class DirectRules {
     private static String past(SendRules.Channel ch, Went earlier) {
         if (earlier == null || ch == SendRules.Channel.CALL) return "";
         return " About the earlier try of the same text: " + (earlier == Went.OUT ? "it was sent."
-                : earlier == Went.FAILED ? "it was not sent." : "Maya can't tell whether it went out.");
+                : earlier == Went.FAILED ? "it was not sent." : "Maya can't tell whether it went out; it may have gone out.");
     }
 
     private static String words(SendRules.Channel ch, String words) {
@@ -585,7 +585,7 @@ final class DirectRules {
         if (ch == SendRules.Channel.CALL) {
             return w == Went.OUT ? "The phone was asked to place the call. Maya can't tell whether anyone answers."
                     : w == Went.FAILED ? "Not called: the phone couldn't place the call. Don't try again by yourself; tell the user."
-                    : "Maya can't tell whether the call was placed. Don't call again; tell the user to look at the phone.";
+                    : "The call may have been placed. Don't call again by yourself; tell the user to look at the phone.";
         }
         if (w == Went.NOT_TAKEN) {
             return "Not sent: the mobile network didn't take it. Don't send it again by yourself: tell the user just that, and offer to "
@@ -593,7 +593,7 @@ final class DirectRules {
         }
         return w == Went.OUT ? "Sent. (Maya can't tell whether it has arrived.)"
                 : w == Went.FAILED ? "Not sent: the phone couldn't send the text, and nothing went out. Don't try again by yourself; tell the user."
-                : "Maya can't tell whether the text went out, or only a part of it did. Don't send it again; tell the user to look in their Messages app.";
+                : "The text may have been sent, or only a part of it did. Don't send it again by yourself; tell the user to look in their Messages app.";
     }
 
     /** Are the parts, put together again, the approved words? */
