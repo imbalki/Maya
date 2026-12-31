@@ -1903,8 +1903,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 return null;
             }, card, say);
             if (!over.get() || !UNANSWERED.equals(a.text)) {
+                if (AskRules.SKIPPED_NO_FALLBACK.equals(a.text)) {
+                    Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
+                    return AskRules.skippedReply(fallback);
+                }
                 Tools.recordPhoneScreenTap(a, options);
-                return a.text; // (answered, or closed, before the gate closed)
+                return a.text; // (answered, or stopped, before the gate closed)
             }
             Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
             return "NO ANSWER in " + AskRules.NO_ANSWER_MS / 1000 + " seconds: go on with \u201c" + fallback + "\u201d and tell the "
@@ -2006,8 +2010,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (answer.get() == null) {
             String stopped = key == null ? null : Background.outsideStopped(key);
             if (stopped != null) return new QuestionAnswer(stopped, CardAnswer.Origin.UNKNOWN); // the user's Stop on the whole session closed it
-            return new QuestionAnswer("NO ANSWER: the user closed the question. Don't guess; stop and ask what they want.",
-                    CardAnswer.Origin.UNKNOWN);
+            return new QuestionAnswer(AskRules.SKIPPED_NO_FALLBACK, CardAnswer.Origin.UNKNOWN);
         }
         String then = usedScreen ? " The user may have changed the screen meanwhile: call read_screen before going on." : "";
         return new QuestionAnswer((Boolean.TRUE.equals(picked.get())

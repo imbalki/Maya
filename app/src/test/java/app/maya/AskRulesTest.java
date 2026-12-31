@@ -116,4 +116,42 @@ public class AskRulesTest {
         assertTrue(svc.contains("\"caller gone\"") && svc.contains("\"step done\"") && svc.contains("\"time up\""));
         assertTrue(svc.contains("\"question closed: \" + why[0] + \", waited \" + waitedSec + \"s\""));
     }
+
+    @Test
+    public void skippedQuestionReplyHandlesFallbackLookUpSafetyApprovalAndStop() throws Exception {
+        String withFallback = AskRules.skippedReply("Show all");
+        assertTrue(withFallback.startsWith("NO ANSWER:"));
+        assertTrue(withFallback.contains("skipped"));
+        assertTrue(withFallback.contains("\u201cShow all\u201d"));
+        assertTrue(withFallback.contains("do not ask it again"));
+        assertTrue(withFallback.contains("not an approval"));
+
+        String plain = AskRules.skippedReply(null);
+        assertEquals(AskRules.SKIPPED_NO_FALLBACK, plain);
+        assertEquals(plain, AskRules.skippedReply("   "));
+        assertTrue(plain.startsWith("NO ANSWER:"));
+        assertTrue(plain.contains("skipped"));
+        assertTrue(plain.contains("look-up (size, type, storage)"));
+        assertTrue(plain.contains("go on with Any"));
+        assertTrue(plain.contains("which variant each price is for"));
+        assertTrue(plain.contains("do not ask it again"));
+        assertTrue(plain.contains("paying, ordering, deleting, sending, calling, signing in or a setting"));
+        assertTrue(plain.contains("stop and do not do it"));
+        assertTrue(plain.contains("never an approval"));
+
+        String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
+        String card = svc.substring(svc.indexOf("private String card(String text"), svc.indexOf("static final class QuestionAnswer"));
+        assertFalse("approval path is untouched by skip rule", card.contains("SKIPPED_NO_FALLBACK") || card.contains("skippedReply"));
+        assertTrue("approval deny path intact", card.contains("DENIED by the user. Do not do it; ask what they want instead."));
+
+        String withFbFn = svc.substring(svc.indexOf("String askWithFallback("), svc.indexOf("QuestionAnswer askQuestionWithOrigin("));
+        assertTrue("askWithFallback uses skippedReply(fallback) when user skips",
+                withFbFn.contains("AskRules.SKIPPED_NO_FALLBACK.equals(a.text)")
+                        && withFbFn.contains("AskRules.skippedReply(fallback)"));
+
+        String askFn = svc.substring(svc.indexOf("private QuestionAnswer askQuestionWithOrigin("));
+        int stopAt = askFn.indexOf("Background.outsideStopped(key)");
+        int skipAt = askFn.indexOf("AskRules.SKIPPED_NO_FALLBACK");
+        assertTrue("Stop on outside session stays checked before skip", stopAt > 0 && skipAt > stopAt);
+    }
 }

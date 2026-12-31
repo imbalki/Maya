@@ -49,6 +49,22 @@ final class AskRules {
         return SCREEN_OPEN_YES.matcher(s).find();
     }
 
+    /** Returned when the user skips or closes a question without an {@code if_no_answer} fallback. */
+    static final String SKIPPED_NO_FALLBACK = "NO ANSWER: the user skipped the question. "
+            + "If this was only a choice for a look-up (size, type, storage), go on with Any and say which variant "
+            + "each price is for; do not ask it again. "
+            + "If it was about paying, ordering, deleting, sending, calling, signing in or a setting, stop and do not "
+            + "do it; a skip is never an approval.";
+
+    /** Reply returned when the user skips or closes a question card (with optional {@code if_no_answer} fallback). */
+    static String skippedReply(String fallback) {
+        if (fallback != null && !fallback.trim().isEmpty()) {
+            return "NO ANSWER: the user skipped the question. Go on with \u201c" + fallback.trim()
+                    + "\u201d and tell the user that you chose it; do not ask it again. This is not an approval of anything.";
+        }
+        return SKIPPED_NO_FALLBACK;
+    }
+
     /** May this question go on by itself with fallback? If not, it is shown all the same, and waits for the person. */
     static boolean mayGoOn(String question, List<String> options, String fallback, boolean step) {
         if (step || options == null || !options.contains(fallback) || acts(question)) return false;
