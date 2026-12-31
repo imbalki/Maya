@@ -296,6 +296,13 @@
     <string name="card_deny">मना करें</string>
     <string name="card_change">बदलें</string>
     <string name="card_approve">मंज़ूर करें</string>
+    <string name="card_otp_fill">%1$s से मिला कोड %2$s में भरें?</string>
+    <string name="card_otp_scam_warning">चेतावनी: यह वन-टाइम कोड लगता है। कोई भी असली व्यक्ति यह कोड नहीं माँगता — जिसे यह मिलेगा वह आपके खाते पर क़ब्ज़ा कर सकता है।</string>
+    <string name="card_otp_scam_picture">चेतावनी: इस तस्वीर में वन-टाइम कोड दिख रहा है। कोई भी असली व्यक्ति यह कोड नहीं माँगता — जिसे यह मिलेगा वह आपके खाते पर क़ब्ज़ा कर सकता है।</string>
+    <string name="card_otp_copy_only_bank">बैंक और पेमेंट ऐप में कोड सिर्फ़ कॉपी होता है।</string>
+    <string name="card_otp_copy_only_page">पेमेंट और कार्ड पेज पर कोड सिर्फ़ कॉपी होता है।</string>
+    <string name="card_otp_copy_only_msg">बैंक, पेमेंट, कार्ड, UPI, ट्रांसफ़र या PIN वाले कोड सिर्फ़ कॉपी होते हैं।</string>
+    <string name="card_otp_copy_only_unsure">माया पक्का नहीं कर सकी कि यह बैंक या पेमेंट स्क्रीन नहीं है, इसलिए कोड सिर्फ़ कॉपी होगा।</string>
     <string name="card_change_hint">क्या बदलना है?</string>
     <string name="card_answer_hint">आपका जवाब…</string>
 

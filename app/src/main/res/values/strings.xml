@@ -445,6 +445,17 @@
     <string name="card_keep_password">This picture shows a password. Anyone who can see your photos can see it.</string>
     <!-- Warning on the keep card when the screen is otherwise private (notification panel, password app). -->
     <string name="card_keep_private">This picture shows a private screen. Anyone who can see your photos can see it.</string>
+    <!-- One-time code fill card: %1$s = sender, %2$s = app or site getting the code. Never shows digits. -->
+    <string name="card_otp_fill">Fill in the code from %1$s into %2$s?</string>
+    <!-- Scam warning shown first on send cards when a message contains a one-time code. -->
+    <string name="card_otp_scam_warning">Warning: this looks like a one-time code. Nobody genuine asks for it — whoever gets it can take over your account.</string>
+    <!-- Scam warning shown first on send cards when an attached screenshot shows a one-time code. -->
+    <string name="card_otp_scam_picture">Warning: this picture shows a one-time code. Nobody genuine asks for it — whoever gets it can take over your account.</string>
+    <!-- One-line copy-only reasons for bank/payment/unsure screens. -->
+    <string name="card_otp_copy_only_bank">Bank and payment apps stay copy-only.</string>
+    <string name="card_otp_copy_only_page">Payment and card pages stay copy-only.</string>
+    <string name="card_otp_copy_only_msg">Bank, payment, card, UPI, transfer or PIN codes stay copy-only.</string>
+    <string name="card_otp_copy_only_unsure">Maya isn\'t sure this isn\'t a bank or payment screen, so it stays copy-only.</string>
     <!-- Hint in the text field after tapping Change. -->
     <string name="card_change_hint">What should change?</string>
     <!-- Hint in the text field when typing an answer to a question. -->
