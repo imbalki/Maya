@@ -147,6 +147,7 @@ final class BrowserTools {
             case "browser_scroll": return text(scroll(key, "up".equals(a.optString("direction"))));
             case "browser_screenshot": return screenshot(key);
             case "browser_back": {
+                SignInGuard.forgetFlow(browserRunKey());
                 if (!Browser.back(key)) return text("There's no previous page in this tab.");
                 String d = pendingDialog(key, false);
                 return text(d != null ? d : after(key, "Went back.", null));
@@ -256,14 +257,18 @@ final class BrowserTools {
         String[] before = Browser.page(key);
         String host = host(key);
         boolean approved = false;
-        String signIn = SignInGuard.guardBrowserClick(svc, before == null ? "" : before[0], host, label,
-                jsonStr(t, "own"), (jsonStr(t, "href") + " " + jsonStr(t, "form")).trim(),
-                t.optString("pageText", ""), t.optBoolean("passwordField"),
-                ChatHub.get(svc).currentRequest(), Triggers.ruleRun(McpServer.CALLER_CHAT.get()),
-                browserRunKey(), () -> browserSignInSnap(key, ref), APPROVED_CARD::set);
+        String runKey = browserRunKey();
+        String signIn = browserSignInGate(runKey,
+                SignInGuard.browserPress(false, false, before == null ? "" : before[0], host, t, label),
+                () -> browserLivePress(key, ref, false, null));
         if (signIn != null) {
             if (!signIn.isEmpty()) return signIn;
             approved = true;
+            if (APPROVED_CARD.get() != null) {
+                Object fresh = Browser.eval(key, "__maya.target(" + ref + ")");
+                if (!(fresh instanceof JSONObject) || ((JSONObject) fresh).optBoolean("missing")) return stale(ref);
+                t = (JSONObject) fresh;
+            }
         }
         String risky = riskyTap(t, before == null ? "" : before[0]);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
@@ -317,6 +322,17 @@ final class BrowserTools {
             }
         }
         if (dialog == null) Browser.settle(key, 10_000);
+        try {
+            Browser.eval(key, "__maya.clearUserTyped()");
+            if (SignInGuard.hasActiveFlow(runKey)) {
+                String[] nowPage = Browser.page(key);
+                String nowText = String.valueOf(Browser.eval(key,
+                        "document.body ? (document.body.innerText || '').slice(0, 2500) : ''"));
+                SignInGuard.afterPress(runKey, "browser", nowPage == null ? "" : nowPage[0],
+                        SignInGuard.splitLines(nowText));
+            }
+        } catch (Exception ignored) {
+        }
         return after(key, "Tapped [" + ref + "]" + (label.isEmpty() ? "" : " “" + label + "”") + "." + again, before)
                 + (dialog == null ? "" : "\n" + dialog);
     }
@@ -378,6 +394,11 @@ final class BrowserTools {
         JSONObject f = (JSONObject) Browser.eval(key, "__maya.focus(" + ref + ", " + append + ")");
         if (f.optBoolean("missing")) return stale(ref);
         if (f.optBoolean("select")) {
+            String[] before = Browser.page(key);
+            String selectBlock = browserSignInGate(browserRunKey(),
+                    SignInGuard.browserPress(true, true, before == null ? "" : before[0], host(key), f, ""),
+                    () -> browserLivePress(key, ref, true, f));
+            if (selectBlock != null && !selectBlock.isEmpty()) return selectBlock;
             JSONObject c = (JSONObject) Browser.eval(key, "__maya.choose(" + ref + ", " + JSONObject.quote(text) + ")");
             if (c.optBoolean("none")) return "No option of [" + ref + "] matches “" + text + "”. Call browser_read to see its options.";
             return "Picked “" + c.optString("chosen") + "” in [" + ref + "].";
@@ -403,16 +424,23 @@ final class BrowserTools {
         String result = (text.isEmpty() ? "Emptied" : "Typed " + text.length() + " characters into") + " [" + ref + "]"
                 + (f.optString("label").isEmpty() ? "" : " “" + f.optString("label") + "”") + ".";
         if (!submit) return result;
-        // Enter on a login page or a form with a password / autofilled password must go through SignInGuard
+        // Enter on a login page or a form with a password / autofilled password goes through the single SignInGuard gate
         String[] before = Browser.page(key);
-        String signInSubmit = SignInGuard.guardBrowserSubmit(svc, before == null ? "" : before[0], host(key),
-                f.optString("label", ""), f.optString("submitLabel", ""), text, f.optString("pageText", ""),
-                f.optBoolean("hasPasswordInForm"), f.optBoolean("passwordFilled"), f.optBoolean("search"),
-                ChatHub.get(svc).currentRequest(), Triggers.ruleRun(McpServer.CALLER_CHAT.get()),
-                browserRunKey(), () -> browserSubmitSnap(key, f.optString("label", "")), APPROVED_CARD::set);
+        Object liveField = Browser.eval(key, "__maya.target(" + ref + ")");
+        JSONObject live = liveField instanceof JSONObject && !((JSONObject) liveField).optBoolean("missing")
+                ? (JSONObject) liveField : f;
+        String fieldNow = live.has("fieldValue") ? live.optString("fieldValue", text) : text;
+        String signInSubmit = browserSignInGate(browserRunKey(),
+                SignInGuard.browserPress(true, false, before == null ? "" : before[0], host(key),
+                        mergeSubmitProps(f, live), fieldNow),
+                () -> browserLivePress(key, ref, true, f));
         if (signInSubmit != null) {
             if (!signInSubmit.isEmpty()) return result + " Not sent: " + signInSubmit;
             Browser.key(key, "Enter");
+            try {
+                Browser.eval(key, "__maya.clearUserTyped()");
+            } catch (Exception ignored) {
+            }
             Thread.sleep(500);
             String dialog = pendingDialog(key, true);
             if (dialog == null) Browser.settle(key, 10_000);
@@ -548,30 +576,38 @@ final class BrowserTools {
         return key != null && !key.isEmpty() ? key : McpServer.CALLER_CHAT.get();
     }
 
-    private SignInGuard.SignInSnap browserSignInSnap(String key, int ref) {
+    private static JSONObject mergeSubmitProps(JSONObject focusObj, JSONObject inspected) {
         try {
-            String[] page = Browser.page(key);
-            Object o = Browser.eval(key, "__maya.target(" + ref + ")");
-            if (page == null || !(o instanceof JSONObject) || ((JSONObject) o).optBoolean("missing")) {
-                return SignInGuard.SignInSnap.unreadable();
-            }
-            JSONObject t = (JSONObject) o;
-            String label = t.optString("label", "").trim();
-            return SignInGuard.snapFromScreen(true, "browser", page[0], label, jsonStr(t, "own"),
-                    label, SignInGuard.splitLines(t.optString("pageText", "")));
+            JSONObject out = new JSONObject(inspected.toString());
+            out.put("submitLabel", focusObj.optString("submitLabel", ""));
+            out.put("search", focusObj.optBoolean("search"));
+            return out;
         } catch (Exception e) {
-            return SignInGuard.SignInSnap.unreadable();
+            return focusObj;
         }
     }
 
-    private SignInGuard.SignInSnap browserSubmitSnap(String key, String fieldLabel) {
+    private String browserSignInGate(String runKey, SignInGuard.Press press,
+                                     java.util.function.Supplier<SignInGuard.Press> live) throws InterruptedException {
+        return SignInGuard.gate(svc, press, ChatHub.get(svc).currentRequest(),
+                Triggers.ruleRun(McpServer.CALLER_CHAT.get()), runKey, false, null, null, null, null, live,
+                APPROVED_CARD::set);
+    }
+
+    private SignInGuard.Press browserLivePress(String key, int ref, boolean submit, JSONObject focusObj) {
         try {
             String[] page = Browser.page(key);
-            if (page == null) return SignInGuard.SignInSnap.unreadable();
-            String pageText = String.valueOf(Browser.eval(key, "document.body ? document.body.innerText.slice(0, 2500) : ''"));
-            return SignInGuard.snapForSubmit(true, "browser", page[0], fieldLabel, SignInGuard.splitLines(pageText));
+            Object o = Browser.eval(key, "__maya.target(" + ref + ")");
+            if (page == null || !(o instanceof JSONObject)) return null;
+            JSONObject ins = (JSONObject) o;
+            if (ins.optBoolean("missing") || ins.optBoolean("disabled")
+                    || (!ins.isNull("covered") && !ins.optString("covered").isEmpty())) {
+                return null;
+            }
+            JSONObject props = submit && focusObj != null ? mergeSubmitProps(focusObj, ins) : ins;
+            return SignInGuard.browserPress(submit, false, page[0], host(key), props, ins.optString("fieldValue", ""));
         } catch (Exception e) {
-            return SignInGuard.SignInSnap.unreadable();
+            return null;
         }
     }
 
