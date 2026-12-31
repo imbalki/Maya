@@ -909,34 +909,46 @@ final class SearchWatch {
         return clean + "\n" + UNCONFIRMED;
     }
 
-    /** A URL's site name (host without www/m or its port), or "" for links that aren't a public web site. */
+    /** A URL's site name (parsed URI host without www/m/dl or port), or "" for links that aren't a public web site. */
     static String site(String url) {
         if (url == null) return "";
-        String u = url.trim().toLowerCase(Locale.ROOT);
-        int scheme = u.indexOf("://");
+        String u = url.trim();
+        if (u.isEmpty()) return "";
+        for (int i = 0; i < u.length(); i++) {
+            char c = u.charAt(i);
+            if (c <= 0x1F || c == 0x7F || Character.isWhitespace(c)) return "";
+        }
+        String low = u.toLowerCase(Locale.ROOT);
+        int scheme = low.indexOf("://");
+        String toParse;
         if (scheme >= 0) {
-            String s = u.substring(0, scheme);
+            String s = low.substring(0, scheme);
             if (!"http".equals(s) && !"https".equals(s)) return "";
-            u = u.substring(scheme + 3);
-        } else if (u.startsWith("mailto:") || u.startsWith("tel:") || u.startsWith("geo:") || u.startsWith("market:")
-                || u.startsWith("sms:") || u.startsWith("whatsapp:")) {
+            toParse = u;
+        } else {
+            int colon = low.indexOf(':'), slash = low.indexOf('/');
+            if (colon >= 0 && (slash < 0 || colon < slash)) {
+                String before = low.substring(0, colon);
+                if (!before.contains(".")) return ""; // mailto:, tel:, geo:, javascript:, etc.
+            }
+            toParse = "https://" + u;
+        }
+        java.net.URI uri;
+        try {
+            uri = new java.net.URI(ShopPage.escapeUriQueryPath(toParse));
+        } catch (Exception e) {
             return "";
         }
-        int at = u.indexOf('@');
-        if (at >= 0) u = u.substring(at + 1);
-        int end = u.length();
-        for (char c : new char[]{'/', '?', '#'}) {
-            int i = u.indexOf(c);
-            if (i >= 0 && i < end) end = i;
-        }
-        String h = u.substring(0, end);
-        int colon = h.indexOf(':');
-        if (colon >= 0) h = h.substring(0, colon);
+        if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty()) return "";
+        String h = uri.getHost();
+        if (h == null || h.isEmpty()) return "";
+        h = h.toLowerCase(Locale.ROOT);
         while (h.startsWith(".")) h = h.substring(1);
+        while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
         if (h.startsWith("www.")) h = h.substring(4);
         else if (h.startsWith("m.")) h = h.substring(2);
-        if (h.isEmpty() || !h.contains(".") || h.contains(" ") || h.contains("..")) return "";
-        if (h.matches("[0-9.]+")) return ""; // a bare IP address is not a shop or site name
+        else if (h.startsWith("dl.")) h = h.substring(3);
+        if (h.isEmpty() || !h.contains(".") || h.contains("..") || h.matches("[0-9.]+")) return "";
         if (SEARCH_HOST.matcher(h).matches()) return "";
         return h;
     }
