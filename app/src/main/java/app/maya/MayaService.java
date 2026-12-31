@@ -2012,7 +2012,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             if (stopped != null) return new QuestionAnswer(stopped, CardAnswer.Origin.UNKNOWN); // the user's Stop on the whole session closed it
             Boolean shopping = chat == null ? null : ChatHub.get(this).shoppingLookUpState(chat);
             String reply = AskRules.skippedReply(null, shopping, question, options, handsOn);
-            if (!AskRules.SKIPPED_STOP.equals(reply)) Guard.screenTaken();
+            Guard.screenTaken();
             return new QuestionAnswer(reply, CardAnswer.Origin.UNKNOWN);
         }
         String then = usedScreen ? " The user may have changed the screen meanwhile: call read_screen before going on." : "";

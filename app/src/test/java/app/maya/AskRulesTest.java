@@ -173,5 +173,13 @@ public class AskRulesTest {
         int skipAt = askFn.indexOf("AskRules.skippedReply(null, shopping");
         assertTrue("Stop on outside session stays checked before skip", stopAt > 0 && skipAt > stopAt);
         assertTrue("app checks shoppingLookUpState", askFn.contains("shoppingLookUpState(chat)"));
+
+        // Skipping a question must ALWAYS clear an earlier yes (Guard.screenTaken()), including with SKIPPED_STOP.
+        String skipBranch = askFn.substring(skipAt, askFn.indexOf("return new QuestionAnswer(reply", skipAt));
+        assertTrue("skip always calls Guard.screenTaken()", skipBranch.contains("Guard.screenTaken();"));
+        assertFalse("Guard.screenTaken() is not skipped on SKIPPED_STOP", skipBranch.contains("SKIPPED_STOP"));
+        Guard.approved("Send message to Sam");
+        Guard.screenTaken();
+        assertFalse("earlier yes cleared on skip", Guard.takeApproval(false));
     }
 }
