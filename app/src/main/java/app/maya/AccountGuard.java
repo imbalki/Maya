@@ -29,12 +29,14 @@ final class AccountGuard {
         final String site;
         final String siteName;
         final String address;
+        final boolean newAccount;
 
-        Grant(long grantedAt, String site, String siteName, String address) {
+        Grant(long grantedAt, String site, String siteName, String address, boolean newAccount) {
             this.grantedAt = grantedAt;
             this.site = site;
             this.siteName = siteName;
             this.address = address;
+            this.newAccount = newAccount;
         }
     }
 
@@ -85,10 +87,20 @@ final class AccountGuard {
             "(?i)[?&](?:email|mail|user|username)=[^&\\s]+.*?(?:password|passwd|pass)=[^&\\s]+"
                     + "|[?&](?:password|passwd|pass)=[^&\\s]+.*?(?:email|mail|user|username)=[^&\\s]+");
 
+    /** Summary of a confirm card that explicitly speaks of opening/creating a NEW account or signing up/registering.
+     *  Plain "sign in" / "log in" does NOT match: a sign-in yes must never count as a yes to creating a new account. */
+    private static final Pattern CONFIRM_NEW_ACCOUNT = Pattern.compile(
+            "(?iu)\\b(?:open(?:ing)?\\s+(?:an?|new|free)?\\s*account|create(?:ing)?\\s+(?:an?|new|free)?\\s*account|"
+                    + "make\\s+(?:an?|new)?\\s*account|sign(?:ing)?\\s*-?\\s*up|regist(?:er|ering|ration)|"
+                    + "new\\s+account\\s+(?:on|at|with))\\b");
+    /** CLI or HTTP command that explicitly creates a new account (signup/register/adduser/create-account). */
+    private static final Pattern CMD_SIGNUP = Pattern.compile(
+            "(?i)(?:\\b(?:signup|sign-up|register|registration|adduser|create[-_]?account)\\b)");
+
     /** Summary of a confirm card that explicitly speaks of opening/creating an account or signing up/logging in. */
     private static final Pattern CONFIRM_ACCOUNT = Pattern.compile(
-            "(?iu)\\b(?:open(?:ing)?\\s+an?\\s+account|create(?:ing)?\\s+(?:an?|new|free)?\\s*account|"
-                    + "make\\s+an?\\s+account|sign(?:ing)?\\s*-?\\s*up|regist(?:er|ering|ration)|"
+            "(?iu)\\b(?:open(?:ing)?\\s+(?:an?|new|free)?\\s*account|create(?:ing)?\\s+(?:an?|new|free)?\\s*account|"
+                    + "make\\s+(?:an?|new)?\\s*account|sign(?:ing)?\\s*-?\\s*up|regist(?:er|ering|ration)|"
                     + "log(?:ging)?\\s*-?\\s*in|sign(?:ing)?\\s*-?\\s*in|"
                     + "throwaway\\s+(?:e?mail|address)|temp(?:orary)?\\s+(?:e?mail|address)|"
                     + "account\\s+(?:on|at|with))\\b");
@@ -176,13 +188,27 @@ final class AccountGuard {
         return summary != null && CONFIRM_ACCOUNT.matcher(summary).find();
     }
 
+    /** True only when a confirm summary explicitly asks to open/create a NEW account (never plain sign-in). */
+    static boolean isNewAccountConfirmSummary(String summary) {
+        return summary != null && CONFIRM_NEW_ACCOUNT.matcher(summary).find();
+    }
+
     /**
      * True only when the confirm card explicitly says it opens/uses an account AND names both the site and the
-     * address (email or phone). A yes to publish or to use a site returns false.
+     * address (email or phone), and never a throwaway email address. A yes to publish or to use a site returns false.
      */
     static boolean grantsAccountOnce(String summary) {
+        String addr = extractCardAddress(summary);
         return isAccountConfirmSummary(summary)
-                && extractCardAddress(summary) != null
+                && addr != null && !isThrowawayMail(addr)
+                && extractCardSite(summary) != null;
+    }
+
+    /** True only when the confirm card explicitly approves creating a NEW account (naming site and non-throwaway address). */
+    static boolean grantsNewAccountOnce(String summary) {
+        String addr = extractCardAddress(summary);
+        return isNewAccountConfirmSummary(summary)
+                && addr != null && !isThrowawayMail(addr)
                 && extractCardSite(summary) != null;
     }
 
@@ -195,10 +221,10 @@ final class AccountGuard {
         if (runKey == null || runKey.isEmpty() || !isAccountConfirmSummary(summary)) return false;
         String site = extractCardSite(summary);
         String address = extractCardAddress(summary);
-        if (site == null || address == null) return false;
+        if (site == null || address == null || isThrowawayMail(address)) return false;
         String siteName = siteNameOf(site);
         if (siteName.length() < 2) return false;
-        ONE_SHOT.put(runKey, new Grant(nowMs, site, siteName, address));
+        ONE_SHOT.put(runKey, new Grant(nowMs, site, siteName, address, isNewAccountConfirmSummary(summary)));
         return true;
     }
 
@@ -337,6 +363,8 @@ final class AccountGuard {
         if (grant == null || command == null) return false;
         String cmd = command.trim();
         if (cmd.isEmpty()) return false;
+        if (isThrowawayMail(cmd)) return false;
+        if (CMD_SIGNUP.matcher(cmd).find() && !grant.newAccount) return false;
         Set<String> cmdAddrs = extractCommandAddresses(cmd);
         for (String addr : cmdAddrs) {
             if (!addr.equals(grant.address)) return false;
@@ -402,6 +430,29 @@ final class AccountGuard {
             if (e != null) return e;
         }
         return null;
+    }
+
+    /** All unique valid email addresses in an iterable of screen texts, preserving order (lowercase deduplicated). */
+    static java.util.List<String> findVisibleEmails(Iterable<String> texts) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (texts == null) return out;
+        for (String t : texts) {
+            if (t == null || t.isEmpty()) continue;
+            Matcher m = EMAIL_PAT.matcher(t);
+            while (m.find()) {
+                String e = m.group(1);
+                String low = e.toLowerCase(Locale.ROOT);
+                if (seen.add(low)) out.add(e);
+            }
+        }
+        return out;
+    }
+
+    /** Replaces email addresses in text so they never leak into logs or progress lines. */
+    static String redactEmails(String text) {
+        if (text == null || text.isEmpty()) return text;
+        return EMAIL_PAT.matcher(text).replaceAll("[account]");
     }
 
     /** One-card text for a Sign up / Create account / Register press: says it opens an account, where, and address if visible. */
