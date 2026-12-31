@@ -73,6 +73,58 @@ final class CardLayout {
         return Math.max(Math.min(Math.max(1, minInputHeight), avail), avail);
     }
 
+    /** True when the fixed siblings (header + composer) alone overflow availH (e.g. landscape with keyboard open). */
+    static boolean shouldCollapseHeader(int availH, int fixedHeight) {
+        return availH > 0 && fixedHeight > availH;
+    }
+
+    /** True when a docked card answer box and its Send row do not fit in room without collapsing the header first. */
+    static boolean shouldCollapseHeaderForDockedInput(int room, int cardChrome, int minInputH, int rowH, int inputChrome) {
+        return Math.max(0, cardChrome) + Math.max(0, minInputH) + Math.max(0, rowH) + Math.max(0, inputChrome)
+                > Math.max(0, room);
+    }
+
+    /** True when a waiting question card's minimum height (label + shrunk question + first answer row + sign) overflows room. */
+    static boolean shouldCollapseHeaderForCard(int room, int cardChrome, int minCardContentH) {
+        return minCardContentH > 0 && Math.max(0, cardChrome) + minCardContentH > Math.max(0, room);
+    }
+
+    /** Maximum pixel height for a chat composer's EditText so typed text and Send stay visible above a landscape keyboard. */
+    static int composerInputMaxHeight(int availH, int composerChrome, int minInputH) {
+        int avail = Math.max(0, availH) - Math.max(0, composerChrome);
+        if (avail <= 0) return Math.max(1, minInputH);
+        return Math.max(Math.min(Math.max(1, minInputH), avail), avail);
+    }
+
+    /** Strip height reserved below the card scroller for "More below" while scrolling, so it never covers buttons. */
+    static int moreBelowHeight(boolean willScroll, int moreH, int window) {
+        return willScroll && moreH > 0 && window > moreH * 2 ? moreH : 0;
+    }
+
+    /** Unobstructed scroller height inside a card window of height window (reserving moreH below only while scrolling). */
+    static int scrollWindow(int window, int content, int moreH) {
+        int w = Math.max(0, window);
+        if (w <= 0 || content <= w) return w;
+        return Math.max(1, w - moreBelowHeight(true, moreH, w));
+    }
+
+    /**
+     * Height cap for a question card's question block so at least the first row of answers fits in visibleWindow
+     * without scrolling (never shrinking below minQuestionH).
+     */
+    static int questionMaxHeight(int visibleWindow, int aboveQuestionH, int firstRowH, int minQuestionH) {
+        int w = Math.max(0, visibleWindow);
+        int avail = w - Math.max(0, aboveQuestionH) - Math.max(0, firstRowH);
+        int floor = Math.min(w, Math.max(1, minQuestionH));
+        return Math.max(floor, avail);
+    }
+
+    /** Whole lines that fit inside questionCap after subtracting the question box's own padding and margins (at least 1). */
+    static int questionMaxLines(int questionCap, int questionChrome, int lineHeight) {
+        int lh = Math.max(1, lineHeight);
+        return Math.max(1, (Math.max(0, questionCap) - Math.max(0, questionChrome)) / lh);
+    }
+
     /**
      * How much height each state line keeps within stateBudget, given in give-up order (index 0 gives up its room
      * first; the last index is kept longest). A shrinkable state box (e.g. a state scroller) takes partial remaining

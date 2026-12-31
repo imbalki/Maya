@@ -26,6 +26,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.Checkable;
 import android.widget.EditText;
@@ -570,6 +571,8 @@ final class MayaLook {
         v.setTypeface(typeface(c, false, 500));
         v.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        // Never switch into the keyboard's full-screen extract box in landscape, which hides Maya's Send button.
+        v.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         v.setMaxLines(Math.max(1, maxLines));
         v.setMinimumHeight(dp(c, 52));
         if (hint != null) v.setHint(hint);
@@ -578,6 +581,14 @@ final class MayaLook {
     }
 
     // ------------------------------------------------------------------ screen frame
+
+    /** Maximum height for the bottom actions bar: 46% on tall screens, or up to minRoom when tight (landscape IME). */
+    static int actionsCap(int hSize, int minRoom) {
+        int h = Math.max(0, hSize);
+        if (h == 0) return 0;
+        int share = Math.round(h * 0.46f);
+        return Math.min(h, Math.max(share, Math.min(h, Math.max(0, minRoom))));
+    }
 
     /** Root with a scrolling middle and an optional actions bar capped at 46% of screen height (kit.actions). */
     static View screen(Context c, Style s, View content, View actions) {
@@ -590,7 +601,7 @@ final class MayaLook {
                 int hMode = MeasureSpec.getMode(heightMeasureSpec);
                 int hSize = MeasureSpec.getSize(heightMeasureSpec);
                 if (actions != null && actions.getParent() instanceof ScrollView && hMode != MeasureSpec.UNSPECIFIED) {
-                    int maxActions = Math.round(hSize * 0.46f);
+                    int maxActions = actionsCap(hSize, dp(c, 220));
                     ScrollView holder = (ScrollView) actions.getParent();
                     holder.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxActions, MeasureSpec.AT_MOST));
                     View scroll = getChildAt(0);

@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
 import android.text.Layout;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,8 +39,10 @@ final class CardViews {
     /** The "More below ↓" sign: opaque, so it reads over the card's words; a tap scrolls down. */
     static TextView moreBelowView(Context c, MayaChatStyle st) {
         TextView t = st.text(c, c.getString(R.string.card_more_below), 12f, 600, st.accentText);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
         t.setGravity(Gravity.CENTER);
-        t.setPaddingRelative(MayaLook.dp(c, 10), MayaLook.dp(c, 6), MayaLook.dp(c, 10), MayaLook.dp(c, 6));
+        t.setPaddingRelative(MayaLook.dp(c, 10), MayaLook.dp(c, 4), MayaLook.dp(c, 10), MayaLook.dp(c, 4));
         t.setBackground(new LayerDrawable(new Drawable[]{
                 st.rounded(c, st.card, 10), st.rounded(c, Theme.withAlpha(st.accent, 0x18), 10)}));
         t.setVisibility(View.INVISIBLE);
@@ -68,6 +72,15 @@ final class CardViews {
         private final IntSupplier cap;
         private int measuredCap = -2;
         private boolean dockedBelow;
+        private boolean reserveMore;
+        private TextView questionText;
+        private View questionBox;
+        private View firstAnswerHost;
+        private float questionNormalSp;
+        private float questionCompactSp;
+        private int qPadStart, qPadTop, qPadEnd, qPadBottom;
+        private int qMarginTop, qMarginBottom;
+        private boolean questionShrunk;
 
         Shell(Context c, MayaChatStyle st, IntSupplier cap) {
             this.cap = cap;
@@ -94,21 +107,68 @@ final class CardViews {
             view = new FrameLayout(c) {
                 @Override
                 protected void onMeasure(int w, int h) {
+                    restoreQuestionStyle();
+                    reserveMore = false;
                     int most = Shell.this.cap == null ? -1 : Shell.this.cap.getAsInt();
+                    int boundH = most;
                     if (most == 0) {
                         h = MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY);
+                        boundH = 0;
                     } else if (most > 0) {
                         int size = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? most
                                 : Math.min(most, MeasureSpec.getSize(h));
                         h = MeasureSpec.makeMeasureSpec(Math.max(1, size), MeasureSpec.AT_MOST);
+                        boundH = Math.max(1, size);
+                    } else if (MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
+                        boundH = MeasureSpec.getSize(h);
                     }
                     super.onMeasure(w, h);
+                    int contentH = body.getMeasuredHeight();
+                    int moreH = more.getMeasuredHeight();
+                    int availWindow = boundH > 0 ? boundH : scroll.getMeasuredHeight();
+                    boolean willScroll = !dockedBelow && availWindow > 0 && contentH > availWindow;
+                    int winH = willScroll ? CardLayout.scrollWindow(availWindow, contentH, moreH) : availWindow;
+
+                    if (!dockedBelow && availWindow > 0 && shrinkQuestionIfNeeded(winH)) {
+                        forcePath(body, this);
+                        super.onMeasure(w, h);
+                        contentH = body.getMeasuredHeight();
+                        willScroll = availWindow > 0 && contentH > availWindow;
+                        winH = willScroll ? CardLayout.scrollWindow(availWindow, contentH, moreH) : availWindow;
+                    }
+
+                    int reserved = CardLayout.moreBelowHeight(willScroll, moreH, availWindow);
+                    if (reserved > 0) {
+                        reserveMore = true;
+                        int innerW = Math.max(0, getMeasuredWidth() - getPaddingLeft() - getPaddingRight());
+                        int scrollH = Math.max(1, availWindow - reserved);
+                        scroll.measure(
+                                MeasureSpec.makeMeasureSpec(innerW, MeasureSpec.EXACTLY),
+                                MeasureSpec.makeMeasureSpec(scrollH, MeasureSpec.EXACTLY));
+                        more.measure(
+                                MeasureSpec.makeMeasureSpec(innerW, MeasureSpec.EXACTLY),
+                                MeasureSpec.makeMeasureSpec(reserved, MeasureSpec.EXACTLY));
+                        setMeasuredDimension(getMeasuredWidth(),
+                                scrollH + reserved + getPaddingTop() + getPaddingBottom());
+                    }
                     syncMeasured();
                 }
 
                 @Override
                 protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                     super.onLayout(changed, left, top, right, bottom);
+                    if (reserveMore) {
+                        int pl = getPaddingLeft();
+                        int pt = getPaddingTop();
+                        int pr = getPaddingRight();
+                        int pb = getPaddingBottom();
+                        int w = right - left - pl - pr;
+                        int h = bottom - top - pt - pb;
+                        int moreH = Math.min(h, more.getMeasuredHeight());
+                        int scrollH = Math.max(0, h - moreH);
+                        scroll.layout(pl, pt, pl + w, pt + scrollH);
+                        more.layout(pl, pt + scrollH, pl + w, pt + scrollH + moreH);
+                    }
                     sync();
                 }
             };
@@ -121,6 +181,136 @@ final class CardViews {
             scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> sync());
             scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> sync());
             body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> sync());
+        }
+
+        /**
+         * Registers a question card's question text and first answer-row host so tight screens (landscape at large
+         * font) can shrink the question and still show at least the first row of answers without scrolling. Pass null
+         * for approval cards or while typing a custom answer.
+         */
+        void setQuestionParts(TextView text, View box, View firstAnswers, float normalSp, float compactSp) {
+            restoreQuestionStyle();
+            this.questionText = text;
+            this.questionBox = box;
+            this.firstAnswerHost = firstAnswers;
+            this.questionNormalSp = normalSp;
+            this.questionCompactSp = compactSp;
+            if (text != null) {
+                qPadStart = text.getPaddingStart();
+                qPadTop = text.getPaddingTop();
+                qPadEnd = text.getPaddingEnd();
+                qPadBottom = text.getPaddingBottom();
+            }
+            if (box != null && box.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mp = (ViewGroup.MarginLayoutParams) box.getLayoutParams();
+                qMarginTop = mp.topMargin;
+                qMarginBottom = mp.bottomMargin;
+            } else {
+                qMarginTop = 0;
+                qMarginBottom = 0;
+            }
+        }
+
+        private void restoreQuestionStyle() {
+            if (!questionShrunk || questionText == null) return;
+            questionShrunk = false;
+            questionText.setTextSize(TypedValue.COMPLEX_UNIT_SP, questionNormalSp);
+            questionText.setPaddingRelative(qPadStart, qPadTop, qPadEnd, qPadBottom);
+            questionText.setMaxLines(Integer.MAX_VALUE);
+            questionText.setEllipsize(null);
+            if (questionBox != null && questionBox.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mp = (ViewGroup.MarginLayoutParams) questionBox.getLayoutParams();
+                mp.topMargin = qMarginTop;
+                mp.bottomMargin = qMarginBottom;
+            }
+        }
+
+        private boolean shrinkQuestionIfNeeded(int visibleWindow) {
+            if (questionText == null || questionBox == null || firstAnswerHost == null
+                    || firstAnswerHost.getVisibility() != View.VISIBLE || visibleWindow <= 0) {
+                return false;
+            }
+            int firstRowH = firstAnswerRowHeight(firstAnswerHost);
+            if (firstRowH <= 0) return false;
+            int aboveQ = heightBefore(questionBox);
+            int qBoxH = measuredWithMargins(questionBox);
+            if (aboveQ + qBoxH + firstRowH <= visibleWindow) return false;
+
+            Context c = view.getContext();
+            int compactPad = MayaLook.dp(c, 4);
+            int compactMargin = MayaLook.dp(c, 4);
+            questionText.setTextSize(TypedValue.COMPLEX_UNIT_SP, questionCompactSp);
+            questionText.setPaddingRelative(qPadStart, compactPad, qPadEnd, compactPad);
+            if (questionBox != questionText && questionBox.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mp = (ViewGroup.MarginLayoutParams) questionBox.getLayoutParams();
+                mp.topMargin = Math.min(qMarginTop, compactMargin);
+                mp.bottomMargin = Math.min(qMarginBottom, compactMargin);
+            }
+            int lineH = Math.max(1, questionText.getLineHeight());
+            int qChrome = compactPad * 2 + (questionBox != questionText
+                    ? questionBox.getPaddingTop() + questionBox.getPaddingBottom()
+                    + Math.min(qMarginTop, compactMargin) + Math.min(qMarginBottom, compactMargin) : 0);
+            int minQ = lineH + qChrome;
+            int qCap = CardLayout.questionMaxHeight(visibleWindow, aboveQ, firstRowH, minQ);
+            int maxLines = CardLayout.questionMaxLines(qCap, qChrome, lineH);
+            questionText.setMaxLines(maxLines);
+            questionText.setEllipsize(TextUtils.TruncateAt.END);
+            questionShrunk = true;
+            return true;
+        }
+
+        /** Minimum inner height needed to show the label, a 1-line shrunk question, the first answer row, and More below. */
+        int minFirstRowCardHeight() {
+            if (dockedBelow || questionText == null || questionBox == null
+                    || firstAnswerHost == null || firstAnswerHost.getVisibility() != View.VISIBLE) {
+                return 0;
+            }
+            int firstRowH = firstAnswerRowHeight(firstAnswerHost);
+            if (firstRowH <= 0) return 0;
+            int aboveQ = heightBefore(questionBox);
+            Context c = view.getContext();
+            int compactPad = MayaLook.dp(c, 4);
+            int compactMargin = questionBox != questionText ? Math.min(qMarginTop, MayaLook.dp(c, 4))
+                    + Math.min(qMarginBottom, MayaLook.dp(c, 4)) : 0;
+            float scale = questionNormalSp > 0f ? Math.min(1f, questionCompactSp / questionNormalSp) : 1f;
+            int minLine = Math.max(1, Math.round(questionText.getLineHeight() * scale));
+            int minQ = minLine + compactPad * 2 + compactMargin;
+            int moreH = Math.max(more.getHeight(), more.getMeasuredHeight());
+            return aboveQ + minQ + firstRowH + moreH;
+        }
+
+        private int heightBefore(View target) {
+            int sum = body.getPaddingTop();
+            for (int i = 0; i < body.getChildCount(); i++) {
+                View ch = body.getChildAt(i);
+                if (ch == target) break;
+                if (ch.getVisibility() == View.GONE) continue;
+                sum += measuredWithMargins(ch);
+            }
+            return sum;
+        }
+
+        private static int measuredWithMargins(View v) {
+            int h = v.getMeasuredHeight();
+            ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mp = (ViewGroup.MarginLayoutParams) lp;
+                h += mp.topMargin + mp.bottomMargin;
+            }
+            return h;
+        }
+
+        private static int firstAnswerRowHeight(View host) {
+            if (host instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) host;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    View ch = vg.getChildAt(i);
+                    if (ch.getVisibility() == View.GONE) continue;
+                    return measuredWithMargins(ch) + host.getPaddingTop() + host.getPaddingBottom();
+                }
+                return 0;
+            }
+            return measuredWithMargins(host);
         }
 
         int measuredCap() {
@@ -286,6 +476,7 @@ final class CardViews {
 
         private final IntSupplier fallbackHeight;
         private final List<StateEntry> stateEntries = new ArrayList<>();
+        private final List<View> headerViews = new ArrayList<>();
         private final Map<View, LayoutParams> savedParams = new HashMap<>();
         private View cardHost;
         private Supplier<Shell> shellSupplier;
@@ -294,11 +485,31 @@ final class CardViews {
         private android.widget.EditText dockedInput;
         private View dockedButtons;
         private int dockedInputMax = -1;
+        private View composerHost;
+        private android.widget.EditText composerInput;
+        private int composerMaxLines = -1;
+        private boolean composerBounded;
 
         Panel(Context c, IntSupplier fallbackHeight) {
             super(c);
             this.fallbackHeight = fallbackHeight;
             setOrientation(VERTICAL);
+        }
+
+        /** Registers top header views (e.g. app bar + divider) that may fold cleanly when a landscape keyboard leaves no room. */
+        void setHeader(View... views) {
+            headerViews.clear();
+            if (views != null) {
+                for (View v : views) if (v != null) headerViews.add(v);
+            }
+        }
+
+        /** Registers the chat composer and its EditText so landscape keyboard layout never pushes typing or Send off screen. */
+        void setComposer(View host, android.widget.EditText input) {
+            this.composerHost = host;
+            this.composerInput = input;
+            this.composerMaxLines = input != null ? input.getMaxLines() : -1;
+            this.composerBounded = false;
         }
 
         void setCard(View cardHost, Supplier<Shell> shellSupplier) {
@@ -329,16 +540,13 @@ final class CardViews {
         @Override
         protected void onMeasure(int w, int h) {
             Shell shell = shellSupplier == null ? null : shellSupplier.get();
-            for (StateEntry e : stateEntries) {
-                LayoutParams own = ownParams(e.view);
-                LayoutParams lp = (LayoutParams) e.view.getLayoutParams();
-                if (lp != null && own != null
-                        && (lp.height != own.height || lp.topMargin != own.topMargin || lp.bottomMargin != own.bottomMargin)) {
-                    lp.height = own.height;
-                    lp.topMargin = own.topMargin;
-                    lp.bottomMargin = own.bottomMargin;
-                    forcePath(e.view, this);
-                }
+            for (View hv : headerViews) restoreOwnParams(hv);
+            for (StateEntry e : stateEntries) restoreOwnParams(e.view);
+            if (composerBounded && composerInput != null) {
+                composerBounded = false;
+                if (composerMaxLines > 0) composerInput.setMaxLines(composerMaxLines);
+                else composerInput.setMaxHeight(Integer.MAX_VALUE);
+                forcePath(composerInput, this);
             }
             if (cardInnerCap != -1) {
                 cardInnerCap = -1;
@@ -367,7 +575,42 @@ final class CardViews {
                             changed = true;
                         }
                     }
-                    if (changed) super.onMeasure(w, h);
+                    if (over > 0) {
+                        for (StateEntry e : stateEntries) {
+                            if (e.view.getVisibility() == GONE || over <= 0) continue;
+                            LayoutParams lp = (LayoutParams) e.view.getLayoutParams();
+                            int taken = e.view.getMeasuredHeight() + (lp == null ? 0 : lp.topMargin + lp.bottomMargin);
+                            if (taken <= 0) continue;
+                            collapseChild(e.view);
+                            over -= taken;
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        super.onMeasure(w, h);
+                        over = over(availH);
+                    }
+                    if (CardLayout.shouldCollapseHeader(availH, availH + over) && !headerViews.isEmpty()) {
+                        for (View hv : headerViews) collapseChild(hv);
+                        super.onMeasure(w, h);
+                        over = over(availH);
+                    }
+                    if (over > 0 && composerHost != null && composerInput != null
+                            && composerHost.getVisibility() == VISIBLE) {
+                        LayoutParams clp = (LayoutParams) composerHost.getLayoutParams();
+                        int cm = clp == null ? 0 : clp.topMargin + clp.bottomMargin;
+                        int composerChrome = Math.max(0, composerHost.getMeasuredHeight() - composerInput.getMeasuredHeight()) + cm;
+                        int minIn = Math.max(MayaLook.dp(getContext(), 44),
+                                composerInput.getLineHeight() + composerInput.getCompoundPaddingTop() + composerInput.getCompoundPaddingBottom());
+                        int innerAvail = Math.max(1, availH - getPaddingTop() - getPaddingBottom());
+                        int maxIn = CardLayout.composerInputMaxHeight(innerAvail, composerChrome, minIn);
+                        if (composerInput.getMeasuredHeight() > maxIn) {
+                            composerInput.setMaxHeight(maxIn);
+                            composerBounded = true;
+                            forcePath(composerInput, this);
+                            super.onMeasure(w, h);
+                        }
+                    }
                 }
                 return;
             }
@@ -387,15 +630,7 @@ final class CardViews {
                 if (naturalH[i] > 0) stateTotal += naturalH[i] + margins[i];
             }
 
-            int taken = 0;
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                if (child == cardHost || child.getVisibility() == GONE || isStateView(child)) continue;
-                LayoutParams lp = (LayoutParams) child.getLayoutParams();
-                if (lp != null && lp.weight > 0f) continue;
-                taken += child.getMeasuredHeight() + (lp == null ? 0 : lp.topMargin + lp.bottomMargin);
-            }
-
+            int taken = measureTakenFixed();
             LayoutParams cardLp = (LayoutParams) cardHost.getLayoutParams();
             int cardMargins = cardLp == null ? 0 : cardLp.topMargin + cardLp.bottomMargin;
             int room = CardLayout.cardRoom(availH, getPaddingTop() + getPaddingBottom(), taken, cardMargins);
@@ -403,6 +638,7 @@ final class CardViews {
             boolean docked = dockedInputHost != null && dockedInputHost.getVisibility() == VISIBLE
                     && dockedInput != null && dockedButtons != null;
             int dockedH = 0;
+            boolean headerCollapsed = false;
             if (docked) {
                 ViewGroup.LayoutParams bgp = dockedButtons.getLayoutParams();
                 int rowMargins = bgp instanceof MarginLayoutParams
@@ -418,6 +654,13 @@ final class CardViews {
                         + hostMargins + inputMargins;
                 int minInputH = Math.max(MayaLook.dp(getContext(), 48),
                         dockedInput.getLineHeight() + dockedInput.getCompoundPaddingTop() + dockedInput.getCompoundPaddingBottom());
+                if (!headerViews.isEmpty()
+                        && CardLayout.shouldCollapseHeaderForDockedInput(room, cardChrome, minInputH, rowH, inputChrome)) {
+                    for (View hv : headerViews) collapseChild(hv);
+                    headerCollapsed = true;
+                    taken = measureTakenFixed();
+                    room = CardLayout.cardRoom(availH, getPaddingTop() + getPaddingBottom(), taken, cardMargins);
+                }
                 int maxInputH = CardLayout.inputMaxHeight(room, cardChrome, rowH, inputChrome, minInputH);
                 if (maxInputH != dockedInputMax) {
                     dockedInputMax = maxInputH;
@@ -426,6 +669,16 @@ final class CardViews {
                     super.onMeasure(w, h);
                 }
                 dockedH = dockedInputHost.getMeasuredHeight() + hostMargins;
+            } else if (!headerViews.isEmpty()) {
+                int innerAvail = Math.max(1, availH - getPaddingTop() - getPaddingBottom());
+                int minCardH = shell.minFirstRowCardHeight();
+                if (CardLayout.shouldCollapseHeader(innerAvail, taken + cardMargins + cardChrome)
+                        || CardLayout.shouldCollapseHeaderForCard(room, cardChrome, minCardH)) {
+                    for (View hv : headerViews) collapseChild(hv);
+                    headerCollapsed = true;
+                    taken = measureTakenFixed();
+                    room = CardLayout.cardRoom(availH, getPaddingTop() + getPaddingBottom(), taken, cardMargins);
+                }
             }
             int initialCap = CardLayout.cardCap(room, stateTotal, availH);
             if (docked) initialCap = CardLayout.dockedCardFloor(room, initialCap, cardChrome, dockedH);
@@ -433,7 +686,7 @@ final class CardViews {
             int sRoom = CardLayout.stateRoom(room, cardNatural, initialCap);
             int[] caps = CardLayout.stateCaps(naturalH, margins, sRoom, shrink);
             int keptState = 0;
-            boolean changed = false;
+            boolean changed = headerCollapsed;
             for (int i = 0; i < n; i++) {
                 if (caps[i] > 0) keptState += caps[i] + margins[i];
                 if (caps[i] != naturalH[i]) {
@@ -460,6 +713,43 @@ final class CardViews {
                 changed = true;
             }
             if (changed) super.onMeasure(w, h);
+        }
+
+        private void restoreOwnParams(View v) {
+            if (v == null) return;
+            LayoutParams own = ownParams(v);
+            LayoutParams lp = (LayoutParams) v.getLayoutParams();
+            if (lp != null && own != null
+                    && (lp.height != own.height || lp.topMargin != own.topMargin || lp.bottomMargin != own.bottomMargin)) {
+                lp.height = own.height;
+                lp.topMargin = own.topMargin;
+                lp.bottomMargin = own.bottomMargin;
+                forcePath(v, this);
+            }
+        }
+
+        private void collapseChild(View v) {
+            if (v == null || v.getVisibility() == GONE) return;
+            ownParams(v);
+            LayoutParams lp = (LayoutParams) v.getLayoutParams();
+            if (lp == null) return;
+            lp.height = 0;
+            lp.topMargin = 0;
+            lp.bottomMargin = 0;
+            forcePath(v, this);
+        }
+
+        private int measureTakenFixed() {
+            int taken = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child == cardHost || child.getVisibility() == GONE || isStateView(child)) continue;
+                LayoutParams lp = (LayoutParams) child.getLayoutParams();
+                if (lp != null && lp.weight > 0f) continue;
+                if (lp != null && lp.height == 0) continue;
+                taken += child.getMeasuredHeight() + (lp == null ? 0 : lp.topMargin + lp.bottomMargin);
+            }
+            return taken;
         }
 
         private boolean isStateView(View v) {

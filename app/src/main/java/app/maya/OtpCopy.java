@@ -155,7 +155,7 @@ final class OtpCopy {
         if (wantsFill && driver != null) {
             return fillOrCopy(svc, driver, chosen, McpServer.CALLER_RUN.get());
         }
-        return copyAfterCard(svc, chosen, null);
+        return copyAfterCard(svc, chosen, null, null);
     }
 
     // ------------------------------------------------------------------ pick (pure)
@@ -211,12 +211,21 @@ final class OtpCopy {
     }
 
     static String cardText(Hit h, String copyOnlyReason) {
+        return cardText(h, copyOnlyReason, OtpRules.BANK_COPY_SCAM_WARNING, false);
+    }
+
+    static String cardText(Hit h, String copyOnlyReason, String bankCopyWarning, boolean forceBankWarning) {
         String service = h == null ? null : Guard.cleanText(h.service);
         String payment = h == null ? null : Guard.cleanText(h.payment);
         String head = service == null ? "Copy to the clipboard." : service + ": copy to the clipboard.";
         String base = payment == null ? head : head + " Payment of " + payment + ".";
         String why = Guard.cleanText(copyOnlyReason);
-        return why == null ? base : base + "\n" + why;
+        String out = why == null ? base : base + "\n" + why;
+        boolean bankOrPay = forceBankWarning
+                || (h != null && OtpRules.isBankOrPaymentCopy(h.service, h.body, h.payment, copyOnlyReason))
+                || (h == null && OtpRules.isBankOrPaymentCopy(null, null, null, copyOnlyReason));
+        String warn = bankOrPay ? Guard.cleanText(bankCopyWarning) : null;
+        return warn == null || out.contains(warn) ? out : out + "\n" + warn;
     }
 
     static String whichQuestion(List<String> labels) {
@@ -599,6 +608,14 @@ final class OtpCopy {
         return OtpRules.needsScamWarning(text, recentCodes(svc));
     }
 
+    /** True when draft text contains a filled/held/recent one-time code or a password/PIN and must never be kept. */
+    static boolean isSensitiveDraft(MayaService svc, String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        if (ours(text) || ours(text.trim())) return true;
+        if (!text.equals(redactFilled(text))) return true;
+        return OtpRules.isSensitiveDraft(text, recentCodes(svc));
+    }
+
     // ------------------------------------------------------------------ kept screenshots with codes
 
     static void markCodePicture(String chat, String fileName) {
@@ -768,20 +785,21 @@ final class OtpCopy {
         boolean money = target != null && target.pkg != null && driver.isMoneyApp(target.pkg);
         boolean messaging = target != null && target.pkg != null && driver.isMessagingApp(target.pkg);
         String reason = OtpRules.copyOnlyReason(target, hit.service, hit.body, money, messaging);
-        if (reason != null) return copyWithReason(svc, hit, localizedCopyOnlyReason(svc, reason));
-        if (target == null || !target.hasField()) return copyWithReason(svc, hit, OtpRules.REASON_NO_FIELD);
+        if (reason != null) return copyWithReason(svc, hit, localizedCopyOnlyReason(svc, reason), reason);
+        if (target == null || !target.hasField()) return copyWithReason(svc, hit, OtpRules.REASON_NO_FIELD, OtpRules.REASON_NO_FIELD);
         String toType = OtpRules.codeCharsForBoxes(hit.code, target.boxes.size(), target.split, target.screenText);
-        if (toType == null) return copyWithReason(svc, hit, OtpRules.REASON_BOX_MISMATCH);
+        if (toType == null) return copyWithReason(svc, hit, OtpRules.REASON_BOX_MISMATCH, OtpRules.REASON_BOX_MISMATCH);
         if (alreadyFilled(runKey, driver.displayId(), target, toType, System.currentTimeMillis())) return ALREADY_FILLED;
-        String card = OtpRules.fillCardText(svc.getString(R.string.card_otp_fill), hit.service, target.destLabel());
+        String card = OtpRules.fillCardText(svc.getString(R.string.card_otp_fill), hit.service, target.destLabel(),
+                svc.getString(R.string.card_otp_fill_warning));
         String yes = svc.getString(R.string.card_just_this_time);
         MayaCards.next(MayaCards.Action.QUESTION);
         String t = svc.askQuestion(card, java.util.Arrays.asList(yes, svc.getString(R.string.card_no)), false, null);
         return quoted(t).equals(yes) ? driver.fillDirect(target, hit.code, toType, hit.service, hit.body) : NOT_FILLED;
     }
 
-    private static String copyWithReason(MayaService svc, Hit hit, String why) throws Exception {
-        String res = copyAfterCard(svc, hit, why);
+    private static String copyWithReason(MayaService svc, Hit hit, String why, String rawReason) throws Exception {
+        String res = copyAfterCard(svc, hit, why, rawReason);
         return COPIED.equals(res) ? why + " " + res : res;
     }
 
@@ -795,10 +813,12 @@ final class OtpCopy {
         return reason;
     }
 
-    private static String copyAfterCard(MayaService svc, Hit hit, String copyOnlyReason) throws Exception {
+    private static String copyAfterCard(MayaService svc, Hit hit, String copyOnlyReason, String rawReason) throws Exception {
         String yes = svc.getString(R.string.card_just_this_time);
+        boolean bankOrPay = OtpRules.isBankOrPaymentCopy(hit == null ? null : hit.service,
+                hit == null ? null : hit.body, hit == null ? null : hit.payment, rawReason);
         MayaCards.next(MayaCards.Action.QUESTION);
-        String t = svc.askQuestion(cardText(hit, copyOnlyReason),
+        String t = svc.askQuestion(cardText(hit, copyOnlyReason, svc.getString(R.string.card_otp_bank_copy_warning), bankOrPay),
                 java.util.Arrays.asList(yes, svc.getString(R.string.card_no)), false, null);
         if (!quoted(t).equals(yes)) return NOT_COPIED;
         String err = putClip(svc, hit.code);

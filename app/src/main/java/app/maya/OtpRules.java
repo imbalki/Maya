@@ -31,6 +31,8 @@ final class OtpRules {
 
     static final String SCREEN_CHANGED = "Not filled in: the screen or code field changed before Maya could type it. Nothing was typed.";
     static final String SCREENSHOT_BLOCKED = "Screenshot not taken: this screen still shows a one-time code Maya filled in. Use read_screen instead.";
+    static final String FILL_SCAM_WARNING = "Only say yes if you asked for this code. Maya never sends it to anyone.";
+    static final String BANK_COPY_SCAM_WARNING = "Never share this code with anyone who calls or messages you.";
 
     private OtpRules() {
     }
@@ -557,8 +559,24 @@ final class OtpRules {
     }
 
     static String fillCardText(String template, String sender, String destination) {
+        return fillCardText(template, sender, destination, FILL_SCAM_WARNING);
+    }
+
+    static String fillCardText(String template, String sender, String destination, String warning) {
         String from = clean(sender), dest = clean(destination);
-        return String.format(Locale.ROOT, template, from == null ? "a message" : from, dest == null ? "this screen" : dest);
+        String base = String.format(Locale.ROOT, template, from == null ? "a message" : from, dest == null ? "this screen" : dest);
+        String warn = clean(warning);
+        return warn == null || base.contains(warn) ? base : base + "\n" + warn;
+    }
+
+    /** True when a code copy card is for a bank or payment code (sender, message, payment amount, or bank/pay reason). */
+    static boolean isBankOrPaymentCopy(String service, String body, String payment, String copyOnlyReason) {
+        if (clean(payment) != null) return true;
+        if (isBankOrPaymentApp(null, service)) return true;
+        if (clean(body) != null && isBankOrPaymentMessage(body)) return true;
+        return REASON_BANK_APP.equals(copyOnlyReason)
+                || REASON_PAY_PAGE.equals(copyOnlyReason)
+                || REASON_PAY_MSG.equals(copyOnlyReason);
     }
 
     // ------------------------------------------------------------------ 4. fail-closed per-(display, window) post-fill hiding
@@ -939,6 +957,27 @@ final class OtpRules {
         if (c == null) return w;
         if (c.startsWith(w)) return c;
         return w + "\n\n" + c;
+    }
+
+    // ------------------------------------------------------------------ 6. sensitive draft filter (codes & passwords)
+
+    private static final Pattern PASSWORD_EXPLICIT = Pattern.compile(
+            "(?iu)(?<![\\p{L}])(?:password|passwd|pwd|passcode|passphrase|secret\\s*key|api\\s*key"
+                    + "|mpin|tpin|upi\\s*pin|atm\\s*pin|card\\s*pin|bank\\s*pin|cvv|cvc)"
+                    + "(?:\\s*(?:is|=|:|-)|\\s+(?!(?:for|on|of|to|in|at|by|with|from|reset|change|changed|update"
+                    + "|help|manager|field|box|screen|page|recovery|recover|please|not|doesn['\u2019]?t|won['\u2019]?t"
+                    + "|can['\u2019]?t|check|issue|problem|wrong|expired|forgotten|forgot|again|now|yet|here|there)\\b))"
+                    + "\\s*\\S+");
+
+    /**
+     * True when draft text holds a recent one-time code, OTP wording with code digits, or a password/PIN value,
+     * so it must never be kept in memory or on disk. Ordinary messages (including "help me reset my password") return false.
+     */
+    static boolean isSensitiveDraft(String text, Collection<String> recentCodes) {
+        if (isBlank(text)) return false;
+        if (matchesAnyRecentCode(text, recentCodes)) return true;
+        if (needsScamWarning(text, recentCodes)) return true;
+        return PASSWORD_EXPLICIT.matcher(text).find();
     }
 
     // ------------------------------------------------------------------ helpers

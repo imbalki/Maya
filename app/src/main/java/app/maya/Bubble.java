@@ -816,6 +816,7 @@ final class Bubble implements ChatHub.Listener {
         llp.topMargin = dp(8);
         llp.leftMargin = llp.rightMargin = -dp(12);
         panel.addView(line, llp);
+        panel.setHeader(top, line);
         // how this chat asks before the agent's actions, as on the chat screen; changed there (the user's own choice,
         // made on a sheet), so a tap opens the chat with that sheet
         approvals = st.approvalsLine(svc);
@@ -1190,6 +1191,9 @@ final class Bubble implements ChatHub.Listener {
                 // the person's own typing (not Maya's restored draft, dictated words or dots)
                 if (!settingInput && !manualMic.mayaWriting()) CodexLive.stopSpeech();
                 if (!settingInput && !manualMic.mayaWriting() && !changing && !e.toString().trim().isEmpty()) cardFold.ownerInteracted();
+                if (!settingInput && !inCardAnswerMode() && sessions != null && sessions.current != null) {
+                    ChatActivity.saveKeptDraft(sessions.current.id, e.toString());
+                }
                 showUnsent(); // (another chat's box shown, or words set aside)
                 paintSend.run();
             }
@@ -1205,6 +1209,7 @@ final class Bubble implements ChatHub.Listener {
         panel.addView(box, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         composer = box;
+        panel.setComposer(composer, input);
         voiceBar = new VoiceBar(svc, new VoiceBar.Actions() {
             @Override
             public void cancel() {
@@ -1858,6 +1863,9 @@ final class Bubble implements ChatHub.Listener {
         badge.setVisibility(View.GONE);
         // the panel's parts as they are now (folded, they aren't painted: some read files), its line's clock too
         refreshStatus();
+        if (!showingList && !inCardAnswerMode() && sessions != null && sessions.current != null) {
+            restoreDraftFor(sessions.current);
+        }
         if (turnsStale) syncTurns();
         if (showingList) {
             checkBackground(true);
@@ -1913,6 +1921,7 @@ final class Bubble implements ChatHub.Listener {
         // (paused with every word in, the listening on now is someone else's, a card's say: that too)
         boolean bar = manualMic.interrupt();
         if ((!bar || !manualMic.listensNow()) && Voice.listening()) Voice.interruptListening();
+        flushCurrentDraft();
         expanded = false;
         cardFold.collapsed();
         closeMessageMenu();
@@ -2468,6 +2477,8 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         putInput("");
+        ChatActivity.clearKeptDraft(ses.id);
+        ChatActivity.flushKeptDrafts();
         quoting.set(null);
         if (note) {
             String msg = hub.noteMessage(ses, hub.lastNotePlace());
@@ -3838,22 +3849,15 @@ final class Bubble implements ChatHub.Listener {
         // words being dictated belong to the chat they were begun in: another chat shown ends that (the mic's own
         // recording keeps what it has in the box, see below; the panel's and talk's check their chat when they end)
         if (before != null && before != ses && manualMic.active()) manualMic.close();
-        // Words in the box belong to the chat they were typed in (or put back in): an incognito chat's stay with it,
-        // never going on to another chat; another chat's words that only came along through an incognito one go on.
-        String text = input.getText().toString();
-        String owner = text.isEmpty() ? null : before == null || text.equals(enteredText) ? enteredOwner : before.id;
-        if (before != null && before != ses && before.incognito && owner != null && owner.equals(before.id)) {
-            if (sessions.find(before.id) != null) incognitoText.put(before.id, text);
-            putInput("");
-            owner = null;
+        // Keep each chat's typed draft in the same store as ChatActivity (new and existing chats; incognito stays
+        // in memory only; codes and passwords are never kept). Never overwrite drafts while answering a card.
+        if (before != null && before != ses && !inCardAnswerMode()) {
+            ChatActivity.saveKeptDraft(before.id, input.getText().toString());
+            ChatActivity.flushKeptDrafts();
         }
-        // (only taken when it goes back into the box: with other words there, it waits for the next time)
-        if (before != ses && input.length() == 0 && incognitoText.containsKey(ses.id)) {
-            putInput(incognitoText.remove(ses.id));
-            owner = ses.id;
+        if ((before == null || before != ses) && !inCardAnswerMode()) {
+            restoreDraftFor(ses);
         }
-        enteredText = input.getText().toString();
-        enteredOwner = input.length() == 0 ? null : owner != null ? owner : ses.id;
         renderedFor = typedIn = ses;
         removalsDrawn = ses.removals;
         emptyHint = null;
@@ -3906,13 +3910,34 @@ final class Bubble implements ChatHub.Listener {
     private Sessions.Session renderedFor;
     /** What an empty chat says, until its first message (see renderCurrent). */
     private TextView emptyHint;
-    /** The chat the message box is for; what was typed and not sent in incognito chats shown before (in memory only). */
+    /** The chat the message box is for. */
     private Sessions.Session typedIn;
-    private final java.util.Map<String, String> incognitoText = new java.util.HashMap<>();
-    /** The words in the box when the chat shown was drawn, and the chat they belong to (see renderCurrent). */
-    private String enteredText = "", enteredOwner;
     /** The shown chat's removals when it was drawn (Session.removals). */
     private int removalsDrawn;
+
+    /** True while the bubble's input box is answering or changing a waiting card rather than composing a chat message. */
+    private boolean inCardAnswerMode() {
+        return changing || (asking && pendingConfirm != null && cardShownHere());
+    }
+
+    /** Persists the current chat's bubble draft (unless answering a card) and flushes kept drafts to storage. */
+    void flushCurrentDraft() {
+        if (sessions != null && sessions.current != null && input != null && !inCardAnswerMode()) {
+            ChatActivity.saveKeptDraft(sessions.current.id, input.getText().toString());
+        }
+        ChatActivity.flushKeptDrafts();
+        checkBackground(true);
+    }
+
+    /** Restores a chat's kept draft into the bubble's composer without firing user-typing side effects. */
+    private void restoreDraftFor(Sessions.Session ses) {
+        if (ses == null || input == null || inCardAnswerMode()) return;
+        String kept = ChatActivity.cleanDraft(ChatActivity.keptDraft(ses.id));
+        if (!kept.equals(input.getText().toString())) {
+            putInput(kept);
+            input.setSelection(kept.length());
+        }
+    }
 
     /**
      * Tell the hub which chat the open panel is showing, so its replies aren't marked unread. A chat shown starts its
@@ -4032,15 +4057,20 @@ final class Bubble implements ChatHub.Listener {
 
     /** step: the message whose step opens on the whole screen there (its place in the chat), or -1. */
     private void openInApp(boolean attach, java.util.ArrayList<String> files, int step) {
-        String draft = quoting.around(input.getText().toString()); // (a quote goes along, as it would be sent)
+        String raw = input.getText().toString();
+        if (sessions != null && sessions.current != null && !inCardAnswerMode()) {
+            ChatActivity.saveKeptDraft(sessions.current.id, raw);
+            ChatActivity.flushKeptDrafts();
+        }
+        String draft = quoting.around(raw); // (a quote goes along, as it would be sent)
         android.content.Intent i = ChatActivity.openIntent(svc, sessions.current.id);
-        if (!draft.trim().isEmpty()) i.putExtra("draft", draft);
+        if (!draft.trim().isEmpty() && !OtpCopy.isSensitiveDraft(svc, draft)) i.putExtra("draft", draft);
         if (attach) i.putExtra("attach", true);
         if (files != null) i.putStringArrayListExtra("files", files);
         if (step >= 0) i.putExtra("step", step);
-        putInput("");
         quoting.set(null);
         collapse();
+        putInput("");
         svc.startActivity(i);
     }
 
@@ -4239,6 +4269,7 @@ final class Bubble implements ChatHub.Listener {
         // the answer buttons make the card too tall to leave the text field above the keyboard
         cardChoices.view.setVisibility(View.GONE);
         confirmOwn.setVisibility(View.GONE);
+        if (cardShell != null) cardShell.setQuestionParts(null, null, null, 14f, 12f);
         paintHeard();
         cardShell.toTop();
         confirmCard.requestLayout();
@@ -4261,6 +4292,9 @@ final class Bubble implements ChatHub.Listener {
         if (asking) {
             cardChoices.view.setVisibility(View.VISIBLE);
             confirmOwn.setVisibility(View.VISIBLE);
+            if (cardShell != null && cardChoices != null && !cardChoices.buttons().isEmpty()) {
+                cardShell.setQuestionParts(confirmText, confirmText, cardChoices.view, 14f, 12f);
+            }
         }
         paintHeard();
         if (cardShell != null) cardShell.toTop();
@@ -4282,6 +4316,9 @@ final class Bubble implements ChatHub.Listener {
         if (asking) {
             cardChoices.view.setVisibility(View.VISIBLE);
             confirmOwn.setVisibility(View.VISIBLE);
+            if (cardShell != null && cardChoices != null && !cardChoices.buttons().isEmpty()) {
+                cardShell.setQuestionParts(confirmText, confirmText, cardChoices.view, 14f, 12f);
+            }
         }
         paintHeard();
         confirmCard.requestLayout();
@@ -4762,6 +4799,11 @@ final class Bubble implements ChatHub.Listener {
         if (asking) confirmRow.setPaddingRelative(0, dp(8), 0, 0);
         else confirmRow.setPaddingRelative(0, 0, 0, 0);
         confirmText.setText(card.text);
+        if (asking && !keepChanging && options != null && !options.isEmpty()) {
+            cardShell.setQuestionParts(confirmText, confirmText, cardChoices.view, 14f, 12f);
+        } else {
+            cardShell.setQuestionParts(null, null, null, 14f, 12f);
+        }
         countdownRow.setVisibility(countdown.active() ? View.VISIBLE : View.GONE);
         if (countdown.active()) paintCountdown(countdown.remainingMs(SystemClock.elapsedRealtime()));
         if (keepChanging && cardOnly && composer != null) composer.setVisibility(View.VISIBLE);

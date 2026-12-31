@@ -447,6 +447,10 @@
     <string name="card_keep_private">This picture shows a private screen. Anyone who can see your photos can see it.</string>
     <!-- One-time code fill card: %1$s = sender, %2$s = app or site getting the code. Never shows digits. -->
     <string name="card_otp_fill">Fill in the code from %1$s into %2$s?</string>
+    <!-- Short scam warning line shown on the one-time code fill card. -->
+    <string name="card_otp_fill_warning">Only say yes if you asked for this code. Maya never sends it to anyone.</string>
+    <!-- Short scam warning line shown on the bank/payment one-time code copy card. -->
+    <string name="card_otp_bank_copy_warning">Never share this code with anyone who calls or messages you.</string>
     <!-- Scam warning shown first on send cards when a message contains a one-time code. -->
     <string name="card_otp_scam_warning">Warning: this looks like a one-time code. Nobody genuine asks for it — whoever gets it can take over your account.</string>
     <!-- Scam warning shown first on send cards when an attached screenshot shows a one-time code. -->

@@ -240,6 +240,38 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         return KEPT.snapshot();
     }
 
+    /** Strips transient voice-recording dots from a kept draft. */
+    static String cleanDraft(String text) {
+        if (text == null) return "";
+        return text.replace(" " + ManualMic.DOTS, "").replace(ManualMic.DOTS, "");
+    }
+
+    /** A chat's kept draft text (memory/disk), or null if none. */
+    static String keptDraft(String id) {
+        return id == null ? null : KEPT.get(id);
+    }
+
+    /**
+     * Saves or removes a chat's draft in memory and schedules disk flush (incognito chats stay in memory only).
+     * Never keeps a filled/recent one-time code or a password/PIN.
+     */
+    static void saveKeptDraft(String id, String text) {
+        if (id == null) return;
+        if (text == null || text.isEmpty() || OtpCopy.isSensitiveDraft(MayaService.get(), text)) {
+            KEPT.remove(id);
+        } else {
+            KEPT.put(id, text);
+        }
+    }
+
+    static void clearKeptDraft(String id) {
+        if (id != null) KEPT.remove(id);
+    }
+
+    static void flushKeptDrafts() {
+        KEPT.flush();
+    }
+
     /** Combines already-loaded draft texts with the in-memory attachment trays of this run. Main thread. */
     static java.util.Map<String, Draft> keptDrafts(java.util.Map<String, String> texts) {
         java.util.Map<String, Draft> out = new java.util.HashMap<>();
@@ -527,7 +559,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         });
         top.addView(speaker);
         root.addView(top, full());
-        root.addView(divider(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 1)));
+        View topDiv = divider();
+        root.addView(topDiv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 1)));
+        root.setHeader(top, topDiv);
         updateLine = row(this);
         updateLine.setGravity(Gravity.CENTER_VERTICAL);
         updateLine.setMinimumHeight(dp(this, 48));
@@ -936,6 +970,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         lbp.topMargin = dp(this, 4);
         root.addView(liveBar, lbp);
         root.setCard(approval, () -> approvalShell);
+        root.setComposer(pill, input);
         root.addState(laterList, false);
         root.addState(autoBox, false);
         root.addState(interruptedBox, false);
@@ -986,8 +1021,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
             @Override
             public void afterTextChanged(android.text.Editable s) {
-                if (s.length() == 0) KEPT.remove(keptId);
-                else KEPT.put(keptId, s.toString());
+                saveKeptDraft(keptId, s.toString());
             }
         });
         // The bubble clears its box on handoff. Keep its words even if the user goes back without editing (#153).
@@ -1155,9 +1189,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     /** Keeps the box's words for this chat before another chat or share takes over this screen. */
     private void saveCurrentDraft() {
         if (ses == null || input == null) return;
-        String text = input.getText().toString();
-        if (text.isEmpty()) KEPT.remove(ses.id);
-        else KEPT.put(ses.id, text);
+        saveKeptDraft(ses.id, input.getText().toString());
         KEPT.flush();
     }
 
@@ -1459,8 +1491,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             out.putBoolean("card_input_open", cardOpen || savedCardDraftOpen);
         }
         if (input == null) return;
-        out.putString("typed", input.getText().toString());
-        out.putInt("typed_at", input.getSelectionEnd());
+        String typed = input.getText().toString();
+        if (!OtpCopy.isSensitiveDraft(MayaService.get(), typed)) {
+            out.putString("typed", typed);
+            out.putInt("typed_at", input.getSelectionEnd());
+        }
     }
 
     /**
@@ -4813,7 +4848,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         body.addView(wellBox, wp);
         if (options != null) {
             hideKeyboardForQuestion();
-            renderQuestion(card, body, options, cardId, heard);
+            renderQuestion(card, shell, well, wellBox, body, options, cardId, heard);
         } else {
             if (countdown[0] > 0) body.addView(countdownView(countdown), full());
             LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
@@ -4865,7 +4900,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
      * A question from the ask tool: choices packed once via CardViews.Choices, optional "I heard" confirmation row
      * when spoken words did not match a single choice, then Skip and "Type my own answer" below, all in one scroller.
      */
-    private void renderQuestion(LinearLayout card, LinearLayout body, java.util.List<String> options, String cardId,
+    private void renderQuestion(LinearLayout card, CardViews.Shell shell, TextView questionText, View questionBox,
+                                LinearLayout body, java.util.List<String> options, String cardId,
                                 String heard) {
         java.util.List<Button> optButtons = new java.util.ArrayList<>();
         for (String o : options) {
@@ -4881,6 +4917,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         final CardViews.Choices choices = new CardViews.Choices(this, dp(this, 6), dp(this, 6), true);
         choices.set(optButtons, cardChoiceWidthGuess());
         body.addView(choices.view, full());
+        shell.setQuestionParts(questionText, questionBox, choices.view, 17f, 13f);
         final LinearLayout heardBox;
         if (heard != null) {
             heardBox = column(this);
@@ -4976,11 +5013,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         chatStyle.caret(what);
         what.setHint(words ? R.string.maya_direct_write : answering ? R.string.chat_answer_hint : R.string.chat_change_hint);
         chatStyle.field(what, this, 17f, 400, chatStyle.text, chatStyle.text2);
-        what.setMinLines(2);
+        what.setMinLines(1);
+        what.setMinHeight(dp(this, 48));
         what.setMaxLines(6);
         what.setVerticalScrollBarEnabled(true);
         what.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+        what.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
         what.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         what.setBackground(rounded(this, chatStyle.card2, 16));
         if (restore != null) {

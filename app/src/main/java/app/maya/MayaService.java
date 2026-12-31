@@ -484,6 +484,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         // Recents may belong to another launcher than Home (e.g. the phone's own while Nova handles Home)
         if (!front.equals(frontApp) && isLauncher(front)) bubble.onLauncherShown();
         if (!front.equals(frontApp)) { // what they pointed at was in the app that's gone
+            bubble.flushCurrentDraft();
             marks.clear("LEFT: the user switched to another app before doing it.");
             boolean acting = LeaveSpeech.mayaActingNow();
             boolean ownLeave = acting || LeaveSpeech.mayaNavNow();

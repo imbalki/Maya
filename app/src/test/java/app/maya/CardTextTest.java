@@ -203,7 +203,7 @@ public class CardTextTest {
 
         String missingServiceWithPayment = OtpCopy.cardText(new OtpCopy.Hit(1000L, " ", "Rs 500", "482917"));
         assertFalse(missingServiceWithPayment.contains("null"));
-        assertEquals("Copy to the clipboard. Payment of Rs 500.", missingServiceWithPayment);
+        assertEquals("Copy to the clipboard. Payment of Rs 500.\n" + OtpRules.BANK_COPY_SCAM_WARNING, missingServiceWithPayment);
 
         String qNull = OtpCopy.whichQuestion(null);
         assertFalse(qNull.contains("null"));
