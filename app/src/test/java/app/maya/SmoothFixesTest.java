@@ -194,8 +194,9 @@ public class SmoothFixesTest {
             int from = bubble.indexOf(openMethod);
             int to = bubble.indexOf("\n    }", from);
             String body = bubble.substring(from, to);
+            int once = body.indexOf("checkBackground(true)");
             assertTrue(openMethod + " forces one check on opening",
-                    body.contains("wasShowing") && body.contains("if (!wasShowing) checkBackground(true);"));
+                    body.contains("wasShowing") && once >= 0 && once == body.lastIndexOf("checkBackground(true)"));
         }
         String expand = bubble.substring(bubble.indexOf("void expand()"), bubble.indexOf("/** The owner folded"));
         assertTrue("panel opening on the list forces one check",
