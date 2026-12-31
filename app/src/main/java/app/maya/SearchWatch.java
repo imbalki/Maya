@@ -235,6 +235,8 @@ final class SearchWatch {
     private final Map<String, ShopPage.Result> checkedPages = new LinkedHashMap<>();
     /** Shops whose direct HTTP fetch returned an empty or robot check page in this job (do not keep retrying). */
     private final Set<String> blockedDirectShops = new LinkedHashSet<>();
+    /** Every shop site tried with {@code read_shop_page} in this job (read, failed, or blocked). */
+    private final Set<String> triedShops = new LinkedHashSet<>();
     /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
     private final Set<String> searchUrls = new LinkedHashSet<>();
     /** Shop-specific exchange amounts remembered per canonical product URL from web search blocks. */
@@ -271,11 +273,10 @@ final class SearchWatch {
         this.skipEarly = MORE_SHOPS.matcher(q).find() || EXCHANGE.matcher(q).find()
                 || SCREENSHOT.matcher(q).find() || DELIVERY.matcher(q).find();
         this.shopLookUpKind = shopLookUp;
-        boolean shopQuery = ShopPage.looksLikeShopPriceQuery(q);
-        this.watch = shopLookUp || (!keepLooking && (isLookUp(q) || shopQuery) && !longSearch(q) && (!appAction(q) || mixedLookUp(q)));
+        this.watch = shopLookUp || (!keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q)));
         this.travel = travel(q);
         this.backgroundOnly = ShopPage.backgroundOnly(q);
-        this.shop = shopLookUp || (watch && (SHOP.matcher(q).find() || shopQuery) && !this.travel);
+        this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !this.travel);
         this.askStorage = !shopLookUp && !this.wantsAll && !this.keepLooking && needsStorageAsk(q);
         if (!q.isEmpty()) saidWords.add(q);
         if (saysAnyChoice(q, false)) saidAny = true;
@@ -534,31 +535,51 @@ final class SearchWatch {
         return TIME_NEARLY_UP;
     }
 
-    /** True when this job is a price look-up where unasked screen-opening of shop pages/apps is refused. */
-    synchronized boolean isPriceLookUp() {
-        return !basket && (shop || usedShopTools);
-    }
-
-    /** All shop sites read, failed, or blocked in this job (used to recognize shop apps in open_app). */
-    synchronized Set<String> knownShopSites() {
-        Set<String> out = new LinkedHashSet<>(found);
-        out.addAll(failedShops.keySet());
-        out.addAll(blockedDirectShops);
-        for (ShopPage.Result r : shopPages) if (r != null && !r.site.isEmpty()) out.add(r.site);
-        return out;
+    /** All shop sites tried with {@code read_shop_page} in this job (read, failed, or blocked). */
+    synchronized Set<String> triedShopSites() {
+        return new LinkedHashSet<>(triedShops);
     }
 
     /**
-     * In a price look-up, refuses opening a shop's page or app on the phone's screen unless the user's own words
-     * asked to open, use, add to basket or buy, or the user tapped an answer allowing it.
-     * {@code userOwnWords} must come ONLY from the user's own prompt/notes (never page or incoming-message text).
+     * Refuses {@code open_url} on the phone screen ONLY for a shop site this job has already tried with
+     * {@code read_shop_page} (read, failed, or blocked), unless the user's own words/notes or a tapped answer allow it.
+     * Every other address (non-shop sites, maker sites, untried shops, ordinary web questions) stays allowed.
      */
-    synchronized String priceLookUpScreenBlock(String shopOrApp, String userOwnWords, boolean onHiddenDisplay,
-                                               boolean runAllowed, boolean shopOnceAllowed) {
-        if (userStopped || !isPriceLookUp()) return null;
+    synchronized String openUrlScreenBlock(String url, String userOwnWords, boolean onHiddenDisplay,
+                                           boolean runAllowed, boolean shopOnceAllowed) {
+        if (userStopped || basket || onHiddenDisplay || runAllowed || shopOnceAllowed) return null;
+        String h = site(url);
+        if (h.isEmpty() || !triedShops.contains(h)) return null;
         String req = userOwnWords != null && !userOwnWords.trim().isEmpty() ? userOwnWords : initialRequest;
-        if (!ShopPage.priceLookUpScreenBlocked(true, req, onHiddenDisplay, runAllowed, shopOnceAllowed)) return null;
-        return ShopPage.priceLookUpScreenRefusal(shopOrApp);
+        if (ShopPage.userAsksPhoneScreen(req)) return null;
+        return ShopPage.priceLookUpScreenRefusal(ShopPage.shopDisplayName(url, h));
+    }
+
+    /**
+     * Refuses {@code open_app} on the phone screen ONLY for:
+     * (a) an app matching a shop site already tried with {@code read_shop_page} in this job (by site stem), unless
+     *     the user's own words/notes or a tapped answer allow it; or
+     * (b) a browser app, ONLY when this job has read at least one shop page and nothing else than the shop look-up
+     *     was asked, unless the user's own words/notes or a tapped answer allow it.
+     */
+    synchronized String openAppScreenBlock(String query, String pkg, String label, boolean isBrowser,
+                                           String userOwnWords, boolean onHiddenDisplay,
+                                           boolean runAllowed, String shopOnceSite) {
+        if (userStopped || basket || onHiddenDisplay || runAllowed) return null;
+        String req = userOwnWords != null && !userOwnWords.trim().isEmpty() ? userOwnWords : initialRequest;
+        String matchedSite = ShopPage.matchedTriedShopSite(query, pkg, label, triedShops);
+        if (matchedSite != null) {
+            if (shopOnceSite != null && shopOnceSite.equals(matchedSite)) return null;
+            if (ShopPage.userAsksPhoneScreen(req)) return null;
+            String who = label != null && !label.trim().isEmpty() ? label : ShopPage.shopDisplayName("", matchedSite);
+            return ShopPage.priceLookUpScreenRefusal(who);
+        }
+        if (isBrowser && hasReadShopPages()) {
+            if (ShopPage.userAsksPhoneScreen(req) || appAction(req.toLowerCase(Locale.ROOT))) return null;
+            String who = label != null && !label.trim().isEmpty() ? label : "the browser";
+            return ShopPage.priceLookUpScreenRefusal(who);
+        }
+        return null;
     }
 
     /**
@@ -845,6 +866,9 @@ final class SearchWatch {
         sawSearch();
         String rSite = !r.site.isEmpty() ? r.site : site(r.url);
         if (rSite.isEmpty()) rSite = site(r.finalUrl);
+        if (!rSite.isEmpty()) triedShops.add(rSite);
+        String finalSite = site(r.finalUrl);
+        if (!finalSite.isEmpty()) triedShops.add(finalSite);
         if (!r.ok) {
             if (r.directBlocked && !rSite.isEmpty()) blockedDirectShops.add(rSite);
             ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r, backgroundOnly);

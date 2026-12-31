@@ -440,13 +440,6 @@ final class ShopPage {
                     + "my\\s+(?:[\\p{L}]+\\s+){0,2}(?:orders?|cart|bag|basket|wishlist|account|returns?|refunds?)|"
                     + "(?:track|cancel|return|check)\\s+(?:my\\s+)?(?:[\\p{L}]+\\s+){0,2}(?:orders?|deliver(?:y|ies)|packages?|shipments?|refunds?)|"
                     + "sign\\s*in|log\\s*in|screenshot)\\b");
-    private static final Pattern SHOP_NAME_WORD = Pattern.compile(
-            "(?iu)\\b(?:amazon|flipkart|myntra|ajio|meesho|nykaa|croma|tatacliq|tata\\s+cliq|jiomart|snapdeal|"
-                    + "shopkart|reliance\\s+digital|blinkit|zepto|bigbasket|decathlon|ebay|walmart|target|best\\s*buy|etsy)\\b");
-    private static final Pattern SHOP_APP_HINT = Pattern.compile(
-            "(?iu)\\b(?:amazon|flipkart|myntra|ajio|meesho|nykaa|croma|tatacliq|jiomart|snapdeal|shopkart|"
-                    + "reliancedigital|reliance\\s+digital|blinkit|zepto|bigbasket|decathlon|ebay|walmart|target|"
-                    + "bestbuy|best\\s*buy|etsy|shopify|chrome|firefox|opera|brave|edge|samsung\\s+internet|browser)\\b");
 
     /** True only when the user's own words ask to open, use an app, add to basket/cart, buy, or do an account/order task. */
     static boolean userAsksPhoneScreen(String userRequest) {
@@ -456,40 +449,26 @@ final class ShopPage {
         return USER_SCREEN_INTENT.matcher(s).find();
     }
 
-    /** True when the user's request names shop(s) as a product look-up (e.g. "T-shirt on Flipkart and Myntra"). */
-    static boolean looksLikeShopPriceQuery(String userRequest) {
-        if (userRequest == null || userRequest.trim().isEmpty()) return false;
-        if (userAsksPhoneScreen(userRequest)) return false;
-        return SHOP_NAME_WORD.matcher(userRequest).find();
-    }
-
-    /** True when an app query/package/label refers to a phone browser or a shop app (including any shop in this job). */
-    static boolean isShopOrBrowserApp(String query, String pkg, String label, boolean isBrowser, Set<String> knownShopSites) {
-        if (isBrowser) return true;
+    /**
+     * Returns the tried shop site (from {@code triedShopSites}) whose host stem matches an app's query, package,
+     * or label as a whole token, or null if none matches. Decided strictly by shops tried in this job, no name lists.
+     */
+    static String matchedTriedShopSite(String query, String pkg, String label, Set<String> triedShopSites) {
+        if (triedShopSites == null || triedShopSites.isEmpty()) return null;
         String combined = (nn(query) + " " + nn(pkg) + " " + nn(label)).toLowerCase(Locale.ROOT);
-        if (SHOP_APP_HINT.matcher(combined).find()) return true;
-        if (knownShopSites != null) {
-            for (String site : knownShopSites) {
-                if (site == null || site.isEmpty()) continue;
-                int dot = site.indexOf('.');
-                String stem = (dot > 0 ? site.substring(0, dot) : site).toLowerCase(Locale.ROOT);
-                if (stem.length() >= 3 && combined.contains(stem)) return true;
+        for (String site : triedShopSites) {
+            if (site == null || site.isEmpty()) continue;
+            int dot = site.indexOf('.');
+            String stem = (dot > 0 ? site.substring(0, dot) : site).toLowerCase(Locale.ROOT);
+            if (stem.length() < 3) continue;
+            if (Pattern.compile("(?<![a-z0-9])" + Pattern.quote(stem) + "(?![a-z0-9])").matcher(combined).find()) {
+                return site;
             }
         }
-        return false;
+        return null;
     }
 
-    /**
-     * In a price look-up, opening a shop's page or app on the phone's screen is refused unless the user's own words
-     * ask to open, use, add to basket or buy, or the user tapped an answer that says to open it.
-     */
-    static boolean priceLookUpScreenBlocked(boolean isPriceLookUp, String userRequest, boolean onHiddenDisplay,
-                                            boolean runAllowed, boolean shopOnceAllowed) {
-        if (!isPriceLookUp || onHiddenDisplay || runAllowed || shopOnceAllowed) return false;
-        return !userAsksPhoneScreen(userRequest);
-    }
-
-    /** One-line refusal when a price look-up tries to open a shop page or app on the phone's screen unasked. */
+    /** One-line refusal when a job tries to open an already-tried shop or browser on the phone's screen unasked. */
     static String priceLookUpScreenRefusal(String shopOrApp) {
         String who = shopOrApp != null && !shopOrApp.trim().isEmpty() ? cleanLabel(shopOrApp, 40) : "this shop";
         return "BLOCKED by Maya: do not open " + who + " on the phone screen in a price look-up; finish now with "

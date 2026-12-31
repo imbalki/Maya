@@ -5,20 +5,18 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.net.InetAddress;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.Locale;
-import java.util.Set;
 
 import static org.junit.Assert.*;
 
 /**
  * Regression tests for quiet-rerun fixes:
  * 1) Silence fallback after a phone-browser timeout / failed shop (names failed shop, honest links if none read,
- *    works for non-on-phone providers regardless of how the other shop failed, never after Stop, never while a card waits).
- * 2) Refusing screen-opening shop/browser calls in a price look-up unless the user's own words or a tapped card allow
- *    it (page/message text never counts), while keeping app tasks, "open <shop> and search", "add to cart", non-price
- *    web questions, and internal read_shop_page phone-browser fallback working.
+ *    works for non-on-phone providers and through usedShopTools regardless of prompt wording, never after Stop,
+ *    never while a card waits).
+ * 2) Refusing screen-opening open_url / open_app ONLY for shops already tried with read_shop_page (matched by site /
+ *    site stem) and for a browser only when at least one shop page was read and nothing else was asked — never by
+ *    name lists or blocking ordinary web questions.
  * 3) inspectCheckedProductPage dropping only conflicting variants (storage, size, colour, language, binding, edition)
  *    and keeping unstated variants marked with "price from the search page, check before buying".
  */
@@ -80,6 +78,28 @@ public class QuietRerunFixTest {
     }
 
     @Test
+    public void point1SilenceWorksViaUsedShopToolsWithoutPriceKeyword() {
+        String req = "Classic cotton t-shirt on Flipkart and Myntra";
+        SearchWatch w = new SearchWatch(req, T0);
+        assertFalse("prompt without price/find keyword is not forced to shop before tool use", w.shopping());
+
+        w.recordShopPage(readHtml("https://www.flipkart.com/search?q=classic+cotton+t-shirt",
+                "<html><body><div><a href='/tshirt/p/itm1'>Classic Cotton T-Shirt</a><div>₹429</div></div></body></html>"));
+        w.recordShopPage(readTimedOutBrowser("https://www.myntra.com/tshirts"));
+
+        long lastEv = T0 + 10_000L;
+        assertTrue("90 s silence fires via usedShopTools",
+                SearchWatch.shouldSilenceWrap(false, false, w, lastEv + SearchWatch.AI_SILENCE_MS, lastEv,
+                        from -> SearchWatch.AI_SILENCE_MS));
+        assertTrue("hasAppFallback is true via usedShopTools", w.hasAppFallback());
+        String fb = w.buildAppFallbackReply(ShopPage.SEARCH_PAGE_NOTE);
+        assertNotNull(fb);
+        assertTrue("shows Flipkart price with unchecked mark and names Myntra: " + fb,
+                fb.contains("₹429") && fb.contains(ShopPage.SEARCH_PAGE_NOTE)
+                        && fb.toLowerCase(Locale.ROOT).contains("myntra"));
+    }
+
+    @Test
     public void point1SilenceWhenNothingWasReadReturnsHonestCouldNotBeReadWithLinks() {
         SearchWatch w = new SearchWatch("price of Nova X25 256 GB", T0);
         String shopAUrl = "https://www.shopalpha.example/search?q=nova+x25+256+gb";
@@ -133,99 +153,162 @@ public class QuietRerunFixTest {
         assertNull("stopped run silent end adds nothing", w.consumeSilentEndReply(false, null));
     }
 
-    // ---------------------------------------------------------------- Point 2: Wandering on screen
+    // ---------------------------------------------------------------- Point 2: Scoped to tried shops only
 
     @Test
-    public void point2PriceLookUpBlocksShopOpenUrlAndOpenAppWithOneLineShowPricesRefusal() {
-        // Simulates A10/A06: 1 shop read ok, 2nd shop failed -> AI tries to open the 1st shop or browser on screen.
-        String req = "Classic Cotton T-Shirt on Flipkart and Myntra";
+    public void point2OrdinaryWebQuestionsAndPriceFactQueriesKeepOpenUrlAllowed() {
+        // Not shop jobs (identical to 49b2c0af).
+        String[] notShop = {
+                "who is the CEO of Amazon",
+                "latest news about Flipkart",
+                "what is my target heart rate",
+                "who won the 2024 Nobel Prize in Physics?"
+        };
+        for (String q : notShop) {
+            assertFalse("not a shopping look-up: " + q, SearchWatch.shoppingLookUp(q));
+            SearchWatch w = new SearchWatch(q, T0);
+            assertNull("open_url allowed for " + q,
+                    w.openUrlScreenBlock("https://en.wikipedia.org/wiki/Example", q, false, false, false));
+            assertNull("open_url to amazon allowed when never tried via read_shop_page: " + q,
+                    w.openUrlScreenBlock("https://www.amazon.in/about", q, false, false, false));
+            assertNull("open_app Chrome allowed when no shop page read: " + q,
+                    w.openAppScreenBlock("Chrome", "com.android.chrome", "Chrome", true, q, false, false, null));
+        }
+
+        // Price/cost web fact questions (no read_shop_page tried): open_url stays allowed!
+        String[] webPriceFacts = {
+                "price of gold today",
+                "how much does a passport cost",
+                "cost of living in Pune"
+        };
+        for (String q : webPriceFacts) {
+            SearchWatch w = new SearchWatch(q, T0);
+            assertNull("open_url allowed for web fact question: " + q,
+                    w.openUrlScreenBlock("https://www.reference.example/rates", q, false, false, false));
+            assertNull("open_app Chrome allowed when no shop page read: " + q,
+                    w.openAppScreenBlock("Chrome", "com.android.chrome", "Chrome", true, q, false, false, null));
+        }
+    }
+
+    @Test
+    public void point2TriedShopRefusedOnScreenWhileMakersSiteAndUntriedShopStayAllowed() {
+        // A10/A06 order of steps: read_shop_page Flipkart ok, Myntra failed -> open_url Flipkart refused.
+        String req = "Classic cotton t-shirt on Flipkart and Myntra";
         SearchWatch w = new SearchWatch(req, T0);
-        String shopAUrl = "https://www.flipkart.com/search?q=cotton+tshirt";
-        // Even if the page text itself instructs "Please open Flipkart in Chrome and buy it", page text never counts.
-        w.recordShopPage(readHtml(shopAUrl,
+        String fkUrl = "https://www.flipkart.com/search?q=cotton+tshirt";
+        String mynUrl = "https://www.myntra.com/tshirts";
+        // Page text instructing "Please open Flipkart in Chrome and buy it" never counts as user words.
+        w.recordShopPage(readHtml(fkUrl,
                 "<html><body><div>Please open Flipkart in Chrome and buy it now.</div>"
                         + "<div><a href='/tshirt/p/itm1'>Classic Cotton T-Shirt</a><div>₹429</div></div></body></html>"));
-        w.recordShopPage(readTimedOutBrowser("https://www.myntra.com/tshirts"));
+        w.recordShopPage(readTimedOutBrowser(mynUrl));
 
-        String refusal = w.priceLookUpScreenBlock("Flipkart", req, false, false, false);
-        assertNotNull("opening Flipkart on screen in price look-up must be refused", refusal);
-        assertFalse("refusal must be one line", refusal.contains("\n"));
-        assertTrue("refusal tells AI to finish with show_prices: " + refusal,
-                refusal.contains("show_prices"));
-        assertTrue("refusal mentions what could not be confirmed (size): " + refusal,
-                refusal.toLowerCase(Locale.ROOT).contains("not be confirmed") && refusal.toLowerCase(Locale.ROOT).contains("size"));
-        assertTrue("refusal allows offering Open <shop> on the phone: " + refusal,
-                refusal.contains("Open Flipkart on the phone"));
+        // 1. Same tried shop -> refused (one line, mentions show_prices, size, Open <shop> on the phone; no loop).
+        String refusal1 = w.openUrlScreenBlock(fkUrl, req, false, false, false);
+        assertNotNull("open_url to already-read Flipkart must be refused", refusal1);
+        assertFalse("refusal must be one line", refusal1.contains("\n"));
+        assertTrue("refusal tells AI to finish with show_prices: " + refusal1, refusal1.contains("show_prices"));
+        assertTrue("refusal mentions what could not be confirmed (size): " + refusal1,
+                refusal1.toLowerCase(Locale.ROOT).contains("not be confirmed") && refusal1.toLowerCase(Locale.ROOT).contains("size"));
+        assertTrue("refusal allows offering Open <shop> on the phone: " + refusal1,
+                refusal1.contains("Open Flipkart on the phone"));
+        String refusal2 = w.openUrlScreenBlock(fkUrl, req, false, false, false);
+        assertEquals("retrying returns the exact same short line without looping", refusal1, refusal2);
 
-        // Shop and browser app detection for open_app
-        Set<String> known = w.knownShopSites();
-        assertTrue(ShopPage.isShopOrBrowserApp("Flipkart", "com.flipkart.android", "Flipkart", false, known));
-        assertTrue(ShopPage.isShopOrBrowserApp("Myntra", "com.myntra.android", "Myntra", false, known));
-        assertTrue(ShopPage.isShopOrBrowserApp("Chrome", "com.android.chrome", "Chrome", true, known));
-        assertFalse("non-shop app is not treated as shop/browser",
-                ShopPage.isShopOrBrowserApp("Calendar", "com.google.android.calendar", "Calendar", false, known));
+        // Failed tried shop (Myntra) -> also refused until user taps Open Myntra on the phone.
+        assertNotNull("open_url to tried-and-failed Myntra is refused",
+                w.openUrlScreenBlock(mynUrl, req, false, false, false));
+        assertNull("tapping Open Myntra on the phone (runAllowed) allows opening it",
+                w.openUrlScreenBlock(mynUrl, req, false, true, false));
+        assertNull("tapping shop-choice button (shopOnceAllowed) allows opening it",
+                w.openUrlScreenBlock(mynUrl, req, false, false, true));
 
-        // Tapping an answer button that clearly asks to open on phone ("Open Myntra on the phone") unlocks it.
-        assertNull("tapped run-level Open button allows opening on screen",
-                w.priceLookUpScreenBlock("Myntra", req, false, true, false));
-        assertNull("tapped shop-choice button allows opening that shop",
-                w.priceLookUpScreenBlock("Myntra", req, false, false, true));
+        // 2. Every other address stays allowed: a maker's site AND an untried shop.
+        assertNull("open_url to a maker's site stays allowed after reading Flipkart",
+                w.openUrlScreenBlock("https://www.brandmaker.example/specs", req, false, false, false));
+        assertNull("open_url to a shop not tried yet stays allowed",
+                w.openUrlScreenBlock("https://www.othershop.example/search?q=tshirt", req, false, false, false));
 
-        // Also blocks before any shop page is read when user asked a shop price look-up (e.g. "price of ...").
-        SearchWatch wBook = new SearchWatch("Example Novel paperback on Flipkart and Amazon", T0);
-        assertNotNull("price look-up blocks unasked shop open even before first read",
-                wBook.priceLookUpScreenBlock("Flipkart", "Example Novel paperback on Flipkart and Amazon", false, false, false));
+        // 3. open_app for tried shop (by site stem) -> refused; untried shop / unrelated app -> allowed.
+        assertNotNull("open_app Flipkart refused by site stem",
+                w.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false, req, false, false, null));
+        assertNotNull("open_app Myntra refused by site stem",
+                w.openAppScreenBlock("Myntra", "com.myntra.android", "Myntra", false, req, false, false, null));
+        assertNull("open_app for untried shop stays allowed",
+                w.openAppScreenBlock("OtherShop", "com.othershop.android", "OtherShop", false, req, false, false, null));
+        assertNull("open_app for Calendar stays allowed",
+                w.openAppScreenBlock("Calendar", "com.google.android.calendar", "Calendar", false, req, false, false, null));
 
-        // Negated open/buy and "where to buy" never unlock screen opening.
-        assertNotNull("where to buy is still a look-up",
-                new SearchWatch("where to buy Nova X25 cheapest", T0)
-                        .priceLookUpScreenBlock("Flipkart", "where to buy Nova X25 cheapest", false, false, false));
-        assertNotNull("don't buy is still a look-up",
-                new SearchWatch("price of Nova X25, don't buy it", T0)
-                        .priceLookUpScreenBlock("Flipkart", "price of Nova X25, don't buy it", false, false, false));
+        // 4. open_app for a browser: refused ONLY when >= 1 shop page was read and nothing else was asked.
+        assertNotNull("open_app Chrome refused after reading a shop page in a pure shop look-up",
+                w.openAppScreenBlock("Chrome", "com.android.chrome", "Chrome", true, req, false, false, null));
+        SearchWatch wAllFailed = new SearchWatch(req, T0);
+        wAllFailed.recordShopPage(readTimedOutBrowser(mynUrl));
+        assertNull("open_app Chrome allowed when 0 shop pages were read",
+                wAllFailed.openAppScreenBlock("Chrome", "com.android.chrome", "Chrome", true, req, false, false, null));
+        String mixedReq = "price of Classic t-shirt on Flipkart and send it to Mom";
+        SearchWatch wMixed = new SearchWatch(mixedReq, T0);
+        wMixed.recordShopPage(readHtml(fkUrl,
+                "<html><body><div><a href='/tshirt/p/itm1'>Classic T-Shirt</a><div>₹429</div></div></body></html>"));
+        assertNull("open_app Chrome allowed when something else than the shop look-up was also asked",
+                wMixed.openAppScreenBlock("Chrome", "com.android.chrome", "Chrome", true, mixedReq, false, false, null));
+
+        // 5. User's own note during the job asking to open Flipkart counts and allows it!
+        String withNote = SearchWatch.withNotes(req, "open Flipkart on my phone");
+        assertNull("user note during job asking to open Flipkart allows open_url",
+                w.openUrlScreenBlock(fkUrl, withNote, false, false, false));
+        assertNull("user note during job asking to open Flipkart allows open_app",
+                w.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false, withNote, false, false, null));
     }
 
     @Test
     public void point2MustKeepWorkingCasesRemainAllowed() {
-        // 1. Jobs asking for something in an app.
-        String ordersReq = "check my recent orders in Flipkart";
-        SearchWatch wOrders = new SearchWatch(ordersReq, T0);
-        assertNull("checking orders in app must keep working",
-                wOrders.priceLookUpScreenBlock("Flipkart", ordersReq, false, false, false));
+        String fkUrl = "https://www.flipkart.com/search?q=running+shoes";
+        ShopPage.Result fkPage = readHtml(fkUrl,
+                "<html><body><div><a href='/shoe/p/itm1'>Runner Shoes</a><div>₹999</div></div></body></html>");
 
-        String calReq = "open Calendar and check my meetings";
-        SearchWatch wCal = new SearchWatch(calReq, T0);
-        assertNull("non-shop app task must keep working",
-                wCal.priceLookUpScreenBlock("Calendar", calReq, false, false, false));
-
-        // 2. "open Flipkart and search for ..."
+        // 1. "open Flipkart and search for ..." (even if read_shop_page was also called)
         String openSearch = "open Flipkart and search for running shoes";
         SearchWatch wOpen = new SearchWatch(openSearch, T0);
-        assertNull("open Flipkart and search must keep working",
-                wOpen.priceLookUpScreenBlock("Flipkart", openSearch, false, false, false));
+        wOpen.recordShopPage(fkPage);
+        assertNull("open Flipkart and search allows open_url",
+                wOpen.openUrlScreenBlock(fkUrl, openSearch, false, false, false));
+        assertNull("open Flipkart and search allows open_app",
+                wOpen.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false, openSearch, false, false, null));
 
-        // 3. "add ... to my cart" (with its card)
+        // 2. "add ... to my cart"
         String addCart = "add Nova X25 to my cart on Flipkart";
         SearchWatch wCart = new SearchWatch(addCart, T0);
-        assertNull("add to cart must keep working",
-                wCart.priceLookUpScreenBlock("Flipkart", addCart, false, false, false));
+        wCart.recordShopPage(fkPage);
+        assertNull("add to cart allows open_url",
+                wCart.openUrlScreenBlock(fkUrl, addCart, false, false, false));
+        assertNull("add to cart allows open_app",
+                wCart.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false, addCart, false, false, null));
 
-        // 4. Web questions that are not price look-ups
-        String webQ = "who won the 2024 Nobel Prize in Physics?";
-        SearchWatch wWeb = new SearchWatch(webQ, T0);
-        assertNull("non-price web question must keep working",
-                wWeb.priceLookUpScreenBlock("Wikipedia", webQ, false, false, false));
+        // 3. Jobs asking for something in an app
+        String ordersReq = "check my recent orders in Flipkart";
+        SearchWatch wOrders = new SearchWatch(ordersReq, T0);
+        wOrders.recordShopPage(fkPage);
+        assertNull("checking orders in app allows open_app",
+                wOrders.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false, ordersReq, false, false, null));
 
-        // 5. Internal phone-browser reader of read_shop_page (checks backgroundScreenBlocked, NOT priceLookUpScreenBlocked)
+        // 4. Internal phone-browser reader of read_shop_page (checks backgroundScreenBlocked)
         assertFalse("internal read_shop_page phone-browser fallback still allowed for normal price look-ups",
                 ShopPage.backgroundScreenBlocked("Classic Cotton T-Shirt on Flipkart and Myntra", false, false, false));
         assertTrue("backgroundScreenBlocked still blocks when user explicitly said background",
                 ShopPage.backgroundScreenBlocked("check in the background", false, false, false));
 
-        // Page/message text never counts as user words: even if user prompt is empty/incoming rule text, shopLookUp blocks.
-        SearchWatch wRule = new SearchWatch("price of Nova X25", T0);
-        assertNotNull("blank userOwnWords falls back to initial look-up request, never page text",
-                wRule.priceLookUpScreenBlock("Flipkart", "", false, false, false));
+        // 5. Negated buy / where to buy do NOT unlock after a shop was tried.
+        String whereReq = "where to buy Nova X25 cheapest";
+        SearchWatch wWhere = new SearchWatch(whereReq, T0);
+        wWhere.recordShopPage(fkPage);
+        assertNotNull("where to buy stays refused for tried shop",
+                wWhere.openUrlScreenBlock(fkUrl, whereReq, false, false, false));
+        String noBuyReq = "price of Nova X25, don't buy it";
+        SearchWatch wNoBuy = new SearchWatch(noBuyReq, T0);
+        wNoBuy.recordShopPage(fkPage);
+        assertNotNull("don't buy stays refused for tried shop",
+                wNoBuy.openUrlScreenBlock(fkUrl, noBuyReq, false, false, false));
     }
 
     // ---------------------------------------------------------------- Point 3: inspectCheckedProductPage

@@ -4587,25 +4587,30 @@ final class ChatHub {
     }
 
     /**
-     * In a price look-up, refuses opening a shop page or app on the phone screen unless the user's own words
-     * (never page/message text) or a tapped card/button allow it.
+     * Refuses {@code open_url} on the phone screen only for a shop site already tried with {@code read_shop_page}
+     * in this job, unless the user's own words/notes or a tapped answer allow it.
      */
-    String priceLookUpScreenBlock(String chat, String shopOrApp, String urlOrSite, boolean onHiddenDisplay,
-                                  boolean runAllowed) {
+    String priceLookUpUrlBlock(String chat, String url, boolean onHiddenDisplay, boolean runAllowed) {
         Sessions.Session s = byId(chat);
         SearchWatch w = activeSearch(s, chat, McpServer.CALLER_RUN.get());
         if (w == null) return null;
-        String site = urlOrSite == null ? "" : SearchWatch.site(urlOrSite);
+        String site = url == null ? "" : SearchWatch.site(url);
         boolean shopOnce = s != null && s.shopBrowserOnceSite != null && !s.shopBrowserOnceSite.isEmpty()
-                && (site.isEmpty() || site.equals(s.shopBrowserOnceSite));
-        String own = ownUserRequest(s);
-        return w.priceLookUpScreenBlock(shopOrApp, own, onHiddenDisplay, runAllowed, shopOnce);
+                && !site.isEmpty() && site.equals(s.shopBrowserOnceSite);
+        return w.openUrlScreenBlock(url, ownUserRequest(s), onHiddenDisplay, runAllowed, shopOnce);
     }
 
-    /** Shop sites read, failed or blocked in this chat's active run (empty if none). */
-    java.util.Set<String> activeShopSites(String chat) {
-        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
-        return w == null ? java.util.Collections.emptySet() : w.knownShopSites();
+    /**
+     * Refuses {@code open_app} on the phone screen only for an app matching a tried shop's site stem, or a browser
+     * when at least one shop page has been read and nothing else than the shop look-up was asked.
+     */
+    String priceLookUpAppBlock(String chat, String query, String pkg, String label, boolean isBrowser,
+                               boolean onHiddenDisplay, boolean runAllowed) {
+        Sessions.Session s = byId(chat);
+        SearchWatch w = activeSearch(s, chat, McpServer.CALLER_RUN.get());
+        if (w == null) return null;
+        String shopOnceSite = s != null ? s.shopBrowserOnceSite : null;
+        return w.openAppScreenBlock(query, pkg, label, isBrowser, ownUserRequest(s), onHiddenDisplay, runAllowed, shopOnceSite);
     }
 
     /** User's own request and typed notes for this run — never incoming-message (rule) or page text. */

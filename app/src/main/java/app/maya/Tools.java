@@ -2674,10 +2674,9 @@ final class Tools {
         }
         boolean mail = MailFlow.isMailto(url);
         if (!mail && !SearchWatch.site(url).isEmpty()) {
-            String site = SearchWatch.site(url);
-            String priceBlocked = ChatHub.get(svc).priceLookUpScreenBlock(
-                    McpServer.CALLER_CHAT.get(), ShopPage.shopDisplayName(url, site), url,
-                    background(), ShopPage.phoneScreenAllowedForRun(screenAllowKey()));
+            String priceBlocked = ChatHub.get(svc).priceLookUpUrlBlock(
+                    McpServer.CALLER_CHAT.get(), url, background(),
+                    ShopPage.phoneScreenAllowedForRun(screenAllowKey()));
             if (priceBlocked != null) return priceBlocked;
             String alreadyRead = ChatHub.get(svc).alreadyReadShopReply(McpServer.CALLER_CHAT.get(), url);
             if (alreadyRead != null) return alreadyRead;
@@ -6353,12 +6352,9 @@ final class Tools {
         if (bgBlocked != null) return bgBlocked;
         String caller = McpServer.CALLER_CHAT.get();
         ChatHub hub = ChatHub.get(svc);
-        java.util.Set<String> activeShops = hub.activeShopSites(caller);
-        if (ShopPage.isShopOrBrowserApp(query, "", query, false, activeShops)) {
-            String priceBlocked = hub.priceLookUpScreenBlock(caller, query, null,
-                    background(), ShopPage.phoneScreenAllowedForRun(screenAllowKey()));
-            if (priceBlocked != null) return priceBlocked;
-        }
+        boolean runAllowed = ShopPage.phoneScreenAllowedForRun(screenAllowKey());
+        String earlyBlocked = hub.priceLookUpAppBlock(caller, query, "", query, false, background(), runAllowed);
+        if (earlyBlocked != null) return earlyBlocked;
         PackageManager pm = svc.getPackageManager();
         String q = query.trim().toLowerCase(Locale.ROOT);
         // Score every app: package name > exact label > label starts with query > label contains it.
@@ -6394,11 +6390,9 @@ final class Tools {
         }
         String best = top.get(0)[0];
         String bestLabel = top.get(0)[1];
-        if (ShopPage.isShopOrBrowserApp(query, best, bestLabel, Guard.browser(svc, best), activeShops)) {
-            String priceBlocked = hub.priceLookUpScreenBlock(caller, bestLabel, null,
-                    background(), ShopPage.phoneScreenAllowedForRun(screenAllowKey()));
-            if (priceBlocked != null) return priceBlocked;
-        }
+        String appBlocked = hub.priceLookUpAppBlock(caller, query, best, bestLabel, Guard.browser(svc, best),
+                background(), runAllowed);
+        if (appBlocked != null) return appBlocked;
         // Maya's own screens hold the safety settings: only the user opens them (unless they let agents in)
         if (best.equals(svc.getPackageName()) && !Prefs.agentsTapMaya(svc))
             return "BLOCKED: agents can't open Maya itself. Only the user uses Maya's screens.";
