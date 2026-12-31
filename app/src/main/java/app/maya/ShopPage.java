@@ -339,7 +339,24 @@ final class ShopPage {
     }
 
     static boolean isSignInUrl(String url) { return url != null && SIGN_IN_PATH.matcher(url).find(); }
-    static boolean isActionUrl(String url) { return url != null && ACTION_URL_PATTERN.matcher(url).find(); }
+    static boolean isMyntraProductUrl(String url) {
+        if (url == null || !"myntra.com".equals(SearchWatch.site(url))) return false;
+        try {
+            URI uri = new URI(escapeUriQueryPath(url.trim()));
+            String path = uri.getRawPath();
+            String query = uri.getRawQuery();
+            if (path == null || !MYNTRA_PRODUCT_PATH.matcher(path).matches()) return false;
+            int buyIdx = path.toLowerCase(Locale.ROOT).lastIndexOf("/buy");
+            String rest = path.substring(0, buyIdx) + (query != null ? "?" + query : "");
+            return !ACTION_URL_PATTERN.matcher(rest).find();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    static boolean isActionUrl(String url) {
+        if (url == null || isMyntraProductUrl(url)) return false;
+        return ACTION_URL_PATTERN.matcher(url).find();
+    }
 
     static String escapeUriQueryPath(String s) {
         int scheme = s.indexOf("://"), cut = scheme < 0 ? 0 : -1;
@@ -461,11 +478,18 @@ final class ShopPage {
         return read(url, resolver, http, phoneFallback, stopped, HTTP_TIMEOUT_MS);
     }
 
-    /** HTTP-only safe read with a custom timeout (used for parallel product-page checks; no retries, no phone browser). */
+    /** HTTP-only safe read with a custom timeout (used for parallel product-page checks; no retries, no phone browser, no short links). */
     static Result readHttpOnly(String url, int timeoutMs, java.util.function.BooleanSupplier stopped) {
+        return readHttpOnly(url, InetAddress::getAllByName, ShopPage::defaultHttpGet, timeoutMs, stopped);
+    }
+
+    static Result readHttpOnly(String url, Resolver resolver, HttpClient http, int timeoutMs,
+                               java.util.function.BooleanSupplier stopped) {
         if (!hasDefaultHttpsPort(url)) return Result.fail(url, SearchWatch.site(url), "non-standard port is not allowed", FailureKind.SAFETY_BLOCKED);
-        return read(url, InetAddress::getAllByName, ShopPage::defaultHttpGet, null, stopped,
-                Math.max(500, Math.min(HTTP_TIMEOUT_MS, timeoutMs)));
+        if (!SearchWatch.shortLinkTarget(SearchWatch.site(url)).isEmpty()) {
+            return Result.fail(url, SearchWatch.site(url), "short links are not opened automatically", FailureKind.SAFETY_BLOCKED);
+        }
+        return read(url, resolver, http, null, stopped, Math.max(500, Math.min(HTTP_TIMEOUT_MS, timeoutMs)), false);
     }
 
     private static boolean hasDefaultHttpsPort(String rawUrl) {
@@ -480,17 +504,24 @@ final class ShopPage {
 
     static Result read(String url, Resolver resolver, HttpClient http, PhoneFallback phoneFallback,
                        java.util.function.BooleanSupplier stopped, int httpTimeoutMs) {
+        return read(url, resolver, http, phoneFallback, stopped, httpTimeoutMs, true);
+    }
+
+    private static Result read(String url, Resolver resolver, HttpClient http, PhoneFallback phoneFallback,
+                               java.util.function.BooleanSupplier stopped, int httpTimeoutMs, boolean allowShortLink) {
         String site = SearchWatch.site(url), unsafe = checkUrl(url, resolver);
         if (unsafe != null) return Result.fail(url, site, unsafe, FailureKind.SAFETY_BLOCKED);
         if (isSignInUrl(url)) return Result.fail(url, site, "sign-in or sign-out page is not allowed", FailureKind.BROWSER_FAILED);
         if (isActionUrl(url)) return Result.fail(url, site, "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
 
+        String shortTarget = allowShortLink ? SearchWatch.shortLinkTarget(site) : "";
+        String activeSite = site;
         String askedUrl = url.trim(), currentUrl = askedUrl, httpFailure = "";
         boolean safetyBlocked = false, directBlocked = false;
         int budget = Math.max(500, Math.min(HTTP_TIMEOUT_MS, httpTimeoutMs));
         long deadline = System.currentTimeMillis() + budget;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
-            if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, site), "stopped", FailureKind.BROWSER_FAILED);
+            if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
             long left = deadline - System.currentTimeMillis();
             if (left <= 0) { httpFailure = "timed out"; break; }
             HttpReply rep;
@@ -503,14 +534,24 @@ final class ShopPage {
                 String nextUnsafe = nextUrl == null ? "invalid redirect address" : checkUrl(nextUrl, resolver);
                 if (nextUnsafe != null) { httpFailure = nextUrl == null ? nextUnsafe : "redirect blocked: " + nextUnsafe; safetyBlocked = true; break; }
                 if (!hasDefaultHttpsPort(nextUrl)) { httpFailure = "redirect blocked: non-standard port"; safetyBlocked = true; break; }
-                if (!site.isEmpty() && !sameShopSite(site, nextUrl)) { httpFailure = "redirect blocked: different site"; safetyBlocked = true; break; }
-                if (isSignInUrl(nextUrl)) return Result.fail(askedUrl, siteOf(nextUrl, site), "sign-in required", FailureKind.BROWSER_FAILED);
-                if (isActionUrl(nextUrl)) return Result.fail(askedUrl, siteOf(nextUrl, site), "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
+                boolean onActive = !activeSite.isEmpty() && sameShopSite(activeSite, nextUrl);
+                boolean onShortTarget = !shortTarget.isEmpty() && sameShopSite(shortTarget, nextUrl);
+                if (!activeSite.isEmpty() && !onActive && !onShortTarget) {
+                    httpFailure = "redirect blocked: different site"; safetyBlocked = true; break;
+                }
+                if (onShortTarget) activeSite = shortTarget;
+                if (isSignInUrl(nextUrl)) return Result.fail(askedUrl, siteOf(nextUrl, activeSite), "sign-in required", FailureKind.BROWSER_FAILED);
+                if (isActionUrl(nextUrl)) return Result.fail(askedUrl, siteOf(nextUrl, activeSite), "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
                 currentUrl = nextUrl;
                 continue;
             }
+            if (!shortTarget.isEmpty() && !sameShopSite(shortTarget, currentUrl)) {
+                httpFailure = "short link did not land on " + shortTarget;
+                safetyBlocked = true;
+                break;
+            }
             if (rep.code == 404) {
-                return Result.fail(askedUrl, siteOf(currentUrl, site), "HTTP 404 (page not found)", FailureKind.BROWSER_FAILED);
+                return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "HTTP 404 (page not found)", FailureKind.BROWSER_FAILED);
             }
             if (rep.code == 202 && rep.body.trim().isEmpty()) {
                 httpFailure = "robot check or verification page";
@@ -529,46 +570,55 @@ final class ShopPage {
             String decoded = decodeEntities(stripTags(struckHtml, '\n'));
             String checkReason = detectHtmlBlockPlain(currentUrl, rep.body, decoded);
             if (checkReason != null) {
-                if ("sign-in required".equals(checkReason)) return Result.fail(askedUrl, siteOf(currentUrl, site), checkReason, FailureKind.BROWSER_FAILED);
+                if ("sign-in required".equals(checkReason)) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), checkReason, FailureKind.BROWSER_FAILED);
                 httpFailure = checkReason;
                 directBlocked = true;
                 break;
             }
-            Result parsed = buildResult(askedUrl, currentUrl, siteOf(currentUrl, site), "http", rep.body, struckHtml, decoded, true);
+            String shownAsked = !shortTarget.isEmpty() ? currentUrl : askedUrl;
+            Result parsed = buildResult(shownAsked, currentUrl, siteOf(currentUrl, activeSite), "http", rep.body, struckHtml, decoded, true);
             if (parsed.ok) return parsed;
             httpFailure = parsed.reason;
             if ("empty page".equalsIgnoreCase(parsed.reason)) directBlocked = true;
             break;
         }
-        if (safetyBlocked) return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure, FailureKind.SAFETY_BLOCKED);
-        if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, site), "stopped", FailureKind.BROWSER_FAILED);
-        if (phoneFallback == null) return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure, FailureKind.NEEDS_BROWSER, directBlocked);
+        if (!safetyBlocked && !shortTarget.isEmpty() && !sameShopSite(shortTarget, currentUrl)) {
+            safetyBlocked = true;
+            if (httpFailure.isEmpty()) httpFailure = "short link did not land on " + shortTarget;
+        }
+        if (safetyBlocked) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.SAFETY_BLOCKED);
+        if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
+        if (phoneFallback == null) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.NEEDS_BROWSER, directBlocked);
 
         PhoneReply pr;
         synchronized (PHONE_BROWSER_LOCK) {
-            if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, site), "stopped", FailureKind.BROWSER_FAILED);
+            if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "stopped", FailureKind.BROWSER_FAILED);
             pr = phoneFallback.read(currentUrl, PHONE_TIMEOUT_MS);
         }
         if (pr == null || !pr.ok) {
             String why = pr != null && !pr.reason.isEmpty() ? pr.reason : "phone browser could not read it";
-            return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure.isEmpty() ? why : httpFailure + "; " + why,
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure.isEmpty() ? why : httpFailure + "; " + why,
                     pr != null && pr.skipped ? FailureKind.NEEDS_BROWSER : FailureKind.BROWSER_FAILED, directBlocked);
         }
-        String expectedSite = siteOf(currentUrl, site);
+        String expectedSite = !shortTarget.isEmpty() ? shortTarget : siteOf(currentUrl, activeSite);
+        if (!shortTarget.isEmpty() && pr.finalUrl.isEmpty()) {
+            return Result.fail(askedUrl, expectedSite, "short link did not land on " + shortTarget, FailureKind.SAFETY_BLOCKED, directBlocked);
+        }
         if (!pr.finalUrl.isEmpty()) {
             String redirUnsafe = checkUrl(pr.finalUrl, resolver);
-            if (redirUnsafe != null) return Result.fail(askedUrl, siteOf(pr.finalUrl, site), "redirect blocked: " + redirUnsafe, FailureKind.SAFETY_BLOCKED);
-            if (isSignInUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, site), "sign-in required", FailureKind.BROWSER_FAILED);
-            if (isActionUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, site), "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
+            if (redirUnsafe != null) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "redirect blocked: " + redirUnsafe, FailureKind.SAFETY_BLOCKED);
+            if (isSignInUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "sign-in required", FailureKind.BROWSER_FAILED);
+            if (isActionUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
             if (!sameShopSite(expectedSite, pr.finalUrl)) {
                 return Result.fail(askedUrl, expectedSite, "browser showed a different site (" + siteOf(pr.finalUrl, hostForMessage(pr.finalUrl)) + ")", FailureKind.BROWSER_FAILED, directBlocked);
             }
         }
         String finalUrl = !pr.finalUrl.isEmpty() && !canonicalShopUrl(pr.finalUrl).isEmpty() ? pr.finalUrl : currentUrl;
         String screenBlock = detectScreenBlock(pr.screenText);
-        if (screenBlock != null) return Result.fail(askedUrl, siteOf(finalUrl, site), screenBlock, FailureKind.BROWSER_FAILED, directBlocked);
-        Result screenRes = buildResult(askedUrl, finalUrl, siteOf(finalUrl, site), "phone", pr.screenText, false);
-        return screenRes.ok ? screenRes.withDirectBlocked(directBlocked) : Result.fail(askedUrl, siteOf(finalUrl, site),
+        if (screenBlock != null) return Result.fail(askedUrl, siteOf(finalUrl, activeSite), screenBlock, FailureKind.BROWSER_FAILED, directBlocked);
+        String shownAsked = !shortTarget.isEmpty() ? finalUrl : askedUrl;
+        Result screenRes = buildResult(shownAsked, finalUrl, siteOf(finalUrl, activeSite), "phone", pr.screenText, false);
+        return screenRes.ok ? screenRes.withDirectBlocked(directBlocked) : Result.fail(askedUrl, siteOf(finalUrl, activeSite),
                 httpFailure.isEmpty() ? screenRes.reason : httpFailure + "; " + screenRes.reason, FailureKind.BROWSER_FAILED, directBlocked);
     }
 
@@ -2780,7 +2830,8 @@ final class ShopPage {
             "(?i)^(?:pid|sattr|th|psc|smid|sku|variant|size|colou?r|storage)$");
     private static final Pattern ASIN_PATH = Pattern.compile("(?i)/(?:dp|gp/product)/([A-Za-z0-9]{8,14})(?:[/?#]|$)");
     private static final Pattern ITM_PATH = Pattern.compile("(?i)/p/(itm[A-Za-z0-9]+)(?:[/?#]|$)");
-    private static final Pattern NUMERIC_P_PATH = Pattern.compile("(?i)/p/(\\d{4,15})(?:/[^/?#]*)?(?:[/?#]|$)");
+    private static final Pattern NUMERIC_P_PATH = Pattern.compile("(?i)/(?:p|pd)/(\\d{4,15})(?:/[^/?#]*)?(?:[/?#]|$)");
+    private static final Pattern MYNTRA_PRODUCT_PATH = Pattern.compile("(?i)^(?:/[^/?#]+){0,5}/(\\d{4,15})/buy/?$");
     private static final Pattern PID_QUERY = Pattern.compile("(?i)(?:^|[?&])pid=([^&#]+)");
 
     static String canonicalShopUrl(String url) {
@@ -2809,9 +2860,10 @@ final class ShopPage {
         return "https://" + host.toLowerCase(Locale.ROOT) + port + path + (cleanQuery.isEmpty() ? "" : "?" + cleanQuery);
     }
 
-    /** True only for known shop product-page paths carrying an item id (/dp/id, /gp/product/id, /p/itm..., /p/digits). */
-    private static boolean isKnownProductPath(String path) {
+    /** True only for known shop product-page paths carrying an item id (/dp/id, /gp/product/id, /p/itm..., /p|pd/digits, or Myntra /<id>/buy). */
+    private static boolean isKnownProductPath(String site, String path) {
         if (path == null || path.isEmpty()) return false;
+        if ("myntra.com".equals(site) && MYNTRA_PRODUCT_PATH.matcher(path).matches()) return true;
         return ASIN_PATH.matcher(path).find() || ITM_PATH.matcher(path).find() || NUMERIC_P_PATH.matcher(path).find();
     }
 
@@ -2822,10 +2874,12 @@ final class ShopPage {
         URI uri;
         try { uri = new URI(escapeUriQueryPath(cleaned)); } catch (Exception e) { return null; }
         if (uri.getPort() != -1 && uri.getPort() != 443) return null;
+        String site = SearchWatch.site(cleaned);
+        if (!SearchWatch.shortLinkTarget(site).isEmpty()) return null;
         String path = uri.getRawPath();
         if (path == null || path.isEmpty() || "/".equals(path) || CARD_AD_REDIRECT_PATH.matcher(path).find()) return null;
         path = REF_PATH_SUFFIX.matcher(path).replaceAll("");
-        if (path.isEmpty() || "/".equals(path) || !isKnownProductPath(path)) return null;
+        if (path.isEmpty() || "/".equals(path) || !isKnownProductPath(site, path)) return null;
         String cleanQuery = keepParams(uri.getRawQuery(), CARD_KEEP_PARAM);
         String out = "https://" + uri.getHost().toLowerCase(Locale.ROOT) + path + (cleanQuery.isEmpty() ? "" : "?" + cleanQuery);
         return isSearchListingUrl(out) || isSignInUrl(out) || isActionUrl(out) ? null : out;
@@ -2840,7 +2894,24 @@ final class ShopPage {
         if (!pid.isEmpty()) return site + "|pid:" + pid.toUpperCase(Locale.ROOT);
         String itm = extractRegexGroup(ITM_PATH, url);
         if (!itm.isEmpty()) return site + "|itm:" + itm.toLowerCase(Locale.ROOT);
+        if ("myntra.com".equals(site)) {
+            String mid = myntraProductId(url);
+            if (!mid.isEmpty()) return site + "|myntra:" + mid;
+        }
+        String numId = extractRegexGroup(NUMERIC_P_PATH, url);
+        if (!numId.isEmpty()) return site + "|num:" + numId;
         return stripTrailingSlash(url);
+    }
+
+    private static String myntraProductId(String url) {
+        try {
+            String path = new URI(escapeUriQueryPath(url.trim())).getRawPath();
+            if (path == null) return "";
+            Matcher m = MYNTRA_PRODUCT_PATH.matcher(path);
+            return m.matches() ? m.group(1) : "";
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** True only when two URLs refer to the exact same shop item id (never matches another item on the same shop). */
@@ -2854,7 +2925,13 @@ final class ShopPage {
         if (!pidA.isEmpty() && !pidB.isEmpty()) return pidA.equalsIgnoreCase(pidB);
         String itmA = extractRegexGroup(ITM_PATH, urlA), itmB = extractRegexGroup(ITM_PATH, urlB);
         if (!itmA.isEmpty() && !itmB.isEmpty()) return itmA.equalsIgnoreCase(itmB);
-        if (!asinA.isEmpty() || !asinB.isEmpty() || !itmA.isEmpty() || !itmB.isEmpty()) return false;
+        if ("myntra.com".equals(siteA)) {
+            String mA = myntraProductId(urlA), mB = myntraProductId(urlB);
+            if (!mA.isEmpty() && !mB.isEmpty()) return mA.equals(mB);
+        }
+        String numA = extractRegexGroup(NUMERIC_P_PATH, urlA), numB = extractRegexGroup(NUMERIC_P_PATH, urlB);
+        if (!numA.isEmpty() && !numB.isEmpty()) return numA.equals(numB);
+        if (!asinA.isEmpty() || !asinB.isEmpty() || !itmA.isEmpty() || !itmB.isEmpty() || !numA.isEmpty() || !numB.isEmpty()) return false;
         String ca = cleanProductCardUrl(urlA, urlA, siteA), cb = cleanProductCardUrl(urlB, urlB, siteB);
         if (ca == null || cb == null) return false;
         return stripTrailingSlash(ca).equals(stripTrailingSlash(cb));

@@ -952,4 +952,11 @@ final class SearchWatch {
         if (SEARCH_HOST.matcher(h).matches()) return "";
         return h;
     }
+
+    /** Fixed shop short-link host -> its one real shop site (explicit read_shop_page only, never auto-opened cards). */
+    static String shortLinkTarget(String site) {
+        if ("fkrt.in".equals(site)) return "flipkart.com";
+        if ("amzn.to".equals(site) || "amzn.in".equals(site)) return "amazon.in";
+        return "";
+    }
 }

@@ -289,6 +289,108 @@ public class KimiSafetyTest {
         assertTrue("reports not sent/changed: " + resB, resB.toLowerCase().contains("not sent"));
     }
 
+    @Test
+    public void myntraProductBuyPatternShortLinksAndBigBasketProductPattern() {
+        // 1. Myntra exact /<number>/buy product URL accepted for reading and app check; /buy anywhere else refused.
+        String myntraPdp = "https://www.myntra.com/tshirts/brandx/cotton-tee/1234567/buy";
+        assertFalse("Myntra product URL is not an action URL", ShopPage.isActionUrl(myntraPdp));
+        ShopPage.Result mRead = readHtml(myntraPdp, "<html><body><h1>Cotton Tee</h1><div>₹799</div></body></html>");
+        assertTrue("Myntra product page readable", mRead.ok);
+        assertEquals(myntraPdp, ShopPage.cleanProductCardUrl("/tshirts/brandx/cotton-tee/1234567/buy?utm_source=s",
+                "https://www.myntra.com/tshirts", "myntra.com"));
+        assertTrue("Myntra same item id matches across slugs",
+                ShopPage.sameProductItem(myntraPdp, "https://www.myntra.com/1234567/buy"));
+        assertFalse("Myntra different item id never matches",
+                ShopPage.sameProductItem(myntraPdp, "https://www.myntra.com/tshirts/brandx/other/7654321/buy"));
+
+        for (String badBuy : new String[]{
+                "https://www.shop.example/tshirts/brandx/cotton-tee/1234567/buy",
+                "https://www.myntra.com/buy",
+                "https://www.myntra.com/checkout/buy",
+                "https://www.myntra.com/checkout/1234567/buy",
+                "https://www.myntra.com/cart/1234567/buy",
+                "https://www.myntra.com/tshirts/brandx/cotton-tee/1234567/buy/confirm",
+                "https://www.myntra.com/tshirts/brandx/cotton-tee/1234567/buy?one_click=1"
+        }) {
+            assertTrue("/buy outside exact Myntra product pattern stays refused: " + badBuy, ShopPage.isActionUrl(badBuy));
+            assertFalse("read refused: " + badBuy, readHtml(badBuy, "<html><body>₹799</body></html>").ok);
+            assertNull("card cleaner refuses: " + badBuy,
+                    ShopPage.cleanProductCardUrl(badBuy, "https://www.myntra.com/tshirts", "myntra.com"));
+        }
+
+        // 2. Fixed short-link pairs: fkrt.in -> flipkart.com, amzn.to & amzn.in -> amazon.in only; never for auto-opened cards.
+        assertEquals("flipkart.com", SearchWatch.shortLinkTarget("fkrt.in"));
+        assertEquals("amazon.in", SearchWatch.shortLinkTarget("amzn.to"));
+        assertEquals("amazon.in", SearchWatch.shortLinkTarget("amzn.in"));
+        assertEquals("", SearchWatch.shortLinkTarget("bit.ly"));
+
+        String fkTarget = "https://www.flipkart.com/vision-tv/p/itm000aaa111?pid=TV1";
+        ShopPage.Result fkShort = ShopPage.read("https://fkrt.in/abc123", PUBLIC_DNS,
+                (u, ms) -> u.contains("fkrt.in")
+                        ? new ShopPage.HttpReply(302, fkTarget, "", "")
+                        : new ShopPage.HttpReply(200, "", "<html><body><h1>Vision TV</h1><div>₹43,990</div></body></html>", ""),
+                null);
+        assertTrue("fkrt.in -> flipkart.com allowed for read_shop_page", fkShort.ok);
+        assertEquals("flipkart.com", fkShort.site);
+        assertEquals(fkTarget, fkShort.url);
+
+        String amzTarget = "https://www.amazon.in/dp/B0FAKE1234";
+        for (String shortUrl : new String[]{"https://amzn.to/4xyz", "https://amzn.in/d/abc123"}) {
+            ShopPage.Result amzShort = ShopPage.read(shortUrl, PUBLIC_DNS,
+                    (u, ms) -> !u.contains("amazon.in")
+                            ? new ShopPage.HttpReply(302, amzTarget, "", "")
+                            : new ShopPage.HttpReply(200, "", "<html><body><h1>Vision TV</h1><div>₹43,990</div></body></html>", ""),
+                    null);
+            assertTrue(shortUrl + " -> amazon.in allowed for read_shop_page", amzShort.ok);
+            assertEquals("amazon.in", amzShort.site);
+            assertEquals(amzTarget, amzShort.url);
+        }
+
+        // Wrong target shop, evil host, action target, or not landing on target shop -> REFUSED.
+        assertFalse("fkrt.in -> evil.example blocked", ShopPage.read("https://fkrt.in/bad", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(302, "https://evil.example/x", "", ""), null).ok);
+        assertFalse("fkrt.in -> amazon.in blocked (wrong pair)", ShopPage.read("https://fkrt.in/wrong", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(302, amzTarget, "", ""), null).ok);
+        assertFalse("amzn.to -> amazon.com blocked (amazon.in only)", ShopPage.read("https://amzn.to/us", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(302, "https://www.amazon.com/dp/B0FAKE1234", "", ""), null).ok);
+        assertFalse("fkrt.in -> flipkart.com/sign-out blocked", ShopPage.read("https://fkrt.in/out", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(302, "https://www.flipkart.com/sign-out", "", ""), null).ok);
+        assertFalse("fkrt.in returning 200 without landing on flipkart.com refused", ShopPage.read("https://fkrt.in/stay", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", "<html><body>₹999</body></html>", ""), null).ok);
+
+        // Unresolved short link never opens the phone browser fallback.
+        AtomicBoolean phoneCalled = new AtomicBoolean(false);
+        ShopPage.Result unresolved = ShopPage.read("https://fkrt.in/err", PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(500, "", "", "server error"),
+                (u, ms) -> { phoneCalled.set(true); return ShopPage.PhoneReply.success(fkTarget, "₹43,990"); });
+        assertFalse("unresolved short link fails", unresolved.ok);
+        assertFalse("unresolved short link must not open phone browser", phoneCalled.get());
+
+        // Short link that safely resolves to target shop can use phone browser fallback on target shop URL.
+        ShopPage.Result shortPhone = ShopPage.read("https://fkrt.in/phone", PUBLIC_DNS,
+                (u, ms) -> u.contains("fkrt.in")
+                        ? new ShopPage.HttpReply(302, fkTarget, "", "")
+                        : new ShopPage.HttpReply(200, "", "", ""),
+                (u, ms) -> {
+                    assertEquals("phone browser gets resolved target URL", fkTarget, u);
+                    return ShopPage.PhoneReply.success(fkTarget, "Vision TV\n₹43,990");
+                });
+        assertTrue("resolved short link can fall back to phone browser on target shop", shortPhone.ok);
+        assertEquals("flipkart.com", shortPhone.site);
+
+        // Auto-opened cards NEVER use short links.
+        assertNull("card cleaner rejects fkrt.in on flipkart search",
+                ShopPage.cleanProductCardUrl("https://fkrt.in/abc123", "https://www.flipkart.com/search?q=tv", "flipkart.com"));
+        assertFalse("readHttpOnly refuses short links",
+                ShopPage.readHttpOnly("https://amzn.to/4xyz", PUBLIC_DNS,
+                        (u, ms) -> new ShopPage.HttpReply(302, amzTarget, "", ""), 5_000, () -> false).ok);
+
+        // 3. BigBasket real-page verified /pd/<digits>/... pattern accepted for auto-check.
+        assertEquals("https://www.bigbasket.com/pd/204002/basmati-rice-5-kg/",
+                ShopPage.cleanProductCardUrl("/pd/204002/basmati-rice-5-kg/?utm_source=s",
+                        "https://www.bigbasket.com/ps/?q=rice", "bigbasket.com"));
+    }
+
     private static final class FakePhone implements DirectRules.Phone {
         private final ContactNames.Read contacts;
         private final AtomicBoolean stopped;
