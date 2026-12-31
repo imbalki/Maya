@@ -97,4 +97,22 @@ public class WaitingScreensTest {
                         && screen.contains("static void onUnlocked()")
                         && screen.contains("WaitingScreens.shouldClearStaleCountOnUnlock("));
     }
+
+    @Test
+    public void taskScreenDoesNotHideHelperForAnotherChatsShownCard() throws Exception {
+        // Chat B's task page shows B's banner only; when chat A's card is the shown one (even with B queued),
+        // B's task page neither shows nor leads to A's card, so the helper stays visible.
+        assertFalse(WaitingScreens.taskShowsWaiting(false, true));
+        assertTrue("helper stays reachable for chat A's shown card on chat B's task page",
+                WaitingScreens.bubbleWanted(true, true, false, true, false));
+
+        // When chat B's own card is the shown one on B's task page, the page leads directly to it -> hide helper.
+        assertTrue(WaitingScreens.taskShowsWaiting(true, true));
+        assertFalse("helper hides when task page itself leads to the shown card",
+                WaitingScreens.bubbleWanted(true, true, true, true, true));
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("Bubble gates taskShows on both showsWaitingFor(chat) and task's waiting card",
+                bubble.contains("WaitingScreens.taskShowsWaiting(((MayaTaskActivity) top).showsWaitingFor(chat),"));
+    }
 }

@@ -1817,8 +1817,9 @@ final class Bubble implements ChatHub.Listener {
                 || (chat != null && top instanceof ChatActivity && ((ChatActivity) top).showsChat(chat));
         boolean setupShown = top instanceof SetupActivity;
         boolean activityShows = top instanceof MayaActivityActivity && ((MayaActivityActivity) top).showsWaiting();
-        boolean taskShows = top instanceof MayaTaskActivity && (((MayaTaskActivity) top).showsWaitingFor(chat)
-                || (sessions != null && waitingIn(sessions.find(((MayaTaskActivity) top).taskChatId()))));
+        boolean taskShows = top instanceof MayaTaskActivity
+                && WaitingScreens.taskShowsWaiting(((MayaTaskActivity) top).showsWaitingFor(chat),
+                        sessions == null || waitingIn(sessions.find(((MayaTaskActivity) top).taskChatId())));
         boolean homeShown = top instanceof MayaHomeActivity;
         return WaitingScreens.listedInFront(mainShown, chatOnScreen, setupShown, activityShows, taskShows, homeShown);
     }

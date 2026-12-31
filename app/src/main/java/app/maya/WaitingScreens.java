@@ -52,4 +52,13 @@ final class WaitingScreens {
     static boolean fullChatCardHidesBubble(boolean fullChatHasOpenCard, boolean cardUp, boolean cardForThisChat) {
         return fullChatHasOpenCard && (!cardUp || cardForThisChat);
     }
+
+    /**
+     * True when a Task screen in front shows or leads to the shown waiting card itself: only when the Task screen
+     * belongs to that card's own chat and that chat has a waiting card (never when another chat's card is shown,
+     * even if this task also has a card queued behind it).
+     */
+    static boolean taskShowsWaiting(boolean taskMatchesShownCard, boolean taskHasWaitingCard) {
+        return taskMatchesShownCard && taskHasWaitingCard;
+    }
 }
