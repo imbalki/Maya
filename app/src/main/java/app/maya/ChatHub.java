@@ -4615,18 +4615,37 @@ final class ChatHub {
 
     /** User's own request and typed notes for this run — never incoming-message (rule) or page text. */
     private String ownUserRequest(Sessions.Session s) {
+        return ownUserRequest(s, this::byId, ruleRuns::contains);
+    }
+
+    /**
+     * Pure helper for {@link #ownUserRequest(Sessions.Session)}: resolves normal, spoken, user-written routine,
+     * child/helper, and team member chats while returning "" for notification-rule runs and agent-scheduled runs.
+     */
+    static String ownUserRequest(Sessions.Session s,
+                                 java.util.function.Function<String, Sessions.Session> lookup,
+                                 java.util.function.Predicate<String> isRuleRun) {
         if (s == null) return "";
+        Sessions.Session target = s;
         if (!s.parent.isEmpty() && s.member.isEmpty()) {
-            Sessions.Session p = byId(s.parent);
-            if (p != null) s = p;
+            Sessions.Session p = lookup == null ? null : lookup.apply(s.parent);
+            if (p != null) target = p;
         }
+        String own = ownUserRequestOf(target, isRuleRun);
+        if (own.isEmpty() && !s.parent.isEmpty() && !s.member.isEmpty()) {
+            Sessions.Session p = lookup == null ? null : lookup.apply(s.parent);
+            if (p != null) own = ownUserRequestOf(p, isRuleRun);
+        }
+        return own;
+    }
+
+    private static String ownUserRequestOf(Sessions.Session s, java.util.function.Predicate<String> isRuleRun) {
+        if (s == null || (isRuleRun != null && isRuleRun.test(s.id))) return "";
         String[] ow = ownWords(s);
         String prompt = ow != null && ow[0] != null ? ow[0] : "";
-        String notes = "";
-        if (!ruleRuns.contains(s.id)) {
-            synchronized (s.notes) {
-                notes = s.notes.isEmpty() ? "" : android.text.TextUtils.join("\n", s.notes);
-            }
+        String notes;
+        synchronized (s.notes) {
+            notes = s.notes.isEmpty() ? "" : String.join("\n", s.notes);
         }
         return SearchWatch.withNotes(prompt, notes);
     }

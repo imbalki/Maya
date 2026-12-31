@@ -6974,8 +6974,6 @@ final class Tools {
         String bestScreen = "";
         String bestUrl = "";
         boolean opened = false;
-        final boolean controlWasActive = svc.controlActive();
-        final java.util.concurrent.atomic.AtomicInteger shopControlSeq = new java.util.concurrent.atomic.AtomicInteger();
         if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
         try {
             HandBack.begin();
@@ -6987,7 +6985,6 @@ final class Tools {
             hub.noteMayaOpenedApp(caller, browserPkg);
             svc.collapseBubble();
             svc.onToolActivity("open_url", false);
-            svc.captureShopBrowserControlSeq(shopControlSeq);
             try {
                 HandBack.act();
                 if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
@@ -7082,7 +7079,6 @@ final class Tools {
             } finally {
                 HandBack.end();
                 if (ap != null) svc.runOnMain(() -> ap.questionWaits(false));
-                if (!controlWasActive) svc.endShopBrowserControl(shopControlSeq);
             }
         }
     }

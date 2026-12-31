@@ -208,7 +208,6 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final String initialRequest;
     private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, backgroundOnly, shopLookUpKind, askStorage;
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped, nearLimitDelivered, aiSilent;
@@ -264,7 +263,6 @@ final class SearchWatch {
 
     SearchWatch(String request, long startMs, boolean shopLookUp) {
         this.start = startMs;
-        this.initialRequest = request == null ? "" : request.trim();
         String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
         this.keepLooking = saysKeepLooking(q);
         this.wantsAll = longSearch(q);
@@ -550,8 +548,8 @@ final class SearchWatch {
         if (userStopped || basket || onHiddenDisplay || runAllowed || shopOnceAllowed) return null;
         String h = site(url);
         if (h.isEmpty() || !triedShops.contains(h)) return null;
-        String req = userOwnWords != null && !userOwnWords.trim().isEmpty() ? userOwnWords : initialRequest;
-        if (ShopPage.userAsksPhoneScreen(req)) return null;
+        String req = userOwnWords == null ? "" : userOwnWords.trim();
+        if (!req.isEmpty() && ShopPage.userAsksPhoneScreen(req)) return null;
         return ShopPage.priceLookUpScreenRefusal(ShopPage.shopDisplayName(url, h));
     }
 
@@ -566,16 +564,16 @@ final class SearchWatch {
                                            String userOwnWords, boolean onHiddenDisplay,
                                            boolean runAllowed, String shopOnceSite) {
         if (userStopped || basket || onHiddenDisplay || runAllowed) return null;
-        String req = userOwnWords != null && !userOwnWords.trim().isEmpty() ? userOwnWords : initialRequest;
+        String req = userOwnWords == null ? "" : userOwnWords.trim();
         String matchedSite = ShopPage.matchedTriedShopSite(query, pkg, label, triedShops);
         if (matchedSite != null) {
             if (shopOnceSite != null && shopOnceSite.equals(matchedSite)) return null;
-            if (ShopPage.userAsksPhoneScreen(req)) return null;
+            if (!req.isEmpty() && ShopPage.userAsksPhoneScreen(req)) return null;
             String who = label != null && !label.trim().isEmpty() ? label : ShopPage.shopDisplayName("", matchedSite);
             return ShopPage.priceLookUpScreenRefusal(who);
         }
         if (isBrowser && hasReadShopPages()) {
-            if (ShopPage.userAsksPhoneScreen(req) || appAction(req.toLowerCase(Locale.ROOT))) return null;
+            if (!req.isEmpty() && (ShopPage.userAsksPhoneScreen(req) || appAction(req.toLowerCase(Locale.ROOT)))) return null;
             String who = label != null && !label.trim().isEmpty() ? label : "the browser";
             return ShopPage.priceLookUpScreenRefusal(who);
         }
