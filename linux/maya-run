@@ -1513,13 +1513,24 @@ OC_RAW_TOOL_JQ='
        end) as $cleaned
     | {clean: ($cleaned | sub("^\\s+"; "") | sub("\\s+$"; "")), stripped: ($cleaned != $s)};
 '
+# True when an OpenCode tool name is strictly read-only (never sends, calls, mails, taps, types, saves, deletes, or
+# changes a setting). Unknown tools return false (fail-closed: treated as acting).
+oc_read_only_tool() {
+  case "$1" in
+    invalid|read|glob|grep|list|ls|websearch|web_search|webfetch|web_fetch|\
+    phone_read_screen|phone_screenshot|phone_list_apps|phone_read_shop_page|phone_contacts_search|\
+    phone_device_status|phone_location|phone_notifications|phone_calendar_events|phone_call_log|\
+    phone_sms_list|phone_list_scheduled|phone_wait|phone_wait_for|phone_browser_read) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 # Translate OpenCode's JSON events into the Claude Code stream format the bubble understands.
 # Only the text of the step that ends the turn is the answer. The chat shows the model's thinking, folded: its
 # reasoning (with --thinking), what it wrapped in <think>…</think> or wrote before a lone </think> (free models leak
 # their reasoning so), and the text of a step that went on to tool calls (the model thinking out loud), shown before
 # that step's first tool. Tool calls show as steps.
 stream_opencode() {
-  local last_try="${1:-}" pending="" failed="" refused="" refused_msg="" answered=0 raw_tool=0 line sid typ t raw cleaned_json stripped
+  local last_try="${1:-}" pending="" failed="" refused="" refused_msg="" answered=0 raw_tool=0 acted=0 line sid typ t raw cleaned_json stripped tool_name
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     [ "$line" = "$AGENT_END" ] && break
@@ -1557,6 +1568,8 @@ stream_opencode() {
         # (its step's text so far is thinking, before the tool)
         printf '%s' "$pending" | post_thinking
         pending=""
+        tool_name=$(printf '%s' "$line" | jq -r '.part.tool // .part.name // ""' 2>/dev/null)
+        if ! oc_read_only_tool "$tool_name"; then acted=1; fi
         printf '%s' "$line" | jq -c --arg s "$SID" "$WORK"'
           (.part.tool // .part.name // "") as $t
           | (if $t == "invalid" then empty   # a mistyped tool name; the model retries
@@ -1613,7 +1626,8 @@ stream_opencode() {
         '{type:"maya_error", text:$t, maya_session:$s}' | post
     else
       mkdir -p "$S" 2>/dev/null
-      printf '1\n' > "$S/opencode-raw-tool" 2>/dev/null || true
+      if [ "$acted" = 1 ]; then printf 'acted\n' > "$S/opencode-raw-tool" 2>/dev/null || true
+      else printf 'read\n' > "$S/opencode-raw-tool" 2>/dev/null || true; fi
     fi
   # If there was thinking-only content and a refusal with no answer, no success result was posted above.
   # A later refusal after an earlier answer (answered=1) gives no error; an answer after a refusal also gives none.
@@ -2644,10 +2658,18 @@ fi
       status=${PIPESTATUS[0]}
     fi
     # Raw tool markup with no usable answer: ask the model once more in the same run, once only.
+    # If any acting or unknown tool already ran (whether it succeeded or not), turn all tools off on the retry
+    # so a text, call, mail or other action cannot be repeated.
     if [ "$status" -eq 0 ] && [ -s "$S/opencode-raw-tool" ]; then
+      raw_kind=$(cat "$S/opencode-raw-tool")
       rm -f "$S/opencode-raw-tool"
-      MSG="(From Maya, not the user) Your last reply wrote tool calls as plain text instead of calling tools. Do not write raw tool markup. Use the real tools if needed, or answer the user plainly now."
-      ended run_opencode | stream_opencode last
+      if [ "$raw_kind" = acted ]; then
+        MSG="(From Maya, not the user) Your last reply wrote tool calls as plain text instead of calling tools. Do not write raw tool markup. Tools are off for this reply: tell the user plainly what was done and what was not."
+        ANSWER=1 ended run_opencode | stream_opencode last
+      else
+        MSG="(From Maya, not the user) Your last reply wrote tool calls as plain text instead of calling tools. Do not write raw tool markup. Use the real tools if needed, or answer the user plainly now."
+        ended run_opencode | stream_opencode last
+      fi
       status=${PIPESTATUS[0]}
     fi
     name=OpenCode

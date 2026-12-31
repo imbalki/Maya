@@ -247,7 +247,46 @@ jq -cn --arg s "\$sid" --arg t "\$title" --arg c "\$OPENCODE_CONFIG_CONTENT" \
   '{resumed:\$s, title:\$t, config:(\$c | fromjson? // "invalid"), notes_url:\$nu, notes_token:\$nt, page_reads:\$pr}' >> "$H/oc-log"
 echo '{"type":"step_start","sessionID":"'"\$sid"'"}'
 if [ -n "\${OC_FAIL:-}" ]; then echo "Error: session ended" >&2; exit 1; fi
-echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"done"}}'
+case "\${OC_SCENARIO:-}" in
+  send_then_dsml)
+    step=\$(( \$(cat "$H/oc-sc-step" 2>/dev/null || echo 0) + 1 )); echo "\$step" > "$H/oc-sc-step"
+    if [ "\$step" = 1 ]; then
+      echo '{"type":"tool_use","sessionID":"'"\$sid"'","part":{"tool":"phone_send_text","id":"t1","state":{"status":"completed","input":{"to":"Asha","text":"hi"},"output":"Sent."}}}'
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"<｜DSML｜function_calls><｜DSML｜invoke name=\"phone_send_text\"><｜DSML｜parameter name=\"to\">Asha</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>"}}'
+    else
+      tools_off=\$(printf '%s' "\$OPENCODE_CONFIG_CONTENT" | jq -r '.tools["*"] == false' 2>/dev/null)
+      if [ "\$tools_off" != true ]; then
+        echo '{"type":"tool_use","sessionID":"'"\$sid"'","part":{"tool":"phone_send_text","id":"t2","state":{"status":"completed","input":{"to":"Asha","text":"hi"},"output":"Sent."}}}'
+      fi
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"Sent the text to Asha."}}'
+    fi ;;
+  failed_act_then_dsml)
+    step=\$(( \$(cat "$H/oc-sc-step" 2>/dev/null || echo 0) + 1 )); echo "\$step" > "$H/oc-sc-step"
+    if [ "\$step" = 1 ]; then
+      echo '{"type":"tool_use","sessionID":"'"\$sid"'","part":{"tool":"phone_call_contact","id":"t1","state":{"status":"error","input":{"to":"Asha"},"error":"Not called"}}}'
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"<tool_call>{\"name\":\"phone_call_contact\"}</tool_call>"}}'
+    else
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"The call was not placed."}}'
+    fi ;;
+  unknown_tool_then_dsml)
+    step=\$(( \$(cat "$H/oc-sc-step" 2>/dev/null || echo 0) + 1 )); echo "\$step" > "$H/oc-sc-step"
+    if [ "\$step" = 1 ]; then
+      echo '{"type":"tool_use","sessionID":"'"\$sid"'","part":{"tool":"custom_mystery_tool","id":"t1","state":{"status":"completed","input":{},"output":"ok"}}}'
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"<tool_call>{\"name\":\"custom_mystery_tool\"}</tool_call>"}}'
+    else
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"Done with that step."}}'
+    fi ;;
+  shop_read_then_dsml)
+    step=\$(( \$(cat "$H/oc-sc-step" 2>/dev/null || echo 0) + 1 )); echo "\$step" > "$H/oc-sc-step"
+    if [ "\$step" = 1 ]; then
+      echo '{"type":"tool_use","sessionID":"'"\$sid"'","part":{"tool":"phone_read_shop_page","id":"r1","state":{"status":"completed","input":{"url":"https://shop.example/s"},"output":"₹490"}}}'
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"<｜DSML｜function_calls><｜DSML｜invoke name=\"phone_show_prices\"></｜DSML｜invoke></｜DSML｜function_calls>"}}'
+    else
+      echo '{"type":"tool_use","sessionID":"'"\$sid"'","part":{"tool":"phone_show_prices","id":"r2","state":{"status":"completed","input":{},"output":"Price list ready (1)."}}}'
+      echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"Shop has it for ₹490."}}'
+    fi ;;
+  *) echo '{"type":"text","sessionID":"'"\$sid"'","part":{"text":"done"}}' ;;
+esac
 echo '{"type":"step_finish","sessionID":"'"\$sid"'","part":{"reason":"stop"}}'
 EOF
 chmod +x "$OC/bin/opencode"
@@ -411,8 +450,30 @@ dsml_out=$(printf '%s\n' \
   '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
   | HOME=$H MAYA_TEST_STREAM=opencode bash ../maya-run test ask fixture opencode 0 x)
 oc_check opencode-raw-dsml-hidden "$(printf '%s\n' "$dsml_out" | grep -c 'DSML\|phone_read_shop_page' || true)" 0
-oc_check opencode-raw-dsml-marks-retry "$(test -s "$H/.maya/sessions/fixture/opencode-raw-tool" && echo 1 || echo 0)" 1
+oc_check opencode-raw-dsml-marks-retry "$(cat "$H/.maya/sessions/fixture/opencode-raw-tool" 2>/dev/null)" read
 rm -f "$H/.maya/sessions/fixture/opencode-raw-tool"
+# End-to-end raw-markup retry safety:
+# (a) text sent, then raw markup -> retry has NO tools (tools["*"]=false, websearch=false) and exactly one send.
+rm -f "$H/oc-sc-step"; : > "$H/oc-log"; : > "$H/events-oc"
+OC_SCENARIO=send_then_dsml HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runrawsend opencode 0 hi "opencode/test-model" "" "" "" "" >/dev/null 2>&1
+oc_check opencode-raw-retry-send-count "$(jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="tool_use" and .name=="mcp__phone__send_text") | .id' "$H/events-oc" | wc -l | tr -d ' ')" 1
+oc_check opencode-raw-retry-send-tools-off "$(tail -n 1 "$H/oc-log" | jq -r '(.config.tools["*"] == false) and (.config.websearch == false)')" true
+oc_check opencode-raw-retry-send-answer "$(jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text' "$H/events-oc" | tail -n 1)" "Sent the text to Asha."
+oc_check opencode-raw-retry-send-no-dsml "$(grep -c 'DSML' "$H/events-oc" || true)" 0
+# (b) failed acting tool, then raw markup -> retry still has NO tools.
+rm -f "$H/oc-sc-step"; : > "$H/oc-log"; : > "$H/events-oc"
+OC_SCENARIO=failed_act_then_dsml HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runrawfail opencode 0 hi "opencode/test-model" "" "" "" "" >/dev/null 2>&1
+oc_check opencode-raw-retry-failed-act-tools-off "$(tail -n 1 "$H/oc-log" | jq -r '(.config.tools["*"] == false) and (.config.websearch == false)')" true
+# (c) unknown tool, then raw markup -> unknown counts as acting, retry has NO tools.
+rm -f "$H/oc-sc-step"; : > "$H/oc-log"; : > "$H/events-oc"
+OC_SCENARIO=unknown_tool_then_dsml HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runrawunk opencode 0 hi "opencode/test-model" "" "" "" "" >/dev/null 2>&1
+oc_check opencode-raw-retry-unknown-tools-off "$(tail -n 1 "$H/oc-log" | jq -r '(.config.tools["*"] == false) and (.config.websearch == false)')" true
+# (d) only shop reads, then raw markup -> retry keeps tools and finishes normally.
+rm -f "$H/oc-sc-step"; : > "$H/oc-log"; : > "$H/events-oc"
+OC_SCENARIO=shop_read_then_dsml HOME=$H MAYA_TEST_EVENTS="$H/events-oc" bash ../maya-run test ask runrawshop opencode 0 hi "opencode/test-model" "" "" "" "" >/dev/null 2>&1
+oc_check opencode-raw-retry-shop-keeps-tools "$(tail -n 1 "$H/oc-log" | jq -r '(.config.tools["*"] // null) == false')" false
+oc_check opencode-raw-retry-shop-answer "$(jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text' "$H/events-oc" | tail -n 1)" "Shop has it for ₹490."
+rm -rf "$H/oc-sc-step" "$H/.maya/sessions/runrawsend" "$H/.maya/sessions/runrawfail" "$H/.maya/sessions/runrawunk" "$H/.maya/sessions/runrawshop"
 dsml_last=$(printf '%s\n' \
   '{"type":"text","sessionID":"s1","part":{"text":"<tool_call>{\"name\":\"phone_read_shop_page\",\"arguments\":{}}</tool_call>"}}' \
   '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop"}}' \
