@@ -4638,10 +4638,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void renderApproval() {
         MayaService svc = MayaService.get();
-        if (resumed && svc != null && svc.bubble() != null
-                && svc.bubble().waitingIn(ses) && svc.bubble().pendingChat() != ses) {
-            svc.bubble().bringForwardForChat(ses.id);
-        }
         String ask = svc != null && svc.bubble() != null && svc.bubble().pendingChat() == ses ? svc.bubble().pendingConfirmText() : null;
         final String cardId = ask == null ? null : svc.bubble().pendingCardId();
         java.util.List<String> options = ask == null ? null : svc.bubble().pendingOptions();

@@ -174,4 +174,20 @@ public class TwoChatsWaitingTest {
         assertTrue("ChatActivity brings this chat's queued card forward on resume and renderApproval",
                 chat.contains("bringForwardForChat(ses.id)"));
     }
+
+    @Test
+    public void renderApprovalDoesNotStealAnotherChatsActiveBubbleCard() throws Exception {
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        int resumeStart = chat.indexOf("protected void onResume()");
+        int resumeEnd = chat.indexOf("protected void onDestroy()");
+        assertTrue(resumeStart >= 0 && resumeEnd > resumeStart);
+        assertTrue("opening or returning to a chat brings its waiting card forward",
+                chat.substring(resumeStart, resumeEnd).contains("bringForwardForChat(ses.id)"));
+
+        int renderStart = chat.indexOf("private void renderApproval()");
+        int renderEnd = chat.indexOf("private void hideKeyboardForQuestion()");
+        assertTrue(renderStart >= 0 && renderEnd > renderStart);
+        assertFalse("redrawing approval card underneath the bubble must not steal another chat's active card",
+                chat.substring(renderStart, renderEnd).contains("bringForwardForChat("));
+    }
 }
