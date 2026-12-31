@@ -1905,7 +1905,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             if (!over.get() || !UNANSWERED.equals(a.text)) {
                 if (AskRules.isSkippedReply(a.text)) {
                     Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
-                    return AskRules.skippedReply(fallback);
+                    return AskRules.skippedReply(fallback, null, question, options, false);
                 }
                 Tools.recordPhoneScreenTap(a, options);
                 return a.text; // (answered, or stopped, before the gate closed)

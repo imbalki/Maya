@@ -387,6 +387,10 @@ final class AccountGuard {
         if (runKey != null && !runKey.isEmpty()) ONE_SHOT.remove(runKey);
     }
 
+    static void screenTaken() {
+        ONE_SHOT.clear();
+    }
+
     static void clearForTests() {
         ONE_SHOT.clear();
     }

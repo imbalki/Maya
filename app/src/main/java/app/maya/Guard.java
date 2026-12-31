@@ -1087,6 +1087,7 @@ final class Guard {
         approvedAt = 0;
         clearSendMark();
         SignInGuard.screenTaken();
+        AccountGuard.screenTaken();
     }
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */

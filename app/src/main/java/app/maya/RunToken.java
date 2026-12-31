@@ -13,4 +13,10 @@ final class RunToken {
     static boolean stale(String latest, String shown) {
         return shown != null && latest != null && !shown.equals(latest);
     }
+
+    /** After the user pressed Stop, drop all content/streaming/restart events except final run-end teardown. */
+    static boolean dropStoppedEvent(String outcome, String type) {
+        if (!"stopped".equals(outcome)) return false;
+        return !"maya_stopped".equals(type) && !"maya_done".equals(type) && !"maya_error".equals(type);
+    }
 }

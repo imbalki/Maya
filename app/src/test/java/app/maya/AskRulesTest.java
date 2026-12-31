@@ -164,9 +164,9 @@ public class AskRulesTest {
         assertTrue("approval deny path intact", card.contains("DENIED by the user. Do not do it; ask what they want instead."));
 
         String withFbFn = svc.substring(svc.indexOf("String askWithFallback("), svc.indexOf("QuestionAnswer askQuestionWithOrigin("));
-        assertTrue("askWithFallback uses skippedReply(fallback) when user skips",
+        assertTrue("askWithFallback uses skippedReply(fallback, ...) when user skips",
                 withFbFn.contains("AskRules.isSkippedReply(a.text)")
-                        && withFbFn.contains("AskRules.skippedReply(fallback)"));
+                        && withFbFn.contains("AskRules.skippedReply(fallback,"));
 
         String askFn = svc.substring(svc.indexOf("private QuestionAnswer askQuestionWithOrigin("));
         int stopAt = askFn.indexOf("Background.outsideStopped(key)");

@@ -2367,10 +2367,15 @@ final class Tools {
         return a.put("x", r.centerX()).put("y", r.centerY()).put("found", q);
     }
 
-    /** The user stopped this outside session while its call ran (the Sessions tab, the notification): STOPPED, else null. */
+    /** The user stopped this session or chat's run while its call ran: STOPPED, else null. */
     private String stoppedNow() {
         String k = screenKey();
-        return Background.outside(k) ? Background.outsideStopped(k) : null;
+        if (Background.outside(k)) return Background.outsideStopped(k);
+        String caller = McpServer.CALLER_CHAT.get();
+        if (caller != null && ChatHub.get(svc).isRunStopped(caller, McpServer.CALLER_RUN.get())) {
+            return "STOPPED: the user stopped this task. Do not continue.";
+        }
+        return null;
     }
 
     /** do_steps: one action after another, each through the same checks as on its own; stops at the first problem. */

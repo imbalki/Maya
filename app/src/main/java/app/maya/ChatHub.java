@@ -2771,6 +2771,7 @@ final class ChatHub {
 
     /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
+        Guard.screenTaken();
         ses.shopBrowserOnceSite = null;
         ses.shopLookUpRun = false;
         SearchWatch sw = ses.search;
@@ -2849,10 +2850,11 @@ final class ChatHub {
     void onEvent(JSONObject ev) {
         Sessions.Session ses = sessions.find(ev.optString("maya_session", null));
         if (ses == null) return; // unknown chat (deleted, or started outside Maya)
+        String type = ev.optString("type");
+        if (RunToken.dropStoppedEvent(ses.outcome, type)) return;
         long before = ses.streamAt; // (its thinking began after the event before, or the message that started the run)
         ses.lastEventAt = SystemClock.elapsedRealtime();
         ses.streamAt = ses.lastEventAt;
-        String type = ev.optString("type");
         if (!ses.running && (("system".equals(type) && !"model".equals(ev.optString("subtype"))) || "assistant".equals(type))) {
             startRun(ses);
             before = ses.streamAt;
@@ -4532,9 +4534,12 @@ final class ChatHub {
 
     /** True when this Maya chat's run has ended or been stopped (any thread). False for outside sessions (chat == null). */
     boolean isRunStopped(String chat) {
+        return isRunStopped(chat, null);
+    }
+
+    boolean isRunStopped(String chat, String run) {
         if (chat == null) return false;
-        Sessions.Session s = byId(chat);
-        return s == null || !s.running || "stopped".equals(s.outcome);
+        return !runLive(byId(chat), chat, run);
     }
 
     /** True when this MCP call's run is still the chat's active, non-stopped run (any thread). */

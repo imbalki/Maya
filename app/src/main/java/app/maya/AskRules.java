@@ -66,7 +66,9 @@ final class AskRules {
             + "A skip is never an approval.";
 
     private static final Pattern SKIP_BLOCKED = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(?:"
-            + "sign(?:ing)?[\\s-]*in|log(?:ging)?[\\s-]*in|settings?|permissions?|allow|grant"
+            + "sign(?:ing)?[\\s-]*(?:in|out)|log(?:ging)?[\\s-]*(?:in|out)|"
+            + "one[\\s-]?click|enable|disable|turn(?:ing)?\\s+(?:on|off)|switch(?:ing)?\\s+(?:on|off)|"
+            + "settings?|permissions?|allow|grant"
             + ")(?![\\p{L}\\p{M}])");
 
     static boolean isSkippedReply(String text) {
@@ -85,11 +87,11 @@ final class AskRules {
      * and {@link #SKIPPED_NO_FALLBACK} only when the job kind is unknown ({@code null}).
      */
     static String skippedReply(String fallback, Boolean shoppingLookUp, String question, List<String> options, boolean handsOn) {
+        if (handsOn || skipBlocked(question, options)) return SKIPPED_STOP;
         if (fallback != null && !fallback.trim().isEmpty()) {
             return SKIPPED_PREFIX + " Go on with \u201c" + fallback.trim()
                     + "\u201d and tell the user that you chose it; do not ask it again. This is not an approval of anything.";
         }
-        if (handsOn || skipBlocked(question, options)) return SKIPPED_STOP;
         if (Boolean.TRUE.equals(shoppingLookUp)) return SKIPPED_SHOPPING;
         if (Boolean.FALSE.equals(shoppingLookUp)) return SKIPPED_STOP;
         return SKIPPED_NO_FALLBACK;
@@ -107,8 +109,7 @@ final class AskRules {
 
     /** May this question go on by itself with fallback? If not, it is shown all the same, and waits for the person. */
     static boolean mayGoOn(String question, List<String> options, String fallback, boolean step) {
-        if (step || options == null || !options.contains(fallback) || acts(question)) return false;
-        for (String o : options) if (acts(o) || allowsPhoneScreen(o, true)) return false;
+        if (step || options == null || !options.contains(fallback) || skipBlocked(question, options)) return false;
         return true;
     }
 

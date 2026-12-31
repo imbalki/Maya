@@ -213,7 +213,8 @@ final class DirectPhone implements DirectRules.Phone {
     @Override
     public boolean over() {
         java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get(); // (none on the main thread, where it isn't asked)
-        return svc.controlRevoked() != null || McpServer.over(run) || gone != null && gone.getAsBoolean();
+        return svc.controlRevoked() != null || McpServer.over(run) || (gone != null && gone.getAsBoolean())
+                || (chat != null && ChatHub.get(svc).isRunStopped(chat, run));
     }
 
     @Override
