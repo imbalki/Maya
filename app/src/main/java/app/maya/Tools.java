@@ -7885,7 +7885,10 @@ final class Tools {
     }
 
     private static List<AccessibilityWindowInfo> windowsOn(MayaService svc, int display) {
-        if (display == Display.DEFAULT_DISPLAY) return svc.getWindows();
+        if (display == Display.DEFAULT_DISPLAY) {
+            if (HandBack.taken()) return Collections.emptyList();
+            return svc.getWindows();
+        }
         try {
             android.util.SparseArray<List<AccessibilityWindowInfo>> all = svc.getWindowsOnAllDisplays();
             return all == null ? Collections.emptyList() : all.get(display, Collections.emptyList());
