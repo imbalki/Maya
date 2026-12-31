@@ -1498,7 +1498,7 @@ final class ShopPage {
             }
             if (!"any".equals(choice) && !variant.isEmpty()) {
                 if (firstVariant == null) firstVariant = variant;
-                else if (!variantsAgree(firstVariant, variant)) {
+                else if (!tokensAgree(firstVariant, variant)) {
                     String shop = shopFor(readPages, obj);
                     if (pageOk && !variantOnPage(page, firstVariant))
                         problems.add(shop + " does not have " + firstVariant + " (item says " + variant + ")");
