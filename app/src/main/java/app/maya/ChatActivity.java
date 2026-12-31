@@ -1193,6 +1193,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         hub.setViewing(ses, true);
         hub.setOnScreen(ses, hasWindowFocus());
         hub.select(ses);
+        MayaService resumeSvc = MayaService.get();
+        if (resumeSvc != null && resumeSvc.bubble() != null
+                && resumeSvc.bubble().waitingIn(ses) && resumeSvc.bubble().pendingChat() != ses) {
+            resumeSvc.bubble().bringForwardForChat(ses.id);
+        }
         Voice.prepare(this); // so the mic is quick
         Account.HERMES.warm(this, ses.backend); // (it takes a while to start)
         CodexLive.addUi(liveUi);
@@ -4627,6 +4632,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void renderApproval() {
         MayaService svc = MayaService.get();
+        if (resumed && svc != null && svc.bubble() != null
+                && svc.bubble().waitingIn(ses) && svc.bubble().pendingChat() != ses) {
+            svc.bubble().bringForwardForChat(ses.id);
+        }
         String ask = svc != null && svc.bubble() != null && svc.bubble().pendingChat() == ses ? svc.bubble().pendingConfirmText() : null;
         final String cardId = ask == null ? null : svc.bubble().pendingCardId();
         java.util.List<String> options = ask == null ? null : svc.bubble().pendingOptions();
@@ -4637,6 +4646,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         String key = ask != null ? VoiceAnswers.chatApprovalKey(cardId, ask, options, countdown[0] > 0, kind, heard)
                 : waiting != null ? "\u0002" + waiting.at + Waiting.state(waiting) : null;
         if (key == null ? shownApproval == null : key.equals(shownApproval)) return;
+        if (cardInput != null && cardInputId != null && !cardInputId.isEmpty()
+                && svc != null && svc.bubble() != null && svc.bubble().hasCard(cardInputId)) {
+            savedCardDraft = new CardAnswer.Draft(cardInputId, cardInput.getText().toString(), cardInput.getSelectionEnd());
+        }
         shownApproval = key;
         approval.removeAllViews();
         approvalShell = null;
@@ -4644,7 +4657,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         cardInputId = null;
         if (waiting != null) approval.addView(WaitingActivity.card(this, waiting, true), full());
         if (ask == null) {
-            savedCardDraft = null;
+            if (savedCardDraft != null && (svc == null || svc.bubble() == null || !svc.bubble().hasCard(savedCardDraft.cardId))) {
+                savedCardDraft = null;
+            }
             if (svc != null && svc.bubble() != null) svc.bubble().applyEnabled();
             return;
         }

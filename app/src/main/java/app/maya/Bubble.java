@@ -322,6 +322,8 @@ final class Bubble implements ChatHub.Listener {
         String reaskOf;
         /** Unmatched spoken words held on a question card until the owner taps Use this, Say it again, or an option. */
         String heard;
+        /** Change draft, paused countdown, and announced state preserved when this card swaps back into the queue. */
+        final CardQueue.SavedState saved = new CardQueue.SavedState();
 
         Card(String id, String text, java.util.List<String> options, String chat, ConfirmCallback cb, boolean open,
              int countdown, MayaCards.Action action, String say) {
@@ -2957,7 +2959,11 @@ final class Bubble implements ChatHub.Listener {
     private void syncCardVisibility() {
         if (confirmCard == null) return;
         boolean show = cardShownHere();
-        if (!show && changing) endChange();
+        if (!show && changing) {
+            saveChangeForHide();
+        } else if (show && !changing && shownCard != null && shownCard.saved.changeOpen) {
+            restoreSavedChange(shownCard);
+        }
         int want = show ? View.VISIBLE : View.GONE;
         if (confirmCard.getVisibility() != want) {
             confirmCard.setVisibility(want);
@@ -3419,6 +3425,10 @@ final class Bubble implements ChatHub.Listener {
      * taken back, a step that never came) keeps the place the user was reading at, as on the chat screen.
      */
     private void renderCurrent() {
+        if (!showingList && sessions != null && sessions.current != null
+                && pendingConfirm != null && cardChat != sessions.current && waitingIn(sessions.current)) {
+            bringForwardForChat(sessions.current.id);
+        }
         if (!showingList) picking = pickingModel = false;
         showListMode();
         final Sessions.Session drawn = renderedFor;
@@ -3847,6 +3857,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void endChange() {
         changing = false;
+        if (shownCard != null) shownCard.saved.clearChange();
         if (cardOnly && composer != null) composer.setVisibility(View.GONE);
         paintHint();
         hideKeyboard();
@@ -3854,6 +3865,46 @@ final class Bubble implements ChatHub.Listener {
             cardChoices.view.setVisibility(View.VISIBLE);
             confirmOwn.setVisibility(View.VISIBLE);
         }
+        paintHeard();
+        confirmCard.requestLayout();
+    }
+
+    /** Hides Change/own-answer mode without losing typed words when the card is hidden or swapped to the queue. */
+    private void saveChangeForHide() {
+        if (shownCard != null) {
+            String txt = input == null ? "" : input.getText().toString();
+            int sel = input == null ? txt.length() : input.getSelectionEnd();
+            shownCard.saved.saveChange(txt, sel);
+        }
+        changing = false;
+        if (input != null && input.length() > 0) putInput("");
+        if (cardOnly && composer != null) composer.setVisibility(View.GONE);
+        paintHint();
+        hideKeyboard();
+        if (asking) {
+            cardChoices.view.setVisibility(View.VISIBLE);
+            confirmOwn.setVisibility(View.VISIBLE);
+        }
+        paintHeard();
+        confirmCard.requestLayout();
+    }
+
+    /** Restores a card's saved Change/own-answer draft when that card returns to view. */
+    private void restoreSavedChange(Card card) {
+        if (card == null || !card.saved.changeOpen) return;
+        changing = true;
+        if (input != null) {
+            String draft = card.saved.changeDraft == null ? "" : card.saved.changeDraft;
+            putInput(draft);
+            int sel = Math.max(0, Math.min(card.saved.changeSelection, input.length()));
+            input.setSelection(sel);
+        }
+        if (asking) {
+            cardChoices.view.setVisibility(View.GONE);
+            confirmOwn.setVisibility(View.GONE);
+        }
+        if (cardOnly && composer != null) composer.setVisibility(View.VISIBLE);
+        paintHint();
         paintHeard();
         confirmCard.requestLayout();
     }
@@ -3975,6 +4026,13 @@ final class Bubble implements ChatHub.Listener {
             allowOnLock = locked;
         }
 
+        void restore(long lengthMs, long remainingMs) {
+            this.lengthMs = Math.max(1L, lengthMs);
+            this.pausedLeftMs = Math.max(1L, Math.min(this.lengthMs, remainingMs));
+            this.endMs = 0;
+            this.allowOnLock = false;
+        }
+
         void stop() {
             lengthMs = 0;
             endMs = 0;
@@ -4093,10 +4151,20 @@ final class Bubble implements ChatHub.Listener {
         hub.changed(); // the chat screen's card shows it too
     }
 
+    private void restoreCountdown(long lengthMs, long remainingMs) {
+        countdown.restore(lengthMs, remainingMs);
+        setCardLabel(svc.getString(R.string.card_label_countdown));
+        countdownRow.setVisibility(View.VISIBLE);
+        root.removeCallbacks(countdownTick);
+        syncCountdown();
+        hub.changed();
+    }
+
     /** The user stopped the countdown (a tap on it, or Change): the card now waits for them like any other. */
     void stopCountdown() {
         if (!countdown.active()) return;
         CodexLive.stopSpeech();
+        if (shownCard != null) shownCard.saved.markCountdownStopped();
         endCountdown();
         setCardLabel(cardChat == null ? otherLabel(svc.getString(R.string.card_label_approval))
                 : svc.getString(R.string.card_label_approval));
@@ -4216,13 +4284,13 @@ final class Bubble implements ChatHub.Listener {
             return;
         }
         if (root != null) root.removeCallbacks(pressHoldExpire);
+        endCountdown();
+        if (changing) endChange();
         shownCard = card;
         card.shownAt = SystemClock.elapsedRealtime();
         String text = card.text, chat = card.chat;
         java.util.List<String> options = card.options;
         boolean open = card.open;
-        endCountdown();
-        if (changing) endChange();
         pendingConfirm = card.cb;
         handsOn = !open;
         cardChat = chat == null ? null : sessions.find(chat);
@@ -4234,7 +4302,17 @@ final class Bubble implements ChatHub.Listener {
         // the messages of whichever chat was open last, where it read as that chat's
         asking = options != null;
         askOptions = options;
-        paintShownCard(card, false);
+        boolean restoreChange = card.saved.changeOpen;
+        if (restoreChange) {
+            changing = true;
+            if (input != null) {
+                String draft = card.saved.changeDraft == null ? "" : card.saved.changeDraft;
+                putInput(draft);
+                int sel = Math.max(0, Math.min(card.saved.changeSelection, input.length()));
+                input.setSelection(sel);
+            }
+        }
+        paintShownCard(card, restoreChange);
         refreshStatus();
         vibrate(60);
         if (!open) collapse(); // the screen stays free for the step; the pill asks
@@ -4247,9 +4325,16 @@ final class Bubble implements ChatHub.Listener {
         }
         // on the lock screen the card waits out of sight (a notification says so): approving needs the phone unlocked
         applyEnabled();
-        if (card.countdown > 0) startCountdown(card.countdown);
+        if (card.countdown > 0) {
+            if (!card.saved.countdownStarted) {
+                card.saved.countdownStarted = true;
+                startCountdown(card.countdown);
+            } else if (card.saved.hasPausedCountdown()) {
+                restoreCountdown(card.saved.countdownLengthMs, card.saved.countdownRemainingMs);
+            }
+        }
         hub.changed();
-        speakCard(card);
+        if (CardQueue.shouldAnnounce(card.saved)) speakCard(card);
     }
 
     private void paintShownCard(Card card, boolean keepChanging) {
@@ -4465,26 +4550,99 @@ final class Bubble implements ChatHub.Listener {
         return false;
     }
 
+    /** True when a card with this id is currently shown or waiting in the queue. */
+    boolean hasCard(String cardId) {
+        if (cardId == null || cardId.isEmpty()) return false;
+        if (pendingConfirm != null && shownCard != null && cardId.equals(shownCard.id)) return true;
+        for (Card c : queued) if (cardId.equals(c.id)) return true;
+        return false;
+    }
+
     /**
-     * The user opened this card from "Waiting for you" (chat null: from another session, which has no chat; several
-     * of those are told apart by their text): queued, it shows now, and the shown one waits its turn again (not one
-     * with a countdown running or a change being typed: that stays).
+     * Swaps a queued card to the front while returning {@code prev} to the queue with nothing lost (id, text, choices,
+     * Change draft, paused countdown). Never answers, approves, cancels, expands, or reads a card aloud twice.
+     */
+    private void swapToCard(Card prev, Card next, boolean selectChat) {
+        CodexLive.stopSpeech();
+        if (prev != null) {
+            prev.saved.saveCountdown(countdown, SystemClock.elapsedRealtime());
+            if (changing) saveChangeForHide();
+        }
+        endCountdown();
+        shownCard = next;
+        next.shownAt = SystemClock.elapsedRealtime();
+        pendingConfirm = next.cb;
+        handsOn = !next.open;
+        cardChat = next.chat == null ? null : sessions.find(next.chat);
+        if (selectChat && cardChat != null && cardChat != sessions.current) {
+            sessions.select(cardChat);
+        }
+        if (selectChat) showingList = false;
+        asking = next.options != null;
+        askOptions = next.options;
+        if (selectChat && cardChat != null) renderCurrent();
+        boolean restoreChange = next.saved.changeOpen;
+        changing = restoreChange;
+        if (restoreChange && input != null) {
+            String draft = next.saved.changeDraft == null ? "" : next.saved.changeDraft;
+            putInput(draft);
+            int sel = Math.max(0, Math.min(next.saved.changeSelection, input.length()));
+            input.setSelection(sel);
+        }
+        paintShownCard(next, restoreChange);
+        if (next.countdown > 0) {
+            if (!next.saved.countdownStarted) {
+                next.saved.countdownStarted = true;
+                startCountdown(next.countdown);
+            } else if (next.saved.hasPausedCountdown()) {
+                restoreCountdown(next.saved.countdownLengthMs, next.saved.countdownRemainingMs);
+            }
+        }
+        refreshStatus();
+        paintCardLabel();
+        applyEnabled();
+        hub.changed();
+        if (CardQueue.shouldAnnounce(next.saved)) speakCard(next);
+    }
+
+    /** Brings the waiting card of {@code chatId} forward when the user opens that chat in the bubble or full chat. */
+    boolean bringForwardForChat(String chatId) {
+        if (chatId == null) return false;
+        boolean canSwap = pendingConfirm != null && shownCard != null
+                && !cardFold.holdingForPress(SystemClock.elapsedRealtime());
+        CardQueue.Swap<Card> swap = CardQueue.swapTo(shownCard, queued,
+                c -> chatId.equals(c.chat) && (c.unless == null || !c.unless.getAsBoolean()),
+                canSwap);
+        if (swap.kind == CardQueue.Swap.Kind.ALREADY_SHOWN) return true;
+        if (swap.kind == CardQueue.Swap.Kind.SWAPPED) {
+            swapToCard(swap.previous, swap.current, false);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * The user opened this card from "Waiting for you" / Activity / Task / All chats (chat null: from another session,
+     * which has no chat; several of those are told apart by their text). If queued, swaps it forward preserving the
+     * previous card's draft and paused countdown; if already shown, still switches the bubble to that card's chat.
      */
     void bringForward(String chat, String text) {
-        if (pendingConfirm == null || shownCard == null || countdown.active() || changing) return;
-        if (java.util.Objects.equals(chat, shownCard.chat) && text.equals(shownCard.text)) return;
-        Card next = null;
-        for (Card c : queued) if (java.util.Objects.equals(chat, c.chat) && text.equals(c.text)) {
-            next = c;
-            break;
+        boolean canSwap = pendingConfirm != null && shownCard != null
+                && !cardFold.holdingForPress(SystemClock.elapsedRealtime());
+        CardQueue.Swap<Card> swap = CardQueue.swapTo(shownCard, queued,
+                c -> CardQueue.matchesChatAndText(chat, text, c.chat, c.text)
+                        && (c.unless == null || !c.unless.getAsBoolean()),
+                canSwap);
+        if (swap.kind == CardQueue.Swap.Kind.ALREADY_SHOWN) {
+            if (cardChat != null && cardChat != sessions.current) sessions.select(cardChat);
+            showingList = false;
+            renderCurrent();
+            syncCardVisibility();
+            return;
         }
-        if (next == null) return;
-        queued.remove(next);
-        queued.addFirst(shownCard);
-        pendingConfirm = null;
-        confirmCard.setVisibility(View.GONE);
-        cardOnly(false);
-        showCard(next);
+        if (swap.kind == CardQueue.Swap.Kind.SWAPPED) {
+            swapToCard(swap.previous, swap.current, true);
+        }
     }
 
     /** How many cards wait for the user, the shown one included. */
