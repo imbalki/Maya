@@ -548,7 +548,7 @@ public final class MayaHomeActivity extends Screen implements Account.Listener {
         addIfPresent(content, notice());
         addIfPresent(content, runningCard(task));
         addIfPresent(content, answerCard());
-        addWaiting(content, waiting);
+        addIfPresent(content, waitingButton(task, waiting));
         // Matches kit.py kind(): msg/call green, play purple, photo teal, alarm gold/ink, shop orange.
         int[] backgrounds = {look.p.greenBg, look.p.greenBg, look.p.purpleBg,
                 look.p.tealBg, look.p.goldBg, look.p.orangeBg};
