@@ -17,8 +17,8 @@ import static org.junit.Assert.*;
  * 2) Refusing screen-opening open_url / open_app ONLY for shops already tried with read_shop_page (matched by site /
  *    site stem) and for a browser only when at least one shop page was read and nothing else was asked — never by
  *    name lists or blocking ordinary web questions.
- * 3) inspectCheckedProductPage dropping only conflicting variants (storage, size, colour, language, binding, edition)
- *    and keeping unstated variants marked with "price from the search page, check before buying".
+ * 3) inspectCheckedProductPage dropping only unit/audience conflicts and keeping word/bare-number label differences
+ *    marked with "price from the search page, check before buying" without ever confirming the PDP's price.
  */
 public class QuietRerunFixTest {
     private static final long T0 = 1_000_000L;
@@ -314,148 +314,227 @@ public class QuietRerunFixTest {
     // ---------------------------------------------------------------- Point 3: inspectCheckedProductPage
 
     @Test
-    public void point3UnstatedVariantOnPdpIsKeptWithCheckBeforeBuyingMarkNotDropped() throws Exception {
-        String searchUrl = "https://www.shopalpha.example/search?q=example+novel+paperback";
-        String pdpUrl = "https://www.shopalpha.example/example-novel/p/itmbook01?pid=9780000000001";
+    public void point3BookCaseKeptWithSearchPageMarkAndNeverUsesPdpPrice() throws Exception {
+        String searchUrl = "https://www.shopalpha.example/search?q=ikigai+paperback";
+        String pdpUrl = "https://www.shopalpha.example/ikigai/p/itmbook01?pid=9780000000001";
         ShopPage.Result searchPage = readHtml(searchUrl,
-                "<html><body><div><a href='/example-novel/p/itmbook01?pid=9780000000001'>"
-                        + "Example Novel, English, Paperback, Author Name</a><div>₹488</div></div></body></html>");
-        // PDP JSON-LD and body ONLY say the title "Example Novel" and ₹488 (do NOT state English or Paperback).
-        ShopPage.Result pdpUnstated = readHtml(pdpUrl,
-                "<html><head><title>Example Novel</title>"
+                "<html><body><div><a href='/ikigai/p/itmbook01?pid=9780000000001'>"
+                        + "Ikigai, English, Paperback</a><div>₹359</div></div></body></html>");
+        // PDP JSON-LD only says "Ikigai" (does not state English or Paperback) and has a different price ₹299.
+        ShopPage.Result pdpDiffPrice = readHtml(pdpUrl,
+                "<html><head><title>Ikigai</title>"
                         + "<script type='application/ld+json'>"
-                        + "{\"@type\":\"Product\",\"name\":\"Example Novel\","
-                        + "\"offers\":{\"price\":\"488\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
-                        + "</script></head><body><h1>Example Novel</h1><div>₹488</div><div>In stock</div></body></html>");
+                        + "{\"@type\":\"Product\",\"name\":\"Ikigai\","
+                        + "\"offers\":{\"price\":\"299\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body><h1>Ikigai</h1><div>₹299</div></body></html>");
+        ShopPage.Result pdpSamePrice = readHtml(pdpUrl,
+                "<html><head><title>Ikigai</title>"
+                        + "<script type='application/ld+json'>"
+                        + "{\"@type\":\"Product\",\"name\":\"Ikigai\","
+                        + "\"offers\":{\"price\":\"359\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body><h1>Ikigai</h1><div>₹359</div></body></html>");
 
-        ShopPage.CheckedProduct cp = ShopPage.inspectCheckedProductPage(pdpUnstated, pdpUrl, 488L, "English, Paperback", "said");
-        assertEquals("unstated variant on PDP must stay UNCHECKED, never VARIANT_MISMATCH",
+        assertEquals("word-only label difference must stay UNCHECKED (different PDP price)",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(pdpDiffPrice, pdpUrl, 359L, "English, Paperback", "said").status);
+        assertEquals("word-only label difference must stay UNCHECKED (same PDP price)",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(pdpSamePrice, pdpUrl, 359L, "English, Paperback", "said").status);
+
+        SearchWatch w = new SearchWatch("Ikigai English paperback on ShopAlpha", T0);
+        w.recordShopPage(searchPage);
+        JSONArray items = new JSONArray().put(item(searchUrl, "Ikigai, English, Paperback", "English, Paperback", "₹359"));
+        String msg = w.showPrices(items, "said", new JSONArray(), (u, ms, st) -> pdpDiffPrice, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("book row is kept, not dropped: " + msg, msg.contains("Price list ready (1)"));
+        String out = w.formatShopAnswer("Found on ShopAlpha.");
+        assertTrue("keeps search-page price, name, link and exact mark: " + out,
+                out.contains("₹359") && out.contains("Ikigai, English, Paperback")
+                        && out.contains(searchUrl) && out.contains(ShopPage.SEARCH_PAGE_NOTE));
+        assertFalse("must never put the PDP price on an unchecked row: " + out, out.contains("₹299"));
+    }
+
+    @Test
+    public void point3Storage128GbDroppedEvenWithSelectorPillsOnPage() throws Exception {
+        String searchUrl = "https://www.shopalpha.example/search?q=nova+phone+16+256+gb";
+        String pdpUrl = "https://www.shopalpha.example/nova-phone-16/p/itm128001";
+        ShopPage.Result searchPage = readHtml(searchUrl,
+                "<html><body><div><a href='/nova-phone-16/p/itm128001'>"
+                        + "Nova Phone 16 (Black, 256 GB)</a><div>₹79,900</div></div></body></html>");
+        ShopPage.Result pdpJsonLd = readHtml(pdpUrl,
+                "<html><head><title>Nova Phone 16 (Black, 128 GB)</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Nova Phone 16 (Black, 128 GB)\","
+                        + "\"offers\":{\"price\":\"69900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Nova Phone 16 (Black, 128 GB)</h1>"
+                        + "<div>Storage: 128 GB | 256 GB | 512 GB</div><div>₹69,900</div></body></html>");
+        ShopPage.Result pdpMarked = readHtml("https://www.shopalpha.example/nova-phone-16/dp/B000000128",
+                "<html><head><title>Nova Phone 16 (Black, 128 GB)</title>"
+                        + "<meta property='product:price:amount' content='69900'/></head><body>"
+                        + "<h1>Nova Phone 16 (Black, 128 GB)</h1>"
+                        + "<div>Storage: 128 GB | 256 GB | 512 GB</div><div>₹69,900</div></body></html>");
+
+        assertEquals("128 GB JSON-LD PDP with 256 GB selector pill must be dropped",
+                ShopPage.CheckStatus.VARIANT_MISMATCH,
+                ShopPage.inspectCheckedProductPage(pdpJsonLd, pdpUrl, 79900L, "256 GB", "said").status);
+        assertEquals("128 GB marked-price PDP with 256 GB selector pill must be dropped",
+                ShopPage.CheckStatus.VARIANT_MISMATCH,
+                ShopPage.inspectCheckedProductPage(pdpMarked, pdpMarked.url, 79900L, "256 GB", "said").status);
+
+        SearchWatch w = new SearchWatch("price of Nova Phone 16 256 GB", T0);
+        w.recordShopPage(searchPage);
+        JSONArray items = new JSONArray().put(item(searchUrl, "Nova Phone 16 (Black, 256 GB)", "256 GB", "₹79,900"));
+        String msg = w.showPrices(items, "said", new JSONArray(), (u, ms, st) -> pdpJsonLd, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("128 GB row must be dropped as another variant: " + msg, msg.contains("another variant"));
+        assertNull("dropped row must not be queued as a price list", w.consumeUnattachedPriceList());
+    }
+
+    @Test
+    public void point3PaperbackPageForAskedHardcoverNeverConfirmed() throws Exception {
+        String searchUrl = "https://www.shopalpha.example/search?q=habit+guide+hardcover";
+        String pdpUrl = "https://www.shopalpha.example/habit-guide/p/itmpb001";
+        ShopPage.Result searchPage = readHtml(searchUrl,
+                "<html><body><div><a href='/habit-guide/p/itmpb001'>"
+                        + "Habit Guide (Hardcover)</a><div>₹589</div></div></body></html>");
+        ShopPage.Result pdpPaperback = readHtml(pdpUrl,
+                "<html><head><title>Habit Guide (Paperback)</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Habit Guide (Paperback)\","
+                        + "\"offers\":{\"price\":\"359\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Habit Guide (Paperback)</h1>"
+                        + "<div>Kindle ₹199 | Hardcover ₹589 | Paperback ₹359</div><div>₹359</div></body></html>");
+
+        ShopPage.CheckedProduct cp = ShopPage.inspectCheckedProductPage(pdpPaperback, pdpUrl, 589L, "Hardcover", "said");
+        assertEquals("Paperback PDP for Hardcover must stay UNCHECKED and never confirm",
                 ShopPage.CheckStatus.UNCHECKED, cp.status);
 
-        SearchWatch w = new SearchWatch("Example Novel paperback on ShopAlpha and ShopBeta", T0);
+        SearchWatch w = new SearchWatch("Habit Guide Hardcover on ShopAlpha", T0);
         w.recordShopPage(searchPage);
-        JSONArray items = new JSONArray().put(item(searchUrl, "Example Novel, English, Paperback, Author Name", "English, Paperback", "₹488"));
-        String msg = w.showPrices(items, "said", new JSONArray(), (u, ms, st) -> pdpUnstated, () -> false, ShopPage.SEARCH_PAGE_NOTE);
-        assertTrue("row is kept, not dropped: " + msg, msg.contains("Price list ready (1)"));
+        JSONArray items = new JSONArray().put(item(searchUrl, "Habit Guide (Hardcover)", "Hardcover", "₹589"));
+        String msg = w.showPrices(items, "said", new JSONArray(), (u, ms, st) -> pdpPaperback, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("row stays unchecked rather than confirmed: " + msg, msg.contains("Price list ready (1)"));
         String out = w.formatShopAnswer("Found on ShopAlpha.");
-        assertTrue("kept row carries exact check-before-buying mark so it never looks confirmed: " + out,
-                out.contains("₹488") && out.contains(ShopPage.SEARCH_PAGE_NOTE));
+        assertTrue("carries unchecked mark with search-page price: " + out,
+                out.contains("₹589") && out.contains(ShopPage.SEARCH_PAGE_NOTE));
+        assertFalse("must never put Paperback price on Hardcover row: " + out, out.contains("₹359"));
+    }
 
-        // Unstated storage on a phone PDP also stays UNCHECKED (never looks confirmed).
-        ShopPage.Result pdpNoStorage = readHtml("https://www.shopalpha.example/s25/p/itmns1",
-                "<html><head><title>Galaxy S25 5G</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Galaxy S25 5G\","
-                        + "\"offers\":{\"price\":\"61499\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body><h1>Galaxy S25 5G</h1><div>₹61,499</div></body></html>");
-        assertEquals("phone PDP without storage stays UNCHECKED",
+    @Test
+    public void point3WhiteTitaniumAnd25gAnd8UkNeverConfirmedWithOtherPrice() throws Exception {
+        // White Titanium for Black Titanium: never confirmed with White Titanium's price.
+        String tiSearchUrl = "https://www.shopalpha.example/search?q=phone+pro+black+titanium";
+        String tiPdpUrl = "https://www.shopalpha.example/phone-pro/p/itmwt001";
+        ShopPage.Result tiSearch = readHtml(tiSearchUrl,
+                "<html><body><div><a href='/phone-pro/p/itmwt001'>Phone Pro (Black Titanium)</a><div>₹1,19,900</div></div></body></html>");
+        ShopPage.Result tiPdp = readHtml(tiPdpUrl,
+                "<html><head><title>Phone Pro - White Titanium</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone Pro - White Titanium\","
+                        + "\"offers\":{\"price\":\"115900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Phone Pro - White Titanium</h1><div>₹1,15,900</div></body></html>");
+        SearchWatch wTi = new SearchWatch("Phone Pro Black Titanium on ShopAlpha", T0);
+        wTi.recordShopPage(tiSearch);
+        JSONArray tiItems = new JSONArray().put(item(tiSearchUrl, "Phone Pro", "Black Titanium", "₹1,19,900"));
+        wTi.showPrices(tiItems, "said", new JSONArray(), (u, ms, st) -> tiPdp, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        String tiOut = wTi.formatShopAnswer("Found on ShopAlpha.");
+        assertFalse("White Titanium price must never be confirmed on Black Titanium row: " + tiOut, tiOut.contains("₹1,15,900"));
+        assertTrue("row stays marked unchecked: " + tiOut, tiOut.contains(ShopPage.SEARCH_PAGE_NOTE));
+
+        // 25 g for 100 g (even with per-100g unit price on page): dropped as unit conflict, never confirmed with 25 g price.
+        ShopPage.Result coffeeJsonLd = readHtml("https://www.shopalpha.example/coffee/p/itm25g",
+                "<html><head><title>Instant Coffee 25 g</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Instant Coffee 25 g\","
+                        + "\"offers\":{\"price\":\"85\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Instant Coffee 25 g</h1><div>₹85 (₹340 / 100 g)</div></body></html>");
+        ShopPage.Result coffeeMarked = readHtml("https://www.shopalpha.example/coffee/dp/B000000025",
+                "<html><head><title>Instant Coffee 25 g</title>"
+                        + "<meta property='product:price:amount' content='85'/></head><body>"
+                        + "<h1>Instant Coffee 25 g</h1><div>₹85 (₹340 / 100 g)</div></body></html>");
+        assertEquals("25 g JSON-LD PDP for 100 g must be dropped",
+                ShopPage.CheckStatus.VARIANT_MISMATCH,
+                ShopPage.inspectCheckedProductPage(coffeeJsonLd, coffeeJsonLd.url, 340L, "100 g", "said").status);
+        assertEquals("25 g marked-price PDP for 100 g must be dropped",
+                ShopPage.CheckStatus.VARIANT_MISMATCH,
+                ShopPage.inspectCheckedProductPage(coffeeMarked, coffeeMarked.url, 340L, "100 g", "said").status);
+
+        // 8 UK for 9 UK (even with "9% off" in body): never confirmed with 8 UK's price.
+        String shoeSearchUrl = "https://www.shopalpha.example/search?q=runner+shoe+9+uk";
+        String shoePdpUrl = "https://www.shopalpha.example/runner-shoe/p/itm8uk01";
+        ShopPage.Result shoeSearch = readHtml(shoeSearchUrl,
+                "<html><body><div><a href='/runner-shoe/p/itm8uk01'>Runner Shoe (9 UK)</a><div>₹3,695</div></div></body></html>");
+        ShopPage.Result shoePdp = readHtml(shoePdpUrl,
+                "<html><head><title>Runner Shoe - 8 UK</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Runner Shoe - 8 UK\","
+                        + "\"offers\":{\"price\":\"2299\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Runner Shoe - 8 UK</h1><div>₹2,299 (9% off)</div></body></html>");
+        assertEquals("8 UK JSON-LD PDP for 9 UK must stay UNCHECKED",
                 ShopPage.CheckStatus.UNCHECKED,
-                ShopPage.inspectCheckedProductPage(pdpNoStorage, pdpNoStorage.url, 61499L, "Galaxy S25 5G", "256 GB", "said").status);
+                ShopPage.inspectCheckedProductPage(shoePdp, shoePdpUrl, 3695L, "9 UK", "said").status);
+        SearchWatch wShoe = new SearchWatch("Runner Shoe 9 UK on ShopAlpha", T0);
+        wShoe.recordShopPage(shoeSearch);
+        JSONArray shoeItems = new JSONArray().put(item(shoeSearchUrl, "Runner Shoe", "9 UK", "₹3,695"));
+        wShoe.showPrices(shoeItems, "said", new JSONArray(), (u, ms, st) -> shoePdp, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        String shoeOut = wShoe.formatShopAnswer("Found on ShopAlpha.");
+        assertFalse("8 UK price must never be confirmed on 9 UK row: " + shoeOut, shoeOut.contains("₹2,299"));
+        assertTrue("9 UK row carries unchecked mark: " + shoeOut, shoeOut.contains(ShopPage.SEARCH_PAGE_NOTE));
     }
 
     @Test
-    public void point3VariantStatedInPdpTopHeadingConfirmsOffer() throws Exception {
-        String searchUrl = "https://www.shopalpha.example/search?q=example+novel+paperback";
-        String pdpUrl = "https://www.shopalpha.example/example-novel/p/itmbook02?pid=9780000000002";
-        ShopPage.Result searchPage = readHtml(searchUrl,
-                "<html><body><div><a href='/example-novel/p/itmbook02?pid=9780000000002'>"
-                        + "Example Novel, English, Paperback, Author Name</a><div>₹488</div></div></body></html>");
-        // JSON-LD only says "Example Novel", while the H1 product heading states "(English, Paperback, Author Name)".
-        ShopPage.Result pdpWithHeading = readHtml(pdpUrl,
-                "<html><head><title>Example Novel</title>"
-                        + "<script type='application/ld+json'>"
-                        + "{\"@type\":\"Product\",\"name\":\"Example Novel\","
-                        + "\"offers\":{\"price\":\"488\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
-                        + "</script></head><body><h1>Publisher Example Novel (English, Paperback, Author Name)</h1><div>₹488</div></body></html>");
+    public void point3MrpOnPageNeitherConfirmsNorDropsSize() {
+        ShopPage.Result shirtPdp = readHtml("https://www.shopalpha.example/shirt/p/itmmrp01",
+                "<html><head><title>Regular Fit Cotton T-Shirt</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Regular Fit Cotton T-Shirt\","
+                        + "\"offers\":{\"price\":\"779\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Regular Fit Cotton T-Shirt</h1><div>₹779</div><div>M.R.P.: ₹1,299</div></body></html>");
+        assertEquals("M.R.P. must not confirm size M",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(shirtPdp, shirtPdp.url, 779L, "M", "said").status);
+        assertEquals("M.R.P. must not drop size XL",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(shirtPdp, shirtPdp.url, 779L, "XL", "said").status);
 
-        ShopPage.CheckedProduct cp = ShopPage.inspectCheckedProductPage(pdpWithHeading, pdpUrl, 488L, "English, Paperback", "said");
-        assertEquals("variant stated in top PDP heading confirms offer",
-                ShopPage.CheckStatus.VERIFIED_SAME, cp.status);
-
-        SearchWatch w = new SearchWatch("Example Novel paperback on ShopAlpha", T0);
-        w.recordShopPage(searchPage);
-        JSONArray items = new JSONArray().put(item(searchUrl, "Example Novel, English, Paperback, Author Name", "English, Paperback", "₹488"));
-        String msg = w.showPrices(items, "said", new JSONArray(), (u, ms, st) -> pdpWithHeading, () -> false, ShopPage.SEARCH_PAGE_NOTE);
-        assertTrue("confirmed offer passes cleanly: " + msg, msg.contains("Price list ready (1)"));
-        String out = w.formatShopAnswer("Found on ShopAlpha.");
-        assertTrue("confirmed offer links PDP without unchecked mark: " + out,
-                out.contains(pdpUrl) && !out.contains(ShopPage.SEARCH_PAGE_NOTE));
+        ShopPage.Result oilPdp = readHtml("https://www.shopalpha.example/oil/p/itmoil01",
+                "<html><head><title>Refined Sunflower Oil, 1 Litre</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Refined Sunflower Oil, 1 Litre\","
+                        + "\"offers\":{\"price\":\"155\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Refined Sunflower Oil, 1 Litre</h1><div>₹155</div><div>M.R.P.: ₹190</div></body></html>");
+        assertEquals("M.R.P. must not drop 1 L grocery offer",
+                ShopPage.CheckStatus.VERIFIED_SAME,
+                ShopPage.inspectCheckedProductPage(oilPdp, oilPdp.url, 155L, "1 L", "said").status);
     }
 
     @Test
-    public void point3ConflictingStorageEditionLanguageBindingColourAndSizeAreDropped() throws Exception {
-        String searchUrl = "https://www.shopalpha.example/search?q=galaxy+s25+256+gb";
-        String pdp128Url = "https://www.shopalpha.example/s25/p/itm128?pid=S25128";
-        String pdpFeUrl = "https://www.shopalpha.example/s25-fe/p/itmfe1?pid=S25FE";
-        String pdpUltraUrl = "https://www.shopalpha.example/s25-ultra/p/itmult?pid=S25ULT";
+    public void point3Spf50PlusAges3PlusNikeAirAndMaxBrandRowsNotDropped() throws Exception {
+        String[][] cases = {
+                {"spf50", "Daily Sunscreen SPF 50+ PA++++, 50 g", "Daily Sunscreen SPF 50", "50 g", "399", "₹399"},
+                {"ages3", "Bedtime Little Library (Board Book, Ages 3+)", "Bedtime Little Library", "Board Book", "299", "₹299"},
+                {"nikeair", "Nike Air Zoom Pegasus 41 Men's Road Running Shoes (UK 9)", "Nike Pegasus 41 Men's Running Shoes", "UK 9", "11895", "₹11,895"},
+                {"maxbrand", "Max Women's Printed Cotton Kurta (XL)", "Women's Printed Cotton Kurta", "XL", "599", "₹599"}
+        };
+        for (String[] c : cases) {
+            String searchUrl = "https://www.shopalpha.example/search?q=" + c[0];
+            String pdpUrl = "https://www.shopalpha.example/item/p/itm" + c[0];
+            ShopPage.Result searchPage = readHtml(searchUrl,
+                    "<html><body><div><a href='/item/p/itm" + c[0] + "'>" + c[1] + "</a><div>" + c[5] + "</div></div></body></html>");
+            ShopPage.Result pdp = readHtml(pdpUrl,
+                    "<html><head><title>" + c[1] + "</title>"
+                            + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"" + c[1] + "\","
+                            + "\"offers\":{\"price\":\"" + c[4] + "\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                            + "</head><body><h1>" + c[1] + "</h1><div>" + c[5] + "</div></body></html>");
+            SearchWatch w = new SearchWatch("price of " + c[2] + " on ShopAlpha", T0);
+            w.recordShopPage(searchPage);
+            JSONArray items = new JSONArray().put(item(searchUrl, c[2], c[3], c[5]));
+            String msg = w.showPrices(items, "said", new JSONArray(), (u, ms, st) -> pdp, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+            assertTrue(c[0] + " row must not be dropped: " + msg, msg.contains("Price list ready (1)"));
+        }
+    }
 
-        ShopPage.Result pdp128 = readHtml(pdp128Url,
-                "<html><head><title>Galaxy S25 5G (128 GB)</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Galaxy S25 5G (128 GB)\","
-                        + "\"offers\":{\"price\":\"61499\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body><h1>Galaxy S25 5G (128 GB)</h1><div>₹61,499</div></body></html>");
-        ShopPage.Result pdpFe = readHtml(pdpFeUrl,
-                "<html><head><title>Galaxy S25 FE 5G (256 GB)</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Galaxy S25 FE 5G (256 GB)\","
-                        + "\"offers\":{\"price\":\"52999\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body><h1>Galaxy S25 FE 5G (256 GB)</h1><div>₹52,999</div></body></html>");
-        ShopPage.Result pdpUltra = readHtml(pdpUltraUrl,
-                "<html><head><title>Galaxy S25 Ultra 5G (256 GB)</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Galaxy S25 Ultra 5G (256 GB)\","
-                        + "\"offers\":{\"price\":\"119999\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body><h1>Galaxy S25 Ultra 5G (256 GB)</h1><div>₹1,19,999</div></body></html>");
-
-        // 128 GB conflict
-        assertEquals(ShopPage.CheckStatus.VARIANT_MISMATCH,
-                ShopPage.inspectCheckedProductPage(pdp128, pdp128Url, 61499L, "Galaxy S25 5G", "256 GB", "said").status);
-
-        // S25 FE and S25 Ultra must never appear for "Galaxy S25 256 GB"
-        ShopPage.Result searchS25 = readHtml(searchUrl,
-                "<html><body>"
-                        + "<div><a href='/s25-fe/p/itmfe1?pid=S25FE'>Galaxy S25 FE 5G (256 GB)</a><div>₹52,999</div></div>"
-                        + "<div><a href='/s25-ultra/p/itmult?pid=S25ULT'>Galaxy S25 Ultra 5G (256 GB)</a><div>₹1,19,999</div></div>"
-                        + "</body></html>");
-        SearchWatch wS25 = new SearchWatch("price of Galaxy S25 256 GB", T0);
-        wS25.recordShopPage(searchS25);
-        JSONArray badS25 = new JSONArray()
-                .put(item(searchUrl, "Galaxy S25 5G", "256 GB", "₹52,999"))
-                .put(item(searchUrl, "Galaxy S25 5G", "256 GB", "₹1,19,999"));
-        String badMsg = wS25.showPrices(badS25, "said", new JSONArray(),
-                (u, ms, st) -> u.contains("S25FE") ? pdpFe : pdpUltra, () -> false, ShopPage.SEARCH_PAGE_NOTE);
-        assertTrue("FE and Ultra must be dropped as another variant: " + badMsg,
-                badMsg.contains("another variant"));
-        assertNull("no FE or Ultra listed", wS25.consumeUnattachedPriceList());
-
-        // Conflicting language (Hindi vs English), binding (Hardcover vs Paperback), colour (White vs Black), size (XL vs M)
-        ShopPage.Result pdpHindi = readHtml("https://www.shopalpha.example/book/p/itm10",
-                "<html><head><title>Example Novel (Hindi, Paperback)</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Example Novel (Hindi, Paperback)\","
-                        + "\"offers\":{\"price\":\"145\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body>₹145</body></html>");
-        assertEquals(ShopPage.CheckStatus.VARIANT_MISMATCH,
-                ShopPage.inspectCheckedProductPage(pdpHindi, pdpHindi.url, 145L, "Example Novel", "English, Paperback", "said").status);
-
-        ShopPage.Result pdpHardcover = readHtml("https://www.shopalpha.example/book/p/itm11",
-                "<html><head><title>Example Novel (English, Hardcover)</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Example Novel (English, Hardcover)\","
-                        + "\"offers\":{\"price\":\"699\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body>₹699</body></html>");
-        assertEquals(ShopPage.CheckStatus.VARIANT_MISMATCH,
-                ShopPage.inspectCheckedProductPage(pdpHardcover, pdpHardcover.url, 699L, "Example Novel", "English, Paperback", "said").status);
-
-        ShopPage.Result pdpWhite = readHtml("https://www.shopalpha.example/shirt/p/itm12",
-                "<html><head><title>Classic T-Shirt White (M)</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Classic T-Shirt White (M)\","
-                        + "\"offers\":{\"price\":\"499\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body>₹499</body></html>");
-        assertEquals(ShopPage.CheckStatus.VARIANT_MISMATCH,
-                ShopPage.inspectCheckedProductPage(pdpWhite, pdpWhite.url, 499L, "Classic T-Shirt", "Black, M", "said").status);
-
-        ShopPage.Result pdpXl = readHtml("https://www.shopalpha.example/shirt/p/itm13",
-                "<html><head><title>Classic T-Shirt Black (XL)</title>"
-                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Classic T-Shirt Black (XL)\","
-                        + "\"offers\":{\"price\":\"499\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
-                        + "</head><body>₹499</body></html>");
-        assertEquals(ShopPage.CheckStatus.VARIANT_MISMATCH,
-                ShopPage.inspectCheckedProductPage(pdpXl, pdpXl.url, 499L, "Classic T-Shirt", "Black, M", "said").status);
+    @Test
+    public void point3MultiOfferAllConflictingUnitOrAudienceStillDropped() {
+        ShopPage.Result pdpAllConflict = readHtml("https://www.shopalpha.example/item/p/itmmulti1",
+                "<html><head><title>Running Jacket</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Running Jacket\",\"offers\":["
+                        + "{\"name\":\"Men, 128 GB\",\"price\":\"500\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"},"
+                        + "{\"name\":\"Women, 256 GB\",\"price\":\"600\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}"
+                        + "]}</script></head><body><h1>Running Jacket</h1></body></html>");
+        assertEquals("all offers conflicting in unit or audience must still be dropped",
+                ShopPage.CheckStatus.VARIANT_MISMATCH,
+                ShopPage.inspectCheckedProductPage(pdpAllConflict, pdpAllConflict.url, 600L, "Men, 256 GB", "said").status);
     }
 }
