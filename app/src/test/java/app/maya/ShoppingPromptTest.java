@@ -72,6 +72,11 @@ public class ShoppingPromptTest {
         assertTrue(sys.contains("Shopping: ask only the choices that change what they get or pay"));
         assertTrue(sys.contains("real options as above"));
         assertTrue(sys.contains("at most three short questions"));
+        assertTrue(sys.contains("One question is one choice"));
+        assertTrue(sys.contains("never hide a second choice"));
+        assertTrue(sys.contains("size after men/women"));
+        assertTrue(sys.contains("do not ask for a brand the user did not bring up"));
+        assertFalse(sys.contains("combine them in one question"));
         assertFalse(sys.contains("don't ask for a quick look-up"));
         assertTrue(sys.contains(SearchWatch.REMINDER));
         String browser = TestFiles.read("linux/browser-prompt.md");
