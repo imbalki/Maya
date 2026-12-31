@@ -542,6 +542,7 @@ final class CardViews {
             Shell shell = shellSupplier == null ? null : shellSupplier.get();
             for (View hv : headerViews) restoreOwnParams(hv);
             for (StateEntry e : stateEntries) restoreOwnParams(e.view);
+            restoreOwnParams(cardHost);
             if (composerBounded && composerInput != null) {
                 composerBounded = false;
                 if (composerMaxLines > 0) composerInput.setMaxLines(composerMaxLines);
@@ -630,6 +631,10 @@ final class CardViews {
                 if (naturalH[i] > 0) stateTotal += naturalH[i] + margins[i];
             }
 
+            // Measure composer unconstrained by children above it so LinearLayout's totalLength never starves it.
+            if (composerHost != null && composerHost.getVisibility() == VISIBLE) {
+                measureChildWithMargins(composerHost, w, 0, MeasureSpec.makeMeasureSpec(availH, MeasureSpec.AT_MOST), 0);
+            }
             int taken = measureTakenFixed();
             LayoutParams cardLp = (LayoutParams) cardHost.getLayoutParams();
             int cardMargins = cardLp == null ? 0 : cardLp.topMargin + cardLp.bottomMargin;
@@ -669,15 +674,41 @@ final class CardViews {
                     super.onMeasure(w, h);
                 }
                 dockedH = dockedInputHost.getMeasuredHeight() + hostMargins;
-            } else if (!headerViews.isEmpty()) {
+            } else {
                 int innerAvail = Math.max(1, availH - getPaddingTop() - getPaddingBottom());
                 int minCardH = shell.minFirstRowCardHeight();
-                if (CardLayout.shouldCollapseHeader(innerAvail, taken + cardMargins + cardChrome)
-                        || CardLayout.shouldCollapseHeaderForCard(room, cardChrome, minCardH)) {
+                boolean composerTyping = composerHost != null && composerHost.getVisibility() == VISIBLE
+                        && composerInput != null && composerInput.hasFocus();
+                if (!headerViews.isEmpty()
+                        && (CardLayout.shouldCollapseHeader(innerAvail, taken + cardMargins + cardChrome)
+                        || CardLayout.shouldCollapseHeaderForCard(room, cardChrome, minCardH)
+                        || (composerTyping && CardLayout.shouldCollapseCardForComposer(
+                                room, cardChrome, MayaLook.dp(getContext(), 36))))) {
                     for (View hv : headerViews) collapseChild(hv);
                     headerCollapsed = true;
                     taken = measureTakenFixed();
                     room = CardLayout.cardRoom(availH, getPaddingTop() + getPaddingBottom(), taken, cardMargins);
+                }
+                if (composerTyping && CardLayout.shouldCollapseCardForComposer(
+                        room, cardChrome, MayaLook.dp(getContext(), 36))) {
+                    collapseChild(cardHost);
+                    for (StateEntry e : stateEntries) collapseChild(e.view);
+                    super.onMeasure(w, h);
+                    if (over(availH) > 0) {
+                        LayoutParams clp = (LayoutParams) composerHost.getLayoutParams();
+                        int cm = clp == null ? 0 : clp.topMargin + clp.bottomMargin;
+                        int composerChrome = Math.max(0, composerHost.getMeasuredHeight() - composerInput.getMeasuredHeight()) + cm;
+                        int minIn = Math.max(MayaLook.dp(getContext(), 44),
+                                composerInput.getLineHeight() + composerInput.getCompoundPaddingTop() + composerInput.getCompoundPaddingBottom());
+                        int maxIn = CardLayout.composerInputMaxHeight(innerAvail, composerChrome, minIn);
+                        if (composerInput.getMeasuredHeight() > maxIn) {
+                            composerInput.setMaxHeight(maxIn);
+                            composerBounded = true;
+                            forcePath(composerInput, this);
+                            super.onMeasure(w, h);
+                        }
+                    }
+                    return;
                 }
             }
             int initialCap = CardLayout.cardCap(room, stateTotal, availH);
