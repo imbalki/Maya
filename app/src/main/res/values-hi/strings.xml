@@ -302,6 +302,8 @@
     <string name="card_otp_copy_only_bank">बैंक और पेमेंट ऐप में कोड सिर्फ़ कॉपी होता है।</string>
     <string name="card_otp_copy_only_page">पेमेंट और कार्ड पेज पर कोड सिर्फ़ कॉपी होता है।</string>
     <string name="card_otp_copy_only_msg">बैंक, पेमेंट, कार्ड, UPI, ट्रांसफ़र या PIN वाले कोड सिर्फ़ कॉपी होते हैं।</string>
+    <string name="card_otp_copy_only_messaging">मैसेजिंग और मेल ऐप में कोड सिर्फ़ कॉपी होता है।</string>
+    <string name="card_otp_copy_only_unmatched">मैं पक्का नहीं कह सकती कि यह कोड किस ऐप के लिए है, इसलिए मैंने इसे सिर्फ़ कॉपी किया।</string>
     <string name="card_otp_copy_only_unsure">माया पक्का नहीं कर सकी कि यह बैंक या पेमेंट स्क्रीन नहीं है, इसलिए कोड सिर्फ़ कॉपी होगा।</string>
     <string name="card_change_hint">क्या बदलना है?</string>
     <string name="card_answer_hint">आपका जवाब…</string>

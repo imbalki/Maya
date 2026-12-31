@@ -104,6 +104,8 @@ final class OtpCopy {
 
         boolean isMoneyApp(String pkg);
 
+        boolean isMessagingApp(String pkg);
+
         /** Re-checks target right before typing, then types directly without pressing Verify/Continue. */
         String fillDirect(OtpRules.FillTarget before, String rawCode, String toType, String sender, String body)
                 throws InterruptedException;
@@ -421,7 +423,12 @@ final class OtpCopy {
     // ------------------------------------------------------------------ post-fill redaction & recent codes
 
     static void rememberFilled(String pkg, String rawCode, String typedCode, boolean split, long nowMs) {
-        lastFilled = new OtpRules.FilledState(pkg, rawCode, typedCode, split, nowMs);
+        rememberFilled(pkg, -1, null, rawCode, typedCode, split, nowMs);
+    }
+
+    static void rememberFilled(String pkg, int windowId, String site, String rawCode, String typedCode,
+                               boolean split, long nowMs) {
+        lastFilled = new OtpRules.FilledState(pkg, windowId, site, rawCode, typedCode, split, nowMs);
         rememberRecentCode(rawCode, nowMs);
         rememberRecentCode(typedCode, nowMs);
     }
@@ -432,21 +439,57 @@ final class OtpCopy {
 
     static boolean hasActiveFill() {
         OtpRules.FilledState s = lastFilled;
-        return s != null && s.active(System.currentTimeMillis());
+        if (s == null) return false;
+        if (!s.active(System.currentTimeMillis())) {
+            lastFilled = null;
+            return false;
+        }
+        return true;
     }
 
     static String redactFilled(String text) {
         return OtpRules.redact(text, lastFilled, System.currentTimeMillis());
     }
 
+    static String redactFilledForScreen(String text, String pkg, int windowId, String site) {
+        return OtpRules.redactForScreen(text, pkg, windowId, site, lastFilled, System.currentTimeMillis());
+    }
+
+    static boolean shouldHideNodeText(String nodePkg, int windowId, String site, boolean editable, String nodeText) {
+        return OtpRules.shouldHideNodeText(nodePkg, windowId, site, editable, nodeText,
+                lastFilled, System.currentTimeMillis());
+    }
+
     static boolean shouldHideNodeText(String nodePkg, boolean editable, String nodeText) {
         return OtpRules.shouldHideNodeText(nodePkg, editable, nodeText, lastFilled, System.currentTimeMillis());
     }
 
+    static boolean shouldBlockScreenshot(String frontPkg, int windowId, String site, boolean treeReadable,
+                                         List<String> visibleTexts, List<String> editableTexts) {
+        OtpRules.FilledState s = lastFilled;
+        if (s == null) return false;
+        long now = System.currentTimeMillis();
+        if (OtpRules.shouldEndFill(frontPkg, windowId, site, treeReadable, visibleTexts, editableTexts, s, now)) {
+            lastFilled = null;
+            return false;
+        }
+        return OtpRules.shouldBlockScreenshot(frontPkg, windowId, site, treeReadable, visibleTexts, editableTexts, s, now);
+    }
+
     static boolean shouldBlockScreenshot(String frontPkg, boolean treeReadable,
                                          List<String> visibleTexts, List<String> editableTexts) {
-        return OtpRules.shouldBlockScreenshot(frontPkg, treeReadable, visibleTexts, editableTexts,
-                lastFilled, System.currentTimeMillis());
+        return shouldBlockScreenshot(frontPkg, -1, lastFilled == null ? null : lastFilled.site,
+                treeReadable, visibleTexts, editableTexts);
+    }
+
+    static void checkAndExpireFill(String frontPkg, int windowId, String site, boolean treeReadable,
+                                   List<String> visibleTexts, List<String> editableTexts) {
+        OtpRules.FilledState s = lastFilled;
+        if (s == null) return;
+        if (OtpRules.shouldEndFill(frontPkg, windowId, site, treeReadable, visibleTexts, editableTexts,
+                s, System.currentTimeMillis())) {
+            lastFilled = null;
+        }
     }
 
     static void rememberRecentCode(String code, long nowMs) {
@@ -680,7 +723,8 @@ final class OtpCopy {
         String compact = hit.code == null ? "" : hit.code.replaceAll("[ -]", "");
         OtpRules.FillTarget target = driver.readTarget(compact.length());
         boolean money = target != null && target.pkg != null && driver.isMoneyApp(target.pkg);
-        String reason = OtpRules.copyOnlyReason(target, hit.service, hit.body, money);
+        boolean messaging = target != null && target.pkg != null && driver.isMessagingApp(target.pkg);
+        String reason = OtpRules.copyOnlyReason(target, hit.service, hit.body, money, messaging);
         if (reason != null) {
             String localized = localizedCopyOnlyReason(svc, reason);
             String res = copyAfterCard(svc, hit, localized);
@@ -710,6 +754,8 @@ final class OtpCopy {
         if (OtpRules.REASON_BANK_APP.equals(reason)) return svc.getString(R.string.card_otp_copy_only_bank);
         if (OtpRules.REASON_PAY_PAGE.equals(reason)) return svc.getString(R.string.card_otp_copy_only_page);
         if (OtpRules.REASON_PAY_MSG.equals(reason)) return svc.getString(R.string.card_otp_copy_only_msg);
+        if (OtpRules.REASON_MESSAGING_APP.equals(reason)) return svc.getString(R.string.card_otp_copy_only_messaging);
+        if (OtpRules.REASON_UNMATCHED.equals(reason)) return svc.getString(R.string.card_otp_copy_only_unmatched);
         if (OtpRules.REASON_UNSURE.equals(reason)) return svc.getString(R.string.card_otp_copy_only_unsure);
         return reason;
     }

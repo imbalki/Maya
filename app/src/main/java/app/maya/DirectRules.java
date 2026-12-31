@@ -339,7 +339,7 @@ final class DirectRules {
 
         /** True when this outgoing text contains a one-time code (scam warning card, never skipped by Always). */
         default boolean hasCode(String text) {
-            return OtpRules.needsScamWarning(text, null);
+            return OtpRules.needsScamWarning(text, OtpCopy.recentCodes(null));
         }
     }
 

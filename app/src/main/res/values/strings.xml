@@ -455,6 +455,8 @@
     <string name="card_otp_copy_only_bank">Bank and payment apps stay copy-only.</string>
     <string name="card_otp_copy_only_page">Payment and card pages stay copy-only.</string>
     <string name="card_otp_copy_only_msg">Bank, payment, card, UPI, transfer or PIN codes stay copy-only.</string>
+    <string name="card_otp_copy_only_messaging">Messaging and mail apps stay copy-only.</string>
+    <string name="card_otp_copy_only_unmatched">I can\'t tell which app this code is for, so I only copied it.</string>
     <string name="card_otp_copy_only_unsure">Maya isn\'t sure this isn\'t a bank or payment screen, so it stays copy-only.</string>
     <!-- Hint in the text field after tapping Change. -->
     <string name="card_change_hint">What should change?</string>
