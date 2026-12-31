@@ -864,10 +864,10 @@ public class ShopPageTest {
                         + "<div class=\"card\"><a href=\"" + tvBCardHref + "\">Vision 4K TV 55 inch VX55B</a><div>₹48,708</div></div>"
                         + "</body></html>");
         ShopPage.Result pdpA = readHtml(tvACleanUrl,
-                "<html><head><title>Vision 4K TV 55 inch VX55A</title>"
+                "<html><head><title>Vision 138 cm (55 inch) Ultra HD (4K) TV VX55A</title>"
                         + "<script type=\"application/ld+json\">"
-                        + "{\"@type\":\"Product\",\"name\":\"Vision 4K TV 55 inch VX55A\",\"offers\":{\"price\":\"43990\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
-                        + "</script></head><body><h1>Vision 4K TV 55 inch VX55A</h1><div>₹43,990</div></body></html>");
+                        + "{\"@type\":\"Product\",\"name\":\"Vision 138 cm (55 inch) Ultra HD (4K) TV VX55A\",\"offers\":{\"price\":\"43990\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body><h1>Vision 138 cm (55 inch) Ultra HD (4K) TV VX55A</h1><div>₹43,990</div></body></html>");
         ShopPage.Result pdpB = readHtml(tvBCleanUrl,
                 "<html><head><title>Vision 4K TV 55 inch VX55B</title>"
                         + "<script type=\"application/ld+json\">"
@@ -1141,5 +1141,75 @@ public class ShopPageTest {
         String ok = w.showPrices(new JSONArray().put(new JSONObject()
                 .put("url", url).put("name", "Widget Pro").put("price", "₹1,000")));
         assertTrue("current price accepted: " + ok, ok.contains("Price list ready (1)"));
+    }
+
+    @Test
+    public void http404IsFinalPhoneFallbackFastCapAndBlockedShopMemoryStopsRepeatedRetries() throws Exception {
+        // 1. Plain 404 is final: never calls phone fallback.
+        AtomicInteger fallbackCalls = new AtomicInteger();
+        ShopPage.Result r404 = ShopPage.read(
+                "https://www.shopa.example/missing-item",
+                PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(404, "", "Not Found", "HTTP 404"),
+                (u, ms) -> {
+                    fallbackCalls.incrementAndGet();
+                    return ShopPage.PhoneReply.success(u, SAMPLE_PHONE_SCREEN);
+                });
+        assertFalse("404 fails", r404.ok);
+        assertEquals("404 never triggers phone fallback", 0, fallbackCalls.get());
+        assertEquals(ShopPage.FailureKind.BROWSER_FAILED, r404.failureKind);
+        assertTrue("404 reason kept: " + r404.text, r404.text.contains("404"));
+        ShopPage.ChoiceRow row404 = ShopPage.ChoiceRow.of(r404);
+        assertNotNull(row404);
+        assertFalse("404 does not offer Check in browser", row404.offersBrowserCheck());
+
+        // 2. HTTP 202 empty body (AWS WAF challenge) treated honestly as robot check, sets directBlocked.
+        ShopPage.Result r202 = ShopPage.read(
+                "https://www.bazaar.example/s?k=widget",
+                PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(202, "", "", ""),
+                null);
+        assertFalse(r202.ok);
+        assertTrue("202 empty marks directBlocked", r202.directBlocked);
+        assertTrue("202 empty treated as robot check: " + r202.text, r202.text.contains("robot check"));
+
+        // 3. Per-job blocked-shop memory: after empty/robot direct reply, repeated tries on that shop are refused in one line.
+        ShopPage.Result emptyShop = ShopPage.read(
+                "https://www.bazaar.example/s?k=tv",
+                PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", "", ""),
+                null);
+        assertTrue("empty direct reply marks directBlocked", emptyShop.directBlocked);
+        SearchWatch w = new SearchWatch("Find 55 inch TV price", T0);
+        w.recordShopPage(emptyShop);
+        String blocked = w.blockedShopReply("https://www.bazaar.example/s?k=smart+tv");
+        assertNotNull("blocked shop returns one-line refusal", blocked);
+        assertTrue("refusal names shop and says not to keep retrying: " + blocked,
+                blocked.contains("bazaar.example") && blocked.contains("cannot be read now"));
+        assertNull("other shop is not blocked", w.blockedShopReply("https://www.shopkart.example/search?q=tv"));
+
+        // 4. Phone fallback timeout is ~8 s, polls every ~0.5 s, and readiness requires prices + real product content.
+        assertEquals(8_000, ShopPage.PHONE_TIMEOUT_MS);
+        assertEquals(500, ShopPage.PHONE_POLL_MS);
+        String headerOnly = "Screen 1080x2400 px\nTextView \"Fast. Easy.\" @383,319\nTextView \"Sign in\" @757,466\n"
+                + "EditText \"search\" hint=\"Search\" @540,592 {click edit}";
+        assertFalse("header-only Chrome screen is not ready", ShopPage.phoneScreenReady(headerOnly));
+        String loadingOnly = "TextView \"Hang on, loading...\" @500,500\nTextView \"₹\" @100,200";
+        assertFalse("loading placeholder is not ready", ShopPage.phoneScreenReady(loadingOnly));
+        assertTrue("real product screen is ready", ShopPage.phoneScreenReady(SAMPLE_PHONE_SCREEN));
+        String searchPoll1 = "Button \"Vision 4K TV 55 inch Smart TV\" @500,900 {click}\nTextView \"₹43,990\" @200,1050";
+        String searchPoll2 = "Button \"Vision 4K TV 55 inch Smart TV\" @500,904 {click}\nTextView \"₹43,990\" @200,1054";
+        assertTrue("product search screen with price and clickable title is ready", ShopPage.phoneScreenReady(searchPoll1));
+        assertEquals("fingerprint ignores minor coordinate jitter for immediate settled return",
+                ShopPage.phoneScreenFingerprint(searchPoll1), ShopPage.phoneScreenFingerprint(searchPoll2));
+
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String browserFn = tools.substring(tools.indexOf("private ShopPage.PhoneReply readShopPageInBrowser("),
+                tools.indexOf("private boolean ownerTouchedDuringShopBrowser("));
+        assertTrue("phone view checks readiness and stability fingerprint",
+                browserFn.contains("ShopPage.phoneScreenReady(") && browserFn.contains("ShopPage.phoneScreenFingerprint("));
+        assertFalse("phone view does not stall on seen[4] finished-loading flag", browserFn.contains("seen[4]"));
+        assertTrue("readShopPage checks blockedShopReply before retrying blocked shop",
+                tools.contains("hub.blockedShopReply(caller, url)"));
     }
 }

@@ -4637,6 +4637,12 @@ final class ChatHub {
         recordShopPageForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), res);
     }
 
+    /** Returns a one-line refusal if this shop already answered with an empty or robot page in this job, else null. */
+    String blockedShopReply(String chat, String url) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        return w == null ? null : w.blockedShopReply(url);
+    }
+
     static void recordShopPageForRun(Sessions.Session s, String chat, String run, ShopPage.Result res) {
         SearchWatch w = activeSearch(s, chat, run);
         if (w != null && res != null) w.recordShopPage(res);

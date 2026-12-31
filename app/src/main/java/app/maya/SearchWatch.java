@@ -214,6 +214,8 @@ final class SearchWatch {
     private final Map<String, ShopPage.Result> readPages = new LinkedHashMap<>();
     /** App-checked product pages from {@code show_prices} (never counted as AI page reads). */
     private final Map<String, ShopPage.Result> checkedPages = new LinkedHashMap<>();
+    /** Shops whose direct HTTP fetch returned an empty or robot check page in this job (do not keep retrying). */
+    private final Set<String> blockedDirectShops = new LinkedHashSet<>();
     /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
     private final Set<String> searchUrls = new LinkedHashSet<>();
     /** Shop-specific exchange amounts remembered per canonical product URL from web search blocks. */
@@ -651,6 +653,9 @@ final class SearchWatch {
         if (r == null) return;
         usedShopTools = true;
         sawSearch();
+        String rSite = !r.site.isEmpty() ? r.site : site(r.url);
+        if (rSite.isEmpty()) rSite = site(r.finalUrl);
+        if (r.directBlocked && !rSite.isEmpty()) blockedDirectShops.add(rSite);
         if (!r.ok) {
             ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r, backgroundOnly);
             if (row != null) {
@@ -660,8 +665,7 @@ final class SearchWatch {
             return;
         }
         pageRead = true;
-        String h = !r.site.isEmpty() ? r.site : site(r.url);
-        if (h.isEmpty()) h = site(r.finalUrl);
+        String h = rSite;
         String askedKey = ShopPage.canonicalShopUrl(r.url);
         String finalKey = ShopPage.canonicalShopUrl(r.finalUrl);
         if (!h.isEmpty() && ShopPage.hasPageAmount(r.plainText)) {
@@ -678,6 +682,18 @@ final class SearchWatch {
             allowedLinks.add(finalKey);
         }
         cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
+    }
+
+    /**
+     * One-line refusal when this shop already returned an empty or robot page on a direct read in this job,
+     * so Maya does not keep retrying the same shop. Null if the shop is not blocked.
+     */
+    synchronized String blockedShopReply(String url) {
+        String h = site(url);
+        if (h.isEmpty() || !blockedDirectShops.contains(h)) return null;
+        return "Could not be read (" + h + "): " + ShopPage.shopDisplayName(url, h)
+                + " cannot be read now (it returned an empty or robot check page earlier in this job). "
+                + "Do not keep trying this shop; use another shop or what you already have.";
     }
 
     /** Records canonical {@code https://} shop URLs and per-link exchange amounts seen in web search output for this job. */
@@ -727,7 +743,7 @@ final class SearchWatch {
                 }
             }
             toCheck = checker == null ? Collections.emptySet()
-                    : ShopPage.candidateProductUrlsToCheck(items, readPages, checkedPages, Collections.emptySet());
+                    : ShopPage.candidateProductUrlsToCheck(items, readPages, checkedPages, blockedDirectShops);
         }
         Map<String, ShopPage.Result> fetched = Collections.emptyMap();
         if (!toCheck.isEmpty()) {

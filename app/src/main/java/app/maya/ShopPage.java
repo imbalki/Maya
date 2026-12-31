@@ -28,7 +28,7 @@ import java.util.zip.InflaterInputStream;
 /**
  * Pure-Java core for {@code read_shop_page}, {@code show_prices} verification, and the exchange-subtraction guard.
  *
- * <p>Fetches a public {@code https} shop page (10 s mobile HTTP, redirects re-checked, 20 s phone-browser fallback
+ * <p>Fetches a public {@code https} shop page (10 s mobile HTTP, redirects re-checked, 8 s phone-browser fallback
  * pressing nothing) and returns its visible plain text (at most ~6,000 chars, struck-out amounts marked
  * {@code (was ...)}, JSON-LD product info first when present, links/scripts/styles left out) fenced as untrusted data.
  * Keeps the full plain text per address in memory for this job so {@code show_prices} checks what the AI reports.
@@ -36,7 +36,7 @@ import java.util.zip.InflaterInputStream;
 final class ShopPage {
     static final String TOOL = "read_shop_page", SHOW_PRICES_TOOL = "show_prices";
     private static final Object PHONE_BROWSER_LOCK = new Object();
-    static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 20_000, MAX_REDIRECTS = 5;
+    static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 8_000, PHONE_POLL_MS = 500, MAX_REDIRECTS = 5;
     static final int PRODUCT_CHECK_TIMEOUT_MS = 8_000;
     static final int MAX_HTML_BYTES = 2 * 1024 * 1024, MAX_CHARS = 6_000, MAX_PRICE_ITEMS = 3, MAX_PRICE_CANDIDATES = 5;
     static final long ROUND_TOLERANCE = 100L;
@@ -177,25 +177,29 @@ final class ShopPage {
     }
 
     static final class Result {
-        final boolean ok;
+        final boolean ok, directBlocked;
         final String url, finalUrl, site, source, text, plainText, reason, title, markedPriceLabel;
         final FailureKind failureKind;
         final Map<String, Set<Long>> linkPrices;
         final List<SearchCard> searchCards;
         final long markedPrice;
         Result(boolean ok, String url, String site, String source, String text, String plainText, String reason, FailureKind failureKind) {
-            this(ok, url, url, site, source, text, plainText, reason, failureKind, "", Collections.emptyMap(), Collections.emptyList(), 0L, "");
+            this(ok, url, url, site, source, text, plainText, reason, failureKind, "", Collections.emptyMap(), Collections.emptyList(), 0L, "", false);
         }
         Result(boolean ok, String url, String finalUrl, String site, String source, String text, String plainText, String reason, FailureKind failureKind) {
-            this(ok, url, finalUrl, site, source, text, plainText, reason, failureKind, "", Collections.emptyMap(), Collections.emptyList(), 0L, "");
+            this(ok, url, finalUrl, site, source, text, plainText, reason, failureKind, "", Collections.emptyMap(), Collections.emptyList(), 0L, "", false);
         }
         Result(boolean ok, String url, String finalUrl, String site, String source, String text, String plainText, String reason, FailureKind failureKind,
                String title, Map<String, Set<Long>> linkPrices) {
-            this(ok, url, finalUrl, site, source, text, plainText, reason, failureKind, title, linkPrices, Collections.emptyList(), 0L, "");
+            this(ok, url, finalUrl, site, source, text, plainText, reason, failureKind, title, linkPrices, Collections.emptyList(), 0L, "", false);
         }
         Result(boolean ok, String url, String finalUrl, String site, String source, String text, String plainText, String reason, FailureKind failureKind,
                String title, Map<String, Set<Long>> linkPrices, List<SearchCard> searchCards, long markedPrice, String markedPriceLabel) {
-            this.ok = ok; this.url = nn(url); this.finalUrl = nn(finalUrl); this.site = nn(site); this.source = nn(source);
+            this(ok, url, finalUrl, site, source, text, plainText, reason, failureKind, title, linkPrices, searchCards, markedPrice, markedPriceLabel, false);
+        }
+        Result(boolean ok, String url, String finalUrl, String site, String source, String text, String plainText, String reason, FailureKind failureKind,
+               String title, Map<String, Set<Long>> linkPrices, List<SearchCard> searchCards, long markedPrice, String markedPriceLabel, boolean directBlocked) {
+            this.ok = ok; this.directBlocked = directBlocked; this.url = nn(url); this.finalUrl = nn(finalUrl); this.site = nn(site); this.source = nn(source);
             this.text = nn(text); this.plainText = nn(plainText); this.reason = nn(reason); this.title = nn(title);
             this.failureKind = failureKind == null ? (ok ? FailureKind.NONE : FailureKind.BROWSER_FAILED) : failureKind;
             this.linkPrices = linkPrices == null ? Collections.emptyMap() : linkPrices;
@@ -203,11 +207,18 @@ final class ShopPage {
             this.markedPrice = markedPrice;
             this.markedPriceLabel = nn(markedPriceLabel);
         }
-        static Result fail(String url, String site, String reason) { return fail(url, site, reason, FailureKind.BROWSER_FAILED); }
-        static Result fail(String url, String site, String reason, FailureKind kind) {
+        Result withDirectBlocked(boolean blocked) {
+            return this.directBlocked == blocked ? this
+                    : new Result(ok, url, finalUrl, site, source, text, plainText, reason, failureKind,
+                    title, linkPrices, searchCards, markedPrice, markedPriceLabel, blocked);
+        }
+        static Result fail(String url, String site, String reason) { return fail(url, site, reason, FailureKind.BROWSER_FAILED, false); }
+        static Result fail(String url, String site, String reason, FailureKind kind) { return fail(url, site, reason, kind, false); }
+        static Result fail(String url, String site, String reason, FailureKind kind, boolean directBlocked) {
             String where = site != null && !site.isEmpty() ? site : (url == null ? "the shop" : url);
             String why = reason == null || reason.trim().isEmpty() ? "page could not be loaded" : reason.trim();
-            return new Result(false, url, url, site, "", "Could not be read (" + where + "): " + why + ".", "", why, kind);
+            return new Result(false, url, url, site, "", "Could not be read (" + where + "): " + why + ".", "", why, kind,
+                    "", Collections.emptyMap(), Collections.emptyList(), 0L, "", directBlocked);
         }
     }
 
@@ -269,7 +280,8 @@ final class ShopPage {
         if (low.contains("robot") || low.contains("captcha") || low.contains("verification")) return "robot check";
         if (low.contains("sign-in") || low.contains("sign in") || low.contains("login")) return "sign-in required";
         if (low.contains("empty")) return "empty page";
-        if (low.contains("20 s") || low.contains("timed out")) return "timed out";
+        if (low.contains("404") || low.contains("not found")) return "page not found";
+        if (low.contains("8 s") || low.contains("20 s") || low.contains("timed out")) return "timed out";
         return reason.length() > 60 ? reason.substring(0, 57) + "..." : reason;
     }
 
@@ -467,7 +479,7 @@ final class ShopPage {
         if (isSignInUrl(url)) return Result.fail(url, site, "sign-in page", FailureKind.BROWSER_FAILED);
 
         String askedUrl = url.trim(), currentUrl = askedUrl, httpFailure = "";
-        boolean safetyBlocked = false;
+        boolean safetyBlocked = false, directBlocked = false;
         int budget = Math.max(500, Math.min(HTTP_TIMEOUT_MS, httpTimeoutMs));
         long deadline = System.currentTimeMillis() + budget;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -487,8 +499,21 @@ final class ShopPage {
                 currentUrl = nextUrl;
                 continue;
             }
+            if (rep.code == 404) {
+                return Result.fail(askedUrl, siteOf(currentUrl, site), "HTTP 404 (page not found)", FailureKind.BROWSER_FAILED);
+            }
+            if (rep.code == 202 && rep.body.trim().isEmpty()) {
+                httpFailure = "robot check or verification page";
+                directBlocked = true;
+                break;
+            }
+            if ("robot check or verification page".equals(rep.error)) {
+                httpFailure = rep.error;
+                directBlocked = true;
+                break;
+            }
             if (rep.code < 200 || rep.code >= 300) { httpFailure = rep.code > 0 ? "HTTP " + rep.code : (rep.error.isEmpty() ? "request failed" : rep.error); break; }
-            if (rep.body.trim().isEmpty()) { httpFailure = "empty page"; break; }
+            if (rep.body.trim().isEmpty()) { httpFailure = "empty page"; directBlocked = true; break; }
             String noScript = stripScriptStyle(rep.body, '\n');
             String struckHtml = replaceStruckHtml(noScript);
             String decoded = decodeEntities(stripTags(struckHtml, '\n'));
@@ -496,16 +521,18 @@ final class ShopPage {
             if (checkReason != null) {
                 if ("sign-in required".equals(checkReason)) return Result.fail(askedUrl, siteOf(currentUrl, site), checkReason, FailureKind.BROWSER_FAILED);
                 httpFailure = checkReason;
+                directBlocked = true;
                 break;
             }
             Result parsed = buildResult(askedUrl, currentUrl, siteOf(currentUrl, site), "http", rep.body, struckHtml, decoded, true);
             if (parsed.ok) return parsed;
             httpFailure = parsed.reason;
+            if ("empty page".equalsIgnoreCase(parsed.reason)) directBlocked = true;
             break;
         }
         if (safetyBlocked) return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure, FailureKind.SAFETY_BLOCKED);
         if (stopped != null && stopped.getAsBoolean()) return Result.fail(askedUrl, siteOf(currentUrl, site), "stopped", FailureKind.BROWSER_FAILED);
-        if (phoneFallback == null) return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure, FailureKind.NEEDS_BROWSER);
+        if (phoneFallback == null) return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure, FailureKind.NEEDS_BROWSER, directBlocked);
 
         PhoneReply pr;
         synchronized (PHONE_BROWSER_LOCK) {
@@ -515,7 +542,7 @@ final class ShopPage {
         if (pr == null || !pr.ok) {
             String why = pr != null && !pr.reason.isEmpty() ? pr.reason : "phone browser could not read it";
             return Result.fail(askedUrl, siteOf(currentUrl, site), httpFailure.isEmpty() ? why : httpFailure + "; " + why,
-                    pr != null && pr.skipped ? FailureKind.NEEDS_BROWSER : FailureKind.BROWSER_FAILED);
+                    pr != null && pr.skipped ? FailureKind.NEEDS_BROWSER : FailureKind.BROWSER_FAILED, directBlocked);
         }
         String expectedSite = siteOf(currentUrl, site);
         if (!pr.finalUrl.isEmpty()) {
@@ -523,15 +550,15 @@ final class ShopPage {
             if (redirUnsafe != null) return Result.fail(askedUrl, siteOf(pr.finalUrl, site), "redirect blocked: " + redirUnsafe, FailureKind.SAFETY_BLOCKED);
             if (isSignInUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, site), "sign-in required", FailureKind.BROWSER_FAILED);
             if (!sameShopSite(expectedSite, pr.finalUrl)) {
-                return Result.fail(askedUrl, expectedSite, "browser showed a different site (" + siteOf(pr.finalUrl, rawHost(pr.finalUrl)) + ")", FailureKind.BROWSER_FAILED);
+                return Result.fail(askedUrl, expectedSite, "browser showed a different site (" + siteOf(pr.finalUrl, rawHost(pr.finalUrl)) + ")", FailureKind.BROWSER_FAILED, directBlocked);
             }
         }
         String finalUrl = !pr.finalUrl.isEmpty() && !canonicalShopUrl(pr.finalUrl).isEmpty() ? pr.finalUrl : currentUrl;
         String screenBlock = detectScreenBlock(pr.screenText);
-        if (screenBlock != null) return Result.fail(askedUrl, siteOf(finalUrl, site), screenBlock, FailureKind.BROWSER_FAILED);
+        if (screenBlock != null) return Result.fail(askedUrl, siteOf(finalUrl, site), screenBlock, FailureKind.BROWSER_FAILED, directBlocked);
         Result screenRes = buildResult(askedUrl, finalUrl, siteOf(finalUrl, site), "phone", pr.screenText, false);
-        return screenRes.ok ? screenRes : Result.fail(askedUrl, siteOf(finalUrl, site),
-                httpFailure.isEmpty() ? screenRes.reason : httpFailure + "; " + screenRes.reason, FailureKind.BROWSER_FAILED);
+        return screenRes.ok ? screenRes.withDirectBlocked(directBlocked) : Result.fail(askedUrl, siteOf(finalUrl, site),
+                httpFailure.isEmpty() ? screenRes.reason : httpFailure + "; " + screenRes.reason, FailureKind.BROWSER_FAILED, directBlocked);
     }
 
     private static String siteOf(String url, String fallback) { String s = SearchWatch.site(url); return s.isEmpty() ? nn(fallback) : s; }
@@ -551,6 +578,10 @@ final class ShopPage {
             con.setRequestProperty("Accept-Encoding", "gzip, deflate"); con.setRequestProperty("Upgrade-Insecure-Requests", "1");
             int code = con.getResponseCode();
             if (code >= 300 && code < 400) return new HttpReply(code, con.getHeaderField("Location"), "", "");
+            String waf = con.getHeaderField("x-amzn-waf-action");
+            if ((waf != null && !waf.trim().isEmpty()) || code == 202) {
+                return new HttpReply(code, "", "", "robot check or verification page");
+            }
             if (code < 200 || code >= 300) return new HttpReply(code, "", "", "HTTP " + code);
             InputStream raw = con.getInputStream();
             if (raw == null) return new HttpReply(code, "", "", "");
@@ -612,6 +643,55 @@ final class ShopPage {
         if (SearchWatch.hasCurrencyPrice(screen)) return null;
         return CHECK_SCREEN.matcher(screen).find() ? "robot check or verification page"
                 : SIGNIN_TEXT.matcher(screen).find() ? "sign-in required" : null;
+    }
+
+    private static final Pattern PHONE_PRODUCT_MARK = Pattern.compile(
+            "(?iu)\\b(?:in\\s+stock|out\\s+of\\s+stock|left\\s+in\\s+stock|add\\s+to\\s+cart|buy\\s+now|sold\\s+by|"
+                    + "m\\.?r\\.?p\\.?|free\\s+delivery|ratings?|reviews?|save\\s+up\\s*to|exchange)\\b");
+    private static final Pattern PHONE_CHROME_OR_LOADING = Pattern.compile(
+            "(?iu)^(?:screen\\s+\\d+x\\d+.*|##\\s+app\\s+window.*|webview\\s+.*|hang\\s+on,?\\s*loading.*|loading\\.?\\.?\\.?|"
+                    + "fast\\.\\s*easy\\.|shop\\s+in\\s+our\\s+free\\s+app.*|sign\\s*in.*|your\\s+account|delivering\\s+to.*|"
+                    + "search\\s+or\\s+type\\s+url.*|connection\\s+is\\s+secure|view\\s+site\\s+information|open\\s+the\\s+home\\s+page)$");
+    private static final Pattern AT_COORDS = Pattern.compile("\\s*@\\d+,\\d+");
+
+    /**
+     * True when a phone-browser screen read shows real product content (prices alongside product links/items or
+     * marked product data), not just browser chrome or a loading placeholder.
+     */
+    static boolean phoneScreenReady(String screen) {
+        if (screen == null || screen.trim().isEmpty()) return false;
+        if (!SearchWatch.hasCurrencyPrice(screen)) return false;
+        boolean hasLinkOrClick = screen.contains("{click") || screen.contains("/dp/") || screen.contains("/p/")
+                || screen.contains("https://");
+        boolean hasMarkedData = screen.contains("JSON-LD:") || PHONE_PRODUCT_MARK.matcher(screen).find();
+        int contentLines = 0;
+        for (String line : screenToLines(screen)) {
+            String clean = AT_COORDS.matcher(line).replaceAll("").trim();
+            if (clean.isEmpty() || PHONE_CHROME_OR_LOADING.matcher(clean).matches()) continue;
+            if (countLettersDigits(clean) >= 8) contentLines++;
+        }
+        return hasMarkedData ? contentLines >= 1 : (hasLinkOrClick ? contentLines >= 2 : contentLines >= 3);
+    }
+
+    /** Stable fingerprint of visible product/price text so two unchanged phone-view polls return immediately. */
+    static String phoneScreenFingerprint(String screen) {
+        if (screen == null || screen.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        int lines = 0;
+        for (String line : screenToLines(screen)) {
+            String clean = AT_COORDS.matcher(line).replaceAll("").trim();
+            if (clean.isEmpty() || PHONE_CHROME_OR_LOADING.matcher(clean).matches()) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(clean);
+            if (++lines >= 40 || sb.length() >= 2_000) break;
+        }
+        return sb.toString();
+    }
+
+    private static int countLettersDigits(String s) {
+        int c = 0;
+        for (int i = 0; i < s.length(); i++) if (Character.isLetterOrDigit(s.charAt(i))) c++;
+        return c;
     }
 
     // ---------------------------------------------------------------- Visible plain text & 6,000-char selection
@@ -2279,23 +2359,12 @@ final class ShopPage {
 
     private static boolean isVariantMismatch(Result pdp, List<PageVariant> pv, String rowVariant) {
         if (rowVariant == null || rowVariant.trim().isEmpty()) return false;
-        if (!pv.isEmpty()) {
-            boolean anyHasLabel = false, anyCompatible = false;
-            for (PageVariant v : pv) {
-                if (!v.label.isEmpty()) {
-                    anyHasLabel = true;
-                    if (variantLabelCompatible(v.label, rowVariant)) { anyCompatible = true; break; }
-                }
-            }
-            if (anyHasLabel && !anyCompatible) return true;
-        }
         StringBuilder head = new StringBuilder();
         if (!pdp.title.isEmpty()) head.append(pdp.title).append('\n');
         for (PageVariant v : pv) head.append(v.label).append('\n');
         String headText = head.toString();
-        if (headText.isEmpty()) return false;
 
-        // Compare explicit unit+value pairs (e.g. 256 GB vs 128 GB, 55 inch vs 43 inch, 5 star vs 3 star).
+        // 1. Explicit unit+value conflicts (e.g. 256 GB vs 128 GB, 55 inch vs 43 inch, UK 9 vs UK 8, 5 star vs 3 star).
         Map<String, Set<String>> wantUnits = extractUnitValues(rowVariant);
         Map<String, Set<String>> pageUnits = extractUnitValues(headText);
         for (Map.Entry<String, Set<String>> e : wantUnits.entrySet()) {
@@ -2307,9 +2376,30 @@ final class ShopPage {
             }
         }
 
-        // Compare audience tokens (men / women / kids) when present on both sides.
+        // 2. Audience conflict (men / women / kids) when present on both sides.
         String wantAud = audienceOf(rowVariant), pageAud = audienceOf(headText);
-        return !wantAud.isEmpty() && !pageAud.isEmpty() && !wantAud.equals(pageAud);
+        if (!wantAud.isEmpty() && !pageAud.isEmpty() && !wantAud.equals(pageAud)) return true;
+
+        // 3. Multi-variant JSON-LD (or explicit single-variant label when no unit matched in title).
+        if (!pv.isEmpty()) {
+            boolean anyUnitMatchedInHead = false;
+            for (Map.Entry<String, Set<String>> e : wantUnits.entrySet()) {
+                Set<String> onPage = pageUnits.get(e.getKey());
+                if (onPage != null) for (String wv : e.getValue()) if (onPage.contains(wv)) { anyUnitMatchedInHead = true; break; }
+            }
+            if (pv.size() >= 2 || !anyUnitMatchedInHead) {
+                boolean anyHasLabel = false, anyCompatible = false;
+                for (PageVariant v : pv) {
+                    if (!v.label.isEmpty()) {
+                        anyHasLabel = true;
+                        String fullLabel = pv.size() == 1 && !pdp.title.isEmpty() ? pdp.title + " " + v.label : v.label;
+                        if (variantLabelCompatible(fullLabel, rowVariant)) { anyCompatible = true; break; }
+                    }
+                }
+                if (anyHasLabel && !anyCompatible) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean variantLabelCompatible(String label, String rowVariant) {

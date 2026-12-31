@@ -6702,8 +6702,8 @@ final class Tools {
     static JSONObject readShopPageToolSchema() throws JSONException {
         return tool(ShopPage.TOOL,
                 "Read a public shop's search or product page (https only; sorted search pages first). "
-                        + "Uses ordinary mobile headers (10 s) and, if that fails, is empty or is a check page, opens "
-                        + "the address once in the phone's browser and reads the screen (20 s), pressing nothing, then "
+                        + "Uses ordinary mobile headers (10 s) and, if that fails, is empty or is a check page (except a plain 404), opens "
+                        + "the address once in the phone's browser and reads the screen (up to 8 s, returning once product prices settle), pressing nothing, then "
                         + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
                         + "accounts. Returns the page's visible plain text (at most ~6000 chars, struck-out amounts "
                         + "marked '(was ...)', JSON-LD product info first when present including the page's own variants "
@@ -6714,8 +6714,9 @@ final class Tools {
     }
 
     /**
-     * Reads a public shop page: step (a) ordinary mobile HTTP (10 s), step (b) phone browser once (20 s) pressing
-     * nothing and returning where the owner was, step (c) "Could not be read" with reason.
+     * Reads a public shop page: step (a) ordinary mobile HTTP (10 s; plain 404 is final), step (b) phone browser once
+     * (up to 8 s, polling every ~0.5 s until product content settles) pressing nothing and returning where the owner
+     * was, step (c) "Could not be read" with reason.
      */
     private String readShopPage(String url) {
         if (ruleRun()) return "Could not be read: a notification rule's run does not read web pages.";
@@ -6723,9 +6724,13 @@ final class Tools {
         ChatHub hub = ChatHub.get(svc);
         String askStorage = hub.takeStorageHint(caller);
         if (askStorage != null) return askStorage;
+        boolean browserAllowedOnce = hub.consumeShopBrowserAllow(caller, SearchWatch.site(url));
+        if (!browserAllowedOnce) {
+            String blocked = hub.blockedShopReply(caller, url);
+            if (blocked != null) return blocked;
+        }
         String host = Uri.parse(url == null ? "" : url).getHost();
         svc.showActivity(svc.getString(R.string.hub_tool_web_fetch, host == null || host.isEmpty() ? String.valueOf(url) : host), null);
-        boolean browserAllowedOnce = hub.consumeShopBrowserAllow(caller, SearchWatch.site(url));
         AutoPause ap = svc.autoPauser();
         if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
         ShopPage.Result res;
@@ -6903,49 +6908,51 @@ final class Tools {
                 return ShopPage.PhoneReply.fail("could not open phone browser");
             }
 
-            long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(5_000, timeoutMs);
-            Thread.sleep(1_500);
+            long deadline = android.os.SystemClock.elapsedRealtime() + Math.max(2_000, timeoutMs);
+            Thread.sleep(ShopPage.PHONE_POLL_MS);
+            String prevReadyFp = "";
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
                 if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
                     return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
                 }
-                boolean[] seen = new boolean[5];
                 HandBack.look();
-                String print = screenPrint(seen);
                 String front = frontPkg();
                 boolean inBrowser = front != null && Guard.browser(svc, front);
-                boolean blank = !inBrowser || print == null || seen[4] || (!seen[1] && front.contains("chrome"));
-                if (!blank) {
-                    Thread.sleep(800);
-                    if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
-                    if (ownerTouchedDuringShopBrowser(caller, touchBefore, takeoversBefore)) {
-                        return ShopPage.PhoneReply.skipped("skipped because you took over or a card opened");
-                    }
-                    HandBack.look();
+                if (inBrowser) {
                     String barUrl = browserUrlBar(front);
-                    if (!barUrl.isEmpty() && !ShopPage.sameShopSite(openedSite, barUrl)) {
-                        Thread.sleep(500);
-                        continue;
-                    }
-                    bestUrl = barUrl;
-                    bestScreen = readScreen();
-                    HandBack.look();
-                    if (bestScreen != null && !bestScreen.trim().isEmpty()) {
-                        String blocked = ShopPage.detectScreenBlock(bestScreen);
-                        if (blocked != null) return ShopPage.PhoneReply.success(bestUrl, bestScreen);
-                        if (SearchWatch.hasCurrencyPrice(bestScreen)
-                                || !bestScreen.toLowerCase(Locale.ROOT).contains("hang on, loading")) {
-                            return ShopPage.PhoneReply.success(bestUrl, bestScreen);
+                    if (barUrl.isEmpty() || ShopPage.sameShopSite(openedSite, barUrl)) {
+                        String screen = readScreen();
+                        HandBack.look();
+                        if (screen != null && !screen.trim().isEmpty()) {
+                            String blocked = ShopPage.detectScreenBlock(screen);
+                            if (blocked != null) return ShopPage.PhoneReply.success(barUrl, screen);
+                            if (SearchWatch.hasCurrencyPrice(screen)) {
+                                bestUrl = barUrl;
+                                bestScreen = screen;
+                            }
+                            if (ShopPage.phoneScreenReady(screen)) {
+                                String fp = ShopPage.phoneScreenFingerprint(screen);
+                                if (!fp.isEmpty() && fp.equals(prevReadyFp)) {
+                                    return ShopPage.PhoneReply.success(bestUrl, bestScreen);
+                                }
+                                prevReadyFp = fp;
+                            } else {
+                                prevReadyFp = "";
+                            }
                         }
                     }
                 }
-                Thread.sleep(500);
+                long left = deadline - android.os.SystemClock.elapsedRealtime();
+                if (left <= 0) break;
+                Thread.sleep(Math.min(ShopPage.PHONE_POLL_MS, left));
             }
             if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
             HandBack.look();
-            if (!bestScreen.trim().isEmpty()) return ShopPage.PhoneReply.success(bestUrl, bestScreen);
-            return ShopPage.PhoneReply.fail("page did not finish loading in 20 s");
+            if (!bestScreen.trim().isEmpty() && SearchWatch.hasCurrencyPrice(bestScreen)) {
+                return ShopPage.PhoneReply.success(bestUrl, bestScreen);
+            }
+            return ShopPage.PhoneReply.fail("page could not be read in 8 s");
         } catch (HandBack.Taken t) {
             return ShopPage.PhoneReply.skipped(opened
                     ? "skipped because you took over or a card opened"
