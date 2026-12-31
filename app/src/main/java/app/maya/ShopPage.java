@@ -340,11 +340,34 @@ final class ShopPage {
 
     // ---------------------------------------------------------------- URL & network safety
 
+    /** Tracks the phone browser's URL bar during one read: accepts an empty bar only after the asked shop was shown and no other site followed. */
+    static final class BrowserBarTrack {
+        private final String expectedSite;
+        private String confirmedUrl = "";
+        private boolean leftShop;
+        BrowserBarTrack(String expectedSite) { this.expectedSite = nn(expectedSite); }
+        boolean update(String barUrl) {
+            if (barUrl != null && !barUrl.trim().isEmpty()) {
+                String trimmed = barUrl.trim();
+                if (sameShopSite(expectedSite, trimmed)) {
+                    confirmedUrl = trimmed;
+                    leftShop = false;
+                } else {
+                    leftShop = true;
+                    confirmedUrl = "";
+                }
+            }
+            return mayRead();
+        }
+        boolean mayRead() { return !leftShop && !confirmedUrl.isEmpty(); }
+        String confirmedUrl() { return mayRead() ? confirmedUrl : ""; }
+    }
+
     private static final Pattern SIGN_IN_PATH = Pattern.compile(
             "(?i)(?:^|/)(?:ap/signin|signin|sign-in|signout|sign-out|login|log-in|logout|log-out|account/login|auth/login|oauth|accounts\\.google)(?:[/?#]|$)");
     private static final Pattern ACTION_URL_PATTERN = Pattern.compile(
             "(?i)(?:(?:^|/)(?:cart|gp/cart|add-to-cart|addtocart|buy|buy-now|buynow|checkout|check-out|one-click|oneclick|subscribe|unsubscribe|order/place|offer-accept|accept-offer)(?:[/?#]|$)"
-                    + "|[?&](?:one_?click|buy_?now|add_?to_?cart|checkout|action=(?:buy|cart|order|subscribe|signout|logout))=)");
+                    + "|[?&](?:(?:one_?click|buy_?now|add_?to_?cart|checkout)(?:=|&|$)|action=(?:buy|cart|order|subscribe|signout|logout)(?:[&#]|$)))");
     private static final Pattern BACKGROUND_ONLY = Pattern.compile(
             "(?iu)(?:\\b(?:in\\s+(?:the\\s+)?background|from\\s+(?:the\\s+)?background|background\\s+(?:only|mode)|"
                     + "just\\s+tell\\s+me|without\\s+(?:opening\\s+)?(?:any\\s+)?apps?|no\\s+apps?|"
@@ -400,24 +423,107 @@ final class ShopPage {
                 + "offer the tap \"Open " + who + " on the phone\".";
     }
 
-    static boolean isSignInUrl(String url) { return url != null && SIGN_IN_PATH.matcher(url).find(); }
+    private static final Pattern PERCENT_HEX = Pattern.compile("%[0-9a-fA-F]{2}");
+
+    /** Decodes percent-encoding up to 3 times until stable; returns null on broken escapes or if still encoded after 3 rounds. */
+    static String decodeUrlPart(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String cur = raw;
+        for (int round = 0; round < 3; round++) {
+            String next = percentDecodeOnce(cur, round == 0);
+            if (next == null) return null;
+            if (next.equals(cur)) return cur;
+            cur = next;
+        }
+        return PERCENT_HEX.matcher(cur).find() ? null : cur;
+    }
+
+    private static String percentDecodeOnce(String s, boolean strictBroken) {
+        int n = s.length(), firstPct = s.indexOf('%');
+        if (firstPct < 0) return s;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(n);
+        for (int i = 0; i < n; ) {
+            char c = s.charAt(i);
+            if (c == '%') {
+                if (i + 2 >= n) return strictBroken ? null : flushRemaining(bytes, s, i);
+                int hi = hexVal(s.charAt(i + 1)), lo = hexVal(s.charAt(i + 2));
+                if (hi < 0 || lo < 0) {
+                    if (strictBroken) return null;
+                    bytes.write('%');
+                    i++;
+                    continue;
+                }
+                bytes.write((hi << 4) | lo);
+                i += 3;
+            } else if (c < 0x80) {
+                bytes.write(c);
+                i++;
+            } else {
+                byte[] utf = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                bytes.write(utf, 0, utf.length);
+                i++;
+            }
+        }
+        return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static String flushRemaining(ByteArrayOutputStream bytes, String s, int from) {
+        byte[] rest = s.substring(from).getBytes(StandardCharsets.UTF_8);
+        bytes.write(rest, 0, rest.length);
+        return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static int hexVal(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+
+    /** Returns decoded path + optional "?decodedQuery", or null when URL parsing or iterative decoding fails. */
+    private static String decodedPathAndQuery(String url) {
+        if (url == null || url.trim().isEmpty()) return "";
+        try {
+            URI uri = new URI(escapeUriQueryPath(url.trim()));
+            String dp = decodeUrlPart(uri.getRawPath());
+            String dq = decodeUrlPart(uri.getRawQuery());
+            if (dp == null || dq == null) return null;
+            return dq.isEmpty() ? dp : dp + "?" + dq;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static boolean isSignInUrl(String url) {
+        if (url == null) return false;
+        if (SIGN_IN_PATH.matcher(url).find()) return true;
+        String pq = decodedPathAndQuery(url);
+        return pq != null && SIGN_IN_PATH.matcher(pq).find();
+    }
+
     static boolean isMyntraProductUrl(String url) {
         if (url == null || !"myntra.com".equals(SearchWatch.site(url))) return false;
         try {
             URI uri = new URI(escapeUriQueryPath(url.trim()));
-            String path = uri.getRawPath();
-            String query = uri.getRawQuery();
-            if (path == null || !MYNTRA_PRODUCT_PATH.matcher(path).matches()) return false;
-            int buyIdx = path.toLowerCase(Locale.ROOT).lastIndexOf("/buy");
-            String rest = path.substring(0, buyIdx) + (query != null ? "?" + query : "");
-            return !ACTION_URL_PATTERN.matcher(rest).find();
+            String rawPath = uri.getRawPath();
+            if (rawPath == null || !MYNTRA_PRODUCT_PATH.matcher(rawPath).matches()) return false;
+            String dp = decodeUrlPart(rawPath);
+            String dq = decodeUrlPart(uri.getRawQuery());
+            if (dp == null || dq == null || !MYNTRA_PRODUCT_PATH.matcher(dp).matches()) return false;
+            int buyIdx = dp.toLowerCase(Locale.ROOT).lastIndexOf("/buy");
+            String rest = dp.substring(0, buyIdx) + (dq.isEmpty() ? "" : "?" + dq);
+            return !ACTION_URL_PATTERN.matcher(rest).find() && !SIGN_IN_PATH.matcher(rest).find();
         } catch (Exception e) {
             return false;
         }
     }
+
     static boolean isActionUrl(String url) {
-        if (url == null || isMyntraProductUrl(url)) return false;
-        return ACTION_URL_PATTERN.matcher(url).find();
+        if (url == null) return false;
+        if (isMyntraProductUrl(url)) return false;
+        String pq = decodedPathAndQuery(url);
+        if (pq == null) return true; // broken or over-encoded path/query is refused
+        return ACTION_URL_PATTERN.matcher(pq).find() || ACTION_URL_PATTERN.matcher(url).find();
     }
 
     static String escapeUriQueryPath(String s) {
@@ -573,6 +679,7 @@ final class ShopPage {
                                java.util.function.BooleanSupplier stopped, int httpTimeoutMs, boolean allowShortLink) {
         String site = SearchWatch.site(url), unsafe = checkUrl(url, resolver);
         if (unsafe != null) return Result.fail(url, site, unsafe, FailureKind.SAFETY_BLOCKED);
+        if (!hasDefaultHttpsPort(url)) return Result.fail(url, site, "non-standard port is not allowed", FailureKind.SAFETY_BLOCKED);
         if (isSignInUrl(url)) return Result.fail(url, site, "sign-in or sign-out page is not allowed", FailureKind.BROWSER_FAILED);
         if (isActionUrl(url)) return Result.fail(url, site, "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
 
@@ -665,6 +772,15 @@ final class ShopPage {
         if (phoneFallback == null) {
             logTiming("shop_read outcome=http_only_fail total=" + httpMs + "ms http=" + httpMs + "ms");
             return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure, FailureKind.NEEDS_BROWSER, directBlocked);
+        }
+        if (!hasDefaultHttpsPort(currentUrl)) {
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "non-standard port is not allowed", FailureKind.SAFETY_BLOCKED);
+        }
+        if (isSignInUrl(currentUrl)) {
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "sign-in or sign-out page is not allowed", FailureKind.BROWSER_FAILED);
+        }
+        if (isActionUrl(currentUrl)) {
+            return Result.fail(askedUrl, siteOf(currentUrl, activeSite), "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
         }
 
         PhoneReply pr;
@@ -787,17 +903,18 @@ final class ShopPage {
                     pr != null && pr.skipped ? FailureKind.NEEDS_BROWSER : FailureKind.BROWSER_FAILED, directBlocked);
         }
         String expectedSite = !shortTarget.isEmpty() ? shortTarget : siteOf(currentUrl, activeSite);
-        if (!shortTarget.isEmpty() && pr.finalUrl.isEmpty()) {
-            return Result.fail(askedUrl, expectedSite, "short link did not land on " + shortTarget, FailureKind.SAFETY_BLOCKED, directBlocked);
+        if (pr.finalUrl.isEmpty()) {
+            return Result.fail(askedUrl, expectedSite,
+                    !shortTarget.isEmpty() ? "short link did not land on " + shortTarget : "could not be read",
+                    !shortTarget.isEmpty() ? FailureKind.SAFETY_BLOCKED : FailureKind.BROWSER_FAILED, directBlocked);
         }
-        if (!pr.finalUrl.isEmpty()) {
-            String redirUnsafe = checkUrl(pr.finalUrl, resolver);
-            if (redirUnsafe != null) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "redirect blocked: " + redirUnsafe, FailureKind.SAFETY_BLOCKED);
-            if (isSignInUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "sign-in required", FailureKind.BROWSER_FAILED);
-            if (isActionUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
-            if (!sameShopSite(expectedSite, pr.finalUrl)) {
-                return Result.fail(askedUrl, expectedSite, "browser showed a different site (" + siteOf(pr.finalUrl, hostForMessage(pr.finalUrl)) + ")", FailureKind.BROWSER_FAILED, directBlocked);
-            }
+        String redirUnsafe = checkUrl(pr.finalUrl, resolver);
+        if (redirUnsafe != null) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "redirect blocked: " + redirUnsafe, FailureKind.SAFETY_BLOCKED);
+        if (!hasDefaultHttpsPort(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "non-standard port is not allowed", FailureKind.SAFETY_BLOCKED);
+        if (isSignInUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "sign-in required", FailureKind.BROWSER_FAILED);
+        if (isActionUrl(pr.finalUrl)) return Result.fail(askedUrl, siteOf(pr.finalUrl, activeSite), "cart, buy or action page is not allowed", FailureKind.BROWSER_FAILED);
+        if (!sameShopSite(expectedSite, pr.finalUrl)) {
+            return Result.fail(askedUrl, expectedSite, "browser showed a different site (" + siteOf(pr.finalUrl, hostForMessage(pr.finalUrl)) + ")", FailureKind.BROWSER_FAILED, directBlocked);
         }
         String finalUrl = !pr.finalUrl.isEmpty() && !canonicalShopUrl(pr.finalUrl).isEmpty() ? pr.finalUrl : currentUrl;
         String screenBlock = detectScreenBlock(pr.screenText);
@@ -2528,7 +2645,7 @@ final class ShopPage {
                 if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) continue;
                 boolean pref = matchesProposedItem(proposedItems, pageUrl, site, price, title);
                 Offer o = new Offer(pageUrl, site, shop, title, "", price, formatPriceLabel(price, priceLabel),
-                        0, "", "", "", 0, "", false, false);
+                        0, "", "", "", 0, "", false, !isKnownProductUrl(pageUrl));
                 mergeFallbackCand(byKey, productCardKey(pageUrl), new FallbackCand(o, pref));
                 continue;
             }
@@ -3066,6 +3183,8 @@ final class ShopPage {
                             uncheckedSearchPage = true;
                         }
                     }
+                } else if (!isKnownProductUrl(canonical)) {
+                    uncheckedSearchPage = true;
                 }
 
                 if (!seen.add(offerUrl + "|" + offerPrice + "|" + name.toLowerCase(Locale.ROOT))) continue;
@@ -3783,6 +3902,19 @@ final class ShopPage {
         String cleanQuery = stripTrackingQuery(uri.getRawQuery()), port = uri.getPort() > 0 && uri.getPort() != 443 ? ":" + uri.getPort() : "";
         if ("/".equals(path) ? cleanQuery.isEmpty() : NON_PRODUCT_PATH.matcher(path).find()) return null;
         return "https://" + host.toLowerCase(Locale.ROOT) + port + path + (cleanQuery.isEmpty() ? "" : "?" + cleanQuery);
+    }
+
+    /** True only when a URL is a known shop product page address (never a search, listing, or unknown path). */
+    static boolean isKnownProductUrl(String url) {
+        if (url == null || url.trim().isEmpty() || isSearchListingUrl(url)) return false;
+        String site = SearchWatch.site(url);
+        if (site.isEmpty()) return false;
+        try {
+            String path = new URI(escapeUriQueryPath(url.trim())).getRawPath();
+            return isKnownProductPath(site, path);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** True only for known shop product-page paths carrying an item id (/dp/id, /gp/product/id, /p/itm..., /p|pd/digits, or Myntra /<id>/buy). */

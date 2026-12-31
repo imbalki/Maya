@@ -36,7 +36,10 @@ final class DirectPhone implements DirectRules.Phone {
     static final long FINISH_MS = 15_000L;
 
     private final MayaService svc;
-    private final String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
+    private final String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get(),
+            key = McpServer.CALLER_KEY.get();
+    private final java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
+    private volatile boolean sawGone;
     /** The SIM the text goes from (see ready). */
     private int sim = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
 
@@ -210,11 +213,27 @@ final class DirectPhone implements DirectRules.Phone {
         return out[0];
     }
 
+    /** Pure decision helper for {@link #over()}: never reads a socket on the main thread. */
+    static boolean isOver(boolean controlRevoked, boolean runOver, boolean chatStopped, boolean outsideStopped,
+                          boolean onMainThread, java.util.function.BooleanSupplier gone, boolean sawGone) {
+        if (controlRevoked || runOver || chatStopped || outsideStopped || sawGone) return true;
+        if (gone == null) return false;
+        return onMainThread ? McpServer.lastKnownGone(gone) : gone.getAsBoolean();
+    }
+
     @Override
     public boolean over() {
-        java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get(); // (none on the main thread, where it isn't asked)
-        return svc.controlRevoked() != null || McpServer.over(run) || (gone != null && gone.getAsBoolean())
-                || (chat != null && ChatHub.get(svc).isRunStopped(chat, run));
+        boolean onMain = Looper.myLooper() == Looper.getMainLooper();
+        boolean revoked = svc.controlRevoked() != null;
+        boolean runOver = McpServer.over(run);
+        boolean chatStopped = chat != null && ChatHub.get(svc).isRunStopped(chat, run);
+        boolean outStopped = Background.outside(key) && Background.outsideStopped(key) != null;
+        if (revoked || runOver || chatStopped || outStopped || sawGone) return true;
+        if (isOver(false, false, false, false, onMain, gone, false)) {
+            sawGone = true;
+            return true;
+        }
+        return false;
     }
 
     @Override

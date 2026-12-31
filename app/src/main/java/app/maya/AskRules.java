@@ -66,8 +66,10 @@ final class AskRules {
             + "A skip is never an approval.";
 
     private static final Pattern SKIP_BLOCKED = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(?:"
-            + "sign(?:ing)?[\\s-]*(?:in|out)|log(?:ging)?[\\s-]*(?:in|out)|"
-            + "one[\\s-]?click|enable|disable|turn(?:ing)?\\s+(?:on|off)|switch(?:ing)?\\s+(?:on|off)|"
+            + "sign(?:ing)?[\\s-]*(?:in(?:to)?|out)|log(?:ging)?[\\s-]*(?:in(?:to)?|out)|"
+            + "one[\\s-]?click|enable|disable|"
+            + "turn(?:ing)?\\s+(?:[\\p{L}0-9'\\u2019-]+\\s+){0,4}(?:on|off)|"
+            + "switch(?:ing)?\\s+(?:[\\p{L}0-9'\\u2019-]+\\s+){0,4}(?:on|off)|"
             + "settings?|permissions?|allow|grant"
             + ")(?![\\p{L}\\p{M}])");
 

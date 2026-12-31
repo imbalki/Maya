@@ -634,11 +634,25 @@ final class McpServer {
      * Per-connection hang-up check safe for concurrent callers (e.g. caller thread, phone-browser worker, parallel
      * product checks): at most one thread probes the socket at a time, never restores a 30 s timeout, concurrent
      * callers return the last known answer immediately, and hang-up stays true once seen.
+     * {@link #lastKnown()} reads the cached answer without touching the socket (safe on the main thread).
      */
-    static java.util.function.BooleanSupplier goneWatcher(Socket s, InputStream in) {
-        final java.util.concurrent.atomic.AtomicBoolean hungUp = new java.util.concurrent.atomic.AtomicBoolean(false);
-        final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean(false);
-        return () -> {
+    static final class GoneCheck implements java.util.function.BooleanSupplier {
+        private final Socket s;
+        private final InputStream in;
+        private final java.util.concurrent.atomic.AtomicBoolean hungUp = new java.util.concurrent.atomic.AtomicBoolean(false);
+        private final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        GoneCheck(Socket s, InputStream in) {
+            this.s = s;
+            this.in = in;
+        }
+
+        boolean lastKnown() {
+            return hungUp.get();
+        }
+
+        @Override
+        public boolean getAsBoolean() {
             if (hungUp.get()) return true;
             if (!checking.compareAndSet(false, true)) return hungUp.get();
             try {
@@ -657,7 +671,16 @@ final class McpServer {
             } finally {
                 checking.set(false);
             }
-        };
+        }
+    }
+
+    static GoneCheck goneWatcher(Socket s, InputStream in) {
+        return new GoneCheck(s, in);
+    }
+
+    /** Non-blocking last-known hang-up state (never touches the socket; safe on the main thread). */
+    static boolean lastKnownGone(java.util.function.BooleanSupplier gone) {
+        return gone instanceof GoneCheck && ((GoneCheck) gone).lastKnown();
     }
 
     private JSONObject rpc(JSONObject req) throws JSONException {

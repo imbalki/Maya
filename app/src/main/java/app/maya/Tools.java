@@ -1702,6 +1702,8 @@ final class Tools {
                 || !java.util.Objects.equals(beforeSig, now.sig())) {
             return "Not sent: the notification changed while the card waited. Check it before replying.";
         }
+        String stopped = stoppedNow();
+        if (stopped != null) return "Not sent. " + stopped;
         if (!Triggers.sendReply(svc, now.reply, text)) {
             return "Not sent: " + n.app + " no longer takes replies from this notification (it was probably answered or "
                     + "dismissed). Open the app to check before trying again.";
@@ -6986,6 +6988,8 @@ final class Tools {
 
             long firstSleep = Math.min(ShopPage.PHONE_POLL_MS, run.leftMs());
             if (firstSleep > 0) Thread.sleep(firstSleep);
+            String shortTarget = SearchWatch.shortLinkTarget(openedSite);
+            ShopPage.BrowserBarTrack barTrack = new ShopPage.BrowserBarTrack(!shortTarget.isEmpty() ? shortTarget : openedSite);
             String prevReadyFp = "";
             int readIdx = 0;
             while (!run.deadlinePassed()) {
@@ -6999,7 +7003,12 @@ final class Tools {
                 boolean inBrowser = front != null && Guard.browser(svc, front);
                 if (inBrowser && !run.deadlinePassed()) {
                     String barUrl = browserUrlBar(front);
-                    if (!run.deadlinePassed() && (barUrl.isEmpty() || ShopPage.sameShopSite(openedSite, barUrl))) {
+                    if (!barTrack.update(barUrl)) {
+                        bestUrl = "";
+                        bestScreen = "";
+                        prevReadyFp = "";
+                    } else if (!run.deadlinePassed()) {
+                        String confirmedUrl = barTrack.confirmedUrl();
                         String screen = readScreen();
                         readIdx++;
                         run.mark("read" + readIdx, android.os.SystemClock.elapsedRealtime() - readT0);
@@ -7007,9 +7016,9 @@ final class Tools {
                         HandBack.look();
                         if (screen != null && !screen.trim().isEmpty()) {
                             String blocked = ShopPage.detectScreenBlock(screen);
-                            if (blocked != null) return ShopPage.PhoneReply.success(barUrl, screen);
+                            if (blocked != null) return ShopPage.PhoneReply.success(confirmedUrl, screen);
                             if (ShopPage.hasLivePhonePrice(screen)) {
-                                bestUrl = barUrl;
+                                bestUrl = confirmedUrl;
                                 bestScreen = screen;
                             }
                             if (ShopPage.phoneScreenReady(screen)) {
@@ -7031,10 +7040,10 @@ final class Tools {
             if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
             if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
             HandBack.look();
-            if (!bestScreen.trim().isEmpty() && ShopPage.hasLivePhonePrice(bestScreen)) {
+            if (barTrack.mayRead() && !bestScreen.trim().isEmpty() && ShopPage.hasLivePhonePrice(bestScreen)) {
                 return ShopPage.PhoneReply.success(bestUrl, bestScreen);
             }
-            return ShopPage.PhoneReply.fail("page could not be read in 8 s");
+            return ShopPage.PhoneReply.fail(barTrack.mayRead() ? "page could not be read in 8 s" : "could not be read");
         } catch (HandBack.Taken t) {
             return ShopPage.PhoneReply.skipped(opened
                     ? "skipped because you took over or a card opened"

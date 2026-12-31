@@ -89,4 +89,35 @@ public class McpGoneTest {
         assertTrue("McpServer wires goneWatcher", src.contains("goneWatcher(s, in)"));
         assertFalse("old racy gone(Socket, InputStream) removed", src.contains("private static boolean gone(Socket s, InputStream in)"));
     }
+
+    @Test
+    public void directPhoneMainThreadOverChecksOutsideStopAndLastKnownGoneWithoutSocketRead() throws Exception {
+        try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             Socket client = new Socket(InetAddress.getLoopbackAddress(), ss.getLocalPort());
+             Socket server = ss.accept()) {
+            server.setSoTimeout(30_000);
+            InputStream in = new BufferedInputStream(server.getInputStream());
+            McpServer.GoneCheck gone = McpServer.goneWatcher(server, in);
+
+            // (a) Main thread check MUST NOT read the socket (completes in < 5 ms even while socket is open)
+            long t0 = System.currentTimeMillis();
+            assertFalse("open connection is not over on main thread",
+                    DirectPhone.isOver(false, false, false, false, true, gone, false));
+            assertTrue("main-thread check did not block on socket read", System.currentTimeMillis() - t0 < 20L);
+
+            // (b) Outside-session Stop stops DirectPhone even when chat/run are null and socket is still open
+            assertTrue("outside-session Stop must report over on main thread",
+                    DirectPhone.isOver(false, false, false, true, true, gone, false));
+
+            // (c) After real caller hang-up is noticed on the calling thread, main thread sees lastKnownGone=true without socket read
+            client.close();
+            assertTrue("calling thread notices real hang-up",
+                    DirectPhone.isOver(false, false, false, false, false, gone, false));
+            assertTrue("lastKnownGone stays true", McpServer.lastKnownGone(gone));
+            assertTrue("main thread sees caller hang-up via lastKnownGone",
+                    DirectPhone.isOver(false, false, false, false, true, gone, false));
+            assertTrue("main thread also sees latched sawGone",
+                    DirectPhone.isOver(false, false, false, false, true, null, true));
+        }
+    }
 }

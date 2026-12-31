@@ -1066,7 +1066,7 @@ public class ShopPageTest {
     public void priceListSortsLowestPriceFirstAcrossVariantsAndProductBeforeSearchOnTie() throws Exception {
         String shopASearch = "https://www.shopa.example/search?q=running+shoes";
         String shopBCat = "https://www.shopb.example/c/running-shoes-100";
-        String shopBPdp = "https://www.shopb.example/p/run-entry";
+        String shopBPdp = "https://www.shopb.example/p/8559100";
         ShopPage.Result rA = readHtml(shopASearch,
                 "<html><body><div>Runner Lite ₹300</div><div>Runner Pro ₹1,039</div></body></html>");
         ShopPage.Result rB = readHtml(shopBCat,
