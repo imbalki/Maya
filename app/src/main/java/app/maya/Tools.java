@@ -6992,7 +6992,8 @@ final class Tools {
             LeaveSpeech.mayaNav();
             hub.noteMayaOpenedApp(caller, browserPkg);
             svc.collapseBubble();
-            svc.beginShopBrowserControl(shopControlSeq);
+            svc.onToolActivity("open_url", false);
+            svc.captureShopBrowserControlSeq(shopControlSeq);
             try {
                 HandBack.act();
                 if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
