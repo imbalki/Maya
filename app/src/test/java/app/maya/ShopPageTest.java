@@ -843,19 +843,19 @@ public class ShopPageTest {
     @Test
     public void searchCardExactLinkCheckCoversMatchAmbiguousSimilarTvPriceChangeOrderOosTimeoutStopAndVariantMismatch() throws Exception {
         String searchUrl = "https://www.shopkart.example/search?q=55+inch+tv";
-        String tvACardHref = "/vision-4k-tv-55-vx55a/p/itmcf3b6e1e1fa19?pid=TVSVX55A&lid=LST123&marketplace=SHOP&q=tv&srno=s_1_1&utm_source=s";
-        String tvACleanUrl = "https://www.shopkart.example/vision-4k-tv-55-vx55a/p/itmcf3b6e1e1fa19?pid=TVSVX55A";
-        String tvBCardHref = "/vision-4k-tv-55-vx55b/p/itm3191cb157f249?pid=TVSVX55B&lid=LST999&q=tv";
-        String tvBCleanUrl = "https://www.shopkart.example/vision-4k-tv-55-vx55b/p/itm3191cb157f249?pid=TVSVX55B";
+        String tvACardHref = "/vision-4k-tv-55-vx55a/p/itm000aaa111?pid=TVSVX55A&lid=LST123&marketplace=SHOP&q=tv&srno=s_1_1&utm_source=s";
+        String tvACleanUrl = "https://www.shopkart.example/vision-4k-tv-55-vx55a/p/itm000aaa111?pid=TVSVX55A";
+        String tvBCardHref = "/vision-4k-tv-55-vx55b/p/itm000bbb222?pid=TVSVX55B&lid=LST999&q=tv";
+        String tvBCleanUrl = "https://www.shopkart.example/vision-4k-tv-55-vx55b/p/itm000bbb222?pid=TVSVX55B";
 
         // Clean product URL keeps variant selectors (pid, /dp/ id, th) and drops tracking/search params.
         assertEquals(tvACleanUrl, ShopPage.cleanProductCardUrl(tvACardHref, searchUrl, "shopkart.example"));
-        assertEquals("https://www.bazaar.example/Vision-TV/dp/B0GXB76VRW?th=1",
-                ShopPage.cleanProductCardUrl("/Vision-TV/dp/B0GXB76VRW/ref=mp_s_a_1_3?dib=abc&keywords=tv&qid=99&sr=8-3&th=1",
+        assertEquals("https://www.bazaar.example/Vision-TV/dp/B0FAKE1234?th=1",
+                ShopPage.cleanProductCardUrl("/Vision-TV/dp/B0FAKE1234/ref=mp_s_a_1_3?dib=abc&keywords=tv&qid=99&sr=8-3&th=1",
                         "https://www.bazaar.example/s?k=tv", "bazaar.example"));
-        assertTrue("same ASIN matches across different slugs",
-                ShopPage.sameProductItem("https://www.bazaar.example/Vision-TV/dp/B0GXB76VRW", "https://www.bazaar.example/dp/B0GXB76VRW"));
-        assertFalse("different Flipkart items never match",
+        assertTrue("same product id matches across different slugs",
+                ShopPage.sameProductItem("https://www.bazaar.example/Vision-TV/dp/B0FAKE1234", "https://www.bazaar.example/dp/B0FAKE1234"));
+        assertFalse("different shop items never match",
                 ShopPage.sameProductItem(tvACleanUrl, tvBCleanUrl));
 
         ShopPage.Result searchPage = readHtml(searchUrl,
