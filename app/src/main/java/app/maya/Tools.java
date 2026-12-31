@@ -3554,8 +3554,9 @@ final class Tools {
     private void tapping(AccessibilityNodeInfo n) {
         if (n != null) used(n.getPackageName());
         String label = Guard.buttonLabel(n);
-        svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
-                : svc.getString(R.string.activity_tapping, label), pictureKey());
+        String show = SignInGuard.safeProgressLabel(label);
+        svc.showActivity(show == null ? svc.getString(R.string.activity_tapping_plain)
+                : svc.getString(R.string.activity_tapping, show), pictureKey());
         REC_NODE.set(n);
     }
 
@@ -3973,6 +3974,12 @@ final class Tools {
                 must = Guard.Must.SEND;
             }
         }
+        String signIn = SignInGuard.guardPhoneTap(svc, target, hit, reach, pkg, label, viewId, request, ruleRun(),
+                frontName(), accountRunKey(), SignInGuard.splitLines(windowTexts(target)), this::waits,
+                this::passThrough, ownDisplay() ? null : this::moveMayaToBack, this::stopReason,
+                () -> SignInGuard.snapFromWindows(windows(), svc.getPackageName(), this::appNameOf, label, viewId),
+                APPROVED_CARD::set);
+        if (signIn != null) return signIn.isEmpty() ? null : signIn;
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
             return null;
@@ -5618,12 +5625,14 @@ final class Tools {
         if (Guard.offLimits(svc, target)) return ownScreen("types in");
         // passwords, PINs and codes are the user's to type: Maya doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
-        if (target.isPassword()) {
+        if (target.isPassword() || SignInGuard.isPasswordFieldHint(str(target.getHintText()),
+                str(target.getContentDescription()), target.getViewIdResourceName())) {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
         String leave = OtpCopy.refuseText(text);
         if (leave != null) return leave;
+        if (AccountGuard.isThrowawayMail(text)) return SignInGuard.BLOCK_THROWAWAY_MSG;
         REC_NODE.set(target);
         if (!memory().empty()) memory().used(TapMemory.lines(screenPrint()));
         REST.remove(); // (the tap into the field was before this)

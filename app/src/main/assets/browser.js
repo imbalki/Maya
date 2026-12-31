@@ -284,7 +284,12 @@
       || /^just a moment/i.test(document.title) || widget
       || /verify (that )?you are (a )?human|are you a robot|unusual traffic|pardon our interruption|press (&|and) hold|checking your browser|confirm you are not a robot|bot detection/i.test(text);
     var blocked = /^(access denied|forbidden|403)/i.test(document.title) || /you don't have permission to access|request blocked|access to this page has been denied/i.test(text.slice(0, 600));
-    return {login: pw, bot: bot, blocked: blocked};
+    var host = (location.hostname || '').toLowerCase();
+    var path = (location.pathname || '').toLowerCase();
+    var oauthWall = /(?:^|\.)accounts\.google\.com$|^login\.microsoftonline\.com$|^appleid\.apple\.com$/.test(host)
+      || (/(?:\/|^)(?:signin|sign-in|login|log-in|oauth|auth)(?:\/|$|\?)/.test(path)
+        && /(?:continue|sign\s*-?in|log\s*-?in)\s+with\s+(?:google|apple|microsoft|facebook)|choose\s+an\s+account/i.test(text));
+    return {login: pw || oauthWall, bot: bot, blocked: blocked};
   };
 
   // An item for a tap: where it is now (scrolled into view) and what it does
@@ -329,6 +334,8 @@
       submits: submits, payForm: pay, form: form ? clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200) : '',
       href: el.getAttribute('href') || '',
       disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true'),
+      passwordField: B.sensitive(el) === 'password',
+      pageText: clean(document.body ? document.body.innerText : '', 2500),
       // what's typed in the field that has the focus (a comment about to be posted), for the approval card
       draft: (function (a) {
         if (!a || a === document.body || a === el) return '';

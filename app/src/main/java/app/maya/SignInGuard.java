@@ -4,6 +4,7 @@ import android.accounts.Account;
 import android.accounts.AccountManager;
 import android.content.Context;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1000,6 +1001,45 @@ final class SignInGuard {
         List<String> extras = extractExtraPermissions(screenTexts);
         boolean newAcct = isNewAccountScreen(screenTexts, buttonLabel, buttonId);
         return new SignInSnap(true, pkg, site, tapped, extras, newAcct);
+    }
+
+    /** Re-reads the topmost non-Maya window right before pressing after a phone sign-in card yes. */
+    static SignInSnap snapFromWindows(List<AccessibilityWindowInfo> windows, String mayaPkg,
+                                      java.util.function.Function<String, String> appNameOf,
+                                      String label, String viewId) {
+        if (windows == null) return SignInSnap.unreadable();
+        AccessibilityWindowInfo best = null;
+        AccessibilityNodeInfo bestRoot = null;
+        String bestPkg = null;
+        for (AccessibilityWindowInfo w : windows) {
+            if (w == null || w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    || w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+            AccessibilityNodeInfo r = FreshTree.root(w);
+            String p = r == null || r.getPackageName() == null ? null : r.getPackageName().toString();
+            if (p == null || p.isEmpty() || (mayaPkg != null && mayaPkg.equals(p))) continue;
+            if (best == null || (w.isActive() && !best.isActive())
+                    || (w.isActive() == best.isActive() && w.getLayer() > best.getLayer())) {
+                best = w;
+                bestRoot = r;
+                bestPkg = p;
+            }
+        }
+        if (bestRoot == null || bestPkg == null) return SignInSnap.unreadable();
+        List<String> out = new ArrayList<>();
+        collectVisibleTexts(bestRoot, out, new int[]{300});
+        String appName = appNameOf == null ? bestPkg : appNameOf.apply(bestPkg);
+        return snapFromScreen(true, bestPkg, appName, null, label, viewId, "", out);
+    }
+
+    private static void collectVisibleTexts(AccessibilityNodeInfo n, List<String> out, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        if (!n.isPassword()) {
+            CharSequence t = n.isShowingHintText() ? null : n.getText();
+            if (t != null && !t.toString().trim().isEmpty()) out.add(t.toString().trim());
+            CharSequence d = n.getContentDescription();
+            if (d != null && !d.toString().trim().isEmpty()) out.add(d.toString().trim());
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) collectVisibleTexts(c, out, left);
     }
 
     // ------------------------------------------------------------------ node & string helpers

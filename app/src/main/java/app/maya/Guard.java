@@ -1059,6 +1059,7 @@ final class Guard {
     static synchronized void screenTaken() {
         approvedAt = 0;
         clearSendMark();
+        SignInGuard.screenTaken();
     }
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */
@@ -1066,6 +1067,7 @@ final class Guard {
         if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
         pendingSend.entrySet().removeIf(e -> e.getValue().who == null || java.util.Objects.equals(e.getValue().who, chat));
+        SignInGuard.forgetRun(chat);
     }
 
     private static String jobId() {
