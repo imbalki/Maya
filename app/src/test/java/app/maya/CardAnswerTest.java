@@ -181,7 +181,48 @@ public class CardAnswerTest {
                 bubble.contains("!shownCard.cb.isOpen()"));
 
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
-        assertTrue("MayaService askWithFallback never accepts tap after clock expired",
-                svc.contains("if (!over.get()) {"));
+        assertTrue("MayaService askWithFallback honors answer settled before gate close",
+                svc.contains("if (!over.get() || !UNANSWERED.equals(a.text)) {"));
+
+        String sessions = TestFiles.read("src/main/java/app/maya/Sessions.java");
+        assertTrue("Sessions.spokenAsk is volatile", sessions.contains("volatile boolean spokenAsk;"));
+    }
+
+    @Test
+    public void noTapRacingCountdownNeverReportsAutoApproved() throws Exception {
+        for (int iter = 0; iter < 50; iter++) {
+            final CardAnswer.Gate gate = new CardAnswer.Gate();
+            final java.util.concurrent.atomic.AtomicBoolean auto = new java.util.concurrent.atomic.AtomicBoolean();
+            final java.util.concurrent.atomic.AtomicReference<Boolean> answer = new java.util.concurrent.atomic.AtomicReference<>();
+            final java.util.concurrent.atomic.AtomicReference<String> change = new java.util.concurrent.atomic.AtomicReference<>();
+            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            final Bubble.ConfirmCallback cb = MayaService.cardCallback(gate, auto, answer, change, done);
+
+            final java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
+            final java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+            Thread tapNo = new Thread(() -> {
+                ready.countDown();
+                try { start.await(); } catch (InterruptedException ignored) {}
+                cb.onAnswer(new CardAnswer.Answer(false, null, CardAnswer.Origin.TAP));
+            });
+            Thread autoTimer = new Thread(() -> {
+                ready.countDown();
+                try { start.await(); } catch (InterruptedException ignored) {}
+                cb.onAutoApproved();
+            });
+            tapNo.start();
+            autoTimer.start();
+            ready.await();
+            start.countDown();
+            tapNo.join();
+            autoTimer.join();
+
+            assertTrue("one outcome won the gate", done.getCount() == 0);
+            if (Boolean.FALSE.equals(answer.get())) {
+                assertFalse("No winning the race must never report auto-approved", auto.get());
+            } else {
+                assertTrue("countdown winning the race approves", Boolean.TRUE.equals(answer.get()) && auto.get());
+            }
+        }
     }
 }

@@ -277,7 +277,7 @@ final class Sessions {
         final List<Msg> messages = new ArrayList<>();
         // runtime only
         /** The latest request here was spoken (SpokenAsk): its reply is read aloud. Not saved. */
-        boolean spokenAsk;
+        volatile boolean spokenAsk;
         volatile boolean running;
         boolean gotText, unread;
         /** When its agent last started a Linux or file step (elapsedRealtime; not saved). */

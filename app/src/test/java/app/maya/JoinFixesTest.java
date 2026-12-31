@@ -120,11 +120,20 @@ public class JoinFixesTest {
         assertTrue("actively filled OTP code is rejected by OtpCopy.isSensitiveDraft",
                 OtpCopy.isSensitiveDraft(null, "code " + CODE));
 
-        // Normal drafts (and ordinary password-help requests with no secret value) ARE kept.
+        // Normal drafts (and ordinary password-help/troubleshooting requests with no secret value) ARE kept.
         assertFalse("normal bubble draft is kept",
                 OtpRules.isSensitiveDraft("draft only line", Collections.<String>emptyList()));
         assertFalse("password reset help without secret is kept",
                 OtpRules.isSensitiveDraft("help me reset my password for Gmail", Collections.<String>emptyList()));
+        assertFalse("api key troubleshooting with 'is not' is kept",
+                OtpRules.isSensitiveDraft("my api key is not working", Collections.<String>emptyList()));
+        assertFalse("password status with 'is wrong' is kept",
+                OtpRules.isSensitiveDraft("the password is wrong", Collections.<String>emptyList()));
+        assertFalse("password with '= wrong' or ': check' is kept",
+                OtpRules.isSensitiveDraft("password = wrong", Collections.<String>emptyList())
+                        || OtpRules.isSensitiveDraft("api key: check", Collections.<String>emptyList()));
+        assertTrue("explicit password value after 'is' is still dropped",
+                OtpRules.isSensitiveDraft("password is hunter2x", Collections.<String>emptyList()));
         assertFalse("ordinary meeting number is kept",
                 OtpRules.isSensitiveDraft("meeting code 839201", Collections.<String>emptyList()));
 
@@ -159,6 +168,24 @@ public class JoinFixesTest {
         assertTrue("Bubble restores kept draft on chat open/switch", bubble.contains("restoreDraftFor("));
         assertTrue("Bubble clears kept draft on send", bubble.contains("ChatActivity.clearKeptDraft(ses.id);"));
         assertTrue("Bubble skips draft saving while answering a card", bubble.contains("inCardAnswerMode()"));
+
+        // Off-main-thread disk filter drops SMS/sensitive codes while keeping normal drafts; main thread passes null svc.
+        Map<String, String> batch = new HashMap<>();
+        batch.put("c-otp", "Use " + CODE);
+        batch.put("c-ok", "normal draft text");
+        Map<String, String> filtered = ChatActivity.Kept.filterForDisk(batch, s -> s.contains(CODE));
+        assertNull("sensitive code must not reach disk", filtered.get("c-otp"));
+        assertEquals("normal draft must be preserved", "normal draft text", filtered.get("c-ok"));
+
+        String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
+        assertTrue("saveKeptDraft uses null svc on main thread",
+                chat.contains("OtpCopy.isSensitiveDraft(null, text)"));
+        assertTrue("onSaveInstanceState uses null svc on main thread",
+                chat.contains("OtpCopy.isSensitiveDraft(null, typed)"));
+        assertTrue("Kept defaultStore filters off main thread before disk write",
+                chat.contains("io.execute(") && chat.contains("Kept.filterForDisk(batch"));
+        assertTrue("Bubble openInApp uses null svc on main thread",
+                bubble.contains("OtpCopy.isSensitiveDraft(null, raw)"));
 
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
         assertTrue("MayaService flushes bubble draft when another app opens",

@@ -964,9 +964,10 @@ final class OtpRules {
     private static final Pattern PASSWORD_EXPLICIT = Pattern.compile(
             "(?iu)(?<![\\p{L}])(?:password|passwd|pwd|passcode|passphrase|secret\\s*key|api\\s*key"
                     + "|mpin|tpin|upi\\s*pin|atm\\s*pin|card\\s*pin|bank\\s*pin|cvv|cvc)"
-                    + "(?:\\s*(?:is|=|:|-)|\\s+(?!(?:for|on|of|to|in|at|by|with|from|reset|change|changed|update"
+                    + "(?>\\s*(?:is\\b|=|:|-)|\\s+)"
+                    + "(?!\\s*(?:for|on|of|to|in|at|by|with|from|reset|change|changed|update"
                     + "|help|manager|field|box|screen|page|recovery|recover|please|not|doesn['\u2019]?t|won['\u2019]?t"
-                    + "|can['\u2019]?t|check|issue|problem|wrong|expired|forgotten|forgot|again|now|yet|here|there)\\b))"
+                    + "|can['\u2019]?t|check|issue|problem|wrong|expired|forgotten|forgot|again|now|yet|here|there)\\b)"
                     + "\\s*\\S+");
 
     /**

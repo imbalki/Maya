@@ -74,6 +74,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         private static Store defaultStore() {
             final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+            final java.util.concurrent.ExecutorService io =
+                    java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "maya-draft-disk"));
             return new Store() {
                 @Override
                 public java.util.Map<String, String> loadAll() {
@@ -87,21 +89,31 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
                 @Override
                 public void remove(String id) {
-                    android.content.SharedPreferences p = Prefs.drafts(MayaApp.context());
-                    if (p.contains(id)) p.edit().remove(id).apply();
+                    io.execute(() -> {
+                        android.content.SharedPreferences p = Prefs.drafts(MayaApp.context());
+                        if (p.contains(id)) p.edit().remove(id).apply();
+                    });
                 }
 
                 @Override
                 public void write(java.util.Map<String, String> batch) {
-                    android.content.SharedPreferences.Editor e = Prefs.drafts(MayaApp.context()).edit();
-                    ChatHub hub = ChatHub.get(MayaApp.context());
-                    for (java.util.Map.Entry<String, String> it : batch.entrySet()) {
-                        Sessions.Session s = hub.sessions.find(it.getKey());
-                        String t = it.getValue();
-                        if (t == null || s == null || s.incognito) e.remove(it.getKey());
-                        else e.putString(it.getKey(), t);
-                    }
-                    e.apply();
+                    io.execute(() -> {
+                        java.util.Map<String, String> checked = Kept.filterForDisk(batch,
+                                t -> OtpCopy.isSensitiveDraft(MayaService.get(), t));
+                        android.content.SharedPreferences.Editor e = Prefs.drafts(MayaApp.context()).edit();
+                        ChatHub hub = ChatHub.get(MayaApp.context());
+                        for (java.util.Map.Entry<String, String> it : checked.entrySet()) {
+                            Sessions.Session s = hub.sessions.find(it.getKey());
+                            String t = it.getValue();
+                            if (t == null || s == null || s.incognito) {
+                                e.remove(it.getKey());
+                                if (t == null) KEPT.dropIfSame(it.getKey(), batch.get(it.getKey()));
+                            } else {
+                                e.putString(it.getKey(), t);
+                            }
+                        }
+                        e.apply();
+                    });
                 }
 
                 @Override
@@ -162,6 +174,24 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 dirty.remove(id);
             }
             store.remove(id);
+        }
+
+        /** Drops sensitive drafts off the main thread before writing to disk. */
+        static java.util.Map<String, String> filterForDisk(java.util.Map<String, String> batch,
+                java.util.function.Predicate<String> sensitive) {
+            java.util.HashMap<String, String> out = new java.util.HashMap<>(batch.size());
+            for (java.util.Map.Entry<String, String> e : batch.entrySet()) {
+                String t = e.getValue();
+                out.put(e.getKey(), t != null && sensitive.test(t) ? null : t);
+            }
+            return out;
+        }
+
+        private synchronized void dropIfSame(String id, String text) {
+            if (id != null && text != null && text.equals(map.get(id))) {
+                map.remove(id);
+                dirty.remove(id);
+            }
         }
 
         /** The changed drafts to disk (an incognito chat's never: it is taken off instead). */
@@ -257,7 +287,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
      */
     static void saveKeptDraft(String id, String text) {
         if (id == null) return;
-        if (text == null || text.isEmpty() || OtpCopy.isSensitiveDraft(MayaService.get(), text)) {
+        if (text == null || text.isEmpty() || OtpCopy.isSensitiveDraft(null, text)) {
             KEPT.remove(id);
         } else {
             KEPT.put(id, text);
@@ -1492,7 +1522,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         if (input == null) return;
         String typed = input.getText().toString();
-        if (!OtpCopy.isSensitiveDraft(MayaService.get(), typed)) {
+        if (!OtpCopy.isSensitiveDraft(null, typed)) {
             out.putString("typed", typed);
             out.putInt("typed_at", input.getSelectionEnd());
         }

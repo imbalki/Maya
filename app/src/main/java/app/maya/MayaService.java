@@ -1745,6 +1745,35 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      * waiting) or until stale turns true (STALE); the card is then taken down. countdown: seconds after which it
      * approves itself (0: none).
      */
+    static Bubble.ConfirmCallback cardCallback(final CardAnswer.Gate gate, final java.util.concurrent.atomic.AtomicBoolean auto,
+                                              final AtomicReference<Boolean> answer, final AtomicReference<String> change,
+                                              final CountDownLatch done) {
+        return new Bubble.ConfirmCallback() {
+            @Override
+            public void onAnswer(CardAnswer.Answer ans) {
+                finish(ans, false);
+            }
+
+            @Override
+            public void onAutoApproved() {
+                finish(new CardAnswer.Answer(true, null, CardAnswer.Origin.AUTOMATIC), true);
+            }
+
+            @Override
+            public boolean isOpen() {
+                return gate.isOpen();
+            }
+
+            private void finish(CardAnswer.Answer ans, boolean isAuto) {
+                if (!gate.tryAnswer()) return;
+                if (isAuto) auto.set(true);
+                answer.set(ans.approved);
+                change.set(ans.text);
+                done.countDown();
+            }
+        };
+    }
+
     private String card(String text, String chat, int countdown, long waitMs, java.util.function.BooleanSupplier stale,
                         String say) throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
@@ -1753,27 +1782,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final java.util.concurrent.atomic.AtomicBoolean auto = new java.util.concurrent.atomic.AtomicBoolean();
         final CardAnswer.Gate gate = new CardAnswer.Gate();
         final int touches = cardTouches;
-        final Bubble.ConfirmCallback cb = new Bubble.ConfirmCallback() {
-            @Override
-            public void onAnswer(CardAnswer.Answer ans) {
-                if (!gate.tryAnswer()) return;
-                answer.set(ans.approved);
-                change.set(ans.text);
-                done.countDown();
-            }
-
-            @Override
-            public void onAutoApproved() {
-                if (!gate.isOpen()) return;
-                auto.set(true);
-                onAnswer(new CardAnswer.Answer(true, null, CardAnswer.Origin.AUTOMATIC));
-            }
-
-            @Override
-            public boolean isOpen() {
-                return gate.isOpen();
-            }
-        };
+        final Bubble.ConfirmCallback cb = cardCallback(gate, auto, answer, change, done);
         // from outside Maya: the card says which computer asks, and Stop on that session denies it
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
@@ -1893,9 +1902,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 }
                 return null;
             }, card, say);
-            if (!over.get()) {
+            if (!over.get() || !UNANSWERED.equals(a.text)) {
                 Tools.recordPhoneScreenTap(a, options);
-                return a.text; // (answered, or closed, before the clock ran out)
+                return a.text; // (answered, or closed, before the gate closed)
             }
             Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
             return "NO ANSWER in " + AskRules.NO_ANSWER_MS / 1000 + " seconds: go on with \u201c" + fallback + "\u201d and tell the "
