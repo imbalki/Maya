@@ -299,9 +299,83 @@
     return false;
   }
 
+  function formInfo(el) {
+    var form = el && (el.form || (el.closest && el.closest('form')));
+    var searchForm = !!(form && /search/i.test((form.getAttribute('role') || '') + ' ' + (form.getAttribute('action') || '')));
+    var hasPw = false, pwFilled = false, untrustedPw = false, accountEmail = '', accountField = '', fields = [];
+    var emailRe = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,15}/i;
+    function scan(root, inForm) {
+      if (!root) return;
+      var all = root.querySelectorAll('input,select,textarea');
+      for (var i = 0; i < all.length; i++) {
+        var inp = all[i];
+        if ((inp.type || '').toLowerCase() === 'hidden' || !shown(inp)) continue;
+        var kind = B.sensitive(inp);
+        if (inForm || !form) {
+          fields.push(inp.tagName.toLowerCase() + ':' + (kind || (inp.type || '').toLowerCase()) + ':' + (inp.name || inp.id || ''));
+        }
+        if (kind === 'password') {
+          if (inForm || !searchForm) hasPw = true;
+          var auto = false;
+          try { auto = inp.matches(':-webkit-autofill') || inp.matches(':autofill'); } catch (e) {}
+          if (((inp.value && inp.value.length > 0) || auto) && (inForm || !searchForm)) {
+            pwFilled = true;
+            if (inp.getAttribute('data-maya-user-typed') !== '1') untrustedPw = true;
+          }
+        } else if (!kind && (inForm || !form)) {
+          var iv = clean(inp.value || '', 120), m = emailRe.exec(iv);
+          if (m && !accountEmail) accountEmail = m[0];
+          if (!accountField && iv && !searchForm && (inp.tagName === 'TEXTAREA'
+              || (inp.tagName === 'INPUT' && !/^(checkbox|radio|submit|button|file|range|image|reset|search)$/i.test(inp.type || 'text')))) {
+            accountField = iv;
+          }
+        }
+      }
+      var nodes = root.querySelectorAll('*');
+      for (var k = 0; k < nodes.length; k++) if (nodes[k].shadowRoot) scan(nodes[k].shadowRoot, inForm);
+    }
+    if (form) scan(form, true);
+    scan(document, false);
+    var head = form ? [form.getAttribute('action') || '', form.getAttribute('method') || '', form.id || '', form.getAttribute('name') || ''].join('|') : 'doc';
+    var raw = document.body ? (document.body.innerText || '') : '';
+    var ifr = document.querySelectorAll('iframe');
+    for (var f = 0; f < ifr.length; f++) {
+      var fr = ifr[f].getBoundingClientRect(), fh = '';
+      try { fh = ifr[f].src ? new URL(ifr[f].src, location.href).host : ''; } catch (e) {}
+      if (shown(ifr[f]) && fr.width >= 60 && fr.height >= 40 && fh && fh !== location.host
+          && !/recaptcha|hcaptcha|challenges\.cloudflare|turnstile|size=invisible/i.test(ifr[f].src || '')) {
+        raw += '\nembedded frame from ' + fh;
+        break;
+      }
+    }
+    var lines = raw.replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+    var trunc = lines.length > 2500;
+    return {
+      form: form, hasPw: hasPw, pwFilled: pwFilled, userTypedPw: pwFilled && !untrustedPw,
+      accountEmail: accountEmail, accountField: accountField,
+      formSig: clean(head + '|' + fields.slice(0, 16).join(','), 240),
+      pageText: trunc ? lines.slice(0, 2500) : lines, pageTruncated: trunc
+    };
+  }
+
+  B.noteUserTyped = function () {
+    var a = document.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    if (a && B.sensitive(a) === 'password') a.setAttribute('data-maya-user-typed', '1');
+  };
+
+  B.clearUserTyped = function () {
+    (function wipe(root) {
+      if (!root) return;
+      root.querySelectorAll('[data-maya-user-typed]').forEach(function (e) { e.removeAttribute('data-maya-user-typed'); });
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) if (all[i].shadowRoot) wipe(all[i].shadowRoot);
+    })(document);
+  };
+
   B.target = function (ref) {
     var el = B.find(ref);
-    if (!el) return {missing: true};
+    if (!el || !shown(el)) return {missing: true};
     el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
     var rs = el.getClientRects(), r = rs.length ? rs[0] : el.getBoundingClientRect();
     var x = r.left + Math.min(r.width / 2, 40 + r.width / 4), y = r.top + r.height / 2;
@@ -318,7 +392,7 @@
       while (h && !role(h)) h = h.parentElement;
       covered = h ? describe(h, role(h)) : clean(hit.innerText || hit.tagName, 60);
     }
-    var form = el.form || el.closest('form');
+    var fi = formInfo(el), form = fi.form;
     var submits = el.tagName === 'BUTTON' ? (el.type || 'submit').toLowerCase() === 'submit' && !!form
       : el.tagName === 'INPUT' && /^(submit|image)$/i.test(el.type);
     var pay = false;
@@ -332,29 +406,19 @@
       own: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid')].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
       submits: submits, payForm: pay, form: form ? clean((form.getAttribute('action') || '') + ' ' + (form.id || '') + ' ' + (form.getAttribute('name') || ''), 200) : '',
-      href: el.getAttribute('href') || '',
+      formSig: fi.formSig, href: el.getAttribute('href') || '',
       disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-busy') === 'true'),
       passwordField: B.sensitive(el) === 'password',
-      pageText: clean(document.body ? document.body.innerText : '', 2500),
+      hasPasswordInForm: fi.hasPw, passwordFilled: fi.pwFilled, userTypedPassword: fi.userTypedPw,
+      fieldValue: el.isContentEditable ? clean(el.innerText, 160)
+        : /^(INPUT|TEXTAREA)$/.test(el.tagName) && !B.sensitive(el) ? clean(el.value || '', 160) : '',
+      pageText: fi.pageText, pageTruncated: fi.pageTruncated,
       // what's typed in the field that has the focus (a comment about to be posted), for the approval card
       draft: (function (a) {
         if (!a || a === document.body || a === el) return '';
         return clean(a.isContentEditable ? a.innerText : /^(INPUT|TEXTAREA)$/.test(a.tagName) && !B.sensitive(a) ? a.value : '', 300);
       })(document.activeElement),
-      // visible email address in the form or page (for Sign up / Create account / Register approval cards)
-      accountEmail: (function () {
-        var scope = form || document;
-        var inputs = scope.querySelectorAll('input:not([type=password]):not([type=hidden])');
-        var emailRe = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,15}/i;
-        for (var i = 0; i < inputs.length; i++) {
-          var inp = inputs[i];
-          if (!shown(inp) || B.sensitive(inp)) continue;
-          var v = clean(inp.value || '', 120);
-          var m = emailRe.exec(v);
-          if (m) return m[0];
-        }
-        return '';
-      })()
+      accountEmail: fi.accountEmail, accountField: fi.accountField
     };
   };
 
@@ -400,8 +464,15 @@
   B.focus = function (ref, append) {
     var el = B.find(ref);
     if (!el) return {missing: true};
+    var fi = formInfo(el), form = fi.form;
     var r = role(el);
-    if (r === 'select') return {select: true};
+    if (r === 'select') {
+      return {
+        select: true, label: label(el), formSig: fi.formSig,
+        hasPasswordInForm: fi.hasPw, passwordFilled: fi.pwFilled, userTypedPassword: fi.userTypedPw,
+        pageText: fi.pageText, pageTruncated: fi.pageTruncated
+      };
+    }
     // a text box can carry another role (Google's search box is a textarea with role=combobox)
     var editable = el.tagName === 'TEXTAREA' || el.isContentEditable
       || (el.tagName === 'INPUT' && !/^(checkbox|radio|submit|button|file|range|image|reset|hidden)$/i.test(el.type));
@@ -424,7 +495,7 @@
     } else {
       try { el.select(); } catch (e) {}
     }
-    var form = el.form || el.closest('form'), btn = null;
+    var btn = null;
     if (form) {
       var bs = form.querySelectorAll('button,input[type=submit],input[type=image],[role=button]');
       for (var i = 0; i < bs.length; i++) {
@@ -436,21 +507,11 @@
     }
     var search = r === 'searchbox' || el.getAttribute('role') === 'searchbox' || /search|query|^q$|suche|recherche|buscar/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || ''))
       || !!(form && /search/i.test(form.getAttribute('role') || form.getAttribute('action') || ''));
-    var hasPw = false, pwFilled = false;
-    var scope = form || document;
-    var pws = scope.querySelectorAll('input');
-    for (var j = 0; j < pws.length; j++) {
-      var pi = pws[j];
-      if (!shown(pi) || B.sensitive(pi) !== 'password') continue;
-      hasPw = true;
-      var auto = false;
-      try { auto = pi.matches(':-webkit-autofill'); } catch (e) {}
-      if ((pi.value && pi.value.length > 0) || auto) pwFilled = true;
-    }
     return {
       ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
-      search: search, submitLabel: btn, hasPasswordInForm: hasPw, passwordFilled: pwFilled,
-      pageText: clean(document.body ? document.body.innerText : '', 2500)
+      search: search, submitLabel: btn, formSig: fi.formSig,
+      hasPasswordInForm: fi.hasPw, passwordFilled: fi.pwFilled, userTypedPassword: fi.userTypedPw,
+      pageText: fi.pageText, pageTruncated: fi.pageTruncated
     };
   };
 

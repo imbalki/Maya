@@ -330,7 +330,30 @@ final class Guard {
             "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oneplus.dialer",
             "com.android.vending"));
     private static final Pattern HARD_NAME = Pattern.compile(
-            "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker|phonepe|bhim|(?<![a-z])upi(?![a-z]))");
+            "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker|phonepe|bhim|"
+                    + "(?<![a-z0-9])(?:upi|wise|transferwise|zelle|remitly|western\\s*union|westernunion|"
+                    + "moneygram|worldremit|skrill|neteller|klarna|affirm|chime|n26|robinhood|zerodha|"
+                    + "groww|upstox|plaid|bharatpe|mobikwik|freecharge|venmo|cash\\s*app|cashapp|stripe|"
+                    + "paisa|hdfc|icici|sbi|kotak|chase|wells\\s*fargo|wellsfargo|revolut|monzo|starling|"
+                    + "coinbase|binance|kraken)(?![a-z0-9]))");
+    private static final Pattern MONEY_TOPIC = Pattern.compile(
+            "(?iu)\\b(?:account\\s+balance|available\\s+balance|check\\s+(?:your\\s+)?balance|"
+                    + "send\\s+money|transfer\\s+money|money\\s+transfer|wire\\s+transfer|bank\\s+transfer|"
+                    + "international\\s+transfer|remit\\s+money|"
+                    + "net\\s*banking|internet\\s+banking|online\\s+banking|mobile\\s+banking|"
+                    + "checking\\s+account|savings\\s+account|routing\\s+number|iban|ifsc|swift\\s+code|upi\\s+pin)\\b");
+
+    static boolean moneyName(String name) {
+        return name != null && !name.isEmpty() && HARD_NAME.matcher(name).find();
+    }
+
+    static boolean moneyTopic(Iterable<String> lines) {
+        if (lines == null) return false;
+        for (String l : lines) {
+            if (l != null && MONEY_TOPIC.matcher(l).find()) return true;
+        }
+        return false;
+    }
 
     // ------------------------------------------------------------------ the user's button lists
 

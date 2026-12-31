@@ -1862,6 +1862,7 @@
     <!-- Ordinary media-volume change from the media tool. %1$d: 0 to 100. -->
     <string name="tools_card_volume">Set media volume to %1$d%%?</string>
     <!-- Sign-in with an account already on the phone (SignInGuard). Plain short English. -->
+    <string name="signin_unknown_account">the account on this phone; if there are several I ask which</string>
     <string name="signin_card_with_account">Sign in to %1$s with %2$s?</string>
     <string name="signin_card_pick">Sign in to %1$s. Which account?</string>
     <string name="signin_card_new_account">Open a new account on %1$s with %2$s?</string>
@@ -1870,6 +1871,7 @@
     <string name="signin_card_throwaway_new">Open a new account on %1$s with throwaway email %2$s?</string>
     <string name="signin_card_mismatch">This page is %1$s, but it says %2$s</string>
     <string name="signin_card_extra">Also asks for: %1$s</string>
+    <string name="signin_card_unreadable_extra">I can\'t read everything it asks for</string>
     <string name="signin_card_dont">Don\'t sign in</string>
     <string name="tools_photo_why">Take a photo: %1$s</string>
     <!-- %1$s = the action (e.g. Tap “Send” in WhatsApp); on the next line, %2$s = what it would send, or why Maya asks. -->

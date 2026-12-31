@@ -813,6 +813,12 @@ final class Browser {
     /** Types text where the chat's tab has its focus, as a keyboard would. */
     static void insertText(String key, String text) throws Exception {
         call("Input.insertText", new JSONObject().put("text", text), sessionFor(key), 10_000);
+        if (!text.isEmpty() && (touched.contains(key) || marks.containsKey(key))) {
+            try {
+                eval(key, "__maya.noteUserTyped()");
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     /** Presses Enter, Backspace, Tab or Escape in the chat's tab. */
