@@ -1341,7 +1341,7 @@ final class ShopPage {
     // ---------------------------------------------------------------- variant pricing (Design C/D)
 
     private static final int MAX_OPTION_LABELS = 8;
-    private static final Pattern VARIANT_TOKEN_RE = Pattern.compile("(?iu)(?:\\b\\d+(?:\\.\\d+)?\\s*(?:gb|tb|mb|ram|rom|tons?|tonnes?|kg|g|ml|l|litres?|liters?|inch(?:es)?|stars?|mp|mah|kw|w|cm|mm|ft)\\b|\\b(?:uk|us|eu)\\s*\\d+(?:\\.\\d+)?(?:\\s*(?:men|women|kids|children))?\\b|\\bpack\\s+of\\s+\\d+\\b|\\bsize\\s+\\d+\\b|\\b\\d+\\s*(?:men|women|kids|children)\\b)");
+    private static final Pattern VARIANT_TOKEN_RE = Pattern.compile("(?iu)(?:\\b\\d+(?:\\.\\d+)?\\s*(?:gb|tb|mb|ram|rom|tons?|tonnes?|kg|\\bg|ml|l|litres?|liters?|inch(?:es)?|stars?|mp|mah|kw|w|cm|mm|ft)\\b|\\b(?:uk|us|eu)\\s*\\d+(?:\\.\\d+)?(?:\\s*(?:men|women|kids|children))?\\b|\\bpack\\s+of\\s+\\d+\\b|\\bsize\\s+\\d+\\b|\\b\\d+\\s*(?:men|women|kids|children)\\b)");
     private static final Pattern PRICE_TEXT_RE = Pattern.compile("(?iu)(?:₹|\\brs\\.?|\\binr\\b|\\$|€|£)\\s*\\d[\\d,]*(?:\\.\\d{1,2})?");
     private static final Pattern PER_UNIT_PRICE_RE = Pattern.compile("(?iu)(?:/\\s*(?:\\d+(?:\\.\\d+)?\\s*)?(?:g|gm|gms|gram|grams|kg|kgs|ml|l|litre|litres|liter|liters|unit|units|pc|pcs|piece|pieces)\\b"
             + "|\\bper\\s+(?:\\d+\\s*)?(?:g|gm|kg|ml|l|litre|liter|unit|pc|piece|100\\s*g|pack)\\b)");
