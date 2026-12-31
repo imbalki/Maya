@@ -276,13 +276,13 @@ public class OtpV2Test {
                 Collections.singletonList("Verify"), Collections.emptyList(), Collections.singletonList(otpBox));
         assertTrue("hidden URL bar must not end fill or allow screenshot",
                 OtpCopy.blocksDisplayPicture(0, Collections.singletonList(hiddenBarSnap), NOW + 500));
-        assertTrue(OtpCopy.hasActiveFillOnDisplay(0));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(0, NOW + 500));
 
         // Navigating to a known different site ends the fill
         OtpRules.WindowSnap otherSiteSnap = new OtpRules.WindowSnap(5, "com.android.chrome", "other.example", true,
                 Collections.singletonList("Welcome"), Collections.emptyList(), Collections.singletonList(otpBox));
         assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(otherSiteSnap), NOW + 1000));
-        assertFalse(OtpCopy.hasActiveFillOnDisplay(0));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(0, NOW + 1000));
     }
 
     @Test
@@ -302,9 +302,9 @@ public class OtpV2Test {
         assertFalse("Calculator screenshot allowed when filled window is not on display 0",
                 OtpCopy.blocksDisplayPicture(0, Collections.singletonList(calcSnap), NOW + 500));
         assertEquals(codeWeb, OtpCopy.scrubRead(codeWeb, 0, 99, "com.android.calculator2", null, false, NOW + 500));
-        assertTrue("display 0 fill stays active behind Calculator", OtpCopy.hasActiveFillOnDisplay(0));
-        assertTrue("display 2 fill untouched by foreground check", OtpCopy.hasActiveFillOnDisplay(2));
-        assertTrue("display 3 fill untouched by foreground check", OtpCopy.hasActiveFillOnDisplay(3));
+        assertTrue("display 0 fill stays active behind Calculator", OtpCopy.hasActiveFillOnDisplay(0, NOW + 500));
+        assertTrue("display 2 fill untouched by foreground check", OtpCopy.hasActiveFillOnDisplay(2, NOW + 500));
+        assertTrue("display 3 fill untouched by foreground check", OtpCopy.hasActiveFillOnDisplay(3, NOW + 500));
 
         // Split-screen on display 0 (Chrome window 5 + Calculator window 99): picture blocked, Chrome scrubbed, Calculator untouched
         OtpRules.WindowSnap webSnap = new OtpRules.WindowSnap(5, "com.android.chrome", null, true,
@@ -327,13 +327,13 @@ public class OtpV2Test {
 
         // Closing display 2 clears only display 2; closing window 20 on display 3 clears only display 3
         OtpCopy.forgetDisplay(2);
-        assertFalse(OtpCopy.hasActiveFillOnDisplay(2));
-        assertTrue(OtpCopy.hasActiveFillOnDisplay(3));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(2, NOW + 800));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(3, NOW + 800));
         OtpRules.WindowSnap betaAfterClose = new OtpRules.WindowSnap(21, "com.beta.app", null, true,
                 Collections.singletonList("Home"), Collections.emptyList(), Collections.emptyList());
         assertFalse(OtpCopy.blocksDisplayPicture(3, Collections.singletonList(betaAfterClose), NOW + 800));
-        assertFalse("closed OTP window on display 3 ended", OtpCopy.hasActiveFillOnDisplay(3));
-        assertTrue("display 0 fill still active", OtpCopy.hasActiveFillOnDisplay(0));
+        assertFalse("closed OTP window on display 3 ended", OtpCopy.hasActiveFillOnDisplay(3, NOW + 800));
+        assertTrue("display 0 fill still active", OtpCopy.hasActiveFillOnDisplay(0, NOW + 800));
     }
 
     @Test
@@ -350,7 +350,7 @@ public class OtpV2Test {
                 Collections.singletonList(silentWidget));
         assertTrue("silent code widget reporting no text must block screenshots",
                 OtpCopy.blocksDisplayPicture(0, Collections.singletonList(stillOnOtpPage), NOW + 500));
-        assertTrue("silent code widget must not prematurely end fill", OtpCopy.hasActiveFillOnDisplay(0));
+        assertTrue("silent code widget must not prematurely end fill", OtpCopy.hasActiveFillOnDisplay(0, NOW + 500));
 
         // 6-box silent split widget reporting no text also blocks screenshots
         List<OtpRules.Box> silentSplit = new ArrayList<>();
@@ -362,14 +362,14 @@ public class OtpV2Test {
                 Collections.singletonList("Enter 6-digit code"), Collections.emptyList(), silentSplit);
         assertTrue("silent split boxes reporting no text must block pictures",
                 OtpCopy.blocksDisplayPicture(2, Collections.singletonList(splitSnap), NOW + 500));
-        assertTrue(OtpCopy.hasActiveFillOnDisplay(2));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(2, NOW + 500));
 
         // Once the window moves to a readable page without that widget (e.g. search bar on Home), fill ends
         OtpRules.Box searchBox = box(0, "com.example:id/search", "Search", null, 40, 80, 900, 180, -1, false, false);
         OtpRules.WindowSnap homeSnap = new OtpRules.WindowSnap(7, "com.example.app", null, true,
                 Collections.singletonList("Welcome back"), Collections.emptyList(), Collections.singletonList(searchBox));
         assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(homeSnap), NOW + 1000));
-        assertFalse(OtpCopy.hasActiveFillOnDisplay(0));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(0, NOW + 1000));
     }
 
     @Test

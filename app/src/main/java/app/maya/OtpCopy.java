@@ -430,7 +430,7 @@ final class OtpCopy {
         return hasActiveFillOnDisplay(displayId, System.currentTimeMillis());
     }
 
-    private static boolean hasActiveFillOnDisplay(int displayId, long nowMs) {
+    static boolean hasActiveFillOnDisplay(int displayId, long nowMs) {
         if (activeFills.isEmpty()) return false;
         pruneFills(nowMs);
         for (OtpRules.FilledState s : activeFills.values()) if (s.displayId == displayId) return true;
