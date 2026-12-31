@@ -330,33 +330,67 @@ final class Guard {
             "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer", "com.oneplus.dialer",
             "com.android.vending"));
     private static final Pattern HARD_NAME = Pattern.compile(
-            "(?i)(bank|banking|pay|wallet|finance|credit|crypto|trading|broker|phonepe|bhim|(?<![a-z])upi(?![a-z]))");
+            "(?i)((?<![a-z0-9])(?:bank|banking|pay|wallet|finance|credit|crypto|trading|broker)(?![a-z0-9])|"
+                    + "(?<![a-z0-9])(?:upi|wise|transferwise|zelle|remitly|western\\s*union|westernunion|"
+                    + "moneygram|worldremit|skrill|neteller|klarna|affirm|chime|n26|robinhood|zerodha|"
+                    + "groww|upstox|plaid|bharatpe|mobikwik|freecharge|venmo|cash\\s*app|cashapp|stripe|"
+                    + "paisa|payoneer|paypal|paytm|googlepay|gpay|phonepe|bhim|mybank|"
+                    + "axisbank|yesbank|canarabank|indianbank|usbank|bankofbaroda|bankofindia|unionbank|"
+                    + "idfcfirst|idfcfirstbank|indusind|indusindbank|federalbank|pnb|barclays|hsbc|"
+                    + "citibank|capitalone|"
+                    + "(?:hdfc|icici|sbi|kotak)(?:bank)?|chase|wells\\s*fargo|wellsfargo|revolut|monzo|starling|"
+                    + "coinbase|binance|kraken)(?![a-z0-9]))");
+    private static final Pattern MONEY_TOPIC = Pattern.compile(
+            "(?iu)\\b(?:account\\s+balance|available\\s+balance|check\\s+(?:your\\s+)?balance|"
+                    + "send\\s+money|transfer\\s+money|money\\s+transfer|wire\\s+transfer|bank\\s+transfer|"
+                    + "international\\s+transfer|remit\\s+money|"
+                    + "net\\s*banking|internet\\s+banking|online\\s+banking|mobile\\s+banking|"
+                    + "checking\\s+account|savings\\s+account|routing\\s+number|iban|ifsc|swift\\s+code|upi\\s+pin)\\b");
+
+    static boolean moneyName(String name) {
+        return name != null && !name.isEmpty() && HARD_NAME.matcher(name).find();
+    }
+
+    static boolean moneyTopic(String text) {
+        return text != null && !text.isEmpty() && MONEY_TOPIC.matcher(text).find();
+    }
 
     // ------------------------------------------------------------------ the user's button lists
 
-    /** A rule: a button label, in one app (pkg) or in all apps (pkg null). dir: "on"/"off"/"" for this setting. */
+    /** A rule: a button label, in one app (pkg) or in all apps (pkg null). dir: "on"/"off"/"" for this setting.
+     *  control and screen identify the exact setting control and screen so Always for one switch cannot cover another. */
     static final class Rule {
-        final String label, pkg, app, dir;
+        final String label, pkg, app, dir, control, screen;
 
         Rule(String label, String pkg, String app) {
-            this(label, pkg, app, "");
+            this(label, pkg, app, "", "", "");
         }
 
         Rule(String label, String pkg, String app, String dir) {
+            this(label, pkg, app, dir, "", "");
+        }
+
+        Rule(String label, String pkg, String app, String dir, String control, String screen) {
             this.label = label;
             this.pkg = pkg;
             this.app = app;
             this.dir = dir == null ? "" : dir;
+            this.control = norm(control);
+            this.screen = norm(screen);
         }
 
         org.json.JSONObject json() throws org.json.JSONException {
-            return new org.json.JSONObject().put("label", label).put("pkg", pkg == null ? "" : pkg)
+            org.json.JSONObject o = new org.json.JSONObject().put("label", label).put("pkg", pkg == null ? "" : pkg)
                     .put("app", app == null ? "" : app).put("dir", dir == null ? "" : dir);
+            if (!control.isEmpty()) o.put("control", control);
+            if (!screen.isEmpty()) o.put("screen", screen);
+            return o;
         }
 
         static Rule of(org.json.JSONObject o) {
             String pkg = o.optString("pkg");
-            return new Rule(o.optString("label"), pkg.isEmpty() ? null : pkg, o.optString("app"), o.optString("dir"));
+            return new Rule(o.optString("label"), pkg.isEmpty() ? null : pkg, o.optString("app"),
+                    o.optString("dir"), o.optString("control"), o.optString("screen"));
         }
 
         String describe() {
@@ -368,25 +402,40 @@ final class Guard {
 
     /**
      * An ordinary Guard card: not paying, ordering, sending, deleting or a security setting.
-     * named: the setting, page and direction are known, so Always / Never / Only-while can be kept.
+     * named: the setting, page, control, screen and direction are known, so Always / Never / Only-while can be kept.
      */
     static final class Choice {
-        final String label, pkg, app, dir, request;
+        final String label, pkg, app, dir, request, control, screen;
         final Boolean checked;
         final boolean named;
 
         Choice(String label, String pkg, String app, String dir, String request, Boolean checked) {
+            this(label, pkg, app, dir, request, checked, "", "", false);
+        }
+
+        Choice(String label, String pkg, String app, String dir, String request, Boolean checked,
+               String control, String screen) {
+            this(label, pkg, app, dir, request, checked, control, screen, true);
+        }
+
+        private Choice(String label, String pkg, String app, String dir, String request, Boolean checked,
+                       String control, String screen, boolean requireScope) {
             this.label = ordinaryName(label);
             this.pkg = pkg;
             this.app = app;
             this.dir = dir == null ? "" : dir;
             this.request = request;
             this.checked = checked;
-            this.named = namedOrdinary(this.label, pkg);
+            this.control = norm(control);
+            this.screen = norm(screen);
+            this.named = namedOrdinary(this.label, pkg)
+                    && (!requireScope || !settingsNamed(pkg) || (!this.control.isEmpty() && !this.screen.isEmpty()));
         }
 
         String key() {
-            return thingKey(label, pkg, dir);
+            return control.isEmpty() && screen.isEmpty()
+                    ? thingKey(label, pkg, dir)
+                    : thingKey(label, pkg, dir, control, screen);
         }
     }
 
@@ -436,6 +485,82 @@ final class Guard {
         return norm(label) + "\n" + (pkg == null ? "" : pkg) + "\n" + (dir == null ? "" : dir);
     }
 
+    static String thingKey(String label, String pkg, String dir, String control, String screen) {
+        return thingKey(label, pkg, dir) + "\n" + norm(control) + "\n" + norm(screen);
+    }
+
+    /** Pure-Java control key for a phone setting: view id + class name (empty when neither is known). */
+    static String controlKey(String viewId, String cls) {
+        String id = norm(viewId), c = norm(cls);
+        if (id.isEmpty() && c.isEmpty()) return "";
+        return id + "|" + c;
+    }
+
+    /** Control identity for a tapped settings node (preferring its switch node if present). */
+    static String controlId(AccessibilityNodeInfo n) {
+        if (n == null) return "";
+        AccessibilityNodeInfo sw = switchNode(n);
+        AccessibilityNodeInfo c = sw != null ? sw : n;
+        String viewId = c.getViewIdResourceName();
+        if ((viewId == null || viewId.trim().isEmpty()) && c != n) viewId = n.getViewIdResourceName();
+        return controlKey(viewId, str(c.getClassName()));
+    }
+
+    /** Generic Settings container activities that host many distinct screens under one Activity class. */
+    private static boolean genericSettingsActivity(String act) {
+        if (act == null) return false;
+        String a = act.toLowerCase(Locale.ROOT);
+        return a.endsWith(".subsettings") || a.endsWith("$subsettings")
+                || a.endsWith(".settingsactivity") || a.endsWith(".settingshomepageactivity")
+                || a.endsWith(".settings");
+    }
+
+    /** Pure-Java screen key for a phone setting: activity + page/pane title. Generic containers need a page title. */
+    static String screenKey(String activity, String paneTitle) {
+        String act = norm(activity), page = norm(paneTitle);
+        if (act.isEmpty() && page.isEmpty()) return "";
+        if (page.isEmpty() && genericSettingsActivity(act)) return "";
+        return act + "|" + page;
+    }
+
+    /** Screen identity for a tapped settings node: foreground activity + pane/toolbar title. */
+    static String screenId(AccessibilityNodeInfo n, String activity) {
+        String page = paneTitleOf(n);
+        return screenKey(activity, page);
+    }
+
+    private static String paneTitleOf(AccessibilityNodeInfo n) {
+        if (n == null) return "";
+        AccessibilityNodeInfo cur = n, root = n;
+        for (int i = 0; cur != null && i < 40; i++, cur = cur.getParent()) {
+            CharSequence p = cur.getPaneTitle();
+            if (p != null && !p.toString().trim().isEmpty()) return p.toString().trim();
+            root = cur;
+        }
+        return toolbarTitle(root, new int[]{80});
+    }
+
+    private static String toolbarTitle(AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return "";
+        String id = idTail(n.getViewIdResourceName());
+        String cls = str(n.getClassName());
+        boolean bar = id.contains("toolbar") || id.contains("action_bar") || id.contains("collapsing")
+                || (cls != null && cls.toLowerCase(Locale.ROOT).contains("toolbar"));
+        if (bar) {
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = n.getChild(i);
+                if (ch == null || ch.isClickable()) continue;
+                CharSequence t = ch.getText();
+                if (t != null && !t.toString().trim().isEmpty()) return t.toString().trim();
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            String found = toolbarTitle(n.getChild(i), left);
+            if (!found.isEmpty()) return found;
+        }
+        return "";
+    }
+
     static void keepWhileUsing(String key) {
         if (key == null || key.isEmpty()) return;
         if (!SESSION.contains(key)) SESSION.add(key);
@@ -455,6 +580,29 @@ final class Guard {
         String x = norm(r.label), l = norm(ordinaryName(label));
         if (x.isEmpty() || !l.equals(x)) return false;
         return dirMatch(r.dir, dir);
+    }
+
+    /**
+     * Settings-scoped match: for a phone setting, Always requires a harmless setting plus exact control and screen.
+     * Old saved entries that lack control or screen do not match and simply ask once more.
+     */
+    static boolean ruleMatches(Rule r, String label, String pkg, String dir, String control, String screen) {
+        if (!ruleMatches(r, label, pkg, dir)) return false;
+        if (settingsNamed(pkg)) {
+            if (!namedOrdinary(label, pkg)) return false;
+            String rc = norm(r.control), rs = norm(r.screen);
+            String wc = norm(control), ws = norm(screen);
+            if (rc.isEmpty() || rs.isEmpty() || wc.isEmpty() || ws.isEmpty()) return false;
+            return rc.equals(wc) && rs.equals(ws);
+        }
+        return true;
+    }
+
+    /** May a rule for this label in this app be put on Always ("allow")? Phone settings allow only harmless ones. */
+    static boolean skippable(String label, String pkg) {
+        if (!skippable(label)) return false;
+        if (settingsNamed(pkg)) return namedOrdinary(label, pkg);
+        return true;
     }
 
     /** An older Always/Never with no direction still matches any; a stored direction matches only that way. */
@@ -485,6 +633,15 @@ final class Guard {
         addRule(c, "allow", new Rule(name, pkg, app, dir));
     }
 
+    static void keepAlways(android.content.Context c, String label, String pkg, String app, String dir,
+                           String control, String screen) {
+        String name = ordinaryName(label);
+        if (!namedOrdinary(name, pkg)) return;
+        String cc = norm(control), ss = norm(screen);
+        if (settingsNamed(pkg) && (cc.isEmpty() || ss.isEmpty())) return;
+        addRule(c, "allow", new Rule(name, pkg, app, dir, cc, ss));
+    }
+
     static void keepNever(android.content.Context c, String label, String pkg, String app, String dir) {
         String name = ordinaryName(label);
         if (!namedOrdinary(name, pkg)) return;
@@ -493,7 +650,15 @@ final class Guard {
 
     private static boolean sameThing(Rule a, Rule b) {
         return norm(a.label).equals(norm(b.label)) && java.util.Objects.equals(a.pkg, b.pkg)
-                && dirEq(a.dir, b.dir);
+                && dirEq(a.dir, b.dir) && dirEq(a.control, b.control) && dirEq(a.screen, b.screen);
+    }
+
+    private static boolean legacyDuplicate(Rule existing, Rule replacement) {
+        if (replacement.control.isEmpty() || replacement.screen.isEmpty()) return false;
+        if (!existing.control.isEmpty() && !existing.screen.isEmpty()) return false;
+        return norm(existing.label).equals(norm(replacement.label))
+                && java.util.Objects.equals(existing.pkg, replacement.pkg)
+                && dirEq(existing.dir, replacement.dir);
     }
 
     private static boolean dirEq(String a, String b) {
@@ -514,7 +679,7 @@ final class Guard {
             org.json.JSONArray a = new org.json.JSONArray(Prefs.guardList(c, list));
             for (int i = 0; i < a.length(); i++) {
                 Rule r = Rule.of(a.getJSONObject(i));
-                if ("allow".equals(list) && !skippable(r.label)) continue; // (an older "never ask" for Send or Pay)
+                if ("allow".equals(list) && !skippable(r.label, r.pkg)) continue; // (an older "never ask" for Send, Pay or non-harmless setting)
                 if ("never".equals(list) && !neverSkippable(r.label)) continue;
                 out.add(r);
             }
@@ -533,11 +698,12 @@ final class Guard {
     }
 
     static void addRule(android.content.Context c, String list, Rule r) {
-        if ("allow".equals(list) && !skippable(r.label)) return;
+        if ("allow".equals(list) && !skippable(r.label, r.pkg)) return;
         if ("never".equals(list) && !neverSkippable(r.label)) return;
         java.util.List<Rule> rules = rules(c, list);
         for (java.util.Iterator<Rule> it = rules.iterator(); it.hasNext(); ) {
-            if (sameThing(it.next(), r)) it.remove();
+            Rule cur = it.next();
+            if (sameThing(cur, r) || ("allow".equals(list) && legacyDuplicate(cur, r))) it.remove();
         }
         rules.add(0, r);
         saveRules(c, list, rules);
@@ -556,9 +722,10 @@ final class Guard {
         }
     }
 
-    /** Remember a button the agent tapped, for the lists' suggestions. */
+    /** Remember a button the agent tapped, for the lists' suggestions. Never stores email addresses. */
     static void remember(android.content.Context c, String label, String pkg, String app) {
         if (label == null || pkg == null) return;
+        if (AccountGuard.extractEmail(label) != null) return;
         java.util.List<Rule> seen = rules(c, "seen");
         for (java.util.Iterator<Rule> it = seen.iterator(); it.hasNext(); ) {
             Rule x = it.next();
@@ -579,6 +746,17 @@ final class Guard {
         if (dir != null && !namedOrdinary(label, pkg)) return false;
         for (Rule r : rules(c, list)) {
             if (ruleMatches(r, label, pkg, dir)) return true;
+        }
+        return false;
+    }
+
+    static boolean listed(android.content.Context c, String list, String label, String pkg, String dir,
+                          String control, String screen) {
+        if (label == null) return false;
+        if (dir != null && !namedOrdinary(label, pkg)) return false;
+        if ("allow".equals(list) && settingsNamed(pkg) && !namedOrdinary(label, pkg)) return false;
+        for (Rule r : rules(c, list)) {
+            if (ruleMatches(r, label, pkg, dir, control, screen)) return true;
         }
         return false;
     }
@@ -904,6 +1082,7 @@ final class Guard {
     static synchronized void screenTaken() {
         approvedAt = 0;
         clearSendMark();
+        SignInGuard.screenTaken();
     }
 
     /** A chat's run starts or ends: what was approved for it before doesn't carry over. */
@@ -911,6 +1090,7 @@ final class Guard {
         if (java.util.Objects.equals(approvedFor, chat)) approvedAt = 0;
         if (java.util.Objects.equals(planFor, chat)) plan = null;
         pendingSend.entrySet().removeIf(e -> e.getValue().who == null || java.util.Objects.equals(e.getValue().who, chat));
+        SignInGuard.forgetRun(chat);
     }
 
     private static String jobId() {

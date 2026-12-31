@@ -1019,6 +1019,7 @@ final class Tools {
             try {
                 HandBack.begin();
                 Thread.sleep(400); // the bar is gone from the screen, and the app has settled
+                SignInGuard.notePhoneHandoverFinished(accountRunKey(), null, windows(), svc.getPackageName());
                 String screen = readScreen();
                 HandBack.look();
                 svc.screenRead();
@@ -1144,8 +1145,13 @@ final class Tools {
                 if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().show(marks, "box", 0, r -> {
                     if (auto && r.startsWith("DONE")) stepDone.set(r);
                 }));
+                String pwBeforeAsk = !background()
+                        ? SignInGuard.capturePhonePasswordBeforeHandover(accountRunKey(), windows(), svc.getPackageName()) : null;
                 try {
                     MayaService.QuestionAnswer qa = svc.askQuestionWithOrigin(a.getString("question"), options, !marks.isEmpty(), stepDone::get, say);
+                    if (!background() && Guard.ownerTap(qa == null ? null : qa.origin)) {
+                        SignInGuard.notePhoneHandoverFinished(accountRunKey(), pwBeforeAsk, windows(), svc.getPackageName());
+                    }
                     recordPhoneScreenTap(qa, options);
                     return text(DirectPhone.heard(svc, qa.text, options));
                 } finally {
@@ -2609,8 +2615,20 @@ final class Tools {
         }
     }
 
+    private String signInGate(SignInGuard.Press press, String request, String runKey,
+                              java.util.function.Supplier<SignInGuard.Press> live) throws InterruptedException {
+        return SignInGuard.gate(svc, press, request, ruleRun(), runKey, true, this::waits, this::passThrough,
+                ownDisplay() ? null : this::moveMayaToBack, this::stopReason, live, APPROVED_CARD::set);
+    }
+
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
+        if (SignInGuard.isScriptUrl(url)) {
+            String runKey = accountRunKey();
+            String scriptBlock = signInGate(SignInGuard.phoneSubmitPress(runKey, null, windows(), svc.getPackageName(),
+                    frontPkg(), frontName(), "", "", false, true, false), ChatHub.get(svc).currentRequest(), runKey, () -> null);
+            if (scriptBlock != null && !scriptBlock.isEmpty()) return scriptBlock;
+        }
         if (LocalHtmlOpen.isLocalPathOrFileUri(url)) {
             if (ruleRun()) return "Not opened: local files cannot be opened in a notification rule's run.";
             String bgBlocked = backgroundScreenBlockMessage(false, "the browser");
@@ -3554,6 +3572,7 @@ final class Tools {
             passThrough(false);
             Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
             String after = afterAction(print, 1200);
+            SignInGuard.afterPhonePress(accountRunKey(), windows(), svc.getPackageName());
             String done = tapDone(after, longPress);
             if (done != null) after = done;
             else keepTap(key, aim.x, aim.y, screen, print, false);
@@ -3597,8 +3616,9 @@ final class Tools {
     private void tapping(AccessibilityNodeInfo n) {
         if (n != null) used(n.getPackageName());
         CharSequence label = readNode(n, Guard.buttonLabel(n), takesText(n));
-        svc.showActivity(empty(label) ? svc.getString(R.string.activity_tapping_plain)
-                : svc.getString(R.string.activity_tapping, label.toString()), pictureKey());
+        String show = SignInGuard.safeProgressLabel(label == null ? null : label.toString());
+        svc.showActivity(empty(show) ? svc.getString(R.string.activity_tapping_plain)
+                : svc.getString(R.string.activity_tapping, show), pictureKey());
         REC_NODE.set(n);
     }
 
@@ -3607,6 +3627,7 @@ final class Tools {
         String done = (ok ? (longPress ? "Long-pressed" : "Tapped") : "Gesture was cancelled at") + " (" + x + ", " + y + ").";
         if (!ok) return done + " Call read_screen to see the result.";
         String after = afterAction(print, 1200);
+        SignInGuard.afterPhonePress(accountRunKey(), windows(), svc.getPackageName());
         String did = tapDone(after, longPress);
         if (did != null) return done + did;
         if (after.contains(NOTHING_CHANGED) && inWeb(REC_NODE.get())
@@ -3954,6 +3975,12 @@ final class Tools {
                 Guard.log("unreadRefuse", "unread");
                 return unread;
             }
+            String unreadRunKey = accountRunKey();
+            String signInUnread = signInGate(
+                    SignInGuard.phoneTapPress(unreadRunKey, null, null, null, windows(), svc.getPackageName(), windowPkg, frontName(), "", "", false, false),
+                    ChatHub.get(svc).currentRequest(), unreadRunKey,
+                    () -> SignInGuard.phoneTapPress(unreadRunKey, null, null, null, windows(), svc.getPackageName(), windowPkg, frontName(), "", "", false, true));
+            if (signInUnread != null) return signInUnread.isEmpty() ? null : signInUnread;
             if (Guard.buyingUnread(svc, windowPkg)) {
                 ChatHub hub = ChatHub.get(svc);
                 String no = SearchWatch.payRefusal(hub.currentRequest(), hub.currentShopLookUp());
@@ -4018,6 +4045,12 @@ final class Tools {
                 must = Guard.Must.SEND;
             }
         }
+        String runKey = accountRunKey();
+        String signIn = signInGate(
+                SignInGuard.phoneTapPress(runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, false),
+                request, runKey,
+                () -> SignInGuard.phoneTapPress(runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, true));
+        if (signIn != null) return signIn.isEmpty() ? null : signIn;
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
             return null;
@@ -4060,14 +4093,15 @@ final class Tools {
             String dir = Guard.pressDir(checked);
             String store = Guard.ordinaryName(label);
             Guard.Choice ord = Guard.ordinary(must, send, kind)
-                    ? new Guard.Choice(store, pkg, app, dir, request, checked) : null;
+                    ? new Guard.Choice(store, pkg, app, dir, request, checked,
+                            Guard.controlId(pressed), Guard.screenId(pressed, activity)) : null;
             if (ord != null && ord.named) {
                 if (Guard.sessionAllows(ord.key())) {
                     if (note != null) note.session = true;
                     Guard.log("session_allow", "go");
                     return null;
                 }
-                if (Guard.listed(svc, "allow", store, pkg, dir)) {
+                if (Guard.listed(svc, "allow", store, pkg, dir, ord.control, ord.screen)) {
                     if (note != null) note.listedAllow = true;
                     Guard.log("listed_allow", "go");
                     return null;
@@ -5418,7 +5452,7 @@ final class Tools {
                 return null; // spoken: Just this time
             }
             if (said.equals(svc.getString(R.string.card_always))) {
-                if (ord.named && tap) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir);
+                if (ord.named && tap) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir, ord.control, ord.screen);
                 return null; // spoken always: Just this time
             }
             if (said.equals(svc.getString(R.string.card_never))) {
@@ -5682,12 +5716,24 @@ final class Tools {
         if (Guard.offLimits(svc, target)) return ownScreen("types in");
         // passwords, PINs and codes are the user's to type: Maya doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
-        if (target.isPassword()) {
+        if (target.isPassword() || SignInGuard.isPasswordFieldHint(str(target.getHintText()),
+                str(target.getContentDescription()), target.getViewIdResourceName())) {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
         String leave = OtpCopy.refuseText(text);
         if (leave != null) return leave;
+        if (SignInGuard.isScriptUrl(text)) {
+            String runKey = accountRunKey();
+            String scriptBlock = signInGate(SignInGuard.phoneSubmitPress(runKey, target, windows(), svc.getPackageName(),
+                    str(target.getPackageName()), frontName(), text, "", false, true, false),
+                    ChatHub.get(svc).currentRequest(), runKey, () -> null);
+            if (scriptBlock != null && !scriptBlock.isEmpty()) return scriptBlock;
+        }
+        if (!a.optBoolean("submit") && AccountGuard.isThrowawayMail(text)) {
+            String tw = SignInGuard.guardThrowawayType(svc, frontName(), text, ruleRun(), APPROVED_CARD::set);
+            if (tw != null && !tw.isEmpty()) return tw;
+        }
         REC_NODE.set(target);
         if (!memory().empty()) memory().used(TapMemory.lines(screenPrint()));
         REST.remove(); // (the tap into the field was before this)
@@ -5766,7 +5812,15 @@ final class Tools {
                 // the run rule covers Enter in a browser's own bar only: elsewhere it can send
                 final boolean password = target.isPassword();
                 java.util.function.BooleanSupplier byRule = () -> bar && !password && Guard.runRule(svc, pkg, true);
-                String blocked = search ? null
+                final String fId = target.getViewIdResourceName();
+                final String runKey = accountRunKey();
+                final AccessibilityNodeInfo submitNode = target;
+                String signInSubmit = signInGate(
+                        SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), value, fId, search, false, false),
+                        ChatHub.get(svc).currentRequest(), runKey,
+                        () -> SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), null, fId, search, false, true));
+                String blocked = signInSubmit != null ? (signInSubmit.isEmpty() ? null : signInSubmit)
+                        : search ? null
                         : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
                         : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
                 if (blocked != null) return blocked.startsWith("Not pressed.") ? result + " " + blocked : result + " Not sent: " + blocked;
@@ -5786,6 +5840,7 @@ final class Tools {
                 if (sent) {
                     used(sendsIn);
                     settle(before, false, Settle.APPEAR_MS); // the screen given with the answer is the one it led to
+                    SignInGuard.afterPhonePress(runKey, windows(), svc.getPackageName());
                 }
                 Guard.endSendMarkIfCleared(beforeDraft, sendDraft());
                 result += sent ? " Pressed enter: submitted." : " Enter action not supported here; tap the send button instead.";
@@ -6106,6 +6161,7 @@ final class Tools {
 
     private String press(String button) {
         if (OtpCopy.held() && OtpCopy.pasteMenu(button)) return OtpCopy.LEAVE_IT;
+        if ("back".equals(button)) SignInGuard.forgetFlow(accountRunKey());
         if (background()) {
             if (!"back".equals(button)) return "In background mode there's only Back: Home, Recents and the notification "
                     + "shade belong to the user's real screen. Use open_app to switch apps.";
