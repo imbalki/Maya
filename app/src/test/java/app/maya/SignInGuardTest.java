@@ -725,13 +725,27 @@ public class SignInGuardTest {
 
     @Test
     public void reviewPoint3MoneyNameWordEdgesStillMatchCompoundBrands() {
-        assertFalse("foodbank is not a bank name", Guard.moneyName("foodbank.org"));
-        assertFalse("payload is not a pay app", Guard.moneyName("payload.com"));
-        assertFalse(Guard.moneyName("otherwise.example"));
+        for (String name : new String[]{"foodbank.org", "payload.com", "axis.com", "purchase", "otherwise", "replay"}) {
+            assertFalse("must not match ordinary name: " + name, Guard.moneyName(name));
+        }
         for (String name : new String[]{"hdfcbank", "paytm", "phonepe", "googlepay", "paypal", "payoneer.com",
                 "mybank", "hdfc bank", "bank", "wallet", "com.phonepe.app"}) {
             assertTrue("must match money name: " + name, Guard.moneyName(name));
         }
+        for (String name : new String[]{"axisbank", "yesbank", "canarabank", "indianbank", "usbank",
+                "bankofbaroda", "bankofindia", "unionbank", "idfcfirst", "idfcfirstbank", "indusind",
+                "indusindbank", "federalbank", "pnb", "barclays", "hsbc", "citibank", "capitalone"}) {
+            assertTrue("must match glued bank name: " + name, Guard.moneyName(name));
+            assertTrue("must match glued bank host: " + name + ".com", Guard.moneyName(name + ".com"));
+            SignInGuard.Press bankHost = SignInGuard.Press.tap(
+                    "browser", name + ".com", "https://" + name + ".com/login",
+                    "Continue with Google", "g_btn", "", "Continue with Google",
+                    Arrays.asList("Welcome", "Continue with Google"), false);
+            assertEquals("must block glued bank host: " + name + ".com", SignInGuard.Decision.BLOCK_BANKING,
+                    SignInGuard.evaluate("run-r3h", "Open site", false, bankHost, 1000L).decision);
+        }
+        String guard = TestFiles.read("src/main/java/app/maya/Guard.java");
+        assertFalse("unused Iterable moneyTopic overload removed", guard.contains("moneyTopic(Iterable"));
 
         SignInGuard.Press foodbank = SignInGuard.Press.tap(
                 "browser", "foodbank.org", "https://foodbank.org/login",
@@ -745,6 +759,12 @@ public class SignInGuardTest {
                 Arrays.asList("Payload", "Continue with Google"), false);
         assertEquals("payload.com gets an ordinary sign-in card", SignInGuard.Decision.ASK_SIGN_IN,
                 SignInGuard.evaluate("run-r3b", "Open payload", false, payload, 1000L).decision);
+        SignInGuard.Press axis = SignInGuard.Press.tap(
+                "browser", "axis.com", "https://axis.com/login",
+                "Continue with Google", "g_btn", "", "Continue with Google",
+                Arrays.asList("Axis", "Continue with Google"), false);
+        assertEquals("axis.com gets an ordinary sign-in card", SignInGuard.Decision.ASK_SIGN_IN,
+                SignInGuard.evaluate("run-r3d", "Open axis", false, axis, 1000L).decision);
         SignInGuard.Press paytm = SignInGuard.Press.tap(
                 "browser", "paytm.com", "https://paytm.com/login",
                 "Continue with Google", "g_btn", "", "Continue with Google",
@@ -769,21 +789,106 @@ public class SignInGuardTest {
                 js.contains("// a form's own password counts even when visually hidden") && js.contains("if (inForm) {"));
         assertTrue("a page scan skips hidden passwords",
                 js.contains("!form && vis && !searchForm"));
+        assertTrue("submit-like words count outside a form with a visible filled password",
+                js.contains("function submitWord(l)") && js.contains("submitWord(lab)")
+                        && js.contains("!form && fi.hasPw && fi.pwFilled && submitWord(lab)"));
+    }
+
+    @Test
+    public void reviewPoint2SubmitLikeLabelsHandOverOnlyWhenPasswordIsFilled() throws Exception {
+        List<String> page = Arrays.asList("ShopZone", "Sign in", ACCT_1);
+        for (String word : new String[]{"Continue", "Next", "Proceed", "Submit", "Done", "Go", "Allow", "Accept"}) {
+            SignInGuard.Press phone = new SignInGuard.Press(
+                    false, false, false, SHOP_PKG, "ShopZone", null, word, "btn", "", "ed:email,pw:pass",
+                    "", page, false, false, false, true, true, false, false);
+            assertEquals("filled password + submit word hands over on phone: " + word,
+                    SignInGuard.Decision.BLOCK_PASSWORD,
+                    SignInGuard.evaluate("run-subword", "Check orders", false, phone, 1000L).decision);
+
+            JSONObject webJson = new JSONObject()
+                    .put("label", word).put("own", "go_btn").put("role", "button").put("submits", false)
+                    .put("hasPasswordInForm", true).put("passwordFilled", true).put("userTypedPassword", false)
+                    .put("pageText", "ShopZone\nSign in");
+            assertEquals("filled password + submit word hands over on web: " + word,
+                    SignInGuard.Decision.BLOCK_PASSWORD, SignInGuard.evaluate("run-subword", "Check orders", false,
+                            SignInGuard.browserPress(false, false, "https://shop.example.com/article", "shop.example.com",
+                                    webJson, word), 1000L).decision);
+
+            SignInGuard.Press ordinary = new SignInGuard.Press(
+                    false, false, false, SHOP_PKG, "ShopZone", null, word, "btn", "", "ed:email,pw:pass",
+                    "", Arrays.asList("ShopZone", "Leather wallet — Rs 499"), false, false, false, false, false, false, false);
+            assertEquals("no filled password + no sign-in screen gives no card: " + word,
+                    SignInGuard.Decision.NONE,
+                    SignInGuard.evaluate("run-subword", "Check price", false, ordinary, 1000L).decision);
+        }
+
+        SignInGuard.Press unlabelled = new SignInGuard.Press(
+                false, false, false, SHOP_PKG, "ShopZone", null, "", "icon_btn", "", "ed:email,pw:pass",
+                "", page, false, false, false, true, true, false, false);
+        assertEquals("unlabelled non-textbox control hands over with filled password",
+                SignInGuard.Decision.BLOCK_PASSWORD,
+                SignInGuard.evaluate("run-subword", "Check orders", false, unlabelled, 1000L).decision);
+        SignInGuard.Press unlabelledText = new SignInGuard.Press(
+                false, false, false, SHOP_PKG, "ShopZone", null, "", "edit", "", "ed:email,pw:pass",
+                "", page, false, false, true, true, true, false, false);
+        assertEquals("unlabelled text box does not hand over as a submit",
+                SignInGuard.Decision.NONE,
+                SignInGuard.evaluate("run-subword", "Check orders", false, unlabelledText, 1000L).decision);
+
+        for (String label : new String[]{"Price ₹499", "Menu", "Forgot password?", "Show password", "Tab",
+                "Continue reading", "Next page"}) {
+            SignInGuard.Press ordinaryTap = new SignInGuard.Press(
+                    false, false, false, SHOP_PKG, "ShopZone", null, label, "ctrl", "", "ed:email,pw:pass",
+                    "", page, false, false, false, true, true, false, false);
+            assertEquals("ordinary tap still passes with filled password: " + label,
+                    SignInGuard.Decision.NONE,
+                    SignInGuard.evaluate("run-subword", "Check price", false, ordinaryTap, 1000L).decision);
+            JSONObject ordinaryWeb = new JSONObject()
+                    .put("label", label).put("own", "ctrl").put("role", "button").put("submits", false)
+                    .put("hasPasswordInForm", true).put("passwordFilled", true).put("userTypedPassword", false)
+                    .put("pageText", "ShopZone\nSign in");
+            assertEquals("ordinary web control still passes with filled password: " + label,
+                    SignInGuard.Decision.NONE, SignInGuard.evaluate("run-subword", "Check price", false,
+                            SignInGuard.browserPress(false, false, "https://shop.example.com/article", "shop.example.com",
+                                    ordinaryWeb, label), 1000L).decision);
+        }
+
+        JSONObject noPwWeb = new JSONObject()
+                .put("label", "Continue").put("own", "btn").put("role", "button").put("submits", false)
+                .put("hasPasswordInForm", false).put("passwordFilled", false).put("userTypedPassword", false)
+                .put("pageText", "ShopZone\nLeather wallet — Rs 499");
+        assertEquals("Continue on an ordinary browser page without filled password gives no card",
+                SignInGuard.Decision.NONE, SignInGuard.evaluate("run-subword", "Check price", false,
+                        SignInGuard.browserPress(false, false, "https://shop.example.com/item/42", "shop.example.com",
+                                noPwWeb, "Continue"), 1000L).decision);
     }
 
     @Test
     public void reviewPoint4PhoneTapCollectsFullTextOnlyForSignInOrSubmit() throws Exception {
-        assertFalse(SignInGuard.phoneTapLooksLikeSignIn("Read story", "story_title", "com.android.chrome", false));
-        assertFalse(SignInGuard.phoneTapLooksLikeSignIn("Buy now", "buy_button", "com.example.shop", false));
-        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Sign in", "login", "com.android.chrome", false));
-        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Continue with Google", "g_btn", "com.android.chrome", false));
-        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("", "", "com.android.chrome", true));
-        assertTrue(SignInGuard.phoneTapLooksLikeSignIn(ACCT_1, "row", "com.android.chrome", false));
-        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Tap", "btn", GMS, false));
+        assertFalse(SignInGuard.phoneTapLooksLikeSignIn("Read story", "story_title", "com.android.chrome", false, false));
+        assertFalse(SignInGuard.phoneTapLooksLikeSignIn("Buy now", "buy_button", "com.example.shop", false, false));
+        for (String ordinary : new String[]{"Price ₹499", "Menu", "Forgot password?", "Show password", "Tab",
+                "Continue reading", "Next page"}) {
+            assertFalse("ordinary label needs no full scan: " + ordinary,
+                    SignInGuard.phoneTapLooksLikeSignIn(ordinary, "ctrl", "com.android.chrome", false, false));
+        }
+        for (String word : new String[]{"Continue", "Next", "Proceed", "Submit", "Done", "Go", "Allow", "Accept"}) {
+            assertTrue("submit-like label needs the scan: " + word,
+                    SignInGuard.phoneTapLooksLikeSignIn(word, "btn", "com.android.chrome", false, false));
+        }
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("", "icon_btn", "com.android.chrome", false, false));
+        assertFalse(SignInGuard.phoneTapLooksLikeSignIn("", "edit", "com.android.chrome", false, true));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Sign in", "login", "com.android.chrome", false, false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Continue with Google", "g_btn", "com.android.chrome", false, false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("", "", "com.android.chrome", true, false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn(ACCT_1, "row", "com.android.chrome", false, false));
+        assertTrue(SignInGuard.phoneTapLooksLikeSignIn("Tap", "btn", GMS, false, false));
 
         String src = TestFiles.read("src/main/java/app/maya/SignInGuard.java");
         assertTrue("phone tap only scans fully for sign-in controls or an active flow",
                 src.contains("readPhoneWindow(windows, mayaPkg, fullScan, fullScan)"));
+        assertTrue("phone tap passes textbox flag to label check",
+                src.contains("phoneTapLooksLikeSignIn(label, viewId, tapPkg, false, textBox)"));
         assertTrue("password nodes are walked only when a scan asks for them",
                 src.contains("scanPasswords && findPasswordNode(root, false") && src.contains("scanPasswords && findPasswordNode(root, true"));
         assertTrue("submit path still collects full text", src.contains("readPhoneWindow(windows, mayaPkg, true);"));

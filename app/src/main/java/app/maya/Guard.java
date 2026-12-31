@@ -335,6 +335,9 @@ final class Guard {
                     + "moneygram|worldremit|skrill|neteller|klarna|affirm|chime|n26|robinhood|zerodha|"
                     + "groww|upstox|plaid|bharatpe|mobikwik|freecharge|venmo|cash\\s*app|cashapp|stripe|"
                     + "paisa|payoneer|paypal|paytm|googlepay|gpay|phonepe|bhim|mybank|"
+                    + "axisbank|yesbank|canarabank|indianbank|usbank|bankofbaroda|bankofindia|unionbank|"
+                    + "idfcfirst|idfcfirstbank|indusind|indusindbank|federalbank|pnb|barclays|hsbc|"
+                    + "citibank|capitalone|"
                     + "(?:hdfc|icici|sbi|kotak)(?:bank)?|chase|wells\\s*fargo|wellsfargo|revolut|monzo|starling|"
                     + "coinbase|binance|kraken)(?![a-z0-9]))");
     private static final Pattern MONEY_TOPIC = Pattern.compile(
@@ -346,14 +349,6 @@ final class Guard {
 
     static boolean moneyName(String name) {
         return name != null && !name.isEmpty() && HARD_NAME.matcher(name).find();
-    }
-
-    static boolean moneyTopic(Iterable<String> lines) {
-        if (lines == null) return false;
-        for (String l : lines) {
-            if (l != null && MONEY_TOPIC.matcher(l).find()) return true;
-        }
-        return false;
     }
 
     static boolean moneyTopic(String text) {

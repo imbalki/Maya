@@ -291,6 +291,8 @@ final class SignInGuard {
     private static final Pattern LOGIN_SUBMIT_LABEL = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:sign\\s*-?\\s*in|log\\s*-?\\s*in|login|signin|sign\\s*-?\\s*up|register|create\\s+account|"
                     + "ログイン|サインイン|로그인|登录|登入|साइन\\s*इन|लॉग\\s*इन|உள்நுழை)(?![\\p{L}\\p{M}])");
+    private static final Pattern SUBMIT_CONTROL_LABEL = Pattern.compile(
+            "(?iu)^[\\s\\p{P}\\p{S}]*(?:continue|next|proceed|submit|done|go|allow|accept)[\\s\\p{P}\\p{S}]*$");
     private static final Pattern LOGIN_PAGE_HEADING = Pattern.compile(
             "(?iu)(?:sign\\s*-?\\s*in\\s+to|log\\s*-?\\s*in\\s+to|enter\\s+your\\s+(?:email|password)|"
                     + "forgot\\s+password|sign\\s*-?\\s*in\\s+with\\s+google|use\\s+your\\s+google\\s+account)");
@@ -401,6 +403,8 @@ final class SignInGuard {
         if (p.targetIsPassword || p.scriptSubmit) return true;
         if (p.submit) return !p.searchField;
         if (p.submitsForm) return true;
+        if (p.controlLabel.isEmpty()) return !p.targetIsTextBox && !"browser".equalsIgnoreCase(p.pkg);
+        if (SUBMIT_CONTROL_LABEL.matcher(p.controlLabel).find()) return true;
         return !federated && LOGIN_SUBMIT_LABEL.matcher(p.controlLabel).find()
                 && !AccountGuard.isSignUpLabel(p.controlLabel);
     }
@@ -1142,14 +1146,17 @@ final class SignInGuard {
         return new PhoneWin(root, pkg, url, sig.toString(), texts, collectTexts && left[0] <= 0, hasPw, pwFilled);
     }
 
-    /** Whether a phone tap's control already looks like a sign-in control (so the full screen text is needed). */
-    static boolean phoneTapLooksLikeSignIn(String label, String viewId, String pkg, boolean passwordField) {
+    /** Whether a phone tap's control already looks like a sign-in or submit control (so the full scan is needed). */
+    static boolean phoneTapLooksLikeSignIn(String label, String viewId, String pkg, boolean passwordField,
+                                           boolean textBox) {
         if (passwordField) return true;
         String p = clean(pkg).toLowerCase(Locale.ROOT);
         if (!p.isEmpty() && (PICKER_PKGS.contains(p) || PASSWORD_MGR_PKG.matcher(p).matches())) return true;
         String l = clean(label);
-        if (!l.isEmpty() && (LOGIN_SUBMIT_LABEL.matcher(l).find() || isFederatedControl(l, viewId, "")
-                || SAVED_PASSWORD_TEXT.matcher(l).find() || AccountGuard.extractEmail(l) != null)) return true;
+        if (!l.isEmpty() && (LOGIN_SUBMIT_LABEL.matcher(l).find() || SUBMIT_CONTROL_LABEL.matcher(l).find()
+                || isFederatedControl(l, viewId, "") || SAVED_PASSWORD_TEXT.matcher(l).find()
+                || AccountGuard.extractEmail(l) != null)) return true;
+        if (l.isEmpty() && !textBox) return true;
         return viewId != null && !viewId.isEmpty()
                 && (SAVED_PASSWORD_ID.matcher(viewId).find() || isFederatedControl("", viewId, ""));
     }
@@ -1165,7 +1172,7 @@ final class SignInGuard {
         String tapPkg = target != null && target.getPackageName() != null ? target.getPackageName().toString()
                 : hit != null && hit.getPackageName() != null ? hit.getPackageName().toString() : fallbackPkg;
         boolean fullScan = pwField || hasActiveFlow(runKey)
-                || phoneTapLooksLikeSignIn(label, viewId, tapPkg, false);
+                || phoneTapLooksLikeSignIn(label, viewId, tapPkg, false, textBox);
         PhoneWin w = readPhoneWindow(windows, mayaPkg, fullScan, fullScan);
         if (liveReRead) {
             if (w == null) return null;

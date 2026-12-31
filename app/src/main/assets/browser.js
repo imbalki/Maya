@@ -398,6 +398,11 @@
     })(document);
   };
 
+  function submitWord(l) {
+    var w = clean(l).replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '').toLowerCase();
+    return /^(?:continue|next|proceed|submit|done|go|allow|accept)$/.test(w);
+  }
+
   B.target = function (ref) {
     var el = B.find(ref);
     if (!el || !shown(el)) return {missing: true};
@@ -417,16 +422,18 @@
       while (h && !role(h)) h = h.parentElement;
       covered = h ? describe(h, role(h)) : clean(hit.innerText || hit.tagName, 60);
     }
-    var fi = formInfo(el), form = fi.form;
+    var fi = formInfo(el), form = fi.form, lab = label(el);
     var submits = el.tagName === 'BUTTON' ? (el.type || 'submit').toLowerCase() === 'submit' && !!form
       : el.tagName === 'INPUT' && /^(submit|image)$/i.test(el.type);
+    // a submit-like control outside any form, or on a page with no form, still submits a visible filled password
+    if (!submits && !form && fi.hasPw && fi.pwFilled && submitWord(lab)) submits = true;
     var pay = false;
     if (form) {
       var fs = form.querySelectorAll('input,select');
       for (var i = 0; i < fs.length; i++) if (B.sensitive(fs[i]) === 'payment') pay = true;
     }
     return {
-      x: x, y: y, w: r.width, h: r.height, covered: covered, label: label(el), role: role(el) || el.tagName.toLowerCase(),
+      x: x, y: y, w: r.width, h: r.height, covered: covered, label: lab, role: role(el) || el.tagName.toLowerCase(),
       ids: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid'), el.className && el.className.baseVal === undefined ? el.className : ''].join(' '), 200),
       own: clean([el.id, el.getAttribute('name'), el.getAttribute('data-testid')].join(' '), 200),
       title: clean(el.getAttribute('title') || el.getAttribute('aria-label') || el.value || '', 60),
