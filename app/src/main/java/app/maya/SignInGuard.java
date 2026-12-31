@@ -503,9 +503,9 @@ final class SignInGuard {
     /** Target site or app name for the card (never "Google Play services" when the real app/site is shown). */
     static String extractSite(String appName, String pkg, String url, List<String> screenTexts) {
         String joined = joinTexts(screenTexts);
-        for (Pattern p : new Pattern[]{SITE_FROM_WANTS, SITE_FROM_ALLOW, SITE_FROM_TO_CONTINUE, SITE_FROM_SHARE}) {
+        for (Pattern p : new Pattern[]{SITE_FROM_WANTS, SITE_FROM_ALLOW, SITE_FROM_SHARE, SITE_FROM_TO_CONTINUE}) {
             Matcher m = p.matcher(joined);
-            if (m.find()) {
+            while (m.find()) {
                 String s = cleanSiteCandidate(m.group(1));
                 if (s != null) return s;
             }
@@ -517,6 +517,10 @@ final class SignInGuard {
         if (pkg != null && !pkg.isEmpty() && !PICKER_PKGS.contains(pkg.toLowerCase(Locale.ROOT))) return pkg;
         return "this site";
     }
+
+    private static final Pattern ACTION_PHRASE = Pattern.compile(
+            "(?i)^(?:view|see|check|access|continue|get|manage|save|track|use|read|open|start|"
+                    + "enjoy|explore|sync|unlock|claim|verify|confirm|finish|complete|create|your|my|the)\\b");
 
     private static String cleanSiteCandidate(String raw) {
         if (raw == null) return null;
@@ -530,6 +534,7 @@ final class SignInGuard {
                 || low.equals("this site") || low.equals("continue") || low.equals("sign in")
                 || low.equals("log in") || low.equals("signin") || low.equals("login")
                 || low.equals("google account") || low.equals("your google account")) return null;
+        if (ACTION_PHRASE.matcher(low).find()) return null;
         return s;
     }
 
