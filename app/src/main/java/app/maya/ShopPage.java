@@ -647,7 +647,12 @@ final class ShopPage {
 
     private static final Pattern PHONE_PRODUCT_MARK = Pattern.compile(
             "(?iu)\\b(?:in\\s+stock|out\\s+of\\s+stock|left\\s+in\\s+stock|add\\s+to\\s+cart|buy\\s+now|sold\\s+by|"
-                    + "m\\.?r\\.?p\\.?|free\\s+delivery|ratings?|reviews?|save\\s+up\\s*to|exchange)\\b");
+                    + "free\\s+delivery|ratings?|reviews?|save\\s+up\\s*to|exchange)\\b");
+    private static final Pattern MRP_PRICE_SPAN = Pattern.compile(
+            "(?iu)(?:\\bm\\.?\\s*r\\.?\\s*p\\.?|\\blist\\s+price|\\boriginal\\s+price|\\bwas)\\s*:?\\s*"
+                    + "(?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s*\\d[\\d,]*(?:\\.\\d{1,2})?");
+    private static final Pattern MRP_LABEL_ONLY = Pattern.compile(
+            "(?iu)^(?:[A-Za-z]+\\s+)?[\"'\\u201c]?(?:m\\.?\\s*r\\.?\\s*p\\.?|list\\s+price|original\\s+price|was)\\s*:?\\s*[\"'\\u201d]?(?:\\s*\\{[^}]*\\})?$");
     private static final Pattern PHONE_CHROME_OR_LOADING = Pattern.compile(
             "(?iu)^(?:screen\\s+\\d+x\\d+.*|##\\s+app\\s+window.*|webview\\s+.*|hang\\s+on,?\\s*loading.*|loading\\.?\\.?\\.?|"
                     + "fast\\.\\s*easy\\.|shop\\s+in\\s+our\\s+free\\s+app.*|sign\\s*in.*|your\\s+account|delivering\\s+to.*|"
@@ -655,12 +660,40 @@ final class ShopPage {
     private static final Pattern AT_COORDS = Pattern.compile("\\s*@\\d+,\\d+");
 
     /**
-     * True when a phone-browser screen read shows real product content (prices alongside product links/items or
-     * marked product data), not just browser chrome or a loading placeholder.
+     * True when a phone-browser screen has at least one live currency price that is neither struck-out nor an MRP/list
+     * price (so a half-loaded screen showing only an MRP or struck price never becomes the live price).
+     */
+    static boolean hasLivePhonePrice(String screen) {
+        if (screen == null || screen.trim().isEmpty()) return false;
+        boolean prevWasMrpLabel = false;
+        for (String rawLine : screenToLines(screen)) {
+            String line = AT_COORDS.matcher(rawLine).replaceAll("").trim();
+            if (line.isEmpty()) continue;
+            if (MRP_LABEL_ONLY.matcher(line).matches()) {
+                prevWasMrpLabel = true;
+                continue;
+            }
+            boolean skipWholeLine = prevWasMrpLabel;
+            prevWasMrpLabel = false;
+            if (skipWholeLine) continue;
+            List<int[]> excluded = new ArrayList<>(findWasSpans(line));
+            Matcher mm = MRP_PRICE_SPAN.matcher(line);
+            while (mm.find()) excluded.add(new int[]{mm.start(), mm.end()});
+            Matcher cm = CURRENCY_AMOUNT.matcher(line);
+            while (cm.find()) {
+                if (!insideAny(cm.start(), cm.end(), excluded) && parseMoney(cm.group(1)) > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when a phone-browser screen read shows real product content (live non-MRP, non-struck prices alongside
+     * product links/items or marked product data), not just browser chrome or a loading placeholder.
      */
     static boolean phoneScreenReady(String screen) {
         if (screen == null || screen.trim().isEmpty()) return false;
-        if (!SearchWatch.hasCurrencyPrice(screen)) return false;
+        if (!hasLivePhonePrice(screen)) return false;
         boolean hasLinkOrClick = screen.contains("{click") || screen.contains("/dp/") || screen.contains("/p/")
                 || screen.contains("https://");
         boolean hasMarkedData = screen.contains("JSON-LD:") || PHONE_PRODUCT_MARK.matcher(screen).find();
@@ -884,6 +917,7 @@ final class ShopPage {
         Map<String, StringBuilder> cardTitles = new LinkedHashMap<>();
         Map<String, Set<Long>> cardPrices = new LinkedHashMap<>();
         int count = links.size();
+        int[] cardEnd = new int[count];
         for (int i = 0; i < count; i++) {
             String link = links.get(i);
             String key = productCardKey(link);
@@ -896,23 +930,31 @@ final class ShopPage {
             }
             StringBuilder tb = cardTitles.computeIfAbsent(key, k -> new StringBuilder());
             Set<Long> amts = cardPrices.computeIfAbsent(key, k -> new LinkedHashSet<>());
+            int lastLinkClose = ends.get(i);
             for (int k = i; k < nextDiff && starts.get(k) < fwdEnd; k++) {
                 String at = attrTitles.get(k);
                 appendCardTitle(tb, at);
                 int aClose = findExactCloseTagStart(struckHtml, "a", ends.get(k));
                 if (aClose > ends.get(k) && aClose <= Math.min(fwdEnd, ends.get(k) + 1_200)) {
                     appendCardTitle(tb, cleanLine(decodeEntities(stripTags(struckHtml.substring(ends.get(k), aClose), ' '))));
+                    if (aClose + 4 > lastLinkClose) lastLinkClose = aClose + 4;
                 }
             }
             String plainFwd = decodeEntities(stripTags(struckHtml.substring(lt, fwdEnd), '\n'));
             String cappedPlain = plainFwd.length() <= CARD_WINDOW_PLAIN_MAX ? plainFwd : plainFwd.substring(0, CARD_WINDOW_PLAIN_MAX);
             appendCardTitle(tb, cleanLine(cappedPlain.length() <= 350 ? cappedPlain : cappedPlain.substring(0, 350)));
             Set<Long> found = nonStruckAmountsInPlain(cappedPlain);
+            int claimedEnd = !found.isEmpty() ? fwdEnd : Math.min(fwdEnd, lastLinkClose);
+            for (int k = i; k < nextDiff && starts.get(k) < fwdEnd; k++) cardEnd[k] = claimedEnd;
             if (found.isEmpty()) {
                 int bwdStart = Math.max(0, lt - 600);
                 for (int j = i - 1; j >= 0; j--) {
-                    if (!sameProductItem(link, links.get(j))) { bwdStart = Math.max(bwdStart, ends.get(j)); break; }
+                    if (!sameProductItem(link, links.get(j))) {
+                        bwdStart = Math.max(bwdStart, Math.max(ends.get(j), cardEnd[j]));
+                        break;
+                    }
                 }
+                bwdStart = afterPrevCardBoundary(struckHtml, bwdStart, lt);
                 if (bwdStart < lt) {
                     String plainBwd = decodeEntities(stripTags(struckHtml.substring(bwdStart, lt), '\n'));
                     found = nonStruckAmountsInPlain(plainBwd);
@@ -930,6 +972,21 @@ final class ShopPage {
             out.add(new SearchCard(url, tb == null ? "" : tb.toString().trim(), e.getValue()));
         }
         return out;
+    }
+
+    private static final String[] CARD_BOUNDARY_CLOSE = {"</article>", "</li>", "</section>", "</tr>"};
+
+    /** Advances a backward look-back start past any unambiguous closing card/item boundary before {@code lt}. */
+    private static int afterPrevCardBoundary(String html, int from, int lt) {
+        int best = from;
+        for (String tag : CARD_BOUNDARY_CLOSE) {
+            int p = indexOfIgnoreCase(html, tag, best, lt);
+            while (p >= 0 && p + tag.length() <= lt) {
+                best = p + tag.length();
+                p = indexOfIgnoreCase(html, tag, best, lt);
+            }
+        }
+        return best;
     }
 
     private static void appendCardTitle(StringBuilder tb, String piece) {
@@ -1904,10 +1961,14 @@ final class ShopPage {
 
     static final class CheckedProduct {
         final CheckStatus status;
-        final String url, priceLabel;
+        final String url, priceLabel, variantLabel;
         final long price;
         CheckedProduct(CheckStatus status, String url, long price, String priceLabel) {
+            this(status, url, price, priceLabel, "");
+        }
+        CheckedProduct(CheckStatus status, String url, long price, String priceLabel, String variantLabel) {
             this.status = status; this.url = nn(url); this.price = price; this.priceLabel = nn(priceLabel);
+            this.variantLabel = nn(variantLabel);
         }
     }
 
@@ -2006,7 +2067,12 @@ final class ShopPage {
                             offerUrl = checked.url;
                             offerPrice = checked.price;
                             offerPriceText = checked.priceLabel;
-                            changes.add("updated " + itemDesc + " from " + priceLabel + " to " + checked.priceLabel + " from its product page");
+                            String varNote = "";
+                            if ("any".equals(choice) && !checked.variantLabel.isEmpty()) {
+                                variant = checked.variantLabel;
+                                varNote = " (" + checked.variantLabel + ")";
+                            }
+                            changes.add("updated " + itemDesc + " from " + priceLabel + " to " + checked.priceLabel + varNote + " from its product page");
                         } else {
                             uncheckedSearchPage = true;
                         }
@@ -2326,10 +2392,14 @@ final class ShopPage {
                     return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
                 }
                 for (PageVariant v : inStock) {
-                    if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, v.amount, formatPriceLabel(v.amount, v.price));
+                    if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, v.amount, formatPriceLabel(v.amount, v.price), cleanLabel(v.label, 60));
                 }
                 PageVariant chosen = inStock.get(0);
-                return new CheckedProduct(CheckStatus.PRICE_CHANGED, targetUrl, chosen.amount, formatPriceLabel(chosen.amount, chosen.price));
+                for (int i = 1; i < inStock.size(); i++) {
+                    if (inStock.get(i).amount < chosen.amount) chosen = inStock.get(i);
+                }
+                return new CheckedProduct(CheckStatus.PRICE_CHANGED, targetUrl, chosen.amount,
+                        formatPriceLabel(chosen.amount, chosen.price), cleanLabel(chosen.label, 60));
             }
         }
 

@@ -655,8 +655,8 @@ final class SearchWatch {
         sawSearch();
         String rSite = !r.site.isEmpty() ? r.site : site(r.url);
         if (rSite.isEmpty()) rSite = site(r.finalUrl);
-        if (r.directBlocked && !rSite.isEmpty()) blockedDirectShops.add(rSite);
         if (!r.ok) {
+            if (r.directBlocked && !rSite.isEmpty()) blockedDirectShops.add(rSite);
             ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r, backgroundOnly);
             if (row != null) {
                 String key = !row.site.isEmpty() ? row.site : row.url;
@@ -664,6 +664,7 @@ final class SearchWatch {
             }
             return;
         }
+        if (!rSite.isEmpty()) blockedDirectShops.remove(rSite);
         pageRead = true;
         String h = rSite;
         String askedKey = ShopPage.canonicalShopUrl(r.url);

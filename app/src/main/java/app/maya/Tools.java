@@ -6927,7 +6927,7 @@ final class Tools {
                         if (screen != null && !screen.trim().isEmpty()) {
                             String blocked = ShopPage.detectScreenBlock(screen);
                             if (blocked != null) return ShopPage.PhoneReply.success(barUrl, screen);
-                            if (SearchWatch.hasCurrencyPrice(screen)) {
+                            if (ShopPage.hasLivePhonePrice(screen)) {
                                 bestUrl = barUrl;
                                 bestScreen = screen;
                             }
@@ -6949,7 +6949,7 @@ final class Tools {
             }
             if (shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
             HandBack.look();
-            if (!bestScreen.trim().isEmpty() && SearchWatch.hasCurrencyPrice(bestScreen)) {
+            if (!bestScreen.trim().isEmpty() && ShopPage.hasLivePhonePrice(bestScreen)) {
                 return ShopPage.PhoneReply.success(bestUrl, bestScreen);
             }
             return ShopPage.PhoneReply.fail("page could not be read in 8 s");

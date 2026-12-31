@@ -1212,4 +1212,102 @@ public class ShopPageTest {
         assertTrue("readShopPage checks blockedShopReply before retrying blocked shop",
                 tools.contains("hub.blockedShopReply(caller, url)"));
     }
+
+    @Test
+    public void laterFixesAnyVariantLowestInStockMrpPhoneReadyPhoneRecoveryAndCardLookBackBoundary() throws Exception {
+        // 1. "any" row whose price changed picks the lowest-priced IN-STOCK variant and names it in both the row and AI line.
+        String searchUrl = "https://www.shopkart.example/search?q=nova+phone";
+        String pdpUrl = "https://www.shopkart.example/nova-phone/p/itm901?pid=NP01";
+        ShopPage.Result search = readHtml(searchUrl,
+                "<html><body><div><a href=\"/nova-phone/p/itm901?pid=NP01&q=nova\">Nova Phone</a> ₹69,999</div></body></html>");
+        ShopPage.Result multiVarPdp = readHtml(pdpUrl,
+                "<html><head><title>Nova Phone</title>"
+                        + "<script type=\"application/ld+json\">{\"@type\":\"ProductGroup\",\"name\":\"Nova Phone\",\"hasVariant\":["
+                        + "{\"@type\":\"Product\",\"name\":\"Nova Phone\",\"storage\":\"64 GB\",\"offers\":{\"price\":\"59999\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/OutOfStock\"}},"
+                        + "{\"@type\":\"Product\",\"name\":\"Nova Phone\",\"storage\":\"512 GB\",\"offers\":{\"price\":\"89999\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}},"
+                        + "{\"@type\":\"Product\",\"name\":\"Nova Phone\",\"storage\":\"256 GB\",\"offers\":{\"price\":\"74999\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "]}</script></head><body><h1>Nova Phone</h1><div>₹74,999</div></body></html>");
+        SearchWatch wAny = new SearchWatch("Nova Phone price, any size", T0);
+        wAny.recordShopPage(search);
+        String anyMsg = wAny.showPrices(new JSONArray().put(new JSONObject()
+                        .put("url", searchUrl).put("name", "Nova Phone").put("variant", "").put("price", "₹69,999")),
+                "any", new JSONArray(),
+                (u, ms, st) -> multiVarPdp, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("AI line names lowest in-stock variant and price: " + anyMsg,
+                anyMsg.contains("Price list ready (1)") && anyMsg.contains("74,999") && anyMsg.contains("(256 GB)"));
+        String anyOut = wAny.formatShopAnswer("Checked.");
+        assertTrue("list row names chosen lowest in-stock variant: " + anyOut,
+                anyOut.contains("L1  ₹74,999") && anyOut.contains("Nova Phone (256 GB)") && anyOut.contains(pdpUrl));
+        assertFalse("did not pick out-of-stock 64 GB or dearer 512 GB", anyOut.contains("59,999") || anyOut.contains("89,999"));
+
+        // 2. MRP or struck price never counts as phone content ready and never becomes a live price from a half-loaded screen.
+        String mrpOnly = "Button \"Vision TV 55 inch\" @500,800 {click}\nTextView \"M.R.P.: ₹53,900\" @200,900\nTextView \"In stock\" @200,950";
+        String mrpSplitLine = "Button \"Vision TV 55 inch\" @500,800 {click}\nTextView \"M.R.P.\" @200,900\nTextView \"₹53,900\" @200,930";
+        String struckTilde = "Button \"Vision TV 55 inch\" @500,800 {click}\nTextView \"~~₹53,900~~\" @200,900\nTextView \"In stock\" @200,950";
+        String struckCombining = "Button \"Vision TV 55 inch\" @500,800 {click}\nTextView \"₹5\u03363\u0336,9\u03360\u03360\u0336\" @200,900";
+        String liveWithMrp = "Button \"Vision TV 55 inch\" @500,800 {click}\nTextView \"₹43,990 M.R.P.: ₹53,900\" @200,900";
+        assertFalse("MRP-only screen is not ready", ShopPage.phoneScreenReady(mrpOnly));
+        assertFalse("MRP-only screen has no live phone price", ShopPage.hasLivePhonePrice(mrpOnly));
+        assertFalse("split-line MRP is not ready", ShopPage.phoneScreenReady(mrpSplitLine));
+        assertFalse("struck tilde price is not ready", ShopPage.phoneScreenReady(struckTilde));
+        assertFalse("combining-strike price is not ready", ShopPage.phoneScreenReady(struckCombining));
+        assertTrue("live price alongside MRP is ready", ShopPage.phoneScreenReady(liveWithMrp));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        String browserFn = tools.substring(tools.indexOf("private ShopPage.PhoneReply readShopPageInBrowser("),
+                tools.indexOf("private boolean ownerTouchedDuringShopBrowser("));
+        assertTrue("phone view saves/returns only screens with live non-MRP non-struck prices",
+                browserFn.contains("ShopPage.hasLivePhonePrice(screen)")
+                        && browserFn.contains("ShopPage.hasLivePhonePrice(bestScreen)"));
+
+        // 3. A shop read successfully through the phone view is not called unreadable (and unblocks if previously blocked).
+        ShopPage.Result recoveredPhone = ShopPage.read(
+                "https://www.bazaar.example/s?k=tv",
+                PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", SAMPLE_CHECK_PAGE_HTML, ""),
+                (u, ms) -> ShopPage.PhoneReply.success(u, SAMPLE_PHONE_SCREEN));
+        assertTrue("recovered via phone view", recoveredPhone.ok);
+        SearchWatch wPhone = new SearchWatch("Find TV price", T0);
+        wPhone.recordShopPage(recoveredPhone);
+        assertNull("shop read via phone view is not blocked", wPhone.blockedShopReply("https://www.bazaar.example/s?k=smart+tv"));
+
+        ShopPage.Result blockedFail = ShopPage.read(
+                "https://www.bazaar.example/s?k=tv",
+                PUBLIC_DNS,
+                (u, ms) -> new ShopPage.HttpReply(200, "", "", ""),
+                null);
+        SearchWatch wRecover = new SearchWatch("Find TV price", T0);
+        wRecover.recordShopPage(blockedFail);
+        assertNotNull("failed empty read blocks shop", wRecover.blockedShopReply("https://www.bazaar.example/s?k=tv2"));
+        wRecover.recordShopPage(recoveredPhone);
+        assertNull("subsequent phone-view success unblocks shop", wRecover.blockedShopReply("https://www.bazaar.example/s?k=tv3"));
+
+        // 4. The 600-char look-back stops at the previous card and never bleeds the previous card's price.
+        StringBuilder filler = new StringBuilder();
+        for (int i = 0; i < 45; i++) filler.append("<span>description word number ").append(i).append(" </span>");
+        ShopPage.Result twoCards = readHtml(searchUrl,
+                "<html><body>"
+                        + "<div class=\"card\"><a href=\"/item-a/p/itm1\">Vision Alpha</a><div>₹1,000</div></div>"
+                        + "<div class=\"card\"><a href=\"/item-b/p/itm2\">Vision Beta</a>" + filler + "<div>₹2,000</div></div>"
+                        + "</body></html>");
+        assertNull("card 2 does not steal card 1 price via look-back",
+                ShopPage.findUniqueSearchCard(twoCards, 1_000L, "Vision Beta"));
+        assertNotNull("card 1 still owns its own ₹1,000 price",
+                ShopPage.findUniqueSearchCard(twoCards, 1_000L, "Vision Alpha"));
+
+        ShopPage.Result articleBoundary = readHtml(searchUrl,
+                "<html><body>"
+                        + "<article>Unlinked Previous Card ₹1,500</article>"
+                        + "<article><a href=\"/item-c/p/itm3\">Vision Gamma</a>" + filler + "<div>₹3,000</div></article>"
+                        + "</body></html>");
+        assertNull("look-back stops at </article> boundary",
+                ShopPage.findUniqueSearchCard(articleBoundary, 1_500L, "Vision Gamma"));
+
+        ShopPage.Result priceBeforeLinkSameCard = readHtml(searchUrl,
+                "<html><body>"
+                        + "<article>Previous Card ₹1,500</article>"
+                        + "<article><div class=\"price\">₹2,500</div><a href=\"/item-d/p/itm4\">Vision Delta</a></article>"
+                        + "</body></html>");
+        assertNotNull("price legitimately before link inside same card still matched",
+                ShopPage.findUniqueSearchCard(priceBeforeLinkSameCard, 2_500L, "Vision Delta"));
+    }
 }
