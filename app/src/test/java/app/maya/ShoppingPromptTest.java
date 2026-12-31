@@ -15,6 +15,13 @@ public class ShoppingPromptTest {
         assertTrue(path, p.contains("phone model and storage"));
         assertTrue(path, p.contains("Colour only if it changes the price or they are buying"));
         assertTrue(path, p.contains("take ONE quick look first"));
+        assertTrue(path, p.contains("One question is one choice"));
+        assertTrue(path, p.contains("never hide a second choice"));
+        assertTrue(path, p.contains("size after men/women"));
+        assertTrue(path, p.contains("do not ask for a brand the user did not bring up"));
+        assertFalse(path, p.contains("One message, at most three"));
+        assertFalse(path, p.contains("combine them in one"));
+        assertFalse(path, p.contains("in the same message"));
         assertTrue(path, p.contains("A clear product: start at once"));
         assertTrue(path, p.contains("delivery PIN code"));
         assertFalse(path, p.contains("mix exchange, PIN or cards"));
@@ -71,14 +78,16 @@ public class ShoppingPromptTest {
         String sys = TestFiles.read("linux/system-prompt.md");
         assertTrue(sys.contains("Shopping: ask only the choices that change what they get or pay"));
         assertTrue(sys.contains("real options as above"));
+        assertTrue(sys.contains("one choice at a time with its own buttons"));
         assertTrue(sys.contains("at most three short questions"));
-        assertTrue(sys.contains("One question is one choice"));
-        assertTrue(sys.contains("never hide a second choice"));
-        assertTrue(sys.contains("size after men/women"));
-        assertTrue(sys.contains("do not ask for a brand the user did not bring up"));
-        assertFalse(sys.contains("combine them in one question"));
         assertFalse(sys.contains("don't ask for a quick look-up"));
         assertTrue(sys.contains(SearchWatch.REMINDER));
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("ask tool schema teaches one-choice-per-question rule",
+                tools.contains("One question is one choice")
+                        && tools.contains("size after men/women")
+                        && tools.contains("do not ask for a brand the user did not bring up"));
+        assertFalse("ask tool schema dropped old one-message rule", tools.contains("One message, at most three"));
         String browser = TestFiles.read("linux/browser-prompt.md");
         assertTrue(browser.contains("3 minutes"));
         assertFalse(browser.contains("After about 3 minutes or 2 shops"));
