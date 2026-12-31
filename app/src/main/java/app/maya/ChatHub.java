@@ -4633,11 +4633,6 @@ final class ChatHub {
         return w == null ? null : w.takeStorageHint();
     }
 
-    /** Handles {@code show_prices(items)} on this chat's search watch (any thread). */
-    String showPrices(String chat, JSONArray items) {
-        return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items);
-    }
-
     /** Handles variant-aware {@code show_prices(items, choice, other_variants)} (any thread). */
     String showPrices(String chat, JSONArray items, String choice, JSONArray otherVariants) {
         return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items, choice, otherVariants);
