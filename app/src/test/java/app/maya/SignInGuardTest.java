@@ -724,7 +724,7 @@ public class SignInGuardTest {
     }
 
     @Test
-    public void reviewPoint3MoneyNameWordEdgesStillMatchCompoundBrands() {
+    public void reviewPoint3MoneyNameWordEdgesStillMatchCompoundBrands() throws Exception {
         for (String name : new String[]{"foodbank.org", "payload.com", "axis.com", "purchase", "otherwise", "replay"}) {
             assertFalse("must not match ordinary name: " + name, Guard.moneyName(name));
         }
