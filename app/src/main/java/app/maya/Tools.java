@@ -2674,6 +2674,11 @@ final class Tools {
         }
         boolean mail = MailFlow.isMailto(url);
         if (!mail && !SearchWatch.site(url).isEmpty()) {
+            String site = SearchWatch.site(url);
+            String priceBlocked = ChatHub.get(svc).priceLookUpScreenBlock(
+                    McpServer.CALLER_CHAT.get(), ShopPage.shopDisplayName(url, site), url,
+                    background(), ShopPage.phoneScreenAllowedForRun(screenAllowKey()));
+            if (priceBlocked != null) return priceBlocked;
             String alreadyRead = ChatHub.get(svc).alreadyReadShopReply(McpServer.CALLER_CHAT.get(), url);
             if (alreadyRead != null) return alreadyRead;
             String askStorage = ChatHub.get(svc).takeStorageHint(McpServer.CALLER_CHAT.get());
@@ -6346,6 +6351,14 @@ final class Tools {
     private String openApp(String query) throws InterruptedException {
         String bgBlocked = backgroundScreenBlockMessage(query);
         if (bgBlocked != null) return bgBlocked;
+        String caller = McpServer.CALLER_CHAT.get();
+        ChatHub hub = ChatHub.get(svc);
+        java.util.Set<String> activeShops = hub.activeShopSites(caller);
+        if (ShopPage.isShopOrBrowserApp(query, "", query, false, activeShops)) {
+            String priceBlocked = hub.priceLookUpScreenBlock(caller, query, null,
+                    background(), ShopPage.phoneScreenAllowedForRun(screenAllowKey()));
+            if (priceBlocked != null) return priceBlocked;
+        }
         PackageManager pm = svc.getPackageManager();
         String q = query.trim().toLowerCase(Locale.ROOT);
         // Score every app: package name > exact label > label starts with query > label contains it.
@@ -6381,6 +6394,11 @@ final class Tools {
         }
         String best = top.get(0)[0];
         String bestLabel = top.get(0)[1];
+        if (ShopPage.isShopOrBrowserApp(query, best, bestLabel, Guard.browser(svc, best), activeShops)) {
+            String priceBlocked = hub.priceLookUpScreenBlock(caller, bestLabel, null,
+                    background(), ShopPage.phoneScreenAllowedForRun(screenAllowKey()));
+            if (priceBlocked != null) return priceBlocked;
+        }
         // Maya's own screens hold the safety settings: only the user opens them (unless they let agents in)
         if (best.equals(svc.getPackageName()) && !Prefs.agentsTapMaya(svc))
             return "BLOCKED: agents can't open Maya itself. Only the user uses Maya's screens.";
@@ -6962,6 +6980,8 @@ final class Tools {
         String bestScreen = "";
         String bestUrl = "";
         boolean opened = false;
+        final boolean controlWasActive = svc.controlActive();
+        final java.util.concurrent.atomic.AtomicInteger shopControlSeq = new java.util.concurrent.atomic.AtomicInteger();
         if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
         try {
             HandBack.begin();
@@ -6972,7 +6992,7 @@ final class Tools {
             LeaveSpeech.mayaNav();
             hub.noteMayaOpenedApp(caller, browserPkg);
             svc.collapseBubble();
-            svc.onToolActivity("open_url", false);
+            svc.beginShopBrowserControl(shopControlSeq);
             try {
                 HandBack.act();
                 if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
@@ -7067,6 +7087,7 @@ final class Tools {
             } finally {
                 HandBack.end();
                 if (ap != null) svc.runOnMain(() -> ap.questionWaits(false));
+                if (!controlWasActive) svc.endShopBrowserControl(shopControlSeq);
             }
         }
     }

@@ -1206,6 +1206,24 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         return control != null && control.active();
     }
 
+    /** Arms control for an internal shop-browser read and records its sequence token so finally can cleanly disarm it. */
+    void beginShopBrowserControl(final java.util.concurrent.atomic.AtomicInteger seqOut) {
+        main.post(() -> {
+            if (bubble != null) bubble.onToolActivity("open_url");
+            if (control != null) {
+                control.onActivity();
+                if (seqOut != null) seqOut.set(control.seq());
+            }
+        });
+    }
+
+    /** Disarms control after an internal shop-browser read if no newer screen tool took over since {@code seqOut}. */
+    void endShopBrowserControl(final java.util.concurrent.atomic.AtomicInteger seqOut) {
+        main.post(() -> {
+            if (control != null && !paused && seqOut != null) control.endIfSeq(seqOut.get());
+        });
+    }
+
     /** The control chip came or went (main thread): the notice for work off the screen goes or comes back. */
     void onControlChanged() {
         workNotice.update();

@@ -208,6 +208,7 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
+    private final String initialRequest;
     private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, backgroundOnly, shopLookUpKind, askStorage;
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped, nearLimitDelivered, aiSilent;
@@ -261,6 +262,7 @@ final class SearchWatch {
 
     SearchWatch(String request, long startMs, boolean shopLookUp) {
         this.start = startMs;
+        this.initialRequest = request == null ? "" : request.trim();
         String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
         this.keepLooking = saysKeepLooking(q);
         this.wantsAll = longSearch(q);
@@ -269,10 +271,11 @@ final class SearchWatch {
         this.skipEarly = MORE_SHOPS.matcher(q).find() || EXCHANGE.matcher(q).find()
                 || SCREENSHOT.matcher(q).find() || DELIVERY.matcher(q).find();
         this.shopLookUpKind = shopLookUp;
-        this.watch = shopLookUp || (!keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q)));
+        boolean shopQuery = ShopPage.looksLikeShopPriceQuery(q);
+        this.watch = shopLookUp || (!keepLooking && (isLookUp(q) || shopQuery) && !longSearch(q) && (!appAction(q) || mixedLookUp(q)));
         this.travel = travel(q);
         this.backgroundOnly = ShopPage.backgroundOnly(q);
-        this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !this.travel);
+        this.shop = shopLookUp || (watch && (SHOP.matcher(q).find() || shopQuery) && !this.travel);
         this.askStorage = !shopLookUp && !this.wantsAll && !this.keepLooking && needsStorageAsk(q);
         if (!q.isEmpty()) saidWords.add(q);
         if (saysAnyChoice(q, false)) saidAny = true;
@@ -531,14 +534,51 @@ final class SearchWatch {
         return TIME_NEARLY_UP;
     }
 
+    /** True when this job is a price look-up where unasked screen-opening of shop pages/apps is refused. */
+    synchronized boolean isPriceLookUp() {
+        return !basket && (shop || usedShopTools);
+    }
+
+    /** All shop sites read, failed, or blocked in this job (used to recognize shop apps in open_app). */
+    synchronized Set<String> knownShopSites() {
+        Set<String> out = new LinkedHashSet<>(found);
+        out.addAll(failedShops.keySet());
+        out.addAll(blockedDirectShops);
+        for (ShopPage.Result r : shopPages) if (r != null && !r.site.isEmpty()) out.add(r.site);
+        return out;
+    }
+
+    /**
+     * In a price look-up, refuses opening a shop's page or app on the phone's screen unless the user's own words
+     * asked to open, use, add to basket or buy, or the user tapped an answer allowing it.
+     * {@code userOwnWords} must come ONLY from the user's own prompt/notes (never page or incoming-message text).
+     */
+    synchronized String priceLookUpScreenBlock(String shopOrApp, String userOwnWords, boolean onHiddenDisplay,
+                                               boolean runAllowed, boolean shopOnceAllowed) {
+        if (userStopped || !isPriceLookUp()) return null;
+        String req = userOwnWords != null && !userOwnWords.trim().isEmpty() ? userOwnWords : initialRequest;
+        if (!ShopPage.priceLookUpScreenBlocked(true, req, onHiddenDisplay, runAllowed, shopOnceAllowed)) return null;
+        return ShopPage.priceLookUpScreenRefusal(shopOrApp);
+    }
+
     /**
      * True when the AI has produced no events or tool calls for {@link #AI_SILENCE_MS} of working time
-     * (excluding card waits) after reading pages or starting a search. Never triggers after user Stop.
+     * (excluding card waits) after reading or trying shop pages. Never triggers after user Stop.
      */
     synchronized boolean aiSilentDue(long now, long lastEventAt, java.util.function.LongUnaryOperator worked) {
-        if (!watch || !(shop || usedShopTools) || basket || answered || keepLooking || userStopped || wrapped) return false;
-        if (lastEventAt <= 0 || (shopPages.isEmpty() && !searching)) return false;
+        if (!(watch || usedShopTools) || !(shop || usedShopTools) || basket || answered || keepLooking || userStopped || wrapped) return false;
+        if (lastEventAt <= 0 || (shopPages.isEmpty() && failedShops.isEmpty() && !searching)) return false;
         return worked.applyAsLong(lastEventAt) >= AI_SILENCE_MS;
+    }
+
+    /**
+     * Shared watchSearch decision for silence wrap-up: fires at 90 s of working silence for all non-on-phone runs
+     * (including PC/LAN servers and runs where one shop succeeded and another timed out), never while held (card,
+     * pause, takeover, writing) and never after user Stop.
+     */
+    static boolean shouldSilenceWrap(boolean held, boolean onPhone, SearchWatch w, long now, long lastEventAt,
+                                     java.util.function.LongUnaryOperator worked) {
+        return !held && !onPhone && w != null && w.aiSilentDue(now, lastEventAt, worked);
     }
 
     synchronized void markAiSilent() {
@@ -555,25 +595,35 @@ final class SearchWatch {
         return false;
     }
 
-    /** True when the app can show prices or read page links directly without waiting for a halted/silent AI turn. */
+    /** True when the app can show prices, read page links, or honest failed-shop links directly without the AI. */
     synchronized boolean hasAppFallback() {
-        return !userStopped && !answered && (shop || usedShopTools) && (priceList != null || hasReadShopPages());
+        return !userStopped && !answered && (shop || usedShopTools)
+                && (priceList != null || hasReadShopPages() || !failedShops.isEmpty() || aiSilent);
     }
 
     /**
      * Builds the app-owned fallback price list directly from read shop pages (and any matching candidates from a
-     * refused show_prices) without the AI. Returns null if the user stopped the run.
+     * refused show_prices) without the AI, naming any shop that could not be read. Returns null if the user stopped.
      */
     synchronized String buildAppFallbackReply(String searchPageNote) {
         if (userStopped) return null;
+        List<ShopPage.ChoiceRow> failed = new ArrayList<>(failedShops.values());
         if (priceList != null && !priceListAttached) {
             priceListAttached = true;
             speakListOnLastReply = true;
             lastShortAnswer = "";
             answered = true;
-            return priceList.text;
+            if (failed.isEmpty()) return priceList.text;
+            StringBuilder sb = new StringBuilder(priceList.text);
+            List<ShopPage.ChoiceRow> extra = new ArrayList<>();
+            for (ShopPage.ChoiceRow row : failed) {
+                if (row != null && !found.contains(row.site)) extra.add(row);
+            }
+            ShopPage.appendUnreadableShops(sb, extra);
+            return sb.toString();
         }
-        String text = ShopPage.buildAppFallbackPrices(shopPages, checkedPages, String.join("\n", saidWords), proposedItems, searchPageNote);
+        String text = ShopPage.buildAppFallbackPrices(shopPages, checkedPages, String.join("\n", saidWords),
+                proposedItems, searchPageNote, failed);
         answered = true;
         priceListAttached = true;
         return text;

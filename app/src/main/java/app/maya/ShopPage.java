@@ -423,6 +423,80 @@ final class ShopPage {
                 + "offer the tap \"Open " + who + " on the phone\".";
     }
 
+    private static final Pattern NEGATED_SCREEN_INTENT = Pattern.compile(
+            "(?iu)\\b(?:do\\s+not|don['\u2019]?t|never|without|no\\s+need\\s+to)\\s+"
+                    + "(?:open(?:ing)?|launch(?:ing)?|us(?:e|ing)|add(?:ing)?(?:\\s+[^,.!?\\n]{0,25})?\\s+to\\s+(?:my\\s+|the\\s+)?(?:cart|bag|basket|wishlist)|"
+                    + "buy(?:ing)?|purchas(?:e|ing)|order(?:ing)?|pay(?:ing)?|check(?:ing)?\\s*out|sign(?:ing)?[\\s-]*in|log(?:ging)?[\\s-]*in)\\b");
+    private static final Pattern LOOKUP_BUY_PHRASE = Pattern.compile(
+            "(?iu)\\b(?:where\\s+to\\s+buy|which(?:\\s+[\\p{L}']+){0,6}\\s+buy|price(?:s)?\\s+to\\s+buy|"
+                    + "how\\s+much(?:\\s+\\p{L}+){0,3}\\s+to\\s+buy|should\\s+i\\s+buy|best\\s+place\\s+to\\s+buy)\\b");
+    private static final Pattern USER_SCREEN_INTENT = Pattern.compile(
+            "(?iu)\\b(?:open|launch|go\\s+to|show\\s+me\\s+(?:it\\s+)?(?:in|on)|"
+                    + "use\\s+(?:the\\s+)?(?:[\\p{L}0-9]+\\s+){0,2}(?:app|browser|phone)|"
+                    + "in\\s+(?:the\\s+)?(?:[\\p{L}0-9]+\\s+){0,2}app\\b|"
+                    + "in\\s+(?:chrome|browser|my\\s+browser)|on\\s+(?:the\\s+|my\\s+)?phone|"
+                    + "(?:add|put)\\s+[^.!?\\n]{0,50}\\b(?:to|in|into)\\s+(?:my\\s+|the\\s+)?(?:cart|bag|basket|wishlist)|"
+                    + "buy|buying|purchase|purchasing|order|ordering|checkout|check\\s+out|pay|paying|"
+                    + "my\\s+(?:[\\p{L}]+\\s+){0,2}(?:orders?|cart|bag|basket|wishlist|account|returns?|refunds?)|"
+                    + "(?:track|cancel|return|check)\\s+(?:my\\s+)?(?:[\\p{L}]+\\s+){0,2}(?:orders?|deliver(?:y|ies)|packages?|shipments?|refunds?)|"
+                    + "sign\\s*in|log\\s*in|screenshot)\\b");
+    private static final Pattern SHOP_NAME_WORD = Pattern.compile(
+            "(?iu)\\b(?:amazon|flipkart|myntra|ajio|meesho|nykaa|croma|tatacliq|tata\\s+cliq|jiomart|snapdeal|"
+                    + "shopkart|reliance\\s+digital|blinkit|zepto|bigbasket|decathlon|ebay|walmart|target|best\\s*buy|etsy)\\b");
+    private static final Pattern SHOP_APP_HINT = Pattern.compile(
+            "(?iu)\\b(?:amazon|flipkart|myntra|ajio|meesho|nykaa|croma|tatacliq|jiomart|snapdeal|shopkart|"
+                    + "reliancedigital|reliance\\s+digital|blinkit|zepto|bigbasket|decathlon|ebay|walmart|target|"
+                    + "bestbuy|best\\s*buy|etsy|shopify|chrome|firefox|opera|brave|edge|samsung\\s+internet|browser)\\b");
+
+    /** True only when the user's own words ask to open, use an app, add to basket/cart, buy, or do an account/order task. */
+    static boolean userAsksPhoneScreen(String userRequest) {
+        if (userRequest == null || userRequest.trim().isEmpty()) return false;
+        String s = NEGATED_SCREEN_INTENT.matcher(userRequest).replaceAll(" ");
+        s = LOOKUP_BUY_PHRASE.matcher(s).replaceAll(" ");
+        return USER_SCREEN_INTENT.matcher(s).find();
+    }
+
+    /** True when the user's request names shop(s) as a product look-up (e.g. "T-shirt on Flipkart and Myntra"). */
+    static boolean looksLikeShopPriceQuery(String userRequest) {
+        if (userRequest == null || userRequest.trim().isEmpty()) return false;
+        if (userAsksPhoneScreen(userRequest)) return false;
+        return SHOP_NAME_WORD.matcher(userRequest).find();
+    }
+
+    /** True when an app query/package/label refers to a phone browser or a shop app (including any shop in this job). */
+    static boolean isShopOrBrowserApp(String query, String pkg, String label, boolean isBrowser, Set<String> knownShopSites) {
+        if (isBrowser) return true;
+        String combined = (nn(query) + " " + nn(pkg) + " " + nn(label)).toLowerCase(Locale.ROOT);
+        if (SHOP_APP_HINT.matcher(combined).find()) return true;
+        if (knownShopSites != null) {
+            for (String site : knownShopSites) {
+                if (site == null || site.isEmpty()) continue;
+                int dot = site.indexOf('.');
+                String stem = (dot > 0 ? site.substring(0, dot) : site).toLowerCase(Locale.ROOT);
+                if (stem.length() >= 3 && combined.contains(stem)) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * In a price look-up, opening a shop's page or app on the phone's screen is refused unless the user's own words
+     * ask to open, use, add to basket or buy, or the user tapped an answer that says to open it.
+     */
+    static boolean priceLookUpScreenBlocked(boolean isPriceLookUp, String userRequest, boolean onHiddenDisplay,
+                                            boolean runAllowed, boolean shopOnceAllowed) {
+        if (!isPriceLookUp || onHiddenDisplay || runAllowed || shopOnceAllowed) return false;
+        return !userAsksPhoneScreen(userRequest);
+    }
+
+    /** One-line refusal when a price look-up tries to open a shop page or app on the phone's screen unasked. */
+    static String priceLookUpScreenRefusal(String shopOrApp) {
+        String who = shopOrApp != null && !shopOrApp.trim().isEmpty() ? cleanLabel(shopOrApp, 40) : "this shop";
+        return "BLOCKED by Maya: do not open " + who + " on the phone screen in a price look-up; finish now with "
+                + "show_prices from the pages read, say what could not be confirmed (for example the size), and for "
+                + "any shop that could not be read you may offer \"Open " + who + " on the phone\".";
+    }
+
     private static final Pattern PERCENT_HEX = Pattern.compile("%[0-9a-fA-F]{2}");
 
     /** Decodes percent-encoding up to 3 times until stable; returns null on broken escapes or if still encoded after 3 rounds. */
@@ -2566,7 +2640,7 @@ final class ShopPage {
             "online", "india", "today", "now", "under", "below", "above", "around", "within", "between", "what", "which"));
 
     private static final Pattern EDITION_WORD = Pattern.compile(
-            "(?iu)(?<![\\p{L}\\d])(fe|pro|plus|max|ultra|mini|lite|se|air)(?![\\p{L}\\d])");
+            "(?iu)(?<![\\p{L}\\d])(fe|pro|plus|max|ultra(?!\\s+(?:hd|wide|thin|slim|light|fast|soft|clear|quiet))|mini|lite|se|air(?!\\s+(?:conditioner|cooler|fryer|purifier|freshener)))(?![\\p{L}\\d])");
     private static final Pattern EDITION_PLUS_MODEL = Pattern.compile(
             "(?iu)(?<![\\p{L}\\d])([\\p{L}]+\\d+[\\p{L}]*|\\d+)\\s*\\+(?=$|[\\s,;/()\\-])");
     private static final Pattern ACCESSORY_WORD = Pattern.compile(
@@ -2597,9 +2671,16 @@ final class ShopPage {
      */
     static String buildAppFallbackPrices(List<Result> shopPages, Map<String, Result> checkedPages,
                                          String userWords, JSONArray proposedItems, String searchPageNote) {
+        return buildAppFallbackPrices(shopPages, checkedPages, userWords, proposedItems, searchPageNote, Collections.emptyList());
+    }
+
+    static String buildAppFallbackPrices(List<Result> shopPages, Map<String, Result> checkedPages,
+                                         String userWords, JSONArray proposedItems, String searchPageNote,
+                                         List<ChoiceRow> failedShops) {
         String uncheckedNote = searchPageNote == null || searchPageNote.trim().isEmpty() ? SEARCH_PAGE_NOTE : searchPageNote.trim();
         List<Result> okPages = new ArrayList<>();
         Map<String, Result> readMap = new LinkedHashMap<>();
+        Set<String> okSites = new LinkedHashSet<>();
         if (shopPages != null) {
             for (Result p : shopPages) {
                 if (p == null || !p.ok) continue;
@@ -2607,9 +2688,37 @@ final class ShopPage {
                 String k1 = canonicalShopUrl(p.url), k2 = canonicalShopUrl(p.finalUrl);
                 if (!k1.isEmpty()) readMap.put(k1, p);
                 if (!k2.isEmpty()) readMap.put(k2, p);
+                String s = !p.site.isEmpty() ? p.site : SearchWatch.site(!k2.isEmpty() ? k2 : k1);
+                if (!s.isEmpty()) okSites.add(s);
             }
         }
-        if (okPages.isEmpty()) return fallbackLine(shopPages);
+        List<ChoiceRow> unreadable = new ArrayList<>();
+        Set<String> seenFailed = new LinkedHashSet<>();
+        if (failedShops != null) {
+            for (ChoiceRow row : failedShops) {
+                if (row == null) continue;
+                String site = !row.site.isEmpty() ? row.site : SearchWatch.site(row.url);
+                if (!site.isEmpty() && okSites.contains(site)) continue;
+                String key = !site.isEmpty() ? site : row.shop.toLowerCase(Locale.ROOT);
+                if (seenFailed.add(key)) unreadable.add(row);
+            }
+        }
+        if (okPages.isEmpty()) {
+            if (unreadable.isEmpty()) return fallbackLine(shopPages);
+            StringBuilder sb = new StringBuilder(unreadable.size() == 1
+                    ? "Could not read the shop page. Open to check:"
+                    : "Could not read the shop pages. Open to check:");
+            for (int i = 0; i < unreadable.size() && i < MAX_FALLBACK_ITEMS; i++) {
+                ChoiceRow r = unreadable.get(i);
+                String u = canonicalShopUrl(r.url);
+                sb.append("\nL").append(i + 1).append("  ");
+                if (!u.isEmpty()) sb.append("[").append(r.shop).append("](").append(u).append(")");
+                else sb.append(r.shop);
+                sb.append(" — could not be read");
+                if (!r.reason.isEmpty()) sb.append(" (").append(r.reason).append(')');
+            }
+            return sb.toString();
+        }
 
         // Extract product-only query tokens and variant/audience/edition/accessory constraints from request + card answers.
         String req = userWords == null ? "" : userWords;
@@ -2735,6 +2844,7 @@ final class ShopPage {
                 if (!o.name.isEmpty()) sb.append(", ").append(o.name);
                 if (o.uncheckedSearchPage) sb.append(", ").append(uncheckedNote);
             }
+            appendUnreadableShops(sb, unreadable);
             return sb.toString();
         }
 
@@ -2768,7 +2878,23 @@ final class ShopPage {
             sb.append("L").append(i + 1).append("  [").append(shop).append("](").append(u).append(") — ")
                     .append(PAGE_NOT_CONFIRMED_NOTE);
         }
+        appendUnreadableShops(sb, unreadable);
         return sb.toString();
+    }
+
+    static void appendUnreadableShops(StringBuilder sb, List<ChoiceRow> unreadable) {
+        if (unreadable == null || unreadable.isEmpty()) return;
+        if (sb.length() > 0) sb.append('\n');
+        sb.append("Could not read ");
+        for (int i = 0; i < unreadable.size(); i++) {
+            ChoiceRow r = unreadable.get(i);
+            if (i > 0) sb.append(", ");
+            String u = canonicalShopUrl(r.url);
+            if (!u.isEmpty()) sb.append("[").append(r.shop).append("](").append(u).append(")");
+            else sb.append(r.shop);
+            if (!r.reason.isEmpty()) sb.append(" (").append(r.reason).append(')');
+        }
+        sb.append('.');
     }
 
     private static boolean isPageOutOfStock(Result r) {
@@ -3157,7 +3283,7 @@ final class ShopPage {
                         uncheckedSearchPage = true;
                     } else {
                         Result pdp = findCheckedOrReadProductPage(card.url, readPages, checkedPages);
-                        CheckedProduct checked = inspectCheckedProductPage(pdp, card.url, price, variant, choice);
+                        CheckedProduct checked = inspectCheckedProductPage(pdp, card.url, price, name, variant, choice);
                         String itemDesc = (!name.isEmpty() ? name : shop) + " (" + shop + ")";
                         if (checked.status == CheckStatus.OUT_OF_STOCK) {
                             droppedOos.add(itemDesc);
@@ -3470,21 +3596,35 @@ final class ShopPage {
 
     /** Inspects a fetched product page against a search-page candidate row's price and chosen variant. */
     static CheckedProduct inspectCheckedProductPage(Result pdp, String cardUrl, long rowPrice, String rowVariant, String choice) {
+        return inspectCheckedProductPage(pdp, cardUrl, rowPrice, "", rowVariant, choice);
+    }
+
+    static CheckedProduct inspectCheckedProductPage(Result pdp, String cardUrl, long rowPrice, String rowName, String rowVariant, String choice) {
         if (pdp == null || !pdp.ok || pdp.plainText.isEmpty()) return new CheckedProduct(CheckStatus.UNCHECKED, cardUrl, 0L, "");
         String targetUrl = !cardUrl.isEmpty() ? cardUrl : (!canonicalShopUrl(pdp.url).isEmpty() ? canonicalShopUrl(pdp.url) : pdp.url);
         List<PageVariant> pv = pageVariants(pdp);
-        boolean checkVariant = !"any".equals(choice) && rowVariant != null && !rowVariant.trim().isEmpty();
-        if (checkVariant && isVariantMismatch(pdp, pv, rowVariant)) {
+        String nameStr = nn(rowName).trim(), varStr = nn(rowVariant).trim();
+        boolean checkVariant = !"any".equals(choice) && (!varStr.isEmpty() || !extractNormalizedUnits(nameStr).isEmpty());
+        String effectiveVariant = !varStr.isEmpty() ? varStr : nameStr;
+        if (isVariantMismatch(pdp, pv, nameStr, varStr, checkVariant)) {
             return new CheckedProduct(CheckStatus.VARIANT_MISMATCH, targetUrl, 0L, "");
         }
 
         // 1. Structured JSON-LD variants (price + stock).
+        String pdpTop = pdpTopText(pdp, pv);
         if (!pv.isEmpty()) {
-            List<PageVariant> matching = new ArrayList<>();
+            List<PageVariant> nonConflicting = new ArrayList<>();
+            List<PageVariant> confirming = new ArrayList<>();
             if (checkVariant) {
-                for (PageVariant v : pv) if (variantLabelCompatible(v.label, rowVariant)) matching.add(v);
+                for (PageVariant v : pv) {
+                    String full = pv.size() == 1 ? pdpTop : (v.label + " " + pdp.title);
+                    if (!variantLabelConflicts(v.label, effectiveVariant)) {
+                        nonConflicting.add(v);
+                        if (pdpConfirmsVariant(full, effectiveVariant)) confirming.add(v);
+                    }
+                }
             }
-            List<PageVariant> pool = !matching.isEmpty() ? matching : pv;
+            List<PageVariant> pool = !confirming.isEmpty() ? confirming : (!nonConflicting.isEmpty() ? nonConflicting : pv);
             List<PageVariant> inStock = new ArrayList<>();
             int outCount = 0;
             for (PageVariant v : pool) {
@@ -3501,6 +3641,11 @@ final class ShopPage {
                 if (!hasExplicitInStock && isTopOutOfStock(pdp.plainText)) {
                     return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
                 }
+                if (checkVariant && !pdpConfirmsVariant(pdpTop, effectiveVariant)) {
+                    // Product page has no conflict and is in stock, but simply does not state the asked variant:
+                    // keep the row marked as unchecked rather than dropping it or marking it confirmed.
+                    return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+                }
                 for (PageVariant v : inStock) {
                     if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, v.amount, formatPriceLabel(v.amount, v.price), cleanLabel(v.label, 60));
                 }
@@ -3515,12 +3660,99 @@ final class ShopPage {
 
         // 2. No JSON-LD offers: check top-of-page buy-box availability first, then explicitly marked product price.
         if (isTopOutOfStock(pdp.plainText)) return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
+        if (checkVariant && !pdpConfirmsVariant(pdpTop, effectiveVariant)) {
+            return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+        }
         if (pdp.markedPrice > 0) {
             String lbl = !pdp.markedPriceLabel.isEmpty() ? pdp.markedPriceLabel : formatPriceLabel(pdp.markedPrice, "");
             if (pdp.markedPrice == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, pdp.markedPrice, lbl);
             return new CheckedProduct(CheckStatus.PRICE_CHANGED, targetUrl, pdp.markedPrice, lbl);
         }
         return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+    }
+
+    private static final Pattern LANG_WORD = Pattern.compile(
+            "(?iu)\\b(english|hindi|marathi|assamese|tamil|telugu|bengali|gujarati|kannada|malayalam|punjabi|urdu|"
+                    + "odia|sanskrit|spanish|french|german|japanese|chinese|korean|italian|portuguese|russian|arabic)\\b");
+    private static final Pattern BINDING_WORD = Pattern.compile(
+            "(?iu)\\b(paperback|hardcover|hardbound|kindle|e-?book|audiobook|board\\s+book|spiral)\\b");
+    private static final Pattern COLOUR_WORD = Pattern.compile(
+            "(?iu)\\b(black|white|blue|red|green|yellow|pink|purple|violet|orange|gr[ae]y|silver|gold|brown|beige|"
+                    + "maroon|navy|cyan|teal|mint|titanium|graphite|cream|ivory|olive|coral|peach|lavender|indigo|"
+                    + "bronze|copper|rose|crimson|burgundy|khaki|turquoise|magenta)\\b");
+
+    private static Set<String> extractLanguages(String text) {
+        Set<String> out = new LinkedHashSet<>();
+        if (text == null || text.isEmpty()) return out;
+        Matcher m = LANG_WORD.matcher(text);
+        while (m.find()) out.add(m.group(1).toLowerCase(Locale.ROOT));
+        return out;
+    }
+
+    private static Set<String> extractBindings(String text) {
+        Set<String> out = new LinkedHashSet<>();
+        if (text == null || text.isEmpty()) return out;
+        Matcher m = BINDING_WORD.matcher(text);
+        while (m.find()) {
+            String b = m.group(1).toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+            if ("hardbound".equals(b)) b = "hardcover";
+            else if ("e-book".equals(b)) b = "ebook";
+            out.add(b);
+        }
+        return out;
+    }
+
+    private static Set<String> extractColours(String text) {
+        Set<String> out = new LinkedHashSet<>();
+        if (text == null || text.isEmpty()) return out;
+        Matcher m = COLOUR_WORD.matcher(text);
+        while (m.find()) {
+            String c = m.group(1).toLowerCase(Locale.ROOT);
+            if ("gray".equals(c)) c = "grey";
+            out.add(c);
+        }
+        return out;
+    }
+
+    private static Set<String> extractVariantApparelSizes(String text) {
+        Set<String> out = new LinkedHashSet<>();
+        if (text == null || text.isEmpty()) return out;
+        Matcher m = STANDALONE_APPAREL_SIZE.matcher(text);
+        while (m.find()) out.add(m.group(1).toLowerCase(Locale.ROOT));
+        return out;
+    }
+
+    private static boolean setsOverlap(Set<String> a, Set<String> b) {
+        for (String x : a) if (b.contains(x)) return true;
+        return false;
+    }
+
+    private static String pdpTitleAndJsonLd(Result pdp, List<PageVariant> pv) {
+        StringBuilder sb = new StringBuilder();
+        if (!pdp.title.isEmpty()) sb.append(pdp.title).append('\n');
+        for (PageVariant v : pv) if (!v.label.isEmpty()) sb.append(v.label).append('\n');
+        if (sb.length() == 0) sb.append(firstCleanLine(pdp.plainText));
+        return sb.toString();
+    }
+
+    private static String pdpTopText(Result pdp, List<PageVariant> pv) {
+        StringBuilder sb = new StringBuilder();
+        if (!pdp.title.isEmpty()) sb.append(pdp.title).append('\n');
+        for (PageVariant v : pv) if (!v.label.isEmpty()) sb.append(v.label).append('\n');
+        if (pdp.plainText != null && !pdp.plainText.isEmpty()) {
+            String[] lines = pdp.plainText.split("\\r?\\n");
+            int kept = 0, chars = 0;
+            for (String raw : lines) {
+                String line = raw.trim();
+                if (line.isEmpty() || line.startsWith("JSON-LD:")) continue;
+                if (LOW_PRIORITY_SECTION.matcher(line).find() || line.toLowerCase(Locale.ROOT).startsWith("loading recommendations")) break;
+                sb.append(line).append('\n');
+                kept++;
+                chars += line.length();
+                if (kept >= 12 || chars >= 700) break;
+            }
+        }
+        return sb.toString();
     }
 
     private static boolean isTopOutOfStock(String plainText) {
@@ -3537,73 +3769,131 @@ final class ShopPage {
         return false;
     }
 
-    private static boolean isVariantMismatch(Result pdp, List<PageVariant> pv, String rowVariant) {
-        if (rowVariant == null || rowVariant.trim().isEmpty()) return false;
-        StringBuilder head = new StringBuilder();
-        if (!pdp.title.isEmpty()) head.append(pdp.title).append('\n');
-        for (PageVariant v : pv) head.append(v.label).append('\n');
-        String headText = head.toString();
-
-        // 1. Explicit unit+value conflicts (e.g. 256 GB vs 128 GB, 55 inch vs 43 inch, UK 9 vs UK 8, 5 star vs 3 star).
-        Map<String, Set<String>> wantUnits = extractUnitValues(rowVariant);
-        Map<String, Set<String>> pageUnits = extractUnitValues(headText);
-        for (Map.Entry<String, Set<String>> e : wantUnits.entrySet()) {
-            Set<String> onPage = pageUnits.get(e.getKey());
-            if (onPage != null && !onPage.isEmpty()) {
-                boolean anyMatch = false;
-                for (String wv : e.getValue()) if (onPage.contains(wv)) { anyMatch = true; break; }
-                if (!anyMatch) return true;
+    private static boolean isVariantMismatch(Result pdp, List<PageVariant> pv, String rowName, String rowVariant, boolean checkVariant) {
+        String askedFull = (nn(rowName) + " " + nn(rowVariant)).trim();
+        // 1. Edition conflict (e.g. Galaxy S25 FE or S25 Ultra when asked is Galaxy S25 256 GB).
+        if (!askedFull.isEmpty()) {
+            Set<String> wantEditions = extractEditionWords(askedFull);
+            Set<String> pageEditions = extractEditionWords(pdpTitleAndJsonLd(pdp, pv));
+            for (String ed : pageEditions) {
+                if (!wantEditions.contains(ed)) return true;
+            }
+            if (!wantEditions.isEmpty() && !pageEditions.isEmpty() && !setsOverlap(wantEditions, pageEditions)) {
+                return true;
             }
         }
-
-        // 2. Audience conflict (men / women / kids) when present on both sides.
-        String wantAud = audienceOf(rowVariant), pageAud = audienceOf(headText);
-        if (!wantAud.isEmpty() && !pageAud.isEmpty() && !wantAud.equals(pageAud)) return true;
-
-        // 3. Multi-variant JSON-LD (or explicit single-variant label when no unit matched in title).
-        if (!pv.isEmpty()) {
-            boolean anyUnitMatchedInHead = false;
-            for (Map.Entry<String, Set<String>> e : wantUnits.entrySet()) {
-                Set<String> onPage = pageUnits.get(e.getKey());
-                if (onPage != null) for (String wv : e.getValue()) if (onPage.contains(wv)) { anyUnitMatchedInHead = true; break; }
-            }
-            if (pv.size() >= 2 || !anyUnitMatchedInHead) {
-                boolean anyHasLabel = false, anyCompatible = false;
-                for (PageVariant v : pv) {
-                    if (!v.label.isEmpty()) {
-                        anyHasLabel = true;
-                        String fullLabel = pv.size() == 1 && !pdp.title.isEmpty() ? pdp.title + " " + v.label : v.label;
-                        if (variantLabelCompatible(fullLabel, rowVariant)) { anyCompatible = true; break; }
-                    }
+        if (!checkVariant) return false;
+        String effectiveVariant = !nn(rowVariant).trim().isEmpty() ? rowVariant.trim() : nn(rowName).trim();
+        if (effectiveVariant.isEmpty()) return false;
+        String pdpTop = pdpTopText(pdp, pv);
+        if (variantTextConflicts(pdpTop, effectiveVariant, !nn(rowVariant).trim().isEmpty())) return true;
+        // 2. Multi-variant JSON-LD: mismatch only when EVERY structured variant conflicts with the asked variant.
+        if (pv.size() >= 2) {
+            boolean anyHasLabel = false, anyNonConflicting = false;
+            for (PageVariant v : pv) {
+                if (!v.label.isEmpty()) {
+                    anyHasLabel = true;
+                    if (!variantLabelConflicts(v.label, effectiveVariant)) { anyNonConflicting = true; break; }
                 }
-                if (anyHasLabel && !anyCompatible) return true;
             }
+            if (anyHasLabel && !anyNonConflicting) return true;
         }
         return false;
     }
 
-    private static boolean variantLabelCompatible(String label, String rowVariant) {
-        Set<String> nl = numbersOf(label), nv = numbersOf(rowVariant);
-        if (!nv.isEmpty() && !nl.isEmpty()) {
-            if (!nl.containsAll(nv) && !nv.containsAll(nl)) return false;
-        }
-        Map<String, Set<String>> wantUnits = extractUnitValues(rowVariant);
-        Map<String, Set<String>> labelUnits = extractUnitValues(label);
+    /** True only when {@code pageText} explicitly states a value that conflicts with {@code askedVariant}. */
+    private static boolean variantTextConflicts(String pageText, String askedVariant, boolean checkNonUnitAttrs) {
+        // Storage / size / weight / volume / unit conflicts (ignoring RAM GB as storage).
+        Map<String, Set<String>> wantUnits = extractNormalizedUnits(askedVariant);
+        Map<String, Set<String>> pageUnits = extractNormalizedUnits(pageText);
         for (Map.Entry<String, Set<String>> e : wantUnits.entrySet()) {
-            Set<String> onLbl = labelUnits.get(e.getKey());
-            if (onLbl != null && !onLbl.isEmpty()) {
-                boolean match = false;
-                for (String wv : e.getValue()) if (onLbl.contains(wv)) { match = true; break; }
-                if (!match) return false;
+            Set<String> onPage = pageUnits.get(e.getKey());
+            if (onPage != null && !onPage.isEmpty() && !setsOverlap(e.getValue(), onPage)) return true;
+        }
+        if (!checkNonUnitAttrs) return false;
+
+        // Audience conflict (men / women / kids).
+        String wantAud = audienceOf(askedVariant), pageAud = audienceOf(pageText);
+        if (!wantAud.isEmpty() && !pageAud.isEmpty() && !wantAud.equals(pageAud)) return true;
+
+        // Language conflict (e.g. Hindi vs English).
+        Set<String> wantLangs = extractLanguages(askedVariant), pageLangs = extractLanguages(pageText);
+        if (!wantLangs.isEmpty() && !pageLangs.isEmpty() && !setsOverlap(wantLangs, pageLangs)) return true;
+
+        // Binding / format conflict (e.g. Hardcover vs Paperback).
+        Set<String> wantBind = extractBindings(askedVariant), pageBind = extractBindings(pageText);
+        if (!wantBind.isEmpty() && !pageBind.isEmpty() && !setsOverlap(wantBind, pageBind)) return true;
+
+        // Colour conflict (only when both sides explicitly state colour).
+        Set<String> wantCol = extractColours(askedVariant), pageCol = extractColours(pageText);
+        if (!wantCol.isEmpty() && !pageCol.isEmpty() && !setsOverlap(wantCol, pageCol)) return true;
+
+        // Apparel size conflict (e.g. XL vs M).
+        Set<String> wantSz = extractVariantApparelSizes(askedVariant), pageSz = extractVariantApparelSizes(pageText);
+        if (!wantSz.isEmpty() && !pageSz.isEmpty() && !setsOverlap(wantSz, pageSz)) return true;
+
+        return false;
+    }
+
+    private static boolean variantLabelConflicts(String label, String rowVariant) {
+        if (label == null || label.trim().isEmpty() || rowVariant == null || rowVariant.trim().isEmpty()) return false;
+        if (variantTextConflicts(label, rowVariant, true)) return true;
+        Set<String> wantEd = extractEditionWords(rowVariant), lblEd = extractEditionWords(label);
+        for (String ed : lblEd) if (!wantEd.isEmpty() && !wantEd.contains(ed)) return true;
+        Map<String, Set<String>> wantUnits = extractNormalizedUnits(rowVariant);
+        Map<String, Set<String>> lblUnits = extractNormalizedUnits(label);
+        if (wantUnits.isEmpty() && lblUnits.isEmpty()) {
+            Set<String> nl = numbersOf(label), nv = numbersOf(rowVariant);
+            if (!nv.isEmpty() && !nl.isEmpty() && !nl.containsAll(nv) && !nv.containsAll(nl)) return true;
+        }
+        return false;
+    }
+
+    /** True when the PDP top text explicitly confirms every asked attribute in {@code askedVariant}. */
+    private static boolean pdpConfirmsVariant(String pdpTop, String askedVariant) {
+        if (askedVariant == null || askedVariant.trim().isEmpty()) return true;
+        if (pdpTop == null || pdpTop.trim().isEmpty()) return false;
+        boolean checkedTyped = false;
+
+        Map<String, Set<String>> wantUnits = extractNormalizedUnits(askedVariant);
+        if (!wantUnits.isEmpty()) {
+            checkedTyped = true;
+            Map<String, Set<String>> pageUnits = extractNormalizedUnits(pdpTop);
+            for (Map.Entry<String, Set<String>> e : wantUnits.entrySet()) {
+                Set<String> onPage = pageUnits.get(e.getKey());
+                if (onPage == null || !setsOverlap(e.getValue(), onPage)) return false;
             }
         }
-        String wantAud = audienceOf(rowVariant), lblAud = audienceOf(label);
-        if (!wantAud.isEmpty() && !lblAud.isEmpty() && !wantAud.equals(lblAud)) return false;
-        if (nv.isEmpty() && nl.isEmpty()) {
-            Set<String> wl = wordsOf(label), wv = wordsOf(rowVariant);
-            if (!wl.isEmpty() && !wv.isEmpty() && !wl.containsAll(wv) && !wv.containsAll(wl)) return false;
+        String wantAud = audienceOf(askedVariant);
+        if (!wantAud.isEmpty()) {
+            checkedTyped = true;
+            if (!wantAud.equals(audienceOf(pdpTop))) return false;
         }
-        return true;
+        Set<String> wantLangs = extractLanguages(askedVariant);
+        if (!wantLangs.isEmpty()) {
+            checkedTyped = true;
+            if (!setsOverlap(wantLangs, extractLanguages(pdpTop))) return false;
+        }
+        Set<String> wantBind = extractBindings(askedVariant);
+        if (!wantBind.isEmpty()) {
+            checkedTyped = true;
+            if (!setsOverlap(wantBind, extractBindings(pdpTop))) return false;
+        }
+        Set<String> wantCol = extractColours(askedVariant);
+        if (!wantCol.isEmpty()) {
+            checkedTyped = true;
+            if (!setsOverlap(wantCol, extractColours(pdpTop))) return false;
+        }
+        Set<String> wantSz = extractVariantApparelSizes(askedVariant);
+        if (!wantSz.isEmpty()) {
+            checkedTyped = true;
+            if (!setsOverlap(wantSz, extractVariantApparelSizes(pdpTop))) return false;
+        }
+        if (checkedTyped) return true;
+
+        // Untyped variant label (e.g. "Classic", "Everyday"): confirm only if its words appear on the PDP.
+        Set<String> wv = wordsOf(askedVariant), wp = wordsOf(pdpTop);
+        return !wv.isEmpty() && wp.containsAll(wv);
     }
 
     private static Map<String, Set<String>> extractUnitValues(String text) {
@@ -3730,7 +4020,11 @@ final class ShopPage {
         for (PageVariant v : pv) if (v.amount == price && !v.label.isEmpty()) {
             if (first == null) first = v;
             Set<String> nl = numbersOf(v.label), nv = numbersOf(variant);
-            if (!nl.isEmpty() || !nv.isEmpty() ? nl.containsAll(nv) || nv.containsAll(nl) : wordsOf(v.label).containsAll(wordsOf(variant)) || wordsOf(variant).containsAll(wordsOf(v.label))) return null;
+            if (!nl.isEmpty() || !nv.isEmpty()) {
+                if (nl.containsAll(nv) || nv.containsAll(nl)) return null;
+            } else if (!variantLabelConflicts(v.label, variant)) {
+                return null;
+            }
         }
         if (first == null) return null;
         String safeLbl = cleanLabel(first.label, 60);

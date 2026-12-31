@@ -26,6 +26,7 @@ final class ControlIndicator {
     private final MayaService svc;
     private boolean active;
     private long lastActivity;
+    private int activitySeq;
     /** The step the agent is on now, shown in the status-bar chip while one of Maya's own screens isn't in front. */
     private String step;
 
@@ -45,6 +46,7 @@ final class ControlIndicator {
     /** A phone tool is being used (main thread). */
     void onActivity() {
         lastActivity = SystemClock.elapsedRealtime();
+        activitySeq++;
         if (active) return;
         active = true;
         Bubble b = svc.bubble();
@@ -53,6 +55,14 @@ final class ControlIndicator {
         svc.onControlChanged();
         svc.autoPauser().start(); // the user taking the phone back pauses it
         svc.mainHandler().postDelayed(tick, TICK_MS);
+    }
+
+    int seq() {
+        return activitySeq;
+    }
+
+    void endIfSeq(int expectedSeq) {
+        if (active && expectedSeq > 0 && activitySeq == expectedSeq) end();
     }
 
     private final Runnable tick = new Runnable() {

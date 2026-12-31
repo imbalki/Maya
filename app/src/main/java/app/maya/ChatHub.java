@@ -4586,6 +4586,46 @@ final class ChatHub {
         return w == null ? null : w.alreadyReadShopReply(urlOrSite);
     }
 
+    /**
+     * In a price look-up, refuses opening a shop page or app on the phone screen unless the user's own words
+     * (never page/message text) or a tapped card/button allow it.
+     */
+    String priceLookUpScreenBlock(String chat, String shopOrApp, String urlOrSite, boolean onHiddenDisplay,
+                                  boolean runAllowed) {
+        Sessions.Session s = byId(chat);
+        SearchWatch w = activeSearch(s, chat, McpServer.CALLER_RUN.get());
+        if (w == null) return null;
+        String site = urlOrSite == null ? "" : SearchWatch.site(urlOrSite);
+        boolean shopOnce = s != null && s.shopBrowserOnceSite != null && !s.shopBrowserOnceSite.isEmpty()
+                && (site.isEmpty() || site.equals(s.shopBrowserOnceSite));
+        String own = ownUserRequest(s);
+        return w.priceLookUpScreenBlock(shopOrApp, own, onHiddenDisplay, runAllowed, shopOnce);
+    }
+
+    /** Shop sites read, failed or blocked in this chat's active run (empty if none). */
+    java.util.Set<String> activeShopSites(String chat) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        return w == null ? java.util.Collections.emptySet() : w.knownShopSites();
+    }
+
+    /** User's own request and typed notes for this run — never incoming-message (rule) or page text. */
+    private String ownUserRequest(Sessions.Session s) {
+        if (s == null) return "";
+        if (!s.parent.isEmpty() && s.member.isEmpty()) {
+            Sessions.Session p = byId(s.parent);
+            if (p != null) s = p;
+        }
+        String[] ow = ownWords(s);
+        String prompt = ow != null && ow[0] != null ? ow[0] : "";
+        String notes = "";
+        if (!ruleRuns.contains(s.id)) {
+            synchronized (s.notes) {
+                notes = s.notes.isEmpty() ? "" : android.text.TextUtils.join("\n", s.notes);
+            }
+        }
+        return SearchWatch.withNotes(prompt, notes);
+    }
+
     /** In a shop look-up with 2+ shops read, answers a search-engine read without fetching, else null. */
     String searchEngineReadReply(String chat, String url) {
         SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
@@ -5050,9 +5090,10 @@ final class ChatHub {
             boolean held = MayaService.cardWaiting(ses.id) || TakeOver.active(ses.id) || svc != null && svc.paused()
                     || ses.textAt > 0 && now - ses.textAt < WRITING_MS;
             Providers.P lp = Providers.of(Models.effective(ses));
-            boolean local = lp != null && lp.local();
+            boolean onPhone = lp != null && OnPhone.ID.equals(lp.id);
             boolean timeUp = !held && w.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now));
-            boolean silent = !held && !local && w.aiSilentDue(now, ses.lastEventAt, from -> WaitTimes.CARDS.working(ses.id, from, now));
+            boolean silent = SearchWatch.shouldSilenceWrap(held, onPhone, w, now, ses.lastEventAt,
+                    from -> WaitTimes.CARDS.working(ses.id, from, now));
             if (silent) w.markAiSilent();
             if (timeUp || silent) haltForAnswer(ses);
             else watchSearch(ses, runId);
