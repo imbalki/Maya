@@ -140,4 +140,37 @@ public class StorageAskTest {
         assertTrue(js.contains("shouldCheckStorage") && js.contains("checkStorageBeforeSearch")
                 && js.contains("+ \"storage\""));
     }
+
+    @Test
+    public void bareUsualStorageCountsInRequestAndAnswerWhileModelNumbersDoNot() {
+        for (String q : new String[]{
+                "What is the price of Pixel 9 256 on Shop A?",
+                "What is the price of iPad 10 64 on Shop A?",
+                "Find the cheapest iPhone 16 128 on Shop A and Shop B",
+                "Compare prices of MacBook Air M3 512 on Shop A and Shop B",
+                "How much is MacBook Air M3 1 TB on Shop A?",
+                "What is the price of OnePlus 13 12/256 on Shop A?"
+        }) {
+            assertFalse("bare or explicit storage in request skips ask: " + q, SearchWatch.needsStorageAsk(q));
+        }
+
+        for (String q : new String[]{
+                "What is the price of iPad 10 on Shop A?",
+                "What is the price of Pixel 9 on Shop A?",
+                "What is the price of V2 512x phone on Shop A?",
+                "What is the price of Moto G64 on Shop A?",
+                "What is the price of ThinkPad V2-512 laptop on Shop A?"
+        }) {
+            assertTrue("model number or non-separate token still asks storage: " + q, SearchWatch.needsStorageAsk(q));
+        }
+
+        for (String answer : new String[]{"256", "64", "128", "512", "1 TB", "12/256"}) {
+            SearchWatch w = new SearchWatch("What is the price of Pixel 9 on Shop A?", T0);
+            w.userSaid(answer);
+            assertNull("bare/usual storage answer clears storage ask: " + answer, w.takeStorageHint());
+        }
+        SearchWatch nonSizeAnswer = new SearchWatch("What is the price of Pixel 9 on Shop A?", T0);
+        nonSizeAnswer.userSaid("V2 512x");
+        assertEquals(SearchWatch.STORAGE_ASK_HINT, nonSizeAnswer.takeStorageHint());
+    }
 }

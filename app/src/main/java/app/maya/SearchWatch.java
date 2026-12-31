@@ -106,6 +106,10 @@ final class SearchWatch {
             + "|\\b(?:64|128|256|512)\\s*(?:gb)?\\s*(?:storage|rom|ssd|variant|model|version)\\b"
             + "|\\b(?:any|base|entry|smallest|lowest|cheapest|all)\\s+(?:storage|size|sizes|capacity|variant|variants)\\b"
             + "|\\bany\\s+size\\b)");
+    /** Bare usual storage token (64/128/256/512) standing alone, never part of a model token (e.g. V2 512x) or price. */
+    private static final Pattern BARE_STORAGE_SIZE = Pattern.compile("(?iu)"
+            + "(?<![\\p{L}\\d_\\-₹$€£./])(?:64|128|256|512)"
+            + "(?!(?:\\.\\d|[\\p{L}\\d_\\-./]|\\s*(?:x|k|mb|kb|mah|hz|mp|px|w|mm|cm|inch|inches|nits?|fps|usd|eur|gbp|inr|rs|dollars?|rupees?|euros?|pounds?)\\b))");
     /** Accessories and non-storage products around a device name (e.g. "iPhone 16 case", "MacBook charger"). */
     private static final Pattern STORAGE_ACCESSORY = Pattern.compile("(?iu)\\b(?:"
             + "cases?|covers?|chargers?|cables?|adapters?|screen\\s*(?:guards?|protectors?)|tempered\\s*glass|"
@@ -235,9 +239,9 @@ final class SearchWatch {
         this.askStorage = !shopLookUp && !this.wantsAll && !this.keepLooking && needsStorageAsk(q);
     }
 
-    /** True when the text already names a storage size (or says any/base/all storage). */
+    /** True when the text already names a storage size (including bare 64/128/256/512 tokens, or any/base/all storage). */
     static boolean hasStorageSpecified(String text) {
-        return text != null && STORAGE_SPEC.matcher(text).find();
+        return text != null && (STORAGE_SPEC.matcher(text).find() || BARE_STORAGE_SIZE.matcher(text).find());
     }
 
     /**
