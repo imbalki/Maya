@@ -198,7 +198,7 @@ final class SearchWatch {
     private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked, storagePrompted;
     /** User words from this job and chat answers, and whether an answer/any/skip happened (variant rule). */
     private final List<String> saidWords = new ArrayList<>();
-    private boolean questionAnswered, skippedQuestion, saidAny, openNudged, labelNudged, searchPriceNudged;
+    private boolean questionAnswered, skippedQuestion, saidAny, openNudged, labelNudged;
     private int askCount;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
@@ -212,6 +212,8 @@ final class SearchWatch {
     private final List<ShopPage.Result> shopPages = new ArrayList<>();
     /** Full plain text per read shop address for this job (memory only), keyed by canonical https URL. */
     private final Map<String, ShopPage.Result> readPages = new LinkedHashMap<>();
+    /** App-checked product pages from {@code show_prices} (never counted as AI page reads). */
+    private final Map<String, ShopPage.Result> checkedPages = new LinkedHashMap<>();
     /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
     private final Set<String> searchUrls = new LinkedHashSet<>();
     /** Shop-specific exchange amounts remembered per canonical product URL from web search blocks. */
@@ -691,36 +693,69 @@ final class SearchWatch {
      * Handles {@code show_prices(items)} for this job: checks each read-page item against that page's stored plain
      * text, allows search-only results seen in this job's search results, and refuses unknown or wrong-price items.
      */
-    synchronized String showPrices(JSONArray items) {
-        usedShopTools = true;
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, null, searchExchanges, searchPriceNudged);
-        if (res.nudge == 3) searchPriceNudged = true;
-        if (res.list != null) {
-            priceList = res.list;
-            priceListAttached = false;
-            for (ShopPage.Offer o : res.list.items) allowedLinks.add(o.url);
-        }
-        return res.message;
+    String showPrices(JSONArray items) {
+        return showPrices(items, null, null, null, null, ShopPage.SEARCH_PAGE_NOTE);
     }
 
     /**
-     * Handles variant-aware {@code show_prices(items, choice, other_variants)}: nudges at most once for an open
-     * choice, at most once for a price/label mismatch, and at most once for a search-vs-product-page price difference.
+     * Handles variant-aware {@code show_prices(items, choice, other_variants)} without network fetches (used by tests
+     * or callers without a live product checker).
      */
-    synchronized String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
-        usedShopTools = true;
-        ShopPage.VariantRule rule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
-                saidAny || skippedQuestion, openNudged, labelNudged, searchPriceNudged, otherVariants);
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule, searchExchanges, searchPriceNudged);
-        if (res.nudge == 1) openNudged = true;
-        else if (res.nudge == 2) labelNudged = true;
-        else if (res.nudge == 3) searchPriceNudged = true;
-        if (res.list != null) {
-            priceList = res.list;
-            priceListAttached = false;
-            for (ShopPage.Offer o : res.list.items) allowedLinks.add(o.url);
+    String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
+        return showPrices(items, choice, otherVariants, null, null, ShopPage.SEARCH_PAGE_NOTE);
+    }
+
+    /**
+     * Handles {@code show_prices}: validates candidates (up to 5), resolves exact product links on search pages,
+     * checks candidate product pages in parallel OUTSIDE the lock (8 s total budget, never counted as AI reads,
+     * aborted on Stop), drops out-of-stock or wrong-variant rows, re-sorts, and keeps the best 3.
+     */
+    String showPrices(JSONArray items, String choice, JSONArray otherVariants,
+                      ShopPage.ProductChecker checker, java.util.function.BooleanSupplier stopped,
+                      String searchPageNote) {
+        Set<String> toCheck;
+        synchronized (this) {
+            usedShopTools = true;
+            if (userStopped || (stopped != null && stopped.getAsBoolean())) return "Stopped.";
+            if (choice != null) {
+                ShopPage.VariantRule preRule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
+                        saidAny || skippedQuestion, openNudged, labelNudged, otherVariants);
+                String openNudge = ShopPage.openChoiceNudge(items, readPages, preRule, preRule.choice);
+                if (openNudge != null) {
+                    openNudged = true;
+                    return openNudge;
+                }
+            }
+            toCheck = checker == null ? Collections.emptySet()
+                    : ShopPage.candidateProductUrlsToCheck(items, readPages, checkedPages, Collections.emptySet());
         }
-        return res.message;
+        Map<String, ShopPage.Result> fetched = Collections.emptyMap();
+        if (!toCheck.isEmpty()) {
+            java.util.function.BooleanSupplier isStopped = () -> isUserStopped() || (stopped != null && stopped.getAsBoolean());
+            if (isStopped.getAsBoolean()) return "Stopped.";
+            fetched = ShopPage.fetchProductPagesParallel(toCheck, checker, isStopped, ShopPage.PRODUCT_CHECK_TIMEOUT_MS);
+            if (isStopped.getAsBoolean()) return "Stopped.";
+        }
+        synchronized (this) {
+            if (userStopped || (stopped != null && stopped.getAsBoolean())) return "Stopped.";
+            if (!fetched.isEmpty()) checkedPages.putAll(fetched);
+            ShopPage.VariantRule rule = choice == null ? null : new ShopPage.VariantRule(choice, userWords(), questionAnswered,
+                    saidAny || skippedQuestion, openNudged, labelNudged, otherVariants);
+            ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange,
+                    rule, searchExchanges, checkedPages, searchPageNote);
+            if (res.nudge == 1) openNudged = true;
+            else if (res.nudge == 2) labelNudged = true;
+            if (res.list != null) {
+                priceList = res.list;
+                priceListAttached = false;
+                for (ShopPage.Offer o : res.list.items) allowedLinks.add(o.url);
+            }
+            return res.message;
+        }
+    }
+
+    private synchronized boolean isUserStopped() {
+        return userStopped;
     }
 
     /** True when {@code read_shop_page} or {@code show_prices} has been used in this job. */

@@ -155,7 +155,8 @@ final class Tools {
                         .put("price", strProp("Its price as shown on the page")))
                 .put("required", new JSONArray().put("variant"));
         t.put(tool(ShopPage.SHOW_PRICES_TOOL,
-                "Show up to 3 matching price results under your answer (lowest price first, each row naming its variant beside the name, with verified links and exchange lines). "
+                "Show up to 3 matching in-stock price results under your answer (lowest price first, each row naming its variant beside the name, with verified links and exchange lines). "
+                        + "You may pass up to 5 matching candidates (lowest first): Maya checks search-page candidates together in parallel, drops out-of-stock or wrong-variant items, updates any changed price, moves the next in-stock candidate up, and shows the best 3. "
                         + "Call once after a price look-up, then write only one or two short sentences without repeating the list. "
                         + "Each item needs variant, and the call needs one top-level choice: said (variant words are in the user's own words), "
                         + "chosen (a question was answered in this job and the chosen words are in the variant), any (user said any/all, picked Any/Show all, or skipped), or single (only one kind). "
@@ -163,8 +164,8 @@ final class Tools {
                         + "exchange_up_to and seller against the page text; a wrong variant or a claim that does not hold is refused in one line "
                         + "with the real options and a reminder to call ask now, so you can ask once and retry.",
                 props().put("items", new JSONObject().put("type", "array").put("minItems", 1)
-                                .put("maxItems", ShopPage.MAX_PRICE_ITEMS).put("items", priceItem)
-                                .put("description", "Up to 3 results that really match the asked product"))
+                                .put("maxItems", ShopPage.MAX_PRICE_CANDIDATES).put("items", priceItem)
+                                .put("description", "Up to 5 matching candidates, lowest first (Maya checks them and shows the best 3 in stock)"))
                         .put("choice", new JSONObject().put("type", "string")
                                 .put("enum", new JSONArray().put("said").put("chosen").put("any").put("single"))
                                 .put("description", "Where the variant came from: said, chosen, any or single"))
@@ -6690,7 +6691,10 @@ final class Tools {
     private String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
         if (ruleRun()) return "Refused: a notification rule's run does not show price lists.";
         String caller = McpServer.CALLER_CHAT.get();
-        return ChatHub.get(svc).showPrices(caller, items, choice, otherVariants);
+        return ChatHub.get(svc).showPrices(caller, items, choice, otherVariants,
+                ShopPage::readHttpOnly,
+                () -> shopBrowserStopped(caller),
+                svc.getString(R.string.shop_from_search_not_checked));
     }
 
     static JSONObject readShopPageToolSchema() throws JSONException {

@@ -4656,7 +4656,15 @@ final class ChatHub {
 
     /** Handles variant-aware {@code show_prices(items, choice, other_variants)} (any thread). */
     String showPrices(String chat, JSONArray items, String choice, JSONArray otherVariants) {
-        return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items, choice, otherVariants);
+        return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items, choice, otherVariants,
+                null, null, ShopPage.SEARCH_PAGE_NOTE);
+    }
+
+    String showPrices(String chat, JSONArray items, String choice, JSONArray otherVariants,
+                      ShopPage.ProductChecker checker, java.util.function.BooleanSupplier stopped,
+                      String searchPageNote) {
+        return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items, choice, otherVariants,
+                checker, stopped, searchPageNote);
     }
 
     static String showPricesForRun(Sessions.Session s, String chat, String run, JSONArray items) {
@@ -4667,9 +4675,16 @@ final class ChatHub {
 
     static String showPricesForRun(Sessions.Session s, String chat, String run, JSONArray items,
                                    String choice, JSONArray otherVariants) {
+        return showPricesForRun(s, chat, run, items, choice, otherVariants, null, null, ShopPage.SEARCH_PAGE_NOTE);
+    }
+
+    static String showPricesForRun(Sessions.Session s, String chat, String run, JSONArray items,
+                                   String choice, JSONArray otherVariants,
+                                   ShopPage.ProductChecker checker, java.util.function.BooleanSupplier stopped,
+                                   String searchPageNote) {
         SearchWatch w = activeSearch(s, chat, run);
         if (w == null) return "Refused: no active job in this chat.";
-        return w.showPrices(items, choice, otherVariants);
+        return w.showPrices(items, choice, otherVariants, checker, stopped, searchPageNote);
     }
 
     /** Consumes the one-shop, one-job browser allow granted when the user tapped "Check <shop> in the browser". */

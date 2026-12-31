@@ -841,97 +841,225 @@ public class ShopPageTest {
     }
 
     @Test
-    public void searchPriceConflictsWithReadProductPageNudgesOnceAndBlocksProvenExactLink() throws Exception {
+    public void searchCardExactLinkCheckCoversMatchAmbiguousSimilarTvPriceChangeOrderOosTimeoutStopAndVariantMismatch() throws Exception {
         String searchUrl = "https://www.shopkart.example/search?q=55+inch+tv";
-        String pdpUrl = "https://www.shopkart.example/vision-tv-55/p/itm319";
-        String otherPdpUrl = "https://www.shopkart.example/vision-tv-43/p/itm111";
-        String pdpHtml = "<html><head><title>Vision TV 55 inch — ShopKart</title>"
-                + "<script type=\"application/ld+json\">"
-                + "{\"@type\":\"Product\",\"name\":\"Vision TV 55 inch 2026\",\"offers\":{\"price\":\"48708\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
-                + "</script></head><body><h1>Vision TV 55 inch 2026</h1><div>₹48,708</div></body></html>";
+        String tvACardHref = "/vision-4k-tv-55-vx55a/p/itmcf3b6e1e1fa19?pid=TVSVX55A&lid=LST123&marketplace=SHOP&q=tv&srno=s_1_1&utm_source=s";
+        String tvACleanUrl = "https://www.shopkart.example/vision-4k-tv-55-vx55a/p/itmcf3b6e1e1fa19?pid=TVSVX55A";
+        String tvBCardHref = "/vision-4k-tv-55-vx55b/p/itm3191cb157f249?pid=TVSVX55B&lid=LST999&q=tv";
+        String tvBCleanUrl = "https://www.shopkart.example/vision-4k-tv-55-vx55b/p/itm3191cb157f249?pid=TVSVX55B";
 
-        // Case 1: Search page has no product link (e.g. script-driven mobile listing) -> nudge once, then allow if AI calls again unchanged.
-        ShopPage.Result searchNoLink = readHtml(searchUrl,
-                "<html><body><div>Vision TV 55 inch</div><div><s>₹53,900</s> ₹43,990</div></body></html>");
-        ShopPage.Result pdp = readHtml(pdpUrl, pdpHtml);
-        SearchWatch w1 = new SearchWatch("Find 55 inch TV price", T0);
-        w1.recordShopPage(searchNoLink);
-        w1.recordShopPage(pdp);
-        w1.userAnswered("ANSWER: \u201c55 inch\u201d");
+        // Clean product URL keeps variant selectors (pid, /dp/ id, th) and drops tracking/search params.
+        assertEquals(tvACleanUrl, ShopPage.cleanProductCardUrl(tvACardHref, searchUrl, "shopkart.example"));
+        assertEquals("https://www.bazaar.example/Vision-TV/dp/B0GXB76VRW?th=1",
+                ShopPage.cleanProductCardUrl("/Vision-TV/dp/B0GXB76VRW/ref=mp_s_a_1_3?dib=abc&keywords=tv&qid=99&sr=8-3&th=1",
+                        "https://www.bazaar.example/s?k=tv", "bazaar.example"));
+        assertTrue("same ASIN matches across different slugs",
+                ShopPage.sameProductItem("https://www.bazaar.example/Vision-TV/dp/B0GXB76VRW", "https://www.bazaar.example/dp/B0GXB76VRW"));
+        assertFalse("different Flipkart items never match",
+                ShopPage.sameProductItem(tvACleanUrl, tvBCleanUrl));
 
-        JSONArray searchRow = new JSONArray().put(new JSONObject()
-                .put("url", searchUrl).put("name", "Vision TV 55 inch").put("variant", "55 inch").put("price", "₹43,990"));
-        String nudge = w1.showPrices(searchRow, "chosen", new JSONArray());
-        assertTrue("first call returns nudge naming PDP address, title, price and options: " + nudge,
-                nudge.contains(pdpUrl) && nudge.contains("Vision TV 55 inch 2026") && nudge.contains("48,708")
-                        && nudge.contains("same item") && nudge.contains("another item"));
-        assertNull("no price list built on nudge", w1.consumeUnattachedPriceList());
-
-        // Calling again unchanged (another item) is allowed once nudge was given; never loops.
-        String secondUnchanged = w1.showPrices(searchRow, "chosen", new JSONArray());
-        assertTrue("second call passes when not proven by exact link: " + secondUnchanged,
-                secondUnchanged.contains("Price list ready (1)"));
-
-        // Switching to the product page's address and price succeeds cleanly.
-        SearchWatch wFixed = new SearchWatch("Find 55 inch TV price", T0);
-        wFixed.recordShopPage(searchNoLink);
-        wFixed.recordShopPage(pdp);
-        wFixed.userAnswered("ANSWER: \u201c55 inch\u201d");
-        assertTrue("nudges once", wFixed.showPrices(searchRow, "chosen", new JSONArray()).contains(pdpUrl));
-        JSONArray fixedRow = new JSONArray().put(new JSONObject()
-                .put("url", pdpUrl).put("name", "Vision TV 55 inch 2026").put("variant", "55 inch").put("price", "₹48,708"));
-        assertTrue("product page row accepted", wFixed.showPrices(fixedRow, "chosen", new JSONArray()).contains("Price list ready (1)"));
-        assertTrue("saved list shows product page price", wFixed.formatShopAnswer("Checked ShopKart.").contains("₹48,708"));
-
-        // Case 2: Search page holds the exact canonical product link -> states it is the same item and refuses search price on retry.
-        ShopPage.Result searchWithLinks = readHtml(searchUrl,
+        ShopPage.Result searchPage = readHtml(searchUrl,
                 "<html><body>"
-                        + "<div class=\"card\"><a href=\"/vision-tv-43/p/itm111?utm_source=s\">Vision TV 43 inch</a><div>₹32,250</div></div>"
-                        + "<div class=\"card\"><a href=\"/vision-tv-55/p/itm319?utm_source=s\">Vision TV 55 inch</a><div><s>₹53,900</s> ₹43,990</div></div>"
+                        + "<div class=\"card\"><a href=\"" + tvACardHref + "\">Vision 4K TV 55 inch VX55A</a><div><s>₹53,900</s> ₹43,990</div></div>"
+                        + "<div class=\"card\"><a href=\"" + tvBCardHref + "\">Vision 4K TV 55 inch VX55B</a><div>₹48,708</div></div>"
                         + "</body></html>");
-        assertTrue("canonical link extracted with its search price",
-                searchWithLinks.linkPrices.containsKey(pdpUrl) && searchWithLinks.linkPrices.get(pdpUrl).contains(43_990L));
-        assertTrue("other item link kept separate",
-                searchWithLinks.linkPrices.containsKey(otherPdpUrl) && searchWithLinks.linkPrices.get(otherPdpUrl).contains(32_250L));
+        ShopPage.Result pdpA = readHtml(tvACleanUrl,
+                "<html><head><title>Vision 4K TV 55 inch VX55A</title>"
+                        + "<script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"Vision 4K TV 55 inch VX55A\",\"offers\":{\"price\":\"43990\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body><h1>Vision 4K TV 55 inch VX55A</h1><div>₹43,990</div></body></html>");
+        ShopPage.Result pdpB = readHtml(tvBCleanUrl,
+                "<html><head><title>Vision 4K TV 55 inch VX55B</title>"
+                        + "<script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"Vision 4K TV 55 inch VX55B\",\"offers\":{\"price\":\"48708\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body><h1>Vision 4K TV 55 inch VX55B</h1><div>₹48,708</div></body></html>");
 
-        SearchWatch wExact = new SearchWatch("Find 55 inch TV price", T0);
-        wExact.recordShopPage(searchWithLinks);
-        wExact.recordShopPage(pdp);
-        wExact.userAnswered("ANSWER: \u201c55 inch\u201d");
+        // 1. One clear match + another similar TV already read in the same job (the TV case):
+        // Reading VX55B (₹48,708) must NOT bounce or corrupt VX55A (₹43,990); VX55A resolves to its own exact link & price.
+        AtomicInteger checkerCalls = new AtomicInteger();
+        SearchWatch wMatch = new SearchWatch("Find 55 inch TV price", T0);
+        wMatch.recordShopPage(searchPage);
+        wMatch.recordShopPage(pdpB);
+        wMatch.userAnswered("ANSWER: \u201c55 inch\u201d");
+        JSONArray tvARow = new JSONArray().put(new JSONObject()
+                .put("url", searchUrl).put("name", "Vision 4K TV 55 inch VX55A").put("variant", "55 inch").put("price", "₹43,990"));
+        String okMatch = wMatch.showPrices(tvARow, "chosen", new JSONArray(),
+                (u, ms, st) -> { checkerCalls.incrementAndGet(); return tvACleanUrl.equals(u) ? pdpA : ShopPage.Result.fail(u, "shopkart.example", "not found"); },
+                () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("one clear match succeeds immediately: " + okMatch, okMatch.contains("Price list ready (1)"));
+        assertEquals("checked exact product link once", 1, checkerCalls.get());
+        String matchList = wMatch.formatShopAnswer("Checked ShopKart.");
+        assertTrue("row upgraded to exact product link: " + matchList, matchList.contains("L1  ₹43,990  [Shopkart](" + tvACleanUrl + ")"));
+        assertFalse("verified row has no unchecked mark: " + matchList, matchList.contains(ShopPage.SEARCH_PAGE_NOTE));
 
-        String exactNudge = wExact.showPrices(searchRow, "chosen", new JSONArray());
-        assertTrue("exact-link nudge states it is the same item: " + exactNudge,
-                exactNudge.contains(pdpUrl) && exactNudge.contains("Vision TV 55 inch 2026")
-                        && exactNudge.contains("48,708") && exactNudge.contains("It is the same item"));
-        assertNull(wExact.consumeUnattachedPriceList());
+        // 1b. Another item with similar title where only VX55B exists at ₹43,990 -> model-code check refuses to match VX55A.
+        ShopPage.Result wrongModelSearch = readHtml(searchUrl,
+                "<html><body><div class=\"card\"><a href=\"" + tvBCardHref + "\">Vision 4K TV 55 inch VX55B</a><div>₹43,990</div></div></body></html>");
+        assertNull("different model code does not match", ShopPage.findUniqueSearchCard(wrongModelSearch, 43_990L, "Vision 4K TV 55 inch VX55A"));
 
-        // Still sending the search price after return is refused — never shown as current price.
-        String refused = wExact.showPrices(searchRow, "chosen", new JSONArray());
-        assertTrue("proven-same search price refused on retry: " + refused,
-                refused.startsWith("Refused:") && refused.contains(pdpUrl) && refused.contains("48,708"));
-        assertNull("search price never builds a list", wExact.consumeUnattachedPriceList());
+        // 2. Two cards with the same price -> ambiguous, do not guess, keep search link with unchecked note.
+        ShopPage.Result dupSearch = readHtml(searchUrl,
+                "<html><body>"
+                        + "<div class=\"card\"><a href=\"/runner-pro-a/p/itm1?pid=SH1\">Runner Pro Shoes</a><div>₹999</div></div>"
+                        + "<div class=\"card\"><a href=\"/runner-pro-b/p/itm2?pid=SH2\">Runner Pro Shoes</a><div>₹999</div></div>"
+                        + "</body></html>");
+        AtomicInteger dupCalls = new AtomicInteger();
+        SearchWatch wDup = new SearchWatch("running shoes any size", T0);
+        wDup.recordShopPage(dupSearch);
+        String dupMsg = wDup.showPrices(new JSONArray().put(new JSONObject()
+                        .put("url", searchUrl).put("name", "Runner Pro Shoes").put("variant", "Men").put("price", "₹999")),
+                "any", new JSONArray(),
+                (u, ms, st) -> { dupCalls.incrementAndGet(); return pdpA; },
+                () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("ambiguous search cards keep row: " + dupMsg, dupMsg.contains("Price list ready (1)"));
+        assertEquals("never guesses or fetches ambiguous cards", 0, dupCalls.get());
+        String dupList = wDup.formatShopAnswer("Cheapest is ₹999 at Shopkart.");
+        assertTrue("ambiguous row keeps search link and exact unchecked note: " + dupList,
+                dupList.contains(searchUrl) && dupList.contains(ShopPage.SEARCH_PAGE_NOTE));
+        String dupSpoken = wDup.spokenShopAnswer(dupList);
+        assertTrue("spoken answer marks unchecked search-page price: " + dupSpoken,
+                dupSpoken.toLowerCase(java.util.Locale.ROOT).contains("check before buying")
+                        && !dupSpoken.toLowerCase(java.util.Locale.ROOT).contains("cheapest"));
 
-        // Another item on the same search page (43 inch at ₹32,250, different link) is NOT blocked after the nudge.
-        JSONArray otherItemRow = new JSONArray().put(new JSONObject()
-                .put("url", searchUrl).put("name", "Vision TV 43 inch").put("variant", "43 inch").put("price", "₹32,250"));
-        assertTrue("other item on same search page accepted after nudge",
-                wExact.showPrices(otherItemRow, "chosen", new JSONArray()).contains("Price list ready (1)"));
+        // 3. Price differs + order after a changed price:
+        // Search says ₹43,990 (shopA) and ₹45,000 (shopB); shopA's PDP actually says ₹49,500 -> re-sorted so ₹45,000 is L1!
+        String shopBUrl = "https://www.megamart.example/vision-4k-tv-55/p/22";
+        ShopPage.Result pdpAChanged = readHtml(tvACleanUrl,
+                "<html><head><title>Vision 4K TV 55 inch VX55A</title>"
+                        + "<script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"Vision 4K TV 55 inch VX55A\",\"offers\":{\"price\":\"49500\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body><h1>Vision 4K TV 55 inch VX55A</h1><div>₹49,500</div></body></html>");
+        ShopPage.Result pdpShopB = readHtml(shopBUrl,
+                "<html><body><h1>Vision 4K TV 55 inch</h1><div>₹45,000</div></body></html>");
+        SearchWatch wChanged = new SearchWatch("Find 55 inch TV price", T0);
+        wChanged.recordShopPage(searchPage);
+        wChanged.recordShopPage(pdpShopB);
+        wChanged.userAnswered("ANSWER: \u201c55 inch\u201d");
+        JSONArray twoRows = new JSONArray()
+                .put(new JSONObject().put("url", searchUrl).put("name", "Vision 4K TV 55 inch VX55A").put("variant", "55 inch").put("price", "₹43,990"))
+                .put(new JSONObject().put("url", shopBUrl).put("name", "Vision 4K TV 55 inch").put("variant", "55 inch").put("price", "₹45,000"));
+        String changedMsg = wChanged.showPrices(twoRows, "chosen", new JSONArray(),
+                (u, ms, st) -> tvACleanUrl.equals(u) ? pdpAChanged : ShopPage.Result.fail(u, "shopkart.example", "err"),
+                () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("price change reported to AI in one short line: " + changedMsg,
+                changedMsg.contains("Price list ready (2)") && changedMsg.contains("43,990") && changedMsg.contains("49,500"));
+        String changedOut = wChanged.formatShopAnswer("Prices checked.");
+        String[] changedLines = changedOut.split("\n");
+        assertTrue("re-sorted L1 is ₹45,000: " + changedLines[2], changedLines[2].startsWith("L1  ₹45,000"));
+        assertTrue("re-sorted L2 is ₹49,500 with product link: " + changedLines[3],
+                changedLines[3].startsWith("L2  ₹49,500") && changedLines[3].contains(tvACleanUrl));
 
-        // Case 3: Unavailable product page with recommended items below does not falsely conflict.
-        ShopPage.Result unavailPdp = readHtml("https://www.bazaar.example/dp/B0UNAVAIL",
-                "<html><body><h1>Vision TV 55 inch</h1><div>Currently unavailable.</div>"
-                        + "<div>Loading recommendations for you</div><div>Other TV ₹48,990</div></body></html>");
-        ShopPage.Result bazaarSearch = readHtml("https://www.bazaar.example/s?k=vision+tv",
-                "<html><body><div>Vision TV 55 inch</div><div>₹51,490</div></body></html>");
-        SearchWatch wUnavail = new SearchWatch("Find 55 inch TV price", T0);
-        wUnavail.recordShopPage(bazaarSearch);
-        wUnavail.recordShopPage(unavailPdp);
-        wUnavail.userAnswered("ANSWER: \u201c55 inch\u201d");
-        JSONArray bazaarRow = new JSONArray().put(new JSONObject()
-                .put("url", "https://www.bazaar.example/s?k=vision+tv").put("name", "Vision TV 55 inch")
-                .put("variant", "55 inch").put("price", "₹51,490"));
-        assertTrue("unavailable PDP does not trigger false conflict",
-                wUnavail.showPrices(bazaarRow, "chosen", new JSONArray()).contains("Price list ready (1)"));
+        // 4. Out of stock: 4 candidates passed (up to 5 allowed), cheapest is out of stock -> dropped, next 3 move up in one call!
+        String multiSearchUrl = "https://www.shopkart.example/search?q=runner+shoes";
+        ShopPage.Result multiSearch = readHtml(multiSearchUrl,
+                "<html><body>"
+                        + "<div><a href=\"/shoe-1/p/itm1?pid=S1\">Runner Alpha</a> ₹500</div>"
+                        + "<div><a href=\"/shoe-2/p/itm2?pid=S2\">Runner Beta</a> ₹700</div>"
+                        + "<div><a href=\"/shoe-3/p/itm3?pid=S3\">Runner Gamma</a> ₹800</div>"
+                        + "<div><a href=\"/shoe-4/p/itm4?pid=S4\">Runner Delta</a> ₹900</div>"
+                        + "</body></html>");
+        ShopPage.Result oosPdp = readHtml("https://www.shopkart.example/shoe-1/p/itm1?pid=S1",
+                "<html><head><script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"Runner Alpha\",\"offers\":{\"price\":\"500\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/OutOfStock\"}}"
+                        + "</script></head><body><h1>Runner Alpha</h1><div>Out of stock</div></body></html>");
+        ShopPage.Result inStock2 = readHtml("https://www.shopkart.example/shoe-2/p/itm2?pid=S2",
+                "<html><head><script type=\"application/ld+json\">{\"@type\":\"Product\",\"name\":\"Runner Beta\",\"offers\":{\"price\":\"700\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script></head><body>₹700</body></html>");
+        ShopPage.Result inStock3 = readHtml("https://www.shopkart.example/shoe-3/p/itm3?pid=S3",
+                "<html><head><script type=\"application/ld+json\">{\"@type\":\"Product\",\"name\":\"Runner Gamma\",\"offers\":{\"price\":\"800\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script></head><body>₹800</body></html>");
+        ShopPage.Result inStock4 = readHtml("https://www.shopkart.example/shoe-4/p/itm4?pid=S4",
+                "<html><head><script type=\"application/ld+json\">{\"@type\":\"Product\",\"name\":\"Runner Delta\",\"offers\":{\"price\":\"900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script></head><body>₹900</body></html>");
+        SearchWatch wOos = new SearchWatch("running shoes any size", T0);
+        wOos.recordShopPage(multiSearch);
+        JSONArray fourCands = new JSONArray()
+                .put(new JSONObject().put("url", multiSearchUrl).put("name", "Runner Alpha").put("variant", "Men").put("price", "₹500"))
+                .put(new JSONObject().put("url", multiSearchUrl).put("name", "Runner Beta").put("variant", "Men").put("price", "₹700"))
+                .put(new JSONObject().put("url", multiSearchUrl).put("name", "Runner Gamma").put("variant", "Men").put("price", "₹800"))
+                .put(new JSONObject().put("url", multiSearchUrl).put("name", "Runner Delta").put("variant", "Men").put("price", "₹900"));
+        String oosMsg = wOos.showPrices(fourCands, "any", new JSONArray(),
+                (u, ms, st) -> u.contains("pid=S1") ? oosPdp : u.contains("pid=S2") ? inStock2 : u.contains("pid=S3") ? inStock3 : inStock4,
+                () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("drops OOS and promotes next 3 in one call: " + oosMsg,
+                oosMsg.contains("Price list ready (3)") && oosMsg.contains("dropped Runner Alpha") && oosMsg.contains("out of stock"));
+        String oosList = wOos.formatShopAnswer("Checked.");
+        assertFalse("OOS item never listed", oosList.contains("Runner Alpha") || oosList.contains("₹500"));
+        assertTrue("promoted best 3 in order", oosList.contains("L1  ₹700") && oosList.contains("L2  ₹800") && oosList.contains("L3  ₹900"));
+
+        // 4b. All candidates out of stock -> honest message, no list, no loop.
+        SearchWatch wAllOos = new SearchWatch("running shoes any size", T0);
+        wAllOos.recordShopPage(multiSearch);
+        String allOosMsg = wAllOos.showPrices(new JSONArray().put(new JSONObject()
+                        .put("url", multiSearchUrl).put("name", "Runner Alpha").put("variant", "Men").put("price", "₹500")),
+                "any", new JSONArray(),
+                (u, ms, st) -> oosPdp, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("all out of stock reported honestly: " + allOosMsg,
+                allOosMsg.contains("All checked items were out of stock") && allOosMsg.contains("Runner Alpha"));
+        assertNull("no price list when all out of stock", wAllOos.consumeUnattachedPriceList());
+
+        // 5. Timeout / unreadable / robot check -> keeps search row with exact unchecked mark.
+        SearchWatch wTimeout = new SearchWatch("Find 55 inch TV price", T0);
+        wTimeout.recordShopPage(searchPage);
+        wTimeout.userAnswered("ANSWER: \u201c55 inch\u201d");
+        String timeoutMsg = wTimeout.showPrices(tvARow, "chosen", new JSONArray(),
+                (u, ms, st) -> ShopPage.Result.fail(u, "shopkart.example", "timed out"),
+                () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("timeout keeps search row: " + timeoutMsg, timeoutMsg.contains("Price list ready (1)"));
+        String timeoutOut = wTimeout.formatShopAnswer("Checked.");
+        assertTrue("timeout row carries exact unchecked mark: " + timeoutOut,
+                timeoutOut.contains(searchUrl) && timeoutOut.contains(ShopPage.SEARCH_PAGE_NOTE));
+
+        // 6. Stop during the check -> aborts promptly without building price list.
+        java.util.concurrent.atomic.AtomicBoolean stopFlag = new java.util.concurrent.atomic.AtomicBoolean(false);
+        SearchWatch wStop = new SearchWatch("Find 55 inch TV price", T0);
+        wStop.recordShopPage(searchPage);
+        wStop.userAnswered("ANSWER: \u201c55 inch\u201d");
+        long tStart = System.nanoTime();
+        String stopMsg = wStop.showPrices(tvARow, "chosen", new JSONArray(),
+                (u, ms, st) -> {
+                    stopFlag.set(true);
+                    try { Thread.sleep(5_000); } catch (InterruptedException ignored) {}
+                    return pdpA;
+                },
+                stopFlag::get, ShopPage.SEARCH_PAGE_NOTE);
+        long stopMs = (System.nanoTime() - tStart) / 1_000_000L;
+        assertTrue("Stop returns Stopped promptly (" + stopMs + " ms): " + stopMsg,
+                stopMsg.startsWith("Stopped") && stopMs < 1_500L);
+        assertNull("Stop does not attach price list", wStop.consumeUnattachedPriceList());
+
+        // 7. Variant mismatch -> PDP is for another variant (128 GB instead of chosen 256 GB) -> dropped, not a match.
+        String phoneSearchUrl = "https://www.shopkart.example/search?q=nova+x10";
+        String phonePdpUrl = "https://www.shopkart.example/nova-x10/p/itmphone?pid=PH128";
+        ShopPage.Result phoneSearch = readHtml(phoneSearchUrl,
+                "<html><body><div><a href=\"/nova-x10/p/itmphone?pid=PH128\">Nova X10 Phone</a> ₹49,999</div></body></html>");
+        ShopPage.Result pdpWrongVar = readHtml(phonePdpUrl,
+                "<html><head><title>Nova X10 Phone (128 GB)</title>"
+                        + "<script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"Nova X10 Phone (128 GB)\",\"offers\":{\"price\":\"49999\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body><h1>Nova X10 Phone (128 GB)</h1><div>₹49,999</div></body></html>");
+        SearchWatch wVar = new SearchWatch("Find Nova X10 256 GB price", T0);
+        wVar.recordShopPage(phoneSearch);
+        String varMsg = wVar.showPrices(new JSONArray().put(new JSONObject()
+                        .put("url", phoneSearchUrl).put("name", "Nova X10 Phone").put("variant", "256 GB").put("price", "₹49,999")),
+                "said", new JSONArray(),
+                (u, ms, st) -> pdpWrongVar, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("variant mismatch dropped and reported: " + varMsg,
+                varMsg.contains("another variant"));
+        assertNull("wrong variant never listed", wVar.consumeUnattachedPriceList());
+
+        // 8. Delivery fee / EMI above price WITHOUT clear marked product data -> stays unchecked, never replaces price with ₹99.
+        ShopPage.Result pdpNoClearPrice = readHtml(tvACleanUrl,
+                "<html><head><title>Vision 4K TV 55 inch VX55A</title></head><body>"
+                        + "<div>Delivery fee ₹99</div><div>EMI from ₹1,999/month</div>"
+                        + "<h1>Vision 4K TV 55 inch VX55A</h1><div>₹48,708</div></body></html>");
+        SearchWatch wNoClear = new SearchWatch("Find 55 inch TV price", T0);
+        wNoClear.recordShopPage(searchPage);
+        wNoClear.userAnswered("ANSWER: \u201c55 inch\u201d");
+        String noClearMsg = wNoClear.showPrices(tvARow, "chosen", new JSONArray(),
+                (u, ms, st) -> pdpNoClearPrice, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        assertTrue("no clear product price keeps search row unchecked: " + noClearMsg, noClearMsg.contains("Price list ready (1)"));
+        String noClearOut = wNoClear.formatShopAnswer("Checked.");
+        assertTrue("keeps search price and unchecked mark: " + noClearOut,
+                noClearOut.contains("₹43,990") && noClearOut.contains(ShopPage.SEARCH_PAGE_NOTE));
+        assertFalse("never quotes delivery fee or EMI as product price", noClearOut.contains("₹99") || noClearOut.contains("1,999"));
     }
 
     @Test
@@ -1013,56 +1141,5 @@ public class ShopPageTest {
         String ok = w.showPrices(new JSONArray().put(new JSONObject()
                 .put("url", url).put("name", "Widget Pro").put("price", "₹1,000")));
         assertTrue("current price accepted: " + ok, ok.contains("Price list ready (1)"));
-    }
-
-    @Test
-    public void conflictReturnNeverQuotesDeliveryOrFirstBodyAmountAndRequiresExactLinkPrice() throws Exception {
-        String searchUrl = "https://www.shopkart.example/search?q=widget";
-        String pdpUrl = "https://www.shopkart.example/widget-pro/p/itm55";
-        ShopPage.Result search = readHtml(searchUrl,
-                "<html><body><div>Widget Pro</div><div>₹43,990</div></body></html>");
-        JSONArray searchRow = new JSONArray().put(new JSONObject()
-                .put("url", searchUrl).put("name", "Widget Pro").put("variant", "55 inch").put("price", "₹43,990"));
-
-        // 1. Delivery fee & EMI above the price WITH JSON-LD product data -> quotes only the clear product price (₹48,708), never ₹99 or ₹1,999.
-        ShopPage.Result pdpWithLd = readHtml(pdpUrl,
-                "<html><head><title>Widget Pro — ShopKart</title>"
-                        + "<script type=\"application/ld+json\">"
-                        + "{\"@type\":\"Product\",\"name\":\"Widget Pro 55\",\"offers\":{\"price\":\"48708\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
-                        + "</script></head><body>"
-                        + "<div>Delivery fee ₹99</div><div>EMI from ₹1,999/month</div>"
-                        + "<h1>Widget Pro 55</h1><div>₹48,708</div></body></html>");
-        SearchWatch w1 = new SearchWatch("Find Widget Pro 55 inch price", T0);
-        w1.recordShopPage(search);
-        w1.recordShopPage(pdpWithLd);
-        String nudge = w1.showPrices(searchRow, "said", new JSONArray());
-        assertTrue("quotes clear JSON-LD price: " + nudge, nudge.contains("48,708") && nudge.contains(pdpUrl));
-        assertFalse("never quotes delivery fee or EMI: " + nudge, nudge.contains("₹99") || nudge.contains("1,999"));
-
-        // 2. Delivery fee above price WITHOUT clear structured product data -> does NOT send a return (never quotes ₹99 or first amount).
-        ShopPage.Result pdpNoLd = readHtml(pdpUrl,
-                "<html><head><title>Widget Pro — ShopKart</title></head><body>"
-                        + "<div>Delivery fee ₹99</div><div>EMI from ₹1,999/month</div>"
-                        + "<h1>Widget Pro 55</h1><div>₹48,708</div></body></html>");
-        SearchWatch w2 = new SearchWatch("Find Widget Pro 55 inch price", T0);
-        w2.recordShopPage(search);
-        w2.recordShopPage(pdpNoLd);
-        String noNudge = w2.showPrices(searchRow, "said", new JSONArray());
-        assertTrue("no conflict return when product page has no clear product data: " + noNudge,
-                noNudge.contains("Price list ready (1)"));
-
-        // 3. Single-link search page with price far from the link (>3,000 chars) does NOT falsely claim exactLink proof.
-        StringBuilder farHtml = new StringBuilder("<html><body><a href=\"/widget-pro/p/itm55\">Widget Pro</a>");
-        for (int i = 0; i < 400; i++) farHtml.append("<span>filler text </span>");
-        farHtml.append("<div>Other item ₹43,990</div></body></html>");
-        ShopPage.Result farSearch = readHtml(searchUrl, farHtml.toString());
-        SearchWatch w3 = new SearchWatch("Find Widget Pro 55 inch price", T0);
-        w3.recordShopPage(farSearch);
-        w3.recordShopPage(pdpWithLd);
-        String genericNudge = w3.showPrices(searchRow, "said", new JSONArray());
-        assertTrue("falls back to generic same-shop nudge, not exact-link proof: " + genericNudge,
-                genericNudge.contains("another item") && !genericNudge.contains("It is the same item"));
-        assertTrue("unchanged retry passes when not proven by exact link",
-                w3.showPrices(searchRow, "said", new JSONArray()).contains("Price list ready (1)"));
     }
 }
