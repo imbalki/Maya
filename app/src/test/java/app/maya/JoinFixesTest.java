@@ -47,12 +47,14 @@ public class JoinFixesTest {
         assertFalse("portrait keyboard window keeps header",
                 CardLayout.shouldCollapseHeader(1400, chatHeaderAndApprovals + chatComposer));
 
-        // Multi-line composer input bounds itself so Send row stays visible above keyboard.
+        // Multi-line composer input bounds itself so Send row stays visible above keyboard, never clipping a single line.
         int composerChrome = 150;
         int minInput = 115;
         int maxIn = CardLayout.composerInputMaxHeight(landAvail, composerChrome, minInput);
         assertEquals(175, maxIn);
         assertTrue("bounded input + chrome fit inside landscape window", maxIn + composerChrome <= landAvail);
+        assertEquals("composerInputMaxHeight never clips below one full line",
+                minInput, CardLayout.composerInputMaxHeight(240, 175, minInput));
 
         // Card own-answer docked box collapses header in tight landscape so box + Send fit above keyboard.
         int tightRoom = CardLayout.cardRoom(landAvail, 0, 231, 24); // 70 px with header present

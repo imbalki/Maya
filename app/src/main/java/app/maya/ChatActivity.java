@@ -4850,7 +4850,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         body.addView(wellBox, wp);
         if (options != null) {
             hideKeyboardForQuestion();
-            renderQuestion(card, shell, well, wellBox, body, options, cardId, heard);
+            renderQuestion(card, body, options, cardId, heard);
+            shell.setQuestionParts(well, wellBox, cardRestoreChoices, 17f, 13f);
         } else {
             if (countdown[0] > 0) body.addView(countdownView(countdown), full());
             LinearLayout btns = new FitRow(this, dp(this, 10)); // (stacked when the buttons don't fit: issue #69)
@@ -4902,8 +4903,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
      * A question from the ask tool: choices packed once via CardViews.Choices, optional "I heard" confirmation row
      * when spoken words did not match a single choice, then Skip and "Type my own answer" below, all in one scroller.
      */
-    private void renderQuestion(LinearLayout card, CardViews.Shell shell, TextView questionText, View questionBox,
-                                LinearLayout body, java.util.List<String> options, String cardId,
+    private void renderQuestion(LinearLayout card, LinearLayout body, java.util.List<String> options, String cardId,
                                 String heard) {
         java.util.List<Button> optButtons = new java.util.ArrayList<>();
         for (String o : options) {
@@ -4919,7 +4919,6 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         final CardViews.Choices choices = new CardViews.Choices(this, dp(this, 6), dp(this, 6), true);
         choices.set(optButtons, cardChoiceWidthGuess());
         body.addView(choices.view, full());
-        shell.setQuestionParts(questionText, questionBox, choices.view, 17f, 13f);
         final LinearLayout heardBox;
         if (heard != null) {
             heardBox = column(this);

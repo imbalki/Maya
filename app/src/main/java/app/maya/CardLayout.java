@@ -91,9 +91,9 @@ final class CardLayout {
 
     /** Maximum pixel height for a chat composer's EditText so typed text and Send stay visible above a landscape keyboard. */
     static int composerInputMaxHeight(int availH, int composerChrome, int minInputH) {
+        int floor = Math.max(1, minInputH);
         int avail = Math.max(0, availH) - Math.max(0, composerChrome);
-        if (avail <= 0) return Math.max(1, minInputH);
-        return Math.max(Math.min(Math.max(1, minInputH), avail), avail);
+        return Math.max(floor, avail);
     }
 
     /** Strip height reserved below the card scroller for "More below" while scrolling, so it never covers buttons. */

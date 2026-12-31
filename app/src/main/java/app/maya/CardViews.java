@@ -792,6 +792,7 @@ final class CardViews {
                 View v = getChildAt(i);
                 if (v.getVisibility() == GONE) continue;
                 LayoutParams p = (LayoutParams) v.getLayoutParams();
+                if (p != null && (p.weight > 0f || p.height == 0)) continue;
                 used += v.getMeasuredHeight() + (p == null ? 0 : p.topMargin + p.bottomMargin);
             }
             return used - availH;

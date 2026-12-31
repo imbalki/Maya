@@ -4069,9 +4069,9 @@ final class Bubble implements ChatHub.Listener {
             ChatActivity.saveKeptDraft(sessions.current.id, raw);
             ChatActivity.flushKeptDrafts();
         }
-        String draft = quoting.around(raw); // (a quote goes along, as it would be sent)
+        String draft = OtpCopy.isSensitiveDraft(svc, raw) ? "" : quoting.around(raw); // (a quote goes along, as it would be sent)
         android.content.Intent i = ChatActivity.openIntent(svc, sessions.current.id);
-        if (!draft.trim().isEmpty() && !OtpCopy.isSensitiveDraft(svc, draft)) i.putExtra("draft", draft);
+        if (!draft.trim().isEmpty()) i.putExtra("draft", draft);
         if (attach) i.putExtra("attach", true);
         if (files != null) i.putStringArrayListExtra("files", files);
         if (step >= 0) i.putExtra("step", step);
