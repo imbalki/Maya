@@ -11,9 +11,10 @@ public class ShoppingPromptTest {
     private static void sameRules(String path) throws Exception {
         String p = TestFiles.read(path);
         assertTrue(path, p.contains("Look-ups and shopping: be fast, do not wander"));
-        assertTrue(path, p.contains("model, size, storage"));
-        assertTrue(path, p.contains("colour if it changes the price"));
-        assertTrue(path, p.contains("before opening anything"));
+        assertTrue(path, p.contains("Shopping questions: think what kind of product"));
+        assertTrue(path, p.contains("phone model and storage"));
+        assertTrue(path, p.contains("Colour only if it changes the price or they are buying"));
+        assertTrue(path, p.contains("take ONE quick look first"));
         assertTrue(path, p.contains("A clear product: start at once"));
         assertTrue(path, p.contains("delivery PIN code"));
         assertFalse(path, p.contains("mix exchange, PIN or cards"));
@@ -68,7 +69,9 @@ public class ShoppingPromptTest {
         sameRules("linux/system-prompt.md");
         sameRules("linux/lite-prompt.md");
         String sys = TestFiles.read("linux/system-prompt.md");
-        assertTrue(sys.contains("Shopping: only the product itself when it is unclear (model, size, storage, colour if it changes the price)"));
+        assertTrue(sys.contains("Shopping: ask only the choices that change what they get or pay"));
+        assertTrue(sys.contains("real options as above"));
+        assertTrue(sys.contains("at most three short questions"));
         assertFalse(sys.contains("don't ask for a quick look-up"));
         assertTrue(sys.contains(SearchWatch.REMINDER));
         String browser = TestFiles.read("linux/browser-prompt.md");

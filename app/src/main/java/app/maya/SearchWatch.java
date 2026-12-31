@@ -47,9 +47,16 @@ final class SearchWatch {
             + "results must be called 'seen in search results, not checked', never 'cheapest'.";
     /** Given once at the first shop search or page read when a phone, tablet or laptop model lacks storage. */
     static final String STORAGE_ASK_HINT = "The user named a phone, tablet or laptop model without its storage size, "
-            + "and storage changes the price. Before searching or reading shops, call ask ONCE with 2 to 4 tappable "
-            + "storage buttons (including Any) — this rule counts for price look-ups as well as buying. If the user "
-            + "skips or says any, carry on and say which size each price is for.";
+            + "and storage changes the price. If the shop's real storage sizes are not known, take ONE quick look first "
+            + "(search result or product page), then call ask with 2 to 4 real in-stock storage buttons plus Any - "
+            + "never a made-up option. If the user skips or says any, carry on and say which size each price is for. "
+            + "Do not ask about storage a second time.";
+    /** Up to three short shopping question cards in one shopping job (before or after the one quick look). */
+    static final int MAX_SHOP_ASKS = 3;
+    /** The user said any/all or skipped the question: prices may show each variant. */
+    private static final Pattern ANY_CHOICE = Pattern.compile("(?iu)(?:\\bany(?:\\s+(?:size|storage|variant|colour|color|model))?\\b"
+            + "|\\bshow\\s+all\\b|\\ball\\b"
+            + "|\\bdoesn'?t\\s+matter\\b|\\bno\\s+preference\\b|\\bwhatever\\b|\\banything\\b|\\bskip(?:\\s+this)?\\b)");
     /** One line under a shop or travel answer whose price was only seen in search results, not checked on a live page. */
     static final String UNCONFIRMED = "Seen in search results, not checked on the live page.";
     private static final Pattern CHEAPEST = Pattern.compile("(?iu)\\bcheapest\\b");
@@ -187,6 +194,10 @@ final class SearchWatch {
     private boolean wrapped, halting, userStopped;
     private final Set<String> sites = new LinkedHashSet<>();
     private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked, storagePrompted;
+    /** User words from this job and chat answers, and whether an answer/any/skip happened (variant rule). */
+    private final List<String> saidWords = new ArrayList<>();
+    private boolean questionAnswered, skippedQuestion, saidAny;
+    private int askCount, variantRefusals;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
     /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
@@ -237,6 +248,8 @@ final class SearchWatch {
         this.backgroundOnly = ShopPage.backgroundOnly(q);
         this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !this.travel);
         this.askStorage = !shopLookUp && !this.wantsAll && !this.keepLooking && needsStorageAsk(q);
+        if (!q.isEmpty()) saidWords.add(q);
+        if (ANY_CHOICE.matcher(q).find()) saidAny = true;
     }
 
     /** True when the text already names a storage size (including bare 64/128/256/512 tokens, or any/base/all storage). */
@@ -436,16 +449,17 @@ final class SearchWatch {
     }
 
     /**
-     * Before searching in a shopping look-up, at most ONE pre-search question card (for example broad product kinds
-     * or missing device storage) is allowed; a second pre-search question before any search runs is refused so the
-     * agent starts searching.
+     * Up to three short shopping question cards are allowed in one shopping job, before or after the one quick look.
+     * Other jobs (travel, non-shopping look-ups) are not restricted by this shopping guard.
      */
     synchronized String claimPreSearchAsk(boolean handsOn) {
         if (!handsOn) storagePrompted = true;
-        if (!(shop || (watch && !travel)) || searching || handsOn) return null;
-        if (preSearchAsked) {
-            return "You already asked one question before searching. Never ask a second question; start searching now with what the user answered.";
+        boolean shoppingAsk = shop || (watch && !travel);
+        if (!shoppingAsk || handsOn) return null;
+        if (askCount >= MAX_SHOP_ASKS) {
+            return "You already asked three questions in this job. Ask no more; search now with what the user answered.";
         }
+        askCount++;
         preSearchAsked = true;
         return null;
     }
@@ -517,6 +531,24 @@ final class SearchWatch {
     synchronized void userSaid(String text) {
         if (saysKeepLooking(text)) keepLooking = true;
         if (hasStorageSpecified(text)) storagePrompted = true;
+        if (text != null && !text.trim().isEmpty()) saidWords.add(text.trim());
+        if (text != null && ANY_CHOICE.matcher(text).find()) saidAny = true;
+    }
+
+    /** The user's real answer to a question card (not NO ANSWER and not a refusal). */
+    synchronized void userAnswered(String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        userSaid(text);
+        questionAnswered = true;
+    }
+
+    /** The user skipped or did not answer the question. */
+    synchronized void userSkipped() {
+        skippedQuestion = true;
+    }
+
+    private String userWords() {
+        return String.join(" ", saidWords);
     }
 
     /** Any reply used to count as the answer; kept for callers with no words. */
@@ -636,6 +668,26 @@ final class SearchWatch {
     synchronized String showPrices(JSONArray items) {
         usedShopTools = true;
         ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange);
+        if (res.list != null) {
+            priceList = res.list;
+            priceListAttached = false;
+            for (ShopPage.Offer o : res.list.items) allowedLinks.add(o.url);
+        }
+        return res.message;
+    }
+
+    /**
+     * Handles variant-aware {@code show_prices(items, choice, other_variants)} (Design C): enforces the required
+     * variant on every item and one choice (said/chosen/any/single). A claim that does not hold is refused in one
+     * line while listing the real options from pages; after two such refusals the list is shown with variants named.
+     */
+    synchronized String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
+        usedShopTools = true;
+        boolean force = variantRefusals >= 2;
+        ShopPage.VariantRule rule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
+                saidAny || skippedQuestion, force, otherVariants);
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule);
+        if (res.claimRefused && !force) variantRefusals++;
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;

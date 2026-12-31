@@ -4566,7 +4566,14 @@ final class ChatHub {
     void askAnswered(String chat, String answer) {
         Sessions.Session s = byId(chat);
         SearchWatch w = s == null ? null : s.search;
-        if (w != null) w.userSaid(answer);
+        if (w != null && answer != null) {
+            String a = answer.trim();
+            if (a.startsWith("NO ANSWER")) w.userSkipped();
+            else if (!a.isEmpty() && !a.startsWith("Refused:") && !a.startsWith("You already asked")
+                    && !a.startsWith("NOT ANSWERED") && !a.startsWith("Give 2 to 4 options")) {
+                w.userAnswered(a);
+            }
+        }
         if (s != null) {
             synchronized (s.jobQueue) {
                 JobWait.cardAnswered(s.jobQueue, answer);
@@ -4611,7 +4618,7 @@ final class ChatHub {
         if (w != null && res != null) w.recordShopPage(res);
     }
 
-    /** Enforces at most one pre-search question card in a shopping look-up before any search begins. */
+    /** Enforces at most three short question cards in one shopping job (hands-on steps are not counted). */
     String claimPreSearchAsk(String chat, boolean handsOn) {
         SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
         return w == null ? null : w.claimPreSearchAsk(handsOn);
@@ -4628,10 +4635,22 @@ final class ChatHub {
         return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items);
     }
 
+    /** Handles variant-aware {@code show_prices(items, choice, other_variants)} (any thread). */
+    String showPrices(String chat, JSONArray items, String choice, JSONArray otherVariants) {
+        return showPricesForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), items, choice, otherVariants);
+    }
+
     static String showPricesForRun(Sessions.Session s, String chat, String run, JSONArray items) {
         SearchWatch w = activeSearch(s, chat, run);
         if (w == null) return "Refused: no active job in this chat.";
         return w.showPrices(items);
+    }
+
+    static String showPricesForRun(Sessions.Session s, String chat, String run, JSONArray items,
+                                   String choice, JSONArray otherVariants) {
+        SearchWatch w = activeSearch(s, chat, run);
+        if (w == null) return "Refused: no active job in this chat.";
+        return w.showPrices(items, choice, otherVariants);
     }
 
     /** Consumes the one-shop, one-job browser allow granted when the user tapped "Check <shop> in the browser". */
