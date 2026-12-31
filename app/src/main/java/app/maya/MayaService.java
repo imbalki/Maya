@@ -1570,13 +1570,25 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     private static boolean awaitAnswer(CountDownLatch done, long ms, java.util.function.Supplier<String> stop)
             throws InterruptedException {
+        return awaitAnswer(done, ms, stop, null);
+    }
+
+    private static boolean awaitAnswer(CountDownLatch done, long ms, java.util.function.Supplier<String> stop, String[] why)
+            throws InterruptedException {
         java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
         long end = System.currentTimeMillis() + ms;
         while (System.currentTimeMillis() < end) {
             if (done.await(1, TimeUnit.SECONDS)) return true;
-            if (gone != null && gone.getAsBoolean()) return false;
-            if (stop != null && stop.get() != null) return false;
+            if (gone != null && gone.getAsBoolean()) {
+                if (why != null) why[0] = "caller gone";
+                return false;
+            }
+            if (stop != null && stop.get() != null) {
+                if (why != null) why[0] = "step done";
+                return false;
+            }
         }
+        if (why != null) why[0] = "time up";
         return false;
     }
 
@@ -1944,15 +1956,18 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless, say));
         Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options, from, action);
         cardsOpen(chat, 1);
+        long waitStart = System.currentTimeMillis();
+        String[] why = new String[1];
         boolean answered;
         try {
-            answered = awaitAnswer(done, rule ? 60_000L : AskRules.QUESTION_WAIT_MS, stepDone);
+            answered = awaitAnswer(done, rule ? 60_000L : 5 * 60_000L, stepDone, why);
         } finally {
             if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }
         boolean usedScreen = handsOn || cardTouches != touches;
         if (usedScreen) rereadNeeded = true;
         if (!answered) {
+            long waitedSec = (System.currentTimeMillis() - waitStart) / 1000L;
             boolean closedNow = gate.tryClose();
             if (card != null) {
                 final CountDownLatch closed = new CountDownLatch(1);
@@ -1962,16 +1977,18 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 });
                 closed.await(3, TimeUnit.SECONDS);
                 if (closedNow || !done.await(1, TimeUnit.SECONDS)) {
+                    android.util.Log.i("Maya", "question closed: " + why[0] + ", waited " + waitedSec + "s");
                     return new QuestionAnswer(UNANSWERED, CardAnswer.Origin.UNKNOWN);
                 }
             } else if (closedNow) {
                 main.post(() -> bubble.cancelConfirm(cb));
+                android.util.Log.i("Maya", "question closed: " + why[0] + ", waited " + waitedSec + "s");
                 String step = stepDone == null ? null : stepDone.get();
                 if (step != null) {
                     return new QuestionAnswer(step + " Maya saw it and closed the question for them. Call read_screen before going on.",
                             CardAnswer.Origin.UNKNOWN);
                 }
-                return new QuestionAnswer("NO ANSWER: the user did not answer within " + (rule ? "a minute" : AskRules.QUESTION_WAIT_WORDS)
+                return new QuestionAnswer("NO ANSWER: the user did not answer within " + (rule ? "a minute" : "5 minutes")
                         + ". Don't guess; stop and ask in your reply.", CardAnswer.Origin.UNKNOWN);
             } else {
                 done.await(1, TimeUnit.SECONDS);

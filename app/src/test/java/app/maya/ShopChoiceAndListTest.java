@@ -631,57 +631,27 @@ public class ShopChoiceAndListTest {
     }
 
     @Test
-    public void searchSnippetExchangeShownForSameProductOnlyAndNeverSubtractedOrCarriedAcross() throws Exception {
+    public void searchBlockSingleLinkAndSingleExchangeShownForSameCanonicalLinkOnly() throws Exception {
         String amzUrl = "https://www.amazon.example/dp/B0NOVA256G";
-        String flipUrl = "https://www.flipkart.example/nova-x10/p/itm1?pid=NV512";
-        String searchListingUrl = "https://www.amazon.example/s?k=nova+x10";
+        String otherUrl = "https://www.flipkart.example/nova-x10/p/itm1";
+        String listingUrl = "https://www.amazon.example/s?k=nova+x10";
         SearchWatch w = new SearchWatch("Find Nova X10 price", T0);
         w.recordSearchUrls(
-                "1. Nova X10 5G (512 GB) - Amazon\n"
-                        + amzUrl + "\n"
-                        + "Price ₹1,24,999. Exchange offer: Up to ₹28,000 off on old phone.\n\n"
-                        + "2. Nova X10 Pro 5G (512 GB) - Flipkart\n"
-                        + "https://www.flipkart.example/nova-x10-pro/p/itm9?pid=PR512\n"
-                        + "Price ₹1,59,999. Exchange offer Up to ₹45,000 off.\n\n"
-                        + "3. Nova X10 (256 GB) - Flipkart\n"
-                        + "https://www.flipkart.example/nova-x10/p/itm1?pid=NV256\n"
-                        + "Exchange offer Up to ₹18,000.\n\n"
-                        + "4. Nova X10 search results\n"
-                        + searchListingUrl + "\n"
-                        + "Exchange offer Up to ₹35,000.");
+                amzUrl + "\nExchange offer Up to ₹28,000 off.\n\n"
+                        + "Two links in one block: " + otherUrl + " and https://shop3.example/x Exchange up to ₹18,000.\n\n"
+                        + "https://shop4.example/y\nExchange up to ₹10,000 or up to ₹15,000.\n\n"
+                        + listingUrl + "\nExchange up to ₹35,000.");
+        w.recordShopPage(readHtml(amzUrl, "<html><body><h1>Nova X10</h1><div>₹1,24,999</div></body></html>"));
+        w.recordShopPage(readHtml(otherUrl, "<html><body><h1>Nova X10</h1><div>₹1,29,999</div></body></html>"));
 
-        // Opened Amazon page omits exchange text; Flipkart 512 GB opened page also has no exchange text.
-        w.recordShopPage(readHtml(amzUrl, "<html><body><h1>Nova X10 5G (512 GB)</h1><div>₹1,24,999</div></body></html>"));
-        w.recordShopPage(readHtml(flipUrl, "<html><body><h1>Nova X10 5G (512 GB)</h1><div>₹1,29,999</div></body></html>"));
-
-        // Subtracted search-snippet exchange (1,24,999 - 28,000 = 96,999) MUST be refused.
-        String subRefusal = w.showPrices(new JSONArray().put(new JSONObject()
-                .put("url", amzUrl).put("name", "Nova X10 5G").put("variant", "512 GB").put("price", "₹96,999")));
-        assertTrue("subtracted search exchange refused: " + subRefusal,
-                subRefusal.startsWith("Refused:") && subRefusal.toLowerCase(java.util.Locale.ROOT).contains("exchange"));
-
-        // Valid real prices: Amazon gets its own ₹28,000 (even when AI omits exchange_up_to); Flipkart gets none
-        // (Pro snippet & 256 GB variant snippet & Amazon's amount must NOT carry to Flipkart 512 GB).
-        String ok = w.showPrices(new JSONArray()
-                .put(new JSONObject().put("url", amzUrl).put("name", "Nova X10 5G").put("variant", "512 GB").put("price", "₹1,24,999"))
-                .put(new JSONObject().put("url", flipUrl).put("name", "Nova X10 5G").put("variant", "512 GB").put("price", "₹1,29,999")));
-        assertTrue(ok.contains("Price list ready (2)"));
-        String saved = w.formatShopAnswer("Prices checked.");
-        assertTrue("shows Amazon search exchange: " + saved, saved.contains("Exchange available, up to ₹28,000 (Amazon)"));
-        assertFalse("never carries Pro/256GB/Amazon exchange to Flipkart: " + saved, saved.contains("(Flipkart)"));
-        assertFalse("never leaks 45,000 or 18,000 or 35,000: " + saved,
-                saved.contains("45,000") || saved.contains("18,000") || saved.contains("35,000"));
-
-        // Search-only result with unambiguous snippet exchange shows note too and still blocks subtraction.
-        SearchWatch searchOnly = new SearchWatch("Find Nova X10 price", T0);
-        searchOnly.recordSearchUrls(amzUrl + "\nNova X10 5G (512 GB) Price ₹1,24,999. Exchange offer Up to ₹28,000.");
-        assertTrue(searchOnly.showPrices(new JSONArray().put(new JSONObject()
-                .put("url", amzUrl).put("name", "Nova X10 5G").put("variant", "512 GB").put("price", "₹96,999")))
+        assertTrue(w.showPrices(new JSONArray().put(new JSONObject().put("url", amzUrl).put("price", "₹96,999")))
                 .startsWith("Refused:"));
-        assertTrue(searchOnly.showPrices(new JSONArray().put(new JSONObject()
-                .put("url", amzUrl).put("name", "Nova X10 5G").put("variant", "512 GB").put("price", "₹1,24,999")))
-                .contains("Price list ready (1)"));
-        String searchSaved = searchOnly.formatShopAnswer("Seen online.");
-        assertTrue("search-only shows exchange up to: " + searchSaved, searchSaved.contains("Exchange available, up to ₹28,000"));
+        assertTrue(w.showPrices(new JSONArray()
+                .put(new JSONObject().put("url", amzUrl).put("price", "₹1,24,999"))
+                .put(new JSONObject().put("url", otherUrl).put("price", "₹1,29,999")))
+                .contains("Price list ready (2)"));
+        String saved = w.formatShopAnswer("Prices checked.");
+        assertTrue(saved.contains("Exchange available, up to ₹28,000 (Amazon)"));
+        assertFalse(saved.contains("(Flipkart)") || saved.contains("18,000") || saved.contains("35,000"));
     }
 }

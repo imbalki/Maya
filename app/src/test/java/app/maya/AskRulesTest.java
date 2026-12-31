@@ -110,10 +110,10 @@ public class AskRulesTest {
 
     @Test
     public void questionWaitTimeAndWordingMatch() throws Exception {
-        assertEquals(3 * 60_000L, AskRules.QUESTION_WAIT_MS);
-        assertEquals("3 minutes", AskRules.QUESTION_WAIT_WORDS);
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
-        assertTrue(svc.contains("awaitAnswer(done, rule ? 60_000L : AskRules.QUESTION_WAIT_MS, stepDone)"));
-        assertTrue(svc.contains("within \" + (rule ? \"a minute\" : AskRules.QUESTION_WAIT_WORDS)"));
+        assertTrue(svc.contains("awaitAnswer(done, rule ? 60_000L : 5 * 60_000L, stepDone, why)"));
+        assertTrue(svc.contains("within \" + (rule ? \"a minute\" : \"5 minutes\")"));
+        assertTrue(svc.contains("\"caller gone\"") && svc.contains("\"step done\"") && svc.contains("\"time up\""));
+        assertTrue(svc.contains("\"question closed: \" + why[0] + \", waited \" + waitedSec + \"s\""));
     }
 }

@@ -156,14 +156,6 @@ final class ShopPage {
         }
     }
 
-    static final class SearchExchange {
-        final String url, site, snippet, label;
-        final long amount;
-        SearchExchange(String url, String site, String snippet, String label, long amount) {
-            this.url = nn(url); this.site = nn(site); this.snippet = nn(snippet); this.label = nn(label); this.amount = amount;
-        }
-    }
-
     static final class Result {
         final boolean ok;
         final String url, finalUrl, site, source, text, plainText, reason;
@@ -1090,32 +1082,27 @@ final class ShopPage {
     }
 
     static ExchangeGuard buildExchangeGuard(List<Result> pages, Set<Long> approved) {
-        return buildExchangeGuard(pages, approved, Collections.emptyList());
+        return buildExchangeGuard(pages, approved, Collections.emptyMap());
     }
 
-    static ExchangeGuard buildExchangeGuard(List<Result> pages, Set<Long> approved, List<SearchExchange> searchExchanges) {
+    static ExchangeGuard buildExchangeGuard(List<Result> pages, Set<Long> approved, Map<String, Long> searchExchanges) {
         if (pages == null || pages.isEmpty()) return ExchangeGuard.INACTIVE;
         List<PageIndex> scanned = new ArrayList<>();
-        List<Set<Long>> scannedUpTo = new ArrayList<>();
+        List<Set<Long>> pageUpTos = new ArrayList<>();
         Set<Long> allReal = new LinkedHashSet<>(), allBank = new LinkedHashSet<>(), allEx = new LinkedHashSet<>();
         for (Result p : pages) {
             if (p == null || !p.ok || p.plainText.isEmpty()) continue;
             PageIndex idx = scanPageText(p.plainText);
-            Set<Long> pageUpTo = new LinkedHashSet<>(idx.upToAmounts);
-            if (pageUpTo.isEmpty() && searchExchanges != null && !searchExchanges.isEmpty()) {
-                SearchExchange se = matchSearchExchange(searchExchanges, canonicalShopUrl(p.url), p, p.site, "", "");
-                if (se != null && se.amount > 0) pageUpTo.add(se.amount);
-            }
-            scanned.add(idx); scannedUpTo.add(pageUpTo);
-            allReal.addAll(idx.realAmounts(approved)); allBank.addAll(idx.bankLineAmounts); allEx.addAll(pageUpTo);
+            long se = idx.upToAmounts.isEmpty() && searchExchanges != null ? searchExchanges.getOrDefault(canonicalShopUrl(p.url), 0L) : 0L;
+            Set<Long> upTo = se > 0 ? Collections.singleton(se) : idx.upToAmounts;
+            scanned.add(idx); pageUpTos.add(upTo);
+            allReal.addAll(idx.realAmounts(approved)); allBank.addAll(idx.bankLineAmounts); allEx.addAll(upTo);
         }
         if (allEx.isEmpty()) return ExchangeGuard.INACTIVE;
         Set<Long> forbidden = new LinkedHashSet<>();
         for (int i = 0; i < scanned.size(); i++) {
             PageIndex idx = scanned.get(i);
-            Set<Long> pageUpTo = scannedUpTo.get(i);
-            if (pageUpTo.isEmpty()) continue;
-            for (long p : idx.realAmounts(approved)) for (long x : pageUpTo) {
+            for (long p : idx.realAmounts(approved)) for (long x : pageUpTos.get(i)) {
                 if (x <= 0 || (approved != null && approved.contains(x))) continue;
                 if (p > x && !isExempt(p - x, p, idx, allReal, approved)) forbidden.add(p - x);
                 for (long b : idx.bankLineAmounts) if (b > 0 && p > b + x && !isExempt(p - b - x, p, idx, allReal, approved)) forbidden.add(p - b - x);
@@ -1207,13 +1194,12 @@ final class ShopPage {
 
     // ---------------------------------------------------------------- show_prices verification & list building
 
-    static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls) { return buildPriceList(items, readPages, searchUrls, Collections.emptySet(), null, Collections.emptyList()); }
-    static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls, Set<Long> approved) { return buildPriceList(items, readPages, searchUrls, approved, null, Collections.emptyList()); }
-    static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls, Set<Long> approved, VariantRule rule) { return buildPriceList(items, readPages, searchUrls, approved, rule, Collections.emptyList()); }
-    static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls, Set<Long> approved, List<SearchExchange> searchExchanges) { return buildPriceList(items, readPages, searchUrls, approved, null, searchExchanges); }
+    static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls) { return buildPriceList(items, readPages, searchUrls, Collections.emptySet(), null, Collections.emptyMap()); }
+    static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls, Set<Long> approved) { return buildPriceList(items, readPages, searchUrls, approved, null, Collections.emptyMap()); }
+    static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls, Set<Long> approved, VariantRule rule) { return buildPriceList(items, readPages, searchUrls, approved, rule, Collections.emptyMap()); }
 
     static ShowPricesResult buildPriceList(JSONArray items, Map<String, Result> readPages, Set<String> searchUrls,
-                                           Set<Long> approved, VariantRule rule, List<SearchExchange> searchExchanges) {
+                                           Set<Long> approved, VariantRule rule, Map<String, Long> searchExchanges) {
         if (items == null || items.length() == 0) return new ShowPricesResult(null, "Refused: no items given.");
         boolean enforced = rule != null;
         String choice = enforced ? rule.choice : "";
@@ -1236,21 +1222,19 @@ final class ShopPage {
             if (page != null && page.ok) {
                 if (price <= 0) { refusals.add(canonical + " (missing price)"); continue; }
                 PageIndex idx = cache.computeIfAbsent(canonical, k -> scanPageText(page.plainText));
-                String site = SearchWatch.site(canonical);
-                if (site.isEmpty()) site = page.site;
                 String priceLabel = amountLabel(price, rawPrice, idx), rawEx = obj.optString("exchange_up_to", "").trim();
                 long itemEx = parseMoney(rawEx);
-                SearchExchange matchedSe = idx.exchangeLineAmounts.isEmpty()
-                        ? matchSearchExchange(searchExchanges, canonical, page, site, name, variant) : null;
-                Set<Long> itemUpTo = new LinkedHashSet<>();
-                if (itemEx > 0) itemUpTo.add(itemEx);
-                if (matchedSe != null && matchedSe.amount > 0) itemUpTo.add(matchedSe.amount);
+                long snEx = idx.exchangeLineAmounts.isEmpty() && searchExchanges != null ? searchExchanges.getOrDefault(canonical, 0L) : 0L;
+                Set<Long> itemUpTo = itemEx > 0 ? (snEx > 0 && snEx != itemEx ? new LinkedHashSet<>(java.util.Arrays.asList(itemEx, snEx)) : Collections.singleton(itemEx))
+                        : (snEx > 0 ? Collections.singleton(snEx) : Collections.emptySet());
                 long subX = matchingExchangeX(price, idx, itemUpTo, approved, 0);
                 if (subX > 0) { refusals.add(canonical + " (" + priceLabel + " subtracts exchange up to " + amountLabel(subX, "", idx) + "; never subtract exchange)"); continue; }
                 if (!idx.allAmounts.contains(price)) { refusals.add(canonical + " (price " + priceLabel + " was not found on the page)"); continue; }
                 if (!idx.nonStruckAmounts.contains(price)) { refusals.add(canonical + " (price " + priceLabel + " is only a struck-out (was) price on the page)"); continue; }
                 boolean noApprovedEx = approved == null || approved.isEmpty();
                 if (noApprovedEx && !idx.nonExchangeAmounts.contains(price)) { refusals.add(canonical + " (price " + priceLabel + " is from an exchange line; never use an exchange figure as the price)"); continue; }
+                String site = SearchWatch.site(canonical);
+                if (site.isEmpty()) site = page.site;
                 String shop = shopDisplayName(canonical, site);
                 if (enforced) {
                     List<PageVariant> pv = pageVariants(page);
@@ -1271,15 +1255,8 @@ final class ShopPage {
                     if (!note.isEmpty() && !EXCHANGE_WORD.matcher(note).find() && !hasForbiddenCurrency(note, idx, itemUpTo, approved)) bankNote = note;
                 } else bankPrice = 0;
 
-                long exUpTo = 0;
-                String exText = "";
-                if (itemEx > 0 && idx.exchangeLineAmounts.contains(itemEx)) {
-                    exUpTo = itemEx;
-                    exText = amountLabel(exUpTo, rawEx, idx);
-                } else if (idx.exchangeLineAmounts.isEmpty() && matchedSe != null && (itemEx <= 0 || itemEx == matchedSe.amount)) {
-                    exUpTo = matchedSe.amount;
-                    exText = itemEx > 0 ? amountLabel(exUpTo, rawEx, idx) : matchedSe.label;
-                }
+                long exUpTo = itemEx > 0 && idx.exchangeLineAmounts.contains(itemEx) ? itemEx : (snEx > 0 && (itemEx <= 0 || itemEx == snEx) ? snEx : 0);
+                String exText = exUpTo > 0 ? amountLabel(exUpTo, itemEx > 0 ? rawEx : "", idx) : "";
                 String seller = cleanLabel(obj.optString("seller", ""), 60);
                 if (seller.length() < 2 || !idx.normalizedText.contains(seller.toLowerCase(Locale.ROOT))) seller = "";
                 if (hasForbiddenCurrency(name, idx, itemUpTo, approved)) name = "";
@@ -1291,21 +1268,9 @@ final class ShopPage {
             if (searchUrls != null && searchUrls.contains(canonical)) {
                 if (price <= 0) { refusals.add(canonical + " (search-only result needs a price)"); continue; }
                 String site = SearchWatch.site(canonical), shop = shopDisplayName(canonical, site);
-                String rawEx = obj.optString("exchange_up_to", "").trim();
-                long itemEx = parseMoney(rawEx);
-                SearchExchange matchedSe = matchSearchExchange(searchExchanges, canonical, null, site, name, variant);
-                PageIndex snIdx = matchedSe != null ? scanPageText(matchedSe.snippet) : null;
-                Set<Long> seUpTo = matchedSe != null ? Collections.singleton(matchedSe.amount) : Collections.emptySet();
-                if (snIdx != null && matchingExchangeX(price, snIdx, seUpTo, approved, 0) > 0) {
-                    refusals.add(canonical + " (" + formatPriceLabel(price, rawPrice) + " subtracts exchange up to " + matchedSe.label + "; never subtract exchange)");
-                    continue;
-                }
                 if (!seen.add(canonical + "|" + price + "|" + name.toLowerCase(Locale.ROOT))) continue;
-                long exUpTo = matchedSe != null && (itemEx <= 0 || itemEx == matchedSe.amount) ? matchedSe.amount : 0;
-                String exText = exUpTo > 0 ? (itemEx > 0 ? formatPriceLabel(exUpTo, rawEx) : matchedSe.label) : "";
-                String safeName = snIdx != null && hasForbiddenCurrency(name, snIdx, seUpTo, approved) ? "" : name;
                 accepted.add(new Offer(canonical, site, shop,
-                        safeName, variant, price, formatPriceLabel(price, rawPrice), 0, "", "", "", exUpTo, exText, true));
+                        name, variant, price, formatPriceLabel(price, rawPrice), 0, "", "", "", 0, "", true));
                 continue;
             }
             refusals.add(rawUrl + " was not read by read_shop_page or seen in this job's search results");
@@ -1343,7 +1308,7 @@ final class ShopPage {
             }
         }
         for (Offer o : accepted) {
-            if (o.exchangeUpTo <= 0 || !exShops.add(!o.site.isEmpty() ? o.site : o.shop.toLowerCase(Locale.ROOT))) continue;
+            if (o.fromSearch || o.exchangeUpTo <= 0 || !exShops.add(!o.site.isEmpty() ? o.site : o.shop.toLowerCase(Locale.ROOT))) continue;
             sb.append("\nExchange available, up to ").append(o.exchangeText);
             if (distinctShops.size() > 1) sb.append(" (").append(o.shop).append(")");
         }
@@ -1597,243 +1562,22 @@ final class ShopPage {
         return out;
     }
 
-    private static final Pattern SEARCH_TRACK_PARAM = Pattern.compile(
-            "(?i)^(?:utm_.*|gclid|fbclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|ref|ref_|qid|sr|keywords|otracker|otracker1|marketplace|ssid|qh|srno|cmpid|pf_rd_.*|pd_rd_.*|sp_csd|dib|dib_tag)$");
-    private static final Pattern SEARCH_LISTING_PATH = Pattern.compile(
-            "(?i)(?:^/s(?:$|/)|/(?:search|category|categories|collection|collections|catalog|brand|b)(?:[/?#]|$))");
-    private static final Pattern SEARCH_LISTING_QUERY = Pattern.compile(
-            "(?i)(?:^|&)(?:q|k|query|search|keyword|keywords)=[^&]+");
-    private static final Pattern ASIN_PATH = Pattern.compile("(?i)/(?:dp|gp/product)/([A-Z0-9]{10})(?:[/?#]|$)");
-    private static final Pattern SPEC_TOKEN = Pattern.compile(
-            "(?i)\\b(\\d+(?:\\.\\d+)?)\\s*(tb|gb|mb|inch(?:es)?|cm|mm|tons?|stars?|mah|hz)\\b(?:\\s*(ram|rom))?");
-    private static final Pattern MODEL_PROMO_NOISE = Pattern.compile(
-            "(?i)\\b(?:flipkart\\s+plus|amazon\\s+prime|up\\s+to\\s+max|max\\s+(?:exchange|discount|off|value|savings?)|exchange\\s+(?:up\\s+to|offer|bonus|plus))\\b");
-    private static final Set<String> MODEL_MODIFIERS = new LinkedHashSet<>(java.util.Arrays.asList(
-            "pro", "ultra", "plus", "max", "mini", "lite", "fe", "se", "neo", "air", "turbo", "edge", "fold", "flip"));
-    private static final Set<String> COLOR_WORDS = new LinkedHashSet<>(java.util.Arrays.asList(
-            "black", "white", "blue", "green", "red", "silver", "gold", "gray", "grey", "titanium", "purple", "pink", "orange", "yellow"));
-    private static final Set<String> PRODUCT_STOPWORDS = new LinkedHashSet<>(java.util.Arrays.asList(
-            "the", "and", "for", "with", "from", "buy", "online", "price", "india", "new", "best", "off", "sale", "offer",
-            "gb", "tb", "mb", "ram", "rom", "5g", "4g", "lte", "inch", "inches", "ton", "tons", "star", "stars"));
-
-    /** Extracts unambiguous shop+product exchange amounts from web search result snippets. */
-    static List<SearchExchange> extractSearchExchanges(String text) {
-        if (text == null || text.isEmpty()) return Collections.emptyList();
-        Map<String, SearchExchange> byUrl = new LinkedHashMap<>();
-        Set<String> ambiguousUrls = new LinkedHashSet<>();
+    private static final Pattern SEARCH_LISTING = Pattern.compile("(?i)(?:https?://[^/]+(?:/s(?:[/?#]|$)|/(?:search|category|categories|collection|collections|catalog|brand|b)(?:[/?#]|$))|[?&](?:q|k|query|search|keyword|keywords)=)");
+    static Map<String, Long> extractSearchExchanges(String text) {
+        if (text == null || text.isEmpty()) return Collections.emptyMap();
+        Map<String, Long> out = new LinkedHashMap<>();
         for (String block : text.split("\\r?\\n\\s*\\r?\\n")) {
-            Set<String> blockUrls = extractShopUrls(block);
-            if (blockUrls.size() == 1) {
-                addSearchExchange(blockUrls.iterator().next(), block, byUrl, ambiguousUrls);
-            } else if (blockUrls.size() > 1) {
-                for (String line : block.split("\\r?\\n")) {
-                    Set<String> lineUrls = extractShopUrls(line);
-                    if (lineUrls.size() == 1) addSearchExchange(lineUrls.iterator().next(), line, byUrl, ambiguousUrls);
-                }
-            }
+            Set<String> urls = extractShopUrls(block);
+            if (urls.size() != 1) continue;
+            String url = urls.iterator().next();
+            if (SEARCH_LISTING.matcher(url).find() || !EXCHANGE_WORD.matcher(block).find()) continue;
+            PageIndex idx = scanPageText(block);
+            if (idx.upToAmounts.size() != 1) continue;
+            long amt = idx.upToAmounts.iterator().next();
+            if (amt > 0 && idx.exchangeLineAmounts.contains(amt)) out.merge(url, amt, (a, b) -> a.equals(b) ? a : -1L);
         }
-        return byUrl.isEmpty() ? Collections.emptyList() : new ArrayList<>(byUrl.values());
-    }
-
-    private static void addSearchExchange(String url, String snippet, Map<String, SearchExchange> byUrl, Set<String> ambiguous) {
-        if (url.isEmpty() || ambiguous.contains(url) || isSearchOrListingUrl(url) || !EXCHANGE_WORD.matcher(snippet).find()) return;
-        PageIndex idx = scanPageText(snippet);
-        if (idx.upToAmounts.size() != 1) return;
-        long amount = idx.upToAmounts.iterator().next();
-        if (amount <= 0 || !idx.exchangeLineAmounts.contains(amount)) return;
-        String site = SearchWatch.site(url);
-        if (site.isEmpty()) return;
-        SearchExchange prev = byUrl.get(url);
-        if (prev != null && prev.amount != amount) {
-            byUrl.remove(url);
-            ambiguous.add(url);
-            return;
-        }
-        byUrl.putIfAbsent(url, new SearchExchange(url, site, snippet, amountLabel(amount, "", idx), amount));
-    }
-
-    private static boolean isSearchOrListingUrl(String url) {
-        if (url == null || url.isEmpty()) return true;
-        try {
-            URI u = new URI(escapeUriQueryPath(url));
-            String path = u.getRawPath();
-            if (path != null && SEARCH_LISTING_PATH.matcher(path).find()) return true;
-            String q = u.getRawQuery();
-            return q != null && SEARCH_LISTING_QUERY.matcher(q).find();
-        } catch (Exception e) {
-            return true;
-        }
-    }
-
-    /** Matches a search-result exchange amount ONLY to the same shop, URL, product, and variant; returns null if unsure. */
-    static SearchExchange matchSearchExchange(List<SearchExchange> entries, String offerUrl, Result page,
-                                              String site, String name, String variant) {
-        if (entries == null || entries.isEmpty() || site == null || site.isEmpty() || isSearchOrListingUrl(offerUrl)) return null;
-        SearchExchange found = null;
-        for (SearchExchange se : entries) {
-            if (se == null || se.amount <= 0 || !site.equals(se.site) || isSearchOrListingUrl(se.url)) continue;
-            if (!matchesOfferUrl(se.url, offerUrl, page)) continue;
-            if (!sameProductAndVariant(se, name, variant, page)) continue;
-            if (found != null && found.amount != se.amount) return null;
-            if (found == null) found = se;
-        }
-        return found;
-    }
-
-    private static boolean matchesOfferUrl(String seUrl, String offerUrl, Result page) {
-        if (sameProductUrl(seUrl, offerUrl)) return true;
-        if (page != null && page.ok) {
-            if (sameProductUrl(seUrl, canonicalShopUrl(page.url))) return true;
-            String fin = canonicalShopUrl(page.finalUrl);
-            if (!fin.isEmpty() && sameProductUrl(seUrl, fin)) return true;
-        }
-        return false;
-    }
-
-    private static boolean sameProductUrl(String a, String b) {
-        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
-        if (a.equals(b)) return true;
-        try {
-            URI ua = new URI(escapeUriQueryPath(a)), ub = new URI(escapeUriQueryPath(b));
-            String ha = ua.getHost(), hb = ub.getHost();
-            if (ha == null || !ha.equalsIgnoreCase(hb)) return false;
-            String pa = nn(ua.getRawPath()).replaceAll("/+$", ""), pb = nn(ub.getRawPath()).replaceAll("/+$", "");
-            if (pa.isEmpty()) pa = "/";
-            if (pb.isEmpty()) pb = "/";
-            Matcher ma = ASIN_PATH.matcher(pa), mb = ASIN_PATH.matcher(pb);
-            if (ma.find() && mb.find()) {
-                if (!ma.group(1).equalsIgnoreCase(mb.group(1))) return false;
-            } else if (!pa.equals(pb)) {
-                return false;
-            }
-            return productQueryParams(ua.getRawQuery()).equals(productQueryParams(ub.getRawQuery()));
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private static Map<String, String> productQueryParams(String rawQuery) {
-        Map<String, String> out = new java.util.TreeMap<>();
-        if (rawQuery == null || rawQuery.isEmpty()) return out;
-        for (String pair : rawQuery.split("&")) {
-            if (pair.isEmpty()) continue;
-            int eq = pair.indexOf('=');
-            String k = (eq >= 0 ? pair.substring(0, eq) : pair).toLowerCase(Locale.ROOT);
-            if (k.isEmpty() || SEARCH_TRACK_PARAM.matcher(k).matches()) continue;
-            out.put(k, eq >= 0 ? pair.substring(eq + 1) : "");
-        }
+        out.values().removeIf(v -> v <= 0);
         return out;
-    }
-
-    private static boolean sameProductAndVariant(SearchExchange se, String name, String variant, Result page) {
-        String pageTitle = firstHeadingLine(page);
-        String offerTitle = !nn(name).isEmpty() ? name : pageTitle;
-        Set<String> snWords = wordsOf(MODEL_PROMO_NOISE.matcher(se.snippet).replaceAll(" "));
-        Set<String> offerTitleWords = wordsOf(offerTitle);
-        Set<String> offerAllWords = wordsOf(offerTitle + " " + nn(variant));
-
-        if (!offerTitle.isEmpty()) {
-            boolean hasAnyToken = false;
-            for (String w : offerTitleWords) {
-                if (w.length() < 2 || PRODUCT_STOPWORDS.contains(w) || COLOR_WORDS.contains(w)) continue;
-                boolean hasDigit = false;
-                for (int i = 0; i < w.length(); i++) if (Character.isDigit(w.charAt(i))) { hasDigit = true; break; }
-                if (hasDigit && !snWords.contains(w)) return false;
-                hasAnyToken = true;
-            }
-            if (hasAnyToken) {
-                int checked = 0, matched = 0;
-                for (String w : offerTitleWords) {
-                    if (w.length() < 3 || PRODUCT_STOPWORDS.contains(w) || COLOR_WORDS.contains(w)) continue;
-                    checked++;
-                    if (snWords.contains(w)) matched++;
-                }
-                if (checked > 0 && (checked <= 2 ? matched < checked : matched * 2 < checked)) return false;
-            }
-            for (String mod : MODEL_MODIFIERS) {
-                if (snWords.contains(mod) != offerAllWords.contains(mod)) return false;
-            }
-            if ((snWords.contains("4g") && offerAllWords.contains("5g")) || (snWords.contains("5g") && offerAllWords.contains("4g"))) return false;
-        } else {
-            // Even without offer title, refuse snippets that mention multiple conflicting storage specs.
-            offerAllWords = Collections.emptySet();
-        }
-
-        List<String[]> snSpecs = extractSpecs(se.snippet);
-        if (!snSpecs.isEmpty()) {
-            String specSource = offerTitle + " " + nn(variant);
-            if (nn(variant).isEmpty() && !pageTitle.isEmpty() && !specSource.equals(pageTitle)) specSource += " " + pageTitle;
-            List<String[]> offerSpecs = extractSpecs(specSource);
-            boolean offerHasRam = false, offerHasBigStorage = false;
-            Set<String> offerUnits = new LinkedHashSet<>(), offerPairs = new LinkedHashSet<>();
-            for (String[] sp : offerSpecs) {
-                offerUnits.add(sp[1]);
-                offerPairs.add(sp[0] + ":" + sp[1]);
-                if ("ram".equals(sp[2])) offerHasRam = true;
-                if ("gb".equals(sp[1]) && parseDoubleSafe(sp[0]) >= 32) offerHasBigStorage = true;
-            }
-            Map<String, Set<String>> snByUnit = new LinkedHashMap<>();
-            for (String[] sp : snSpecs) {
-                if ("ram".equals(sp[2]) && !offerHasRam && offerHasBigStorage) continue;
-                snByUnit.computeIfAbsent(sp[1], k -> new LinkedHashSet<>()).add(sp[0]);
-                if (offerUnits.contains(sp[1]) && !offerPairs.contains(sp[0] + ":" + sp[1])) return false;
-            }
-            if (offerUnits.isEmpty()) {
-                for (Set<String> vals : snByUnit.values()) if (vals.size() > 1) return false;
-            }
-        }
-
-        Set<String> offerColors = new LinkedHashSet<>();
-        for (String w : offerAllWords) if (COLOR_WORDS.contains(w)) offerColors.add("grey".equals(w) ? "gray" : w);
-        if (!offerColors.isEmpty()) {
-            Set<String> snColors = new LinkedHashSet<>();
-            for (String w : snWords) if (COLOR_WORDS.contains(w)) snColors.add("grey".equals(w) ? "gray" : w);
-            if (!snColors.isEmpty()) {
-                boolean anyShared = false;
-                for (String c : snColors) if (offerColors.contains(c)) { anyShared = true; break; }
-                if (!anyShared) return false;
-            }
-        }
-        return true;
-    }
-
-    private static String firstHeadingLine(Result page) {
-        if (page == null || !page.ok || page.plainText == null || page.plainText.isEmpty()) return "";
-        for (String raw : page.plainText.split("\\r?\\n")) {
-            String line = cleanLine(raw);
-            if (line.isEmpty() || line.startsWith("JSON-LD:") || line.startsWith("Page ")) continue;
-            return line.length() <= 120 ? line : line.substring(0, 120);
-        }
-        return "";
-    }
-
-    private static List<String[]> extractSpecs(String text) {
-        List<String[]> out = new ArrayList<>();
-        if (text == null || text.isEmpty()) return out;
-        Matcher m = SPEC_TOKEN.matcher(text);
-        while (m.find()) {
-            String num = m.group(1), unit = m.group(2).toLowerCase(Locale.ROOT), kind = m.group(3) == null ? "" : m.group(3).toLowerCase(Locale.ROOT);
-            if ("tb".equals(unit)) {
-                num = formatCompactNum(parseDoubleSafe(num) * 1024);
-                unit = "gb";
-            } else {
-                num = formatCompactNum(parseDoubleSafe(num));
-                if (unit.startsWith("inch")) unit = "inch";
-                else if (unit.startsWith("ton")) unit = "ton";
-                else if (unit.startsWith("star")) unit = "star";
-            }
-            out.add(new String[]{num, unit, kind});
-        }
-        return out;
-    }
-
-    private static double parseDoubleSafe(String s) {
-        try { return Double.parseDouble(s); } catch (Exception e) { return 0; }
-    }
-
-    private static String formatCompactNum(double v) {
-        long r = Math.round(v);
-        return Math.abs(v - r) < 1e-6 ? Long.toString(r) : Double.toString(v);
     }
 
     private static final Pattern MD_LINK = Pattern.compile("\\[([^\\]\\n]+)]\\(([^\\s()]*(?:\\([^\\s()]*\\)[^\\s()]*)*)\\)");

@@ -14,10 +14,6 @@ import java.util.regex.Pattern;
 final class AskRules {
     /** A question that may go on by itself waits this long for an answer. */
     static final long NO_ANSWER_MS = 45_000;
-    /** Question cards wait this long before Maya closes them, safely under the ~4 min transport timeout. */
-    static final long QUESTION_WAIT_MS = 3 * 60_000L;
-    /** Wording reported to the AI when {@link #QUESTION_WAIT_MS} expires. */
-    static final String QUESTION_WAIT_WORDS = "3 minutes";
     /** The person counts as using the phone for this long after a touch: the time doesn't run then. */
     static final long TOUCHING_MS = 3_000;
 

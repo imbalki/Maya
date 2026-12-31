@@ -214,8 +214,8 @@ final class SearchWatch {
     private final Map<String, ShopPage.Result> readPages = new LinkedHashMap<>();
     /** Canonical https shop URLs seen in this job's web search results (for search-only {@code show_prices} items). */
     private final Set<String> searchUrls = new LinkedHashSet<>();
-    /** Shop-specific exchange amounts seen in this job's web search snippets (for products missing it on the opened page). */
-    private final List<ShopPage.SearchExchange> searchExchanges = new ArrayList<>();
+    /** Shop-specific exchange amounts remembered per canonical product URL from web search blocks. */
+    private final Map<String, Long> searchExchanges = new LinkedHashMap<>();
     /** Verified clean https links read in this job (for link verification on the AI's short text). */
     private final Set<String> allowedLinks = new LinkedHashSet<>();
     /** Failed shop reads in this job (by site), turned into persistent chat button rows under the results. */
@@ -678,15 +678,13 @@ final class SearchWatch {
         cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
     }
 
-    /** Records canonical {@code https://} shop URLs and shop-specific exchange snippets seen in web search output for this job. */
+    /** Records canonical {@code https://} shop URLs and per-link exchange amounts seen in web search output for this job. */
     synchronized void recordSearchUrls(String text) {
         if (text == null || text.isEmpty()) return;
         searchUrls.addAll(ShopPage.extractShopUrls(text));
-        List<ShopPage.SearchExchange> found = ShopPage.extractSearchExchanges(text);
-        if (!found.isEmpty()) {
-            searchExchanges.addAll(found);
-            if (!shopPages.isEmpty()) cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
-        }
+        ShopPage.extractSearchExchanges(text).forEach((u, amt) -> searchExchanges.merge(u, amt, (a, b) -> a.equals(b) ? a : -1L));
+        searchExchanges.values().removeIf(v -> v <= 0);
+        if (!shopPages.isEmpty() && !searchExchanges.isEmpty()) cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
     }
 
     /**
@@ -695,7 +693,7 @@ final class SearchWatch {
      */
     synchronized String showPrices(JSONArray items) {
         usedShopTools = true;
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, searchExchanges);
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, null, searchExchanges);
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;
