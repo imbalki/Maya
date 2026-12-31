@@ -792,4 +792,51 @@ public class ShopPageTest {
         String fb = ShopPage.fallbackLine(Collections.singletonList(twoPrices));
         assertFalse("no false exchange message when page has no exchange", fb.equals(ShopPage.NO_PRICE_EXCHANGE_LINE));
     }
+
+    @Test
+    public void largeSearchPageWithManyScriptsAndStruckPricesParsesFastAndAccurately() {
+        StringBuilder html = new StringBuilder(1_600_000);
+        html.append("<!doctype html><html><head><title>MegaShop : example gadget</title>");
+        for (int i = 0; i < 40; i++) {
+            html.append("<script>var blob").append(i).append(" = \"");
+            for (int k = 0; k < 200; k++) html.append("payload_chunk_0123456789_abcdef_");
+            html.append("\";</script>");
+            html.append("<style>.c").append(i).append("{display:block;color:#111;margin:0;padding:4px;}</style>");
+        }
+        StringBuilder pad600 = new StringBuilder(600);
+        for (int p = 0; p < 60; p++) pad600.append("abcdefghij");
+        StringBuilder pad120 = new StringBuilder(120);
+        for (int p = 0; p < 12; p++) pad120.append("0123456789");
+        html.append("</head><body>");
+        for (int i = 0; i < 160; i++) {
+            html.append("<!-- card ").append(i).append(" --><div class=\"card\" data-meta=\"")
+                    .append(pad600).append("\">");
+            for (int j = 0; j < 25; j++) {
+                html.append("<span class=\"a-price-wrap\" data-x=\"").append(pad120)
+                        .append("\"><svg width=\"12\" height=\"12\"><path d=\"M0 0L12 12\"/></svg></span>");
+            }
+            int mrp = 40_000 + i * 500;
+            int sell = 30_000 + i * 400;
+            html.append("<h2>Example Gadget Model ").append(i).append(" &amp; Kit</h2>")
+                    .append("<span class=\"a-price\"><span class=\"a-price-symbol\">₹</span><span class=\"a-price-whole\">")
+                    .append(ShopPage.formatInr(sell)).append("</span></span>")
+                    .append("<span>M.R.P: </span><span class=\"a-price a-text-price\">₹")
+                    .append(ShopPage.formatInr(mrp)).append("</span>")
+                    .append("</div>");
+        }
+        html.append("</body></html>");
+        String largeHtml = html.toString();
+        assertTrue("made-up page exceeds 1 MB: " + largeHtml.length(), largeHtml.length() > 1_000_000);
+
+        long t0 = System.nanoTime();
+        ShopPage.Result r = readHtml("https://www.megashop.example/s?k=example+gadget", largeHtml);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+
+        assertTrue("large search page succeeds", r.ok);
+        assertTrue("keeps decoded title/item", r.plainText.contains("Example Gadget Model 0 & Kit"));
+        assertTrue("keeps current price", r.plainText.contains("30,000"));
+        assertTrue("marks struck-out MRP as (was ...)", r.plainText.contains("(was ₹40,000)"));
+        assertFalse("strips scripts", r.plainText.contains("payload_chunk_0123456789"));
+        assertTrue("large search page parsed quickly (" + elapsedMs + " ms)", elapsedMs < 3_000L);
+    }
 }

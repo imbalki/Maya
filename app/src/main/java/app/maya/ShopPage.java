@@ -394,11 +394,6 @@ final class ShopPage {
 
     // ---------------------------------------------------------------- Fetch, fallback & block detection
 
-    private static final Pattern CHECK_HTML = Pattern.compile(
-            "(?is)(?:validateCaptcha|Click the button below to continue shopping|Enter the characters you see below|Type the characters you see|"
-                    + "not a robot|Robot Check|Verify you are human|verify that you are a human|cf-browser-verification|Just a moment\\.{0,3}</title>|"
-                    + "Pardon Our Interruption|Access Denied</title>|unusual traffic from your|Please enable JS|enable JavaScript|"
-                    + "JavaScript is (?:disabled|required)|g-recaptcha|h-captcha|challenges\\.cloudflare\\.com)");
     private static final Pattern SIGNIN_TEXT = Pattern.compile(
             "(?i)(?:sign\\s*in\\s+to\\s+continue|sign\\s*in\\s+to\\s+your\\s+account|log\\s*in\\s+to\\s+continue|log\\s*in\\s+to\\s+view|"
                     + "enter\\s+your\\s+password|create\\s+an\\s+account\\s+to\\s+continue)");
@@ -447,13 +442,15 @@ final class ShopPage {
             }
             if (rep.code < 200 || rep.code >= 300) { httpFailure = rep.code > 0 ? "HTTP " + rep.code : (rep.error.isEmpty() ? "request failed" : rep.error); break; }
             if (rep.body.trim().isEmpty()) { httpFailure = "empty page"; break; }
-            String checkReason = detectHtmlBlock(currentUrl, rep.body);
+            String noScript = stripScriptStyle(rep.body, '\n');
+            String decoded = decodeEntities(stripTags(replaceStruckHtml(noScript), '\n'));
+            String checkReason = detectHtmlBlockPlain(currentUrl, rep.body, decoded);
             if (checkReason != null) {
                 if ("sign-in required".equals(checkReason)) return Result.fail(askedUrl, siteOf(currentUrl, site), checkReason, FailureKind.BROWSER_FAILED);
                 httpFailure = checkReason;
                 break;
             }
-            Result parsed = buildResult(askedUrl, currentUrl, siteOf(currentUrl, site), "http", rep.body, true);
+            Result parsed = buildResult(askedUrl, currentUrl, siteOf(currentUrl, site), "http", rep.body, decoded, true);
             if (parsed.ok) return parsed;
             httpFailure = parsed.reason;
             break;
@@ -530,10 +527,36 @@ final class ShopPage {
     static String detectHtmlBlock(String url, String html) {
         if (isSignInUrl(url)) return "sign-in required";
         if (html == null || html.trim().isEmpty()) return "empty page";
-        String plain = decodeEntities(ANY_TAG.matcher(BLOCK_TAG.matcher(SCRIPT_STYLE.matcher(html).replaceAll(" ")).replaceAll(" ")).replaceAll(" "));
+        return detectHtmlBlockPlain(url, html, decodeEntities(stripTags(stripScriptStyle(html, ' '), ' ')));
+    }
+
+    private static String detectHtmlBlockPlain(String url, String html, String plain) {
+        if (isSignInUrl(url)) return "sign-in required";
+        if (html == null || html.trim().isEmpty()) return "empty page";
         boolean hasPrice = SearchWatch.hasCurrencyPrice(plain);
-        if ((!hasPrice || html.length() < 25_000) && CHECK_HTML.matcher(html).find()) return "robot check or verification page";
+        if ((!hasPrice || html.length() < 25_000) && hasCheckHtml(html)) return "robot check or verification page";
         return !hasPrice && SIGNIN_TEXT.matcher(plain).find() ? "sign-in required" : null;
+    }
+
+    private static final String[] CHECK_HTML_LITERALS = {
+            "validatecaptcha", "click the button below to continue shopping", "enter the characters you see below",
+            "type the characters you see", "not a robot", "robot check", "verify you are human",
+            "verify that you are a human", "cf-browser-verification", "pardon our interruption",
+            "access denied</title>", "unusual traffic from your", "please enable js", "enable javascript",
+            "javascript is disabled", "javascript is required", "g-recaptcha", "h-captcha",
+            "challenges.cloudflare.com"
+    };
+
+    private static boolean hasCheckHtml(String html) {
+        for (String lit : CHECK_HTML_LITERALS) if (indexOfIgnoreCase(html, lit, 0) >= 0) return true;
+        int jm = indexOfIgnoreCase(html, "just a moment", 0);
+        while (jm >= 0) {
+            int p = jm + 13;
+            for (int d = 0; d < 3 && p < html.length() && html.charAt(p) == '.'; d++) p++;
+            if (html.regionMatches(true, p, "</title>", 0, 8)) return true;
+            jm = indexOfIgnoreCase(html, "just a moment", jm + 1);
+        }
+        return false;
     }
 
     static String detectScreenBlock(String screen) {
@@ -545,14 +568,7 @@ final class ShopPage {
 
     // ---------------------------------------------------------------- Visible plain text & 6,000-char selection
 
-    private static final Pattern SCRIPT_STYLE = Pattern.compile("(?is)<(script|style|noscript|svg|template|iframe)\\b[^>]*>.*?</\\1>|<!--.*?-->");
-    private static final Pattern BLOCK_TAG = Pattern.compile(
-            "(?i)</?(?:p|div|li|tr|td|th|h[1-6]|br|hr|section|article|header|footer|main|nav|aside|dd|dt|blockquote|pre|table|thead|tbody|ul|ol|form|fieldset|label|option|figcaption|figure|button)\\b[^>]*>");
-    private static final Pattern ANY_TAG = Pattern.compile("<[^>]+>");
-    private static final Pattern TITLE_TAG = Pattern.compile("(?is)<title[^>]*>(.*?)</title>");
-    private static final Pattern H1_TAG = Pattern.compile("(?is)<h1\\b[^>]*>(.*?)</h1>");
     private static final Pattern JSON_LD_TAG = Pattern.compile("(?is)<script[^>]*type\\s*=\\s*[\"']application/ld\\+json(?:\\s*;[^\"']*)?[\"'][^>]*>(.*?)</script>");
-    private static final Pattern STRIKE_OPEN_TAG = Pattern.compile("(?is)<(s|del|strike|span|div|p|td|li)(?=[\\s>/])([^>]*)>");
     private static final Pattern STRIKE_ATTR = Pattern.compile(
             "(?is)(?:text-decoration(?:-line)?\\s*:\\s*[^\"';>]*line-through|\\bclass\\s*=\\s*(?:\"[^\"]*(?:\\bstrike\\b|strikethrough|line-through|a-text-price|list-price|old-price|was-price|mrp-price|mrp_price|strike-price|struck)[^\"]*\"|'[^']*(?:\\bstrike\\b|strikethrough|line-through|a-text-price|list-price|old-price|was-price|mrp-price|mrp_price|strike-price|struck)[^']*'))");
     private static final Pattern TRAILING_CURRENCY = Pattern.compile("(?iu)(₹|\\brs\\.?|\\binr\\b|[$€£])(\\s*)$");
@@ -575,14 +591,18 @@ final class ShopPage {
                     + "left\\s+in\\s+stock|unavailable|sold\\s+out|variant|storage|colou?r)\\b|\\b\\d+\\s*(?:gb|tb|ram|rom)\\b)");
 
     private static Result buildResult(String askedUrl, String finalUrl, String site, String source, String raw, boolean isHtml) {
+        return buildResult(askedUrl, finalUrl, site, source, raw,
+                isHtml ? decodeEntities(stripTags(replaceStruckHtml(stripScriptStyle(raw, '\n')), '\n')) : null, isHtml);
+    }
+
+    private static Result buildResult(String askedUrl, String finalUrl, String site, String source, String raw, String decodedHtml, boolean isHtml) {
         String title = "", h1 = "";
         List<String> ldLines = Collections.emptyList(), bodyLines;
         if (isHtml) {
-            Matcher tm = TITLE_TAG.matcher(raw), hm = H1_TAG.matcher(raw);
-            if (tm.find()) title = cleanLine(decodeEntities(ANY_TAG.matcher(tm.group(1)).replaceAll(" ")));
-            while (hm.find()) { String c = cleanLine(decodeEntities(ANY_TAG.matcher(hm.group(1)).replaceAll(" "))); if (!c.isEmpty()) { h1 = c; break; } }
+            title = extractTagText(raw, "title", false);
+            h1 = extractTagText(raw, "h1", true);
             ldLines = extractJsonLdLines(raw);
-            bodyLines = finalizeLines(decodeEntities(ANY_TAG.matcher(BLOCK_TAG.matcher(replaceStruckHtml(SCRIPT_STYLE.matcher(raw).replaceAll("\n"))).replaceAll("\n")).replaceAll(" ")), false);
+            bodyLines = finalizeLines(decodedHtml, false);
         } else {
             bodyLines = screenToLines(raw);
         }
@@ -685,7 +705,21 @@ final class ShopPage {
 
     private static List<String> finalizeLines(String text, boolean dropChrome) {
         List<String> cleaned = new ArrayList<>(), out = new ArrayList<>();
-        for (String r : text.split("\\r?\\n")) { String line = rewriteInlineStrikes(cleanLine(r)); if (!line.isEmpty()) cleaned.add(line); }
+        int n = text.length(), start = 0;
+        while (start <= n) {
+            int nl = text.indexOf('\n', start);
+            int end = nl < 0 ? n : nl;
+            int lineEnd = end > start && text.charAt(end - 1) == '\r' ? end - 1 : end;
+            if (lineEnd > start) {
+                String line = cleanSlice(text, start, lineEnd);
+                if (!line.isEmpty()) {
+                    line = rewriteInlineStrikes(line);
+                    if (!line.isEmpty()) cleaned.add(line);
+                }
+            }
+            if (nl < 0) break;
+            start = nl + 1;
+        }
         String prev = "";
         for (int i = 0; i < cleaned.size(); i++) {
             String line = cleaned.get(i);
@@ -699,30 +733,235 @@ final class ShopPage {
         return out;
     }
 
-    private static String replaceStruckHtml(String html) {
-        Matcher m = STRIKE_OPEN_TAG.matcher(html);
-        StringBuilder sb = new StringBuilder(html.length() + 32);
-        int copied = 0, pos = 0, n = html.length();
-        while (pos < n && m.find(pos)) {
-            String tag = m.group(1).toLowerCase(Locale.ROOT), attrs = m.group(2);
-            if (attrs.trim().endsWith("/") || (!"s".equals(tag) && !"del".equals(tag) && !"strike".equals(tag) && !STRIKE_ATTR.matcher(attrs).find())) {
-                pos = m.end(); continue;
+    private static final String[] STRIP_TAGS = {"script", "style", "noscript", "svg", "template", "iframe"};
+
+    private static String stripScriptStyle(String html, char rep) {
+        int n = html.length(), lt = html.indexOf('<');
+        if (lt < 0) return html;
+        StringBuilder sb = null;
+        int copied = 0, pos = lt;
+        while (pos < n) {
+            lt = html.indexOf('<', pos);
+            if (lt < 0) break;
+            if (lt + 3 < n && html.charAt(lt + 1) == '!' && html.charAt(lt + 2) == '-' && html.charAt(lt + 3) == '-') {
+                int end = html.indexOf("-->", lt + 4);
+                if (end >= 0) {
+                    if (sb == null) sb = new StringBuilder(n);
+                    sb.append(html, copied, lt).append(rep);
+                    copied = pos = end + 3;
+                } else {
+                    pos = lt + 4;
+                }
+                continue;
             }
-            int closeStart = findMatchingCloseTag(html, tag, m.end(), Math.min(n, m.end() + 400));
-            int closeEnd = closeStart >= 0 ? html.indexOf('>', closeStart) : -1;
-            if (closeEnd < 0) { pos = m.end(); continue; }
-            closeEnd++;
-            int cutStart = m.start();
-            String prefix = "";
-            Matcher tm = TRAILING_CURRENCY.matcher(html.substring(copied, cutStart));
-            if (tm.find()) { prefix = tm.group(0); cutStart = copied + tm.start(); }
-            String inner = cleanLine(decodeEntities(prefix + ANY_TAG.matcher(html.substring(m.end(), closeStart)).replaceAll(" ")));
-            char pad = ("div".equals(tag) || "p".equals(tag) || "li".equals(tag) || "td".equals(tag)) ? '\n' : ' ';
-            sb.append(html, copied, cutStart).append(pad).append(markAmountsAsWas(inner)).append(pad);
-            copied = pos = closeEnd;
+            String matched = matchTagName(html, lt + 1, STRIP_TAGS);
+            if (matched != null) {
+                int nameEnd = lt + 1 + matched.length();
+                if (nameEnd < n && !isAsciiWordChar(html.charAt(nameEnd))) {
+                    int gt = html.indexOf('>', nameEnd);
+                    if (gt < 0) break;
+                    int closeEnd = findExactCloseTagEnd(html, matched, gt + 1);
+                    if (closeEnd >= 0) {
+                        if (sb == null) sb = new StringBuilder(n);
+                        sb.append(html, copied, lt).append(rep);
+                        copied = pos = closeEnd;
+                        continue;
+                    }
+                }
+            }
+            pos = lt + 1;
+        }
+        if (sb == null) return html;
+        return sb.append(html, copied, n).toString();
+    }
+
+    private static int findExactCloseTagEnd(String html, String tag, int from) {
+        int n = html.length(), tlen = tag.length(), p = from;
+        while (p < n) {
+            int idx = html.indexOf("</", p);
+            if (idx < 0 || idx + 2 + tlen >= n) return -1;
+            if (html.regionMatches(true, idx + 2, tag, 0, tlen) && html.charAt(idx + 2 + tlen) == '>') {
+                return idx + 3 + tlen;
+            }
+            p = idx + 2;
+        }
+        return -1;
+    }
+
+    private static String matchTagName(String html, int from, String[] names) {
+        int n = html.length();
+        if (from >= n) return null;
+        char c0 = asciiLower(html.charAt(from));
+        for (String name : names) {
+            if (name.charAt(0) == c0 && from + name.length() <= n
+                    && html.regionMatches(true, from, name, 0, name.length())) return name;
+        }
+        return null;
+    }
+
+    private static boolean isBlockTagName(String html, int from, int end) {
+        int len = end - from;
+        if (len < 1 || len > 10) return false;
+        char c0 = asciiLower(html.charAt(from));
+        switch (c0) {
+            case 'p': return len == 1 || eq(html, from, len, "pre");
+            case 'd': return eq(html, from, len, "div") || eq(html, from, len, "dd") || eq(html, from, len, "dt");
+            case 'l': return eq(html, from, len, "li") || eq(html, from, len, "label");
+            case 't': return eq(html, from, len, "tr") || eq(html, from, len, "td") || eq(html, from, len, "th")
+                    || eq(html, from, len, "table") || eq(html, from, len, "thead") || eq(html, from, len, "tbody");
+            case 'h': return (len == 2 && html.charAt(from + 1) >= '1' && html.charAt(from + 1) <= '6')
+                    || eq(html, from, len, "hr") || eq(html, from, len, "header");
+            case 'b': return eq(html, from, len, "br") || eq(html, from, len, "button") || eq(html, from, len, "blockquote");
+            case 's': return eq(html, from, len, "section");
+            case 'a': return eq(html, from, len, "article") || eq(html, from, len, "aside");
+            case 'f': return eq(html, from, len, "footer") || eq(html, from, len, "form") || eq(html, from, len, "fieldset")
+                    || eq(html, from, len, "figcaption") || eq(html, from, len, "figure");
+            case 'm': return eq(html, from, len, "main");
+            case 'n': return eq(html, from, len, "nav");
+            case 'u': return eq(html, from, len, "ul");
+            case 'o': return eq(html, from, len, "ol") || eq(html, from, len, "option");
+            default: return false;
+        }
+    }
+
+    private static boolean eq(String s, int from, int len, String target) {
+        return len == target.length() && s.regionMatches(true, from, target, 0, len);
+    }
+
+    private static String stripTags(String html, char blockSep) {
+        int n = html.length(), lt = html.indexOf('<');
+        if (lt < 0) return html;
+        StringBuilder sb = new StringBuilder(n);
+        int copied = 0, pos = lt;
+        while (pos < n) {
+            lt = html.indexOf('<', pos);
+            if (lt < 0) break;
+            int gt = html.indexOf('>', lt + 1);
+            if (gt < 0) break;
+            if (gt == lt + 1) { pos = gt + 1; continue; }
+            int nameStart = lt + 1;
+            if (nameStart < gt && html.charAt(nameStart) == '/') nameStart++;
+            int nameEnd = nameStart;
+            while (nameEnd < gt && isAsciiWordChar(html.charAt(nameEnd))) nameEnd++;
+            boolean block = nameEnd > nameStart && isBlockTagName(html, nameStart, nameEnd);
+            sb.append(html, copied, lt).append(block ? blockSep : ' ');
+            copied = pos = gt + 1;
         }
         return sb.append(html, copied, n).toString();
     }
+
+    private static String extractTagText(String html, String tag, boolean requireWordBoundary) {
+        int n = html.length(), tlen = tag.length(), p = 0;
+        char t0 = asciiLower(tag.charAt(0));
+        while (p < n) {
+            int lt = html.indexOf('<', p);
+            if (lt < 0 || lt + 1 + tlen >= n) return "";
+            if (asciiLower(html.charAt(lt + 1)) != t0 || !html.regionMatches(true, lt + 1, tag, 0, tlen)) {
+                p = lt + 1; continue;
+            }
+            int after = lt + 1 + tlen;
+            if (requireWordBoundary && isAsciiWordChar(html.charAt(after))) { p = after; continue; }
+            int gt = html.indexOf('>', after);
+            if (gt < 0) return "";
+            int close = findExactCloseTagStart(html, tag, gt + 1);
+            if (close < 0) return "";
+            String text = cleanLine(decodeEntities(stripTags(html.substring(gt + 1, close), ' ')));
+            if (!requireWordBoundary || !text.isEmpty()) return text;
+            p = close + 3 + tlen;
+        }
+        return "";
+    }
+
+    private static int findExactCloseTagStart(String html, String tag, int from) {
+        int n = html.length(), tlen = tag.length(), p = from;
+        while (p < n) {
+            int idx = html.indexOf("</", p);
+            if (idx < 0 || idx + 2 + tlen >= n) return -1;
+            if (html.regionMatches(true, idx + 2, tag, 0, tlen) && html.charAt(idx + 2 + tlen) == '>') return idx;
+            p = idx + 2;
+        }
+        return -1;
+    }
+
+    private static final String[] STRIKE_TAGS = {"span", "div", "p", "td", "li", "s", "del", "strike"};
+
+    private static String replaceStruckHtml(String html) {
+        int n = html.length(), lt = html.indexOf('<');
+        if (lt < 0) return html;
+        StringBuilder sb = null;
+        int copied = 0, pos = lt;
+        while (pos < n) {
+            lt = html.indexOf('<', pos);
+            if (lt < 0) break;
+            String tag = matchTagName(html, lt + 1, STRIKE_TAGS);
+            if (tag == null) { pos = lt + 1; continue; }
+            int attrStart = lt + 1 + tag.length();
+            if (attrStart >= n) break;
+            char after = html.charAt(attrStart);
+            if (after != '>' && after != '/' && !Character.isWhitespace(after)) { pos = attrStart; continue; }
+            int gt = html.indexOf('>', attrStart);
+            if (gt < 0) break;
+            int tail = gt - 1;
+            while (tail >= attrStart && Character.isWhitespace(html.charAt(tail))) tail--;
+            if (tail >= attrStart && html.charAt(tail) == '/') { pos = gt + 1; continue; }
+            boolean direct = "s".equals(tag) || "del".equals(tag) || "strike".equals(tag);
+            if (!direct) {
+                if (!mayHaveStrikeAttr(html, attrStart, gt) || !STRIKE_ATTR.matcher(html.substring(attrStart, gt)).find()) {
+                    pos = gt + 1; continue;
+                }
+            }
+            int closeStart = findMatchingCloseTag(html, tag, gt + 1, Math.min(n, gt + 1 + 400));
+            int closeEnd = closeStart >= 0 ? html.indexOf('>', closeStart) : -1;
+            if (closeEnd < 0) { pos = gt + 1; continue; }
+            closeEnd++;
+            int cutStart = lt;
+            String prefix = "";
+            int wsStart = cutStart;
+            while (wsStart > copied && isJavaWhitespace(html.charAt(wsStart - 1))) wsStart--;
+            int winStart = Math.max(copied, wsStart - 6);
+            Matcher tm = TRAILING_CURRENCY.matcher(html.substring(winStart, cutStart));
+            if (tm.find()) { prefix = tm.group(0); cutStart = winStart + tm.start(); }
+            String inner = cleanLine(decodeEntities(prefix + stripTags(html.substring(gt + 1, closeStart), ' ')));
+            char pad = ("div".equals(tag) || "p".equals(tag) || "li".equals(tag) || "td".equals(tag)) ? '\n' : ' ';
+            if (sb == null) sb = new StringBuilder(n + 32);
+            sb.append(html, copied, cutStart).append(pad).append(markAmountsAsWas(inner)).append(pad);
+            copied = pos = closeEnd;
+        }
+        return sb == null ? html : sb.append(html, copied, n).toString();
+    }
+
+    private static boolean mayHaveStrikeAttr(String s, int from, int to) {
+        for (int i = from; i < to; i++) {
+            char c = asciiLower(s.charAt(i));
+            if (c == 's' && i + 6 <= to && (s.regionMatches(true, i, "strike", 0, 6) || s.regionMatches(true, i, "struck", 0, 6))) return true;
+            if (c == 'l' && ((i + 12 <= to && s.regionMatches(true, i, "line-through", 0, 12))
+                    || (i + 10 <= to && s.regionMatches(true, i, "list-price", 0, 10)))) return true;
+            if (c == 't' && i + 10 <= to && s.regionMatches(true, i, "text-price", 0, 10)) return true;
+            if (c == 'o' && i + 9 <= to && s.regionMatches(true, i, "old-price", 0, 9)) return true;
+            if (c == 'w' && i + 9 <= to && s.regionMatches(true, i, "was-price", 0, 9)) return true;
+            if (c == 'm' && i + 9 <= to && (s.regionMatches(true, i, "mrp-price", 0, 9) || s.regionMatches(true, i, "mrp_price", 0, 9))) return true;
+        }
+        return false;
+    }
+
+    private static int indexOfIgnoreCase(String s, String needle, int from) {
+        return indexOfIgnoreCase(s, needle, from, s.length());
+    }
+
+    private static int indexOfIgnoreCase(String s, String needle, int from, int to) {
+        int nlen = needle.length();
+        if (nlen == 0) return from;
+        int limit = to - nlen;
+        char f0 = asciiLower(needle.charAt(0));
+        for (int i = from; i <= limit; i++) {
+            if (asciiLower(s.charAt(i)) == f0 && s.regionMatches(true, i, needle, 0, nlen)) return i;
+        }
+        return -1;
+    }
+
+    private static char asciiLower(char c) { return (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c; }
+    private static boolean isAsciiWordChar(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+    private static boolean isJavaWhitespace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B'; }
 
     private static int findMatchingCloseTag(String html, String tag, int from, int limit) {
         int depth = 1, i = from, len = tag.length();
@@ -773,25 +1012,108 @@ final class ShopPage {
         return m.appendTail(sb).toString();
     }
 
-    private static String cleanLine(String s) { return s == null ? "" : s.replace('\u00A0', ' ').replaceAll("\\s+", " ").trim(); }
+    private static String cleanLine(String s) {
+        return s == null || s.isEmpty() ? "" : cleanSlice(s, 0, s.length());
+    }
+
+    private static String cleanSlice(String s, int from, int to) {
+        while (from < to && isCleanWs(s.charAt(from))) from++;
+        while (to > from && isCleanWs(s.charAt(to - 1))) to--;
+        if (from >= to) return "";
+        StringBuilder sb = null;
+        boolean inWs = false;
+        int copied = from;
+        for (int i = from; i < to; i++) {
+            char c = s.charAt(i);
+            if (isCleanWs(c)) {
+                if (!inWs) {
+                    if (c != ' ') {
+                        if (sb == null) sb = new StringBuilder(to - from);
+                        sb.append(s, copied, i).append(' ');
+                        copied = i + 1;
+                    }
+                    inWs = true;
+                } else {
+                    if (sb == null) sb = new StringBuilder(to - from);
+                    sb.append(s, copied, i);
+                    copied = i + 1;
+                }
+            } else {
+                inWs = false;
+            }
+        }
+        return sb == null ? s.substring(from, to) : sb.append(s, copied, to).toString();
+    }
+
+    private static boolean isCleanWs(char c) { return c == '\u00A0' || isJavaWhitespace(c); }
 
     static String decodeEntities(String s) {
-        if (s == null || s.indexOf('&') < 0) return nn(s);
-        String t = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-                .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&rsquo;", "'")
-                .replace("&lsquo;", "'").replace("&rdquo;", "\"").replace("&ldquo;", "\"").replace("&ndash;", "-").replace("&mdash;", "—");
-        if (t.indexOf("&#") < 0) return t;
-        Matcher m = Pattern.compile("&#(x?[0-9A-Fa-f]+);").matcher(t);
-        StringBuffer sb = new StringBuffer();
-        while (m.find()) {
-            String g = m.group(1);
-            try {
-                int cp = (g.startsWith("x") || g.startsWith("X")) ? Integer.parseInt(g.substring(1), 16) : Integer.parseInt(g, 10);
-                if (cp > 0 && cp <= 0x10FFFF) { m.appendReplacement(sb, Matcher.quoteReplacement(new String(Character.toChars(cp)))); continue; }
-            } catch (Exception ignored) {}
-            m.appendReplacement(sb, Matcher.quoteReplacement(m.group(0)));
+        if (s == null) return "";
+        int amp = s.indexOf('&');
+        if (amp < 0) return s;
+        int n = s.length();
+        StringBuilder sb = new StringBuilder(n);
+        int copied = 0, pos = amp;
+        while (pos < n) {
+            amp = s.indexOf('&', pos);
+            if (amp < 0) break;
+            int semi = -1;
+            int maxSemi = Math.min(n - 1, amp + 12);
+            for (int j = amp + 2; j <= maxSemi; j++) {
+                char ch = s.charAt(j);
+                if (ch == ';') { semi = j; break; }
+                if (ch == '&' || ch == '<' || isJavaWhitespace(ch)) break;
+            }
+            if (semi > amp + 1) {
+                String rep = decodeEntityToken(s, amp + 1, semi);
+                if (rep != null) {
+                    sb.append(s, copied, amp).append(rep);
+                    copied = pos = semi + 1;
+                    continue;
+                }
+            }
+            pos = amp + 1;
         }
-        return m.appendTail(sb).toString();
+        return copied == 0 ? s : sb.append(s, copied, n).toString();
+    }
+
+    private static String decodeEntityToken(String s, int from, int to) {
+        int len = to - from;
+        if (len <= 0) return null;
+        if (s.charAt(from) == '#') {
+            if (len < 2) return null;
+            boolean hex = s.charAt(from + 1) == 'x' || s.charAt(from + 1) == 'X';
+            int start = from + (hex ? 2 : 1);
+            if (start >= to) return null;
+            int cp = 0;
+            for (int i = start; i < to; i++) {
+                int d = Character.digit(s.charAt(i), hex ? 16 : 10);
+                if (d < 0) return null;
+                cp = cp * (hex ? 16 : 10) + d;
+                if (cp > 0x10FFFF) return null;
+            }
+            return cp > 0 ? new String(Character.toChars(cp)) : null;
+        }
+        switch (len) {
+            case 2:
+                if (s.regionMatches(from, "lt", 0, 2)) return "<";
+                if (s.regionMatches(from, "gt", 0, 2)) return ">";
+                return null;
+            case 3:
+                return s.regionMatches(from, "amp", 0, 3) ? "&" : null;
+            case 4:
+                if (s.regionMatches(from, "nbsp", 0, 4)) return " ";
+                if (s.regionMatches(from, "quot", 0, 4)) return "\"";
+                if (s.regionMatches(from, "apos", 0, 4)) return "'";
+                return null;
+            case 5:
+                if (s.regionMatches(from, "rsquo", 0, 5) || s.regionMatches(from, "lsquo", 0, 5)) return "'";
+                if (s.regionMatches(from, "rdquo", 0, 5) || s.regionMatches(from, "ldquo", 0, 5)) return "\"";
+                if (s.regionMatches(from, "ndash", 0, 5)) return "-";
+                if (s.regionMatches(from, "mdash", 0, 5)) return "—";
+                return null;
+            default: return null;
+        }
     }
 
     // ---------------------------------------------------------------- JSON-LD first lines (name, price, variant)
@@ -800,13 +1122,26 @@ final class ShopPage {
 
     private static List<String> extractJsonLdLines(String html) {
         List<String> out = new ArrayList<>();
-        Matcher m = JSON_LD_TAG.matcher(html);
-        while (m.find() && out.size() < MAX_LD_LINES) {
-            String json = m.group(1).trim();
-            try {
-                if (json.startsWith("[")) { JSONArray a = new JSONArray(json); for (int i = 0; i < a.length() && out.size() < MAX_LD_LINES; i++) collectLdLines(a.optJSONObject(i), "", out); }
-                else if (json.startsWith("{")) collectLdLines(new JSONObject(json), "", out);
-            } catch (Exception ignored) {}
+        int n = html.length(), p = 0;
+        while (p < n && out.size() < MAX_LD_LINES) {
+            int lt = html.indexOf('<', p);
+            if (lt < 0 || lt + 7 >= n) break;
+            if (asciiLower(html.charAt(lt + 1)) != 's' || !html.regionMatches(true, lt + 1, "script", 0, 6)) {
+                p = lt + 1; continue;
+            }
+            int gt = html.indexOf('>', lt + 7);
+            if (gt < 0) break;
+            if (indexOfIgnoreCase(html, "ld+json", lt + 7, gt) < 0) { p = gt + 1; continue; }
+            int close = findExactCloseTagStart(html, "script", gt + 1);
+            if (close < 0) break;
+            if (JSON_LD_TAG.matcher(html.substring(lt, close + 9)).matches()) {
+                String json = html.substring(gt + 1, close).trim();
+                try {
+                    if (json.startsWith("[")) { JSONArray a = new JSONArray(json); for (int i = 0; i < a.length() && out.size() < MAX_LD_LINES; i++) collectLdLines(a.optJSONObject(i), "", out); }
+                    else if (json.startsWith("{")) collectLdLines(new JSONObject(json), "", out);
+                } catch (Exception ignored) {}
+            }
+            p = close + 9;
         }
         return out;
     }
