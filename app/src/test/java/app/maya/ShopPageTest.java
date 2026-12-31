@@ -1014,4 +1014,55 @@ public class ShopPageTest {
                 .put("url", url).put("name", "Widget Pro").put("price", "₹1,000")));
         assertTrue("current price accepted: " + ok, ok.contains("Price list ready (1)"));
     }
+
+    @Test
+    public void conflictReturnNeverQuotesDeliveryOrFirstBodyAmountAndRequiresExactLinkPrice() throws Exception {
+        String searchUrl = "https://www.shopkart.example/search?q=widget";
+        String pdpUrl = "https://www.shopkart.example/widget-pro/p/itm55";
+        ShopPage.Result search = readHtml(searchUrl,
+                "<html><body><div>Widget Pro</div><div>₹43,990</div></body></html>");
+        JSONArray searchRow = new JSONArray().put(new JSONObject()
+                .put("url", searchUrl).put("name", "Widget Pro").put("variant", "55 inch").put("price", "₹43,990"));
+
+        // 1. Delivery fee & EMI above the price WITH JSON-LD product data -> quotes only the clear product price (₹48,708), never ₹99 or ₹1,999.
+        ShopPage.Result pdpWithLd = readHtml(pdpUrl,
+                "<html><head><title>Widget Pro — ShopKart</title>"
+                        + "<script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"Widget Pro 55\",\"offers\":{\"price\":\"48708\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                        + "</script></head><body>"
+                        + "<div>Delivery fee ₹99</div><div>EMI from ₹1,999/month</div>"
+                        + "<h1>Widget Pro 55</h1><div>₹48,708</div></body></html>");
+        SearchWatch w1 = new SearchWatch("Find Widget Pro 55 inch price", T0);
+        w1.recordShopPage(search);
+        w1.recordShopPage(pdpWithLd);
+        String nudge = w1.showPrices(searchRow, "said", new JSONArray());
+        assertTrue("quotes clear JSON-LD price: " + nudge, nudge.contains("48,708") && nudge.contains(pdpUrl));
+        assertFalse("never quotes delivery fee or EMI: " + nudge, nudge.contains("₹99") || nudge.contains("1,999"));
+
+        // 2. Delivery fee above price WITHOUT clear structured product data -> does NOT send a return (never quotes ₹99 or first amount).
+        ShopPage.Result pdpNoLd = readHtml(pdpUrl,
+                "<html><head><title>Widget Pro — ShopKart</title></head><body>"
+                        + "<div>Delivery fee ₹99</div><div>EMI from ₹1,999/month</div>"
+                        + "<h1>Widget Pro 55</h1><div>₹48,708</div></body></html>");
+        SearchWatch w2 = new SearchWatch("Find Widget Pro 55 inch price", T0);
+        w2.recordShopPage(search);
+        w2.recordShopPage(pdpNoLd);
+        String noNudge = w2.showPrices(searchRow, "said", new JSONArray());
+        assertTrue("no conflict return when product page has no clear product data: " + noNudge,
+                noNudge.contains("Price list ready (1)"));
+
+        // 3. Single-link search page with price far from the link (>3,000 chars) does NOT falsely claim exactLink proof.
+        StringBuilder farHtml = new StringBuilder("<html><body><a href=\"/widget-pro/p/itm55\">Widget Pro</a>");
+        for (int i = 0; i < 400; i++) farHtml.append("<span>filler text </span>");
+        farHtml.append("<div>Other item ₹43,990</div></body></html>");
+        ShopPage.Result farSearch = readHtml(searchUrl, farHtml.toString());
+        SearchWatch w3 = new SearchWatch("Find Widget Pro 55 inch price", T0);
+        w3.recordShopPage(farSearch);
+        w3.recordShopPage(pdpWithLd);
+        String genericNudge = w3.showPrices(searchRow, "said", new JSONArray());
+        assertTrue("falls back to generic same-shop nudge, not exact-link proof: " + genericNudge,
+                genericNudge.contains("another item") && !genericNudge.contains("It is the same item"));
+        assertTrue("unchanged retry passes when not proven by exact link",
+                w3.showPrices(searchRow, "said", new JSONArray()).contains("Price list ready (1)"));
+    }
 }

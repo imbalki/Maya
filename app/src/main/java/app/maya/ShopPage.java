@@ -1705,7 +1705,7 @@ final class ShopPage {
                 if (site.isEmpty()) site = page.site;
                 String shop = shopDisplayName(canonical, site);
                 if (isSearchListingUrl(canonical)) {
-                    ProductConflict conflict = findProductPageConflict(page, site, price, readPages, approved);
+                    ProductConflict conflict = findProductPageConflict(page, site, price, readPages);
                     if (conflict != null) {
                         if (!alreadySearchNudged) return new ShowPricesResult(null, searchConflictNudge(shop, priceLabel, conflict), 3);
                         if (conflict.exactLink) {
@@ -1748,7 +1748,7 @@ final class ShopPage {
                 if (price <= 0) { refusals.add(canonical + " (search-only result needs a price)"); continue; }
                 String site = SearchWatch.site(canonical), shop = shopDisplayName(canonical, site);
                 if (isSearchListingUrl(canonical)) {
-                    ProductConflict conflict = findProductPageConflict(null, site, price, readPages, approved);
+                    ProductConflict conflict = findProductPageConflict(null, site, price, readPages);
                     if (conflict != null && !alreadySearchNudged) {
                         return new ShowPricesResult(null, searchConflictNudge(shop, formatPriceLabel(price, rawPrice), conflict), 3);
                     }
@@ -1808,13 +1808,8 @@ final class ShopPage {
         }
     }
 
-    private static final Pattern UNAVAILABLE_LINE = Pattern.compile(
-            "(?i)(?:\\bcurrently\\s+unavailable\\b|\\bno\\s+featured\\s+offers\\b|\\bsold\\s+out\\b|\\bout\\s+of\\s+stock\\b)");
-    private static final Pattern RECOMMENDATIONS_LINE = Pattern.compile(
-            "(?i)(?:^\\s*loading\\s+recommendations\\b)");
-
     private static ProductConflict findProductPageConflict(Result searchPage, String site, long searchPrice,
-                                                           Map<String, Result> readPages, Set<Long> approved) {
+                                                           Map<String, Result> readPages) {
         if (readPages == null || readPages.isEmpty() || site == null || site.isEmpty()) return null;
         Set<Result> unique = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Result, Boolean>());
         ProductConflict firstSameShop = null;
@@ -1822,7 +1817,7 @@ final class ShopPage {
             if (p == null || !p.ok || p.plainText.isEmpty() || !unique.add(p)) continue;
             if (isSearchListingUrl(p.url) || isSearchListingUrl(p.finalUrl)) continue;
             if (!sameShopSite(site, p.site) && !sameShopSite(site, p.url)) continue;
-            ProductConflict c = productPagePriceConflict(p, searchPrice, approved);
+            ProductConflict c = productPagePriceConflict(p, searchPrice);
             if (c == null) continue;
             if (searchPage != null && !searchPage.linkPrices.isEmpty()) {
                 String pUrl = canonicalShopUrl(p.url), pFinal = canonicalShopUrl(p.finalUrl);
@@ -1840,41 +1835,24 @@ final class ShopPage {
     private static boolean linkMatchesSearchPrice(Map<String, Set<Long>> linkPrices, String link, long searchPrice) {
         if (link == null || link.isEmpty()) return false;
         Set<Long> amts = linkPrices.get(link);
-        if (amts == null) return false;
-        return amts.contains(searchPrice) || (amts.isEmpty() && linkPrices.size() == 1);
+        return amts != null && amts.contains(searchPrice);
     }
 
-    private static ProductConflict productPagePriceConflict(Result p, long searchPrice, Set<Long> approved) {
-        String pdpUrl = !canonicalShopUrl(p.url).isEmpty() ? canonicalShopUrl(p.url) : p.url;
-        String pdpTitle = !p.title.isEmpty() ? cleanLabel(p.title, 120) : shopDisplayName(pdpUrl, p.site) + " product page";
+    /** Only returns a conflict when the product page clearly marks its own product/variant price (JSON-LD). */
+    private static ProductConflict productPagePriceConflict(Result p, long searchPrice) {
         List<PageVariant> pv = pageVariants(p);
-        PageVariant firstPriced = null, firstInStock = null;
+        PageVariant chosen = null;
         for (PageVariant v : pv) {
             if (v.amount <= 0) continue;
             if (v.amount == searchPrice) return null;
-            if (firstPriced == null) firstPriced = v;
-            if (firstInStock == null && !v.availability.toLowerCase(Locale.ROOT).contains("outofstock")) firstInStock = v;
+            String avail = v.availability.toLowerCase(Locale.ROOT);
+            if (avail.contains("outofstock") || avail.contains("soldout") || avail.contains("discontinued")) continue;
+            if (chosen == null) chosen = v;
         }
-        PageVariant chosen = firstInStock != null ? firstInStock : firstPriced;
-        if (chosen != null) {
-            return new ProductConflict(pdpUrl, pdpTitle, chosen.amount, formatPriceLabel(chosen.amount, chosen.price), false);
-        }
-        StringBuilder top = new StringBuilder();
-        boolean sawPrice = false;
-        for (String line : p.plainText.split("\\r?\\n")) {
-            if (LOW_PRIORITY_SECTION.matcher(line).find() || RECOMMENDATIONS_LINE.matcher(line).find()) break;
-            if (!sawPrice && UNAVAILABLE_LINE.matcher(line).find()) return null;
-            if (PAGE_AMOUNT.matcher(line).find()) sawPrice = true;
-            if (top.length() > 0) top.append('\n');
-            top.append(line);
-        }
-        if (!sawPrice) return null;
-        PageIndex idx = scanPageText(top.toString());
-        Set<Long> reals = idx.realAmounts(approved);
-        reals.removeAll(idx.bankLineAmounts);
-        if (reals.isEmpty() || reals.contains(searchPrice)) return null;
-        long pdpPrice = reals.iterator().next();
-        return new ProductConflict(pdpUrl, pdpTitle, pdpPrice, amountLabel(pdpPrice, "", idx), false);
+        if (chosen == null) return null;
+        String pdpUrl = !canonicalShopUrl(p.url).isEmpty() ? canonicalShopUrl(p.url) : p.url;
+        String pdpTitle = !p.title.isEmpty() ? cleanLabel(p.title, 120) : shopDisplayName(pdpUrl, p.site) + " product page";
+        return new ProductConflict(pdpUrl, pdpTitle, chosen.amount, formatPriceLabel(chosen.amount, chosen.price), false);
     }
 
     private static String searchConflictNudge(String shop, String searchPriceLabel, ProductConflict c) {
