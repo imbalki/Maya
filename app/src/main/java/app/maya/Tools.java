@@ -4015,14 +4015,15 @@ final class Tools {
             String dir = Guard.pressDir(checked);
             String store = Guard.ordinaryName(label);
             Guard.Choice ord = Guard.ordinary(must, send, kind)
-                    ? new Guard.Choice(store, pkg, app, dir, request, checked) : null;
+                    ? new Guard.Choice(store, pkg, app, dir, request, checked,
+                            Guard.controlId(pressed), Guard.screenId(pressed, activity)) : null;
             if (ord != null && ord.named) {
                 if (Guard.sessionAllows(ord.key())) {
                     if (note != null) note.session = true;
                     Guard.log("session_allow", "go");
                     return null;
                 }
-                if (Guard.listed(svc, "allow", store, pkg, dir)) {
+                if (Guard.listed(svc, "allow", store, pkg, dir, ord.control, ord.screen)) {
                     if (note != null) note.listedAllow = true;
                     Guard.log("listed_allow", "go");
                     return null;
@@ -5373,7 +5374,7 @@ final class Tools {
                 return null; // spoken: Just this time
             }
             if (said.equals(svc.getString(R.string.card_always))) {
-                if (ord.named && tap) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir);
+                if (ord.named && tap) Guard.keepAlways(svc, ord.label, ord.pkg, ord.app, ord.dir, ord.control, ord.screen);
                 return null; // spoken always: Just this time
             }
             if (said.equals(svc.getString(R.string.card_never))) {
