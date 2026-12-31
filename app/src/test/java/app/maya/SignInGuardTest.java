@@ -113,11 +113,11 @@ public class SignInGuardTest {
         // Email-first login page without password field yet -> must show sign-in card (never silent Enter!)
         List<String> emailStep = Arrays.asList("Sign in to ShopZone", "Enter your email", "Next");
         SignInGuard.SubmitInfo emailLogin = new SignInGuard.SubmitInfo(
-                "browser", "shop.example.com", "https://shop.example.com/signin",
+                "browser", "shopzone.example.com", "https://shopzone.example.com/signin",
                 "Email", "Next", ACCT_1, emailStep, false, false, false);
         SignInGuard.Analysis a = SignInGuard.analyzeSubmit("run-sub", "Check orders", false, emailLogin, 1000L);
         assertEquals(SignInGuard.Decision.ASK_SIGN_IN, a.decision);
-        assertEquals("Sign in to shop.example.com with " + ACCT_1 + "?", SignInGuard.cardText(a, null));
+        assertEquals("Sign in to shopzone.example.com with " + ACCT_1 + "?", SignInGuard.cardText(a, null));
 
         // Search box still passes without sign-in card
         SignInGuard.SubmitInfo search = new SignInGuard.SubmitInfo(
