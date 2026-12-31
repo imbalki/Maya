@@ -49,20 +49,60 @@ final class AskRules {
         return SCREEN_OPEN_YES.matcher(s).find();
     }
 
-    /** Returned when the user skips or closes a question without an {@code if_no_answer} fallback. */
-    static final String SKIPPED_NO_FALLBACK = "NO ANSWER: the user skipped the question. "
-            + "If this was only a choice for a look-up (size, type, storage), go on with Any and say which variant "
-            + "each price is for; do not ask it again. "
-            + "If it was about paying, ordering, deleting, sending, calling, signing in or a setting, stop and do not "
-            + "do it; a skip is never an approval.";
+    static final String SKIPPED_PREFIX = "NO ANSWER: the user skipped the question.";
+    /** Returned when the user skips a non-shopping, risky, or hands-on question. */
+    static final String SKIPPED_STOP = SKIPPED_PREFIX
+            + " Stop and ask in your reply; do not guess and do not do it. A skip is never an approval.";
+    /** Returned when the app already knows this job is a shopping or price look-up and the question is a safe choice. */
+    static final String SKIPPED_SHOPPING = SKIPPED_PREFIX
+            + " Go on with Any for this shopping or price look-up and say which variant each price is for; "
+            + "do not ask it again. This is not an approval of anything.";
+    /** Returned when the job kind is unknown and there is no {@code if_no_answer} fallback. */
+    static final String SKIPPED_NO_FALLBACK = SKIPPED_PREFIX
+            + " Go on with Any only if this was a shopping or price look-up choice (such as size, type, or storage), "
+            + "say which variant each price is for, and do not ask it again. "
+            + "For every other question (including booking, travel, paying, ordering, deleting, sending, calling, "
+            + "signing in, or a setting), stop and ask in your reply; do not guess and do not do it. "
+            + "A skip is never an approval.";
+
+    private static final Pattern SKIP_BLOCKED = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(?:"
+            + "sign(?:ing)?[\\s-]*in|log(?:ging)?[\\s-]*in|settings?|permissions?|allow|grant"
+            + ")(?![\\p{L}\\p{M}])");
+
+    static boolean isSkippedReply(String text) {
+        return text != null && text.startsWith(SKIPPED_PREFIX);
+    }
 
     /** Reply returned when the user skips or closes a question card (with optional {@code if_no_answer} fallback). */
     static String skippedReply(String fallback) {
+        return skippedReply(fallback, null, null, null, false);
+    }
+
+    /**
+     * Reply when the user skips a question. Uses {@code fallback} when set; otherwise lets the app choose
+     * {@link #SKIPPED_SHOPPING} when {@code shoppingLookUp} is {@code true} (and the question is neither hands-on
+     * nor risky), {@link #SKIPPED_STOP} when {@code shoppingLookUp} is {@code false} or the question is hands-on/risky,
+     * and {@link #SKIPPED_NO_FALLBACK} only when the job kind is unknown ({@code null}).
+     */
+    static String skippedReply(String fallback, Boolean shoppingLookUp, String question, List<String> options, boolean handsOn) {
         if (fallback != null && !fallback.trim().isEmpty()) {
-            return "NO ANSWER: the user skipped the question. Go on with \u201c" + fallback.trim()
+            return SKIPPED_PREFIX + " Go on with \u201c" + fallback.trim()
                     + "\u201d and tell the user that you chose it; do not ask it again. This is not an approval of anything.";
         }
+        if (handsOn || skipBlocked(question, options)) return SKIPPED_STOP;
+        if (Boolean.TRUE.equals(shoppingLookUp)) return SKIPPED_SHOPPING;
+        if (Boolean.FALSE.equals(shoppingLookUp)) return SKIPPED_STOP;
         return SKIPPED_NO_FALLBACK;
+    }
+
+    private static boolean skipBlocked(String question, List<String> options) {
+        if (acts(question) || (question != null && SKIP_BLOCKED.matcher(question).find())) return true;
+        if (options != null) {
+            for (String o : options) {
+                if (acts(o) || allowsPhoneScreen(o, true) || (o != null && SKIP_BLOCKED.matcher(o).find())) return true;
+            }
+        }
+        return false;
     }
 
     /** May this question go on by itself with fallback? If not, it is shown all the same, and waits for the person. */

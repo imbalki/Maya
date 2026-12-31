@@ -1903,7 +1903,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 return null;
             }, card, say);
             if (!over.get() || !UNANSWERED.equals(a.text)) {
-                if (AskRules.SKIPPED_NO_FALLBACK.equals(a.text)) {
+                if (AskRules.isSkippedReply(a.text)) {
                     Guard.screenTaken(); // nobody said yes to this: no earlier OK covers what follows from it
                     return AskRules.skippedReply(fallback);
                 }
@@ -2010,7 +2010,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (answer.get() == null) {
             String stopped = key == null ? null : Background.outsideStopped(key);
             if (stopped != null) return new QuestionAnswer(stopped, CardAnswer.Origin.UNKNOWN); // the user's Stop on the whole session closed it
-            return new QuestionAnswer(AskRules.SKIPPED_NO_FALLBACK, CardAnswer.Origin.UNKNOWN);
+            Boolean shopping = chat == null ? null : ChatHub.get(this).shoppingLookUpState(chat);
+            String reply = AskRules.skippedReply(null, shopping, question, options, handsOn);
+            if (!AskRules.SKIPPED_STOP.equals(reply)) Guard.screenTaken();
+            return new QuestionAnswer(reply, CardAnswer.Origin.UNKNOWN);
         }
         String then = usedScreen ? " The user may have changed the screen meanwhile: call read_screen before going on." : "";
         return new QuestionAnswer((Boolean.TRUE.equals(picked.get())

@@ -4548,6 +4548,17 @@ final class ChatHub {
         return runLive(s, chat, run) ? s.search : null;
     }
 
+    /**
+     * Whether this chat's active job is known to be a shopping or price look-up ({@code true}), known to be another
+     * kind of job ({@code false}), or unknown ({@code null}, e.g. outside caller or no active search watch).
+     */
+    Boolean shoppingLookUpState(String chat) {
+        if (chat == null || chat.isEmpty()) return null;
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        if (w == null) return null;
+        return w.shopping() || w.usedShopTools();
+    }
+
     /** Whether takeSearchReminder(chat) would hand one over now (any thread). */
     boolean hasSearchReminder(String chat) {
         Sessions.Session s = byId(chat);

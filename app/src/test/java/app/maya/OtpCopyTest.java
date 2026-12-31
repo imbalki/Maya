@@ -315,6 +315,8 @@ public class OtpCopyTest {
         assertEquals("No", OtpCopy.quoted("ANSWER: \u201cNo\u201d"));
         assertEquals("", OtpCopy.quoted("NO ANSWER: the user closed the question."));
         assertEquals("", OtpCopy.quoted(AskRules.SKIPPED_NO_FALLBACK));
+        assertEquals("", OtpCopy.quoted(AskRules.SKIPPED_SHOPPING));
+        assertEquals("", OtpCopy.quoted(AskRules.SKIPPED_STOP));
         assertEquals("", OtpCopy.quoted(AskRules.skippedReply("Just this time")));
     }
 

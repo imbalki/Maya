@@ -120,38 +120,58 @@ public class AskRulesTest {
     @Test
     public void skippedQuestionReplyHandlesFallbackLookUpSafetyApprovalAndStop() throws Exception {
         String withFallback = AskRules.skippedReply("Show all");
+        assertTrue(AskRules.isSkippedReply(withFallback));
         assertTrue(withFallback.startsWith("NO ANSWER:"));
         assertTrue(withFallback.contains("skipped"));
         assertTrue(withFallback.contains("\u201cShow all\u201d"));
         assertTrue(withFallback.contains("do not ask it again"));
         assertTrue(withFallback.contains("not an approval"));
 
+        // Known shopping look-up -> app chooses SKIPPED_SHOPPING directly for safe choices, SKIPPED_STOP for risky/hands-on.
+        List<String> sizeOpts = Arrays.asList("UK 8", "UK 9", "Any");
+        assertEquals(AskRules.SKIPPED_SHOPPING,
+                AskRules.skippedReply(null, Boolean.TRUE, "Which shoe size?", sizeOpts, false));
+        assertTrue(AskRules.SKIPPED_SHOPPING.contains("Go on with Any for this shopping or price look-up"));
+        assertEquals(AskRules.SKIPPED_STOP,
+                AskRules.skippedReply(null, Boolean.TRUE, "Type your password, then tap Done", Arrays.asList("Done", "I can't"), true));
+        assertEquals(AskRules.SKIPPED_STOP,
+                AskRules.skippedReply(null, Boolean.TRUE, "Sign in to ExampleShop?", Arrays.asList("Yes", "No"), false));
+        assertEquals(AskRules.SKIPPED_STOP,
+                AskRules.skippedReply(null, Boolean.TRUE, "Shall I place the order?", Arrays.asList("Yes", "No"), false));
+
+        // Known non-shopping job (e.g. booking show time) -> app chooses SKIPPED_STOP directly.
+        assertEquals(AskRules.SKIPPED_STOP,
+                AskRules.skippedReply(null, Boolean.FALSE, "Which show time?", Arrays.asList("7:30 PM", "9:00 PM", "Any"), false));
+        assertTrue(AskRules.SKIPPED_STOP.contains("Stop and ask in your reply"));
+        assertTrue(AskRules.SKIPPED_STOP.contains("never an approval"));
+
+        // Unknown job (outside caller, null) -> SKIPPED_NO_FALLBACK scopes Any strictly to shopping/price look-up choices.
         String plain = AskRules.skippedReply(null);
         assertEquals(AskRules.SKIPPED_NO_FALLBACK, plain);
         assertEquals(plain, AskRules.skippedReply("   "));
-        assertTrue(plain.startsWith("NO ANSWER:"));
-        assertTrue(plain.contains("skipped"));
-        assertTrue(plain.contains("look-up (size, type, storage)"));
-        assertTrue(plain.contains("go on with Any"));
+        assertTrue(AskRules.isSkippedReply(plain));
+        assertTrue(plain.contains("Go on with Any only if this was a shopping or price look-up choice"));
         assertTrue(plain.contains("which variant each price is for"));
         assertTrue(plain.contains("do not ask it again"));
-        assertTrue(plain.contains("paying, ordering, deleting, sending, calling, signing in or a setting"));
-        assertTrue(plain.contains("stop and do not do it"));
+        assertTrue(plain.contains("For every other question"));
+        assertTrue(plain.contains("booking, travel, paying, ordering, deleting, sending, calling, signing in, or a setting"));
+        assertTrue(plain.contains("stop and ask in your reply"));
         assertTrue(plain.contains("never an approval"));
 
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java").replace("\r", "");
         String card = svc.substring(svc.indexOf("private String card(String text"), svc.indexOf("static final class QuestionAnswer"));
-        assertFalse("approval path is untouched by skip rule", card.contains("SKIPPED_NO_FALLBACK") || card.contains("skippedReply"));
+        assertFalse("approval path is untouched by skip rule", card.contains("SKIPPED_") || card.contains("skippedReply"));
         assertTrue("approval deny path intact", card.contains("DENIED by the user. Do not do it; ask what they want instead."));
 
         String withFbFn = svc.substring(svc.indexOf("String askWithFallback("), svc.indexOf("QuestionAnswer askQuestionWithOrigin("));
         assertTrue("askWithFallback uses skippedReply(fallback) when user skips",
-                withFbFn.contains("AskRules.SKIPPED_NO_FALLBACK.equals(a.text)")
+                withFbFn.contains("AskRules.isSkippedReply(a.text)")
                         && withFbFn.contains("AskRules.skippedReply(fallback)"));
 
         String askFn = svc.substring(svc.indexOf("private QuestionAnswer askQuestionWithOrigin("));
         int stopAt = askFn.indexOf("Background.outsideStopped(key)");
-        int skipAt = askFn.indexOf("AskRules.SKIPPED_NO_FALLBACK");
+        int skipAt = askFn.indexOf("AskRules.skippedReply(null, shopping");
         assertTrue("Stop on outside session stays checked before skip", stopAt > 0 && skipAt > stopAt);
+        assertTrue("app checks shoppingLookUpState", askFn.contains("shoppingLookUpState(chat)"));
     }
 }
