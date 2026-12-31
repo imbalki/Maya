@@ -54,11 +54,11 @@ final class SearchWatch {
     /** Up to three short shopping question cards in one shopping job (before or after the one quick look). */
     static final int MAX_SHOP_ASKS = 3;
     /** The user said any/all or skipped the question: prices may show each variant. */
-    private static final Pattern ANY_CHOICE = Pattern.compile("(?iu)(?:\\bany\\s+(?:size|sizes|storage|variant|variants|colou?rs?|model|models|capacity|fit)\\b"
+    private static final Pattern ANY_CHOICE = Pattern.compile("(?iu)(?:\\bany\\s+(?:size|sizes|storage|ram|ton|star|variant|variants|colou?rs?|model|models|capacity|fit)\\b"
             + "|\\ball\\s+(?:variants?|sizes?|storage|colou?rs?|models?|options?)\\b"
-            + "|\\bshow\\s+all\\b"
+            + "|\\bshow\\s+all\\b|\\bboth\\b"
             + "|\\bdoesn'?t\\s+matter\\b|\\bno\\s+preference\\b|\\bwhatever\\b|\\banything\\b|\\bskip(?:\\s+this)?\\b)");
-    private static final Pattern BARE_ANY_ANSWER = Pattern.compile("(?iu)^\\s*(?:any|all|show\\s+all)\\s*[.!]?\\s*$");
+    private static final Pattern BARE_ANY_ANSWER = Pattern.compile("(?iu)^\\s*(?:any|all|show\\s+all|both)\\s*[.!]?\\s*$");
     /** One line under a shop or travel answer whose price was only seen in search results, not checked on a live page. */
     static final String UNCONFIRMED = "Seen in search results, not checked on the live page.";
     private static final Pattern CHEAPEST = Pattern.compile("(?iu)\\bcheapest\\b");
@@ -198,8 +198,8 @@ final class SearchWatch {
     private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked, storagePrompted;
     /** User words from this job and chat answers, and whether an answer/any/skip happened (variant rule). */
     private final List<String> saidWords = new ArrayList<>();
-    private boolean questionAnswered, skippedQuestion, saidAny;
-    private int askCount, variantRefusals;
+    private boolean questionAnswered, skippedQuestion, saidAny, openNudged, labelNudged;
+    private int askCount;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
     /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
@@ -543,11 +543,23 @@ final class SearchWatch {
         return answer && BARE_ANY_ANSWER.matcher(text).matches();
     }
 
+    private static String unwrapAnswer(String text) {
+        if (text == null) return "";
+        String t = text.trim();
+        if (t.startsWith("ANSWER:")) t = t.substring("ANSWER:".length()).trim();
+        if (t.length() >= 2 && ((t.charAt(0) == '\u201c' && t.charAt(t.length() - 1) == '\u201d')
+                || (t.charAt(0) == '"' && t.charAt(t.length() - 1) == '"'))) {
+            t = t.substring(1, t.length() - 1).trim();
+        }
+        return t;
+    }
+
     /** The user's real answer to a question card (not NO ANSWER and not a refusal). */
     synchronized void userAnswered(String text) {
-        if (text == null || text.trim().isEmpty()) return;
-        userSaid(text);
-        if (saysAnyChoice(text, true)) saidAny = true;
+        String clean = unwrapAnswer(text);
+        if (clean.isEmpty()) return;
+        userSaid(clean);
+        if (saysAnyChoice(clean, true)) saidAny = true;
         questionAnswered = true;
     }
 
@@ -686,17 +698,16 @@ final class SearchWatch {
     }
 
     /**
-     * Handles variant-aware {@code show_prices(items, choice, other_variants)} (Design C): enforces the required
-     * variant on every item and one choice (said/chosen/any/single). A claim that does not hold is refused in one
-     * line while listing the real options from pages; after two such refusals the list is shown with variants named.
+     * Handles variant-aware {@code show_prices(items, choice, other_variants)}: nudges at most once for an open
+     * choice and at most once for a price/label mismatch, then lets the AI proceed with shop labels shown on rows.
      */
     synchronized String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
         usedShopTools = true;
-        boolean force = variantRefusals >= 2;
         ShopPage.VariantRule rule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
-                saidAny || skippedQuestion, force, otherVariants);
+                saidAny || skippedQuestion, openNudged, labelNudged, otherVariants);
         ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule);
-        if (res.claimRefused && !force) variantRefusals++;
+        if (res.nudge == 1) openNudged = true;
+        else if (res.nudge == 2) labelNudged = true;
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;
