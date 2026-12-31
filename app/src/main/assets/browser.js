@@ -436,7 +436,22 @@
     }
     var search = r === 'searchbox' || el.getAttribute('role') === 'searchbox' || /search|query|^q$|suche|recherche|buscar/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || ''))
       || !!(form && /search/i.test(form.getAttribute('role') || form.getAttribute('action') || ''));
-    return {ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable, search: search, submitLabel: btn};
+    var hasPw = false, pwFilled = false;
+    var scope = form || document;
+    var pws = scope.querySelectorAll('input');
+    for (var j = 0; j < pws.length; j++) {
+      var pi = pws[j];
+      if (!shown(pi) || B.sensitive(pi) !== 'password') continue;
+      hasPw = true;
+      var auto = false;
+      try { auto = pi.matches(':-webkit-autofill'); } catch (e) {}
+      if ((pi.value && pi.value.length > 0) || auto) pwFilled = true;
+    }
+    return {
+      ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
+      search: search, submitLabel: btn, hasPasswordInForm: hasPw, passwordFilled: pwFilled,
+      pageText: clean(document.body ? document.body.innerText : '', 2500)
+    };
   };
 
   // Pick an option of a select by its text or value

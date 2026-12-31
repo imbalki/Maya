@@ -257,7 +257,8 @@ final class BrowserTools {
         String host = host(key);
         boolean approved = false;
         String signIn = SignInGuard.guardBrowserClick(svc, before == null ? "" : before[0], host, label,
-                jsonStr(t, "own"), t.optString("pageText", ""), t.optBoolean("passwordField"),
+                jsonStr(t, "own"), (jsonStr(t, "href") + " " + jsonStr(t, "form")).trim(),
+                t.optString("pageText", ""), t.optBoolean("passwordField"),
                 ChatHub.get(svc).currentRequest(), Triggers.ruleRun(McpServer.CALLER_CHAT.get()),
                 browserRunKey(), () -> browserSignInSnap(key, ref), APPROVED_CARD::set);
         if (signIn != null) {
@@ -392,16 +393,34 @@ final class BrowserTools {
         }
         String leave = OtpCopy.refuseText(text);
         if (leave != null) return leave;
-        if (AccountGuard.isThrowawayMail(text)) return SignInGuard.BLOCK_THROWAWAY_MSG;
+        if (!submit && AccountGuard.isThrowawayMail(text)) {
+            String tw = SignInGuard.guardThrowawayType(svc, cleanSite(host(key)), text,
+                    Triggers.ruleRun(McpServer.CALLER_CHAT.get()), APPROVED_CARD::set);
+            if (tw != null && !tw.isEmpty()) return tw;
+        }
         if (!text.isEmpty()) Browser.insertText(key, text);
         else if (!append) Browser.key(key, "Backspace"); // empties the selected text
         String result = (text.isEmpty() ? "Emptied" : "Typed " + text.length() + " characters into") + " [" + ref + "]"
                 + (f.optString("label").isEmpty() ? "" : " “" + f.optString("label") + "”") + ".";
         if (!submit) return result;
+        // Enter on a login page or a form with a password / autofilled password must go through SignInGuard
+        String[] before = Browser.page(key);
+        String signInSubmit = SignInGuard.guardBrowserSubmit(svc, before == null ? "" : before[0], host(key),
+                f.optString("label", ""), f.optString("submitLabel", ""), text, f.optString("pageText", ""),
+                f.optBoolean("hasPasswordInForm"), f.optBoolean("passwordFilled"), f.optBoolean("search"),
+                ChatHub.get(svc).currentRequest(), Triggers.ruleRun(McpServer.CALLER_CHAT.get()),
+                browserRunKey(), () -> browserSubmitSnap(key, f.optString("label", "")), APPROVED_CARD::set);
+        if (signInSubmit != null) {
+            if (!signInSubmit.isEmpty()) return result + " Not sent: " + signInSubmit;
+            Browser.key(key, "Enter");
+            Thread.sleep(500);
+            String dialog = pendingDialog(key, true);
+            if (dialog == null) Browser.settle(key, 10_000);
+            return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
+        }
         // Enter in a search box only searches; in a message box or a form sent by a risky button it sends
         String sendLabel = f.optString("submitLabel", "");
         boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
-        String[] before = Browser.page(key);
         Guard.Must must = f.optBoolean("search") ? null : Guard.mustLabel(sendLabel);
         if (must == null && risky && f.optBoolean("multiline")) must = Guard.Must.SEND;
         boolean ask = must != null || risky && Prefs.guardBuiltin(svc);
@@ -538,8 +557,19 @@ final class BrowserTools {
             }
             JSONObject t = (JSONObject) o;
             String label = t.optString("label", "").trim();
-            return SignInGuard.snapFromScreen(true, "browser", host(key), page[0], label, jsonStr(t, "own"),
+            return SignInGuard.snapFromScreen(true, "browser", page[0], label, jsonStr(t, "own"),
                     label, SignInGuard.splitLines(t.optString("pageText", "")));
+        } catch (Exception e) {
+            return SignInGuard.SignInSnap.unreadable();
+        }
+    }
+
+    private SignInGuard.SignInSnap browserSubmitSnap(String key, String fieldLabel) {
+        try {
+            String[] page = Browser.page(key);
+            if (page == null) return SignInGuard.SignInSnap.unreadable();
+            String pageText = String.valueOf(Browser.eval(key, "document.body ? document.body.innerText.slice(0, 2500) : ''"));
+            return SignInGuard.snapForSubmit(true, "browser", page[0], fieldLabel, SignInGuard.splitLines(pageText));
         } catch (Exception e) {
             return SignInGuard.SignInSnap.unreadable();
         }

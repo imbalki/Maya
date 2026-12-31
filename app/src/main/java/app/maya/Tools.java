@@ -3977,7 +3977,7 @@ final class Tools {
         String signIn = SignInGuard.guardPhoneTap(svc, target, hit, reach, pkg, label, viewId, request, ruleRun(),
                 frontName(), accountRunKey(), SignInGuard.splitLines(windowTexts(target)), this::waits,
                 this::passThrough, ownDisplay() ? null : this::moveMayaToBack, this::stopReason,
-                () -> SignInGuard.snapFromWindows(windows(), svc.getPackageName(), this::appNameOf, label, viewId),
+                () -> SignInGuard.snapFromWindows(windows(), svc.getPackageName(), label, viewId),
                 APPROVED_CARD::set);
         if (signIn != null) return signIn.isEmpty() ? null : signIn;
         if ("trust".equals(mode) && must == null && !settingsAsk) {
@@ -5632,7 +5632,10 @@ final class Tools {
         }
         String leave = OtpCopy.refuseText(text);
         if (leave != null) return leave;
-        if (AccountGuard.isThrowawayMail(text)) return SignInGuard.BLOCK_THROWAWAY_MSG;
+        if (!a.optBoolean("submit") && AccountGuard.isThrowawayMail(text)) {
+            String tw = SignInGuard.guardThrowawayType(svc, frontName(), text, ruleRun(), APPROVED_CARD::set);
+            if (tw != null && !tw.isEmpty()) return tw;
+        }
         REC_NODE.set(target);
         if (!memory().empty()) memory().used(TapMemory.lines(screenPrint()));
         REST.remove(); // (the tap into the field was before this)
@@ -5709,7 +5712,15 @@ final class Tools {
                 // the run rule covers Enter in a browser's own bar only: elsewhere it can send
                 final boolean password = target.isPassword();
                 java.util.function.BooleanSupplier byRule = () -> bar && !password && Guard.runRule(svc, pkg, true);
-                String blocked = search ? null
+                final String fId = target.getViewIdResourceName();
+                String signInSubmit = SignInGuard.guardPhoneSubmit(svc, target, pkg, frontName(), text, search,
+                        ChatHub.get(svc).currentRequest(), ruleRun(), accountRunKey(),
+                        SignInGuard.splitLines(windowTexts(target)), this::waits, this::passThrough,
+                        ownDisplay() ? null : this::moveMayaToBack, this::stopReason,
+                        () -> SignInGuard.snapSubmitFromWindows(windows(), svc.getPackageName(), fId),
+                        APPROVED_CARD::set);
+                String blocked = signInSubmit != null ? (signInSubmit.isEmpty() ? null : signInSubmit)
+                        : search ? null
                         : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
                         : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule) : null;
                 if (blocked != null) return blocked.startsWith("Not pressed.") ? result + " " + blocked : result + " Not sent: " + blocked;

@@ -193,23 +193,25 @@ final class AccountGuard {
         return summary != null && CONFIRM_NEW_ACCOUNT.matcher(summary).find();
     }
 
+    /** Summary explicitly warns that the email is a throwaway / temporary address. */
+    private static final Pattern CONFIRM_THROWAWAY = Pattern.compile(
+            "(?iu)\\b(?:throwaway|disposable|temp(?:orary)?)\\s+(?:e?mail|address)\\b");
+
     /**
      * True only when the confirm card explicitly says it opens/uses an account AND names both the site and the
-     * address (email or phone), and never a throwaway email address. A yes to publish or to use a site returns false.
+     * address (email or phone). A throwaway address requires the card to say it is a throwaway address.
      */
     static boolean grantsAccountOnce(String summary) {
         String addr = extractCardAddress(summary);
-        return isAccountConfirmSummary(summary)
-                && addr != null && !isThrowawayMail(addr)
-                && extractCardSite(summary) != null;
+        if (!isAccountConfirmSummary(summary) || addr == null || extractCardSite(summary) == null) return false;
+        return !isThrowawayMail(addr) || CONFIRM_THROWAWAY.matcher(summary).find();
     }
 
-    /** True only when the confirm card explicitly approves creating a NEW account (naming site and non-throwaway address). */
+    /** True only when the confirm card explicitly approves creating a NEW account (naming site and address). */
     static boolean grantsNewAccountOnce(String summary) {
         String addr = extractCardAddress(summary);
-        return isNewAccountConfirmSummary(summary)
-                && addr != null && !isThrowawayMail(addr)
-                && extractCardSite(summary) != null;
+        if (!isNewAccountConfirmSummary(summary) || addr == null || extractCardSite(summary) == null) return false;
+        return !isThrowawayMail(addr) || CONFIRM_THROWAWAY.matcher(summary).find();
     }
 
     /** Records a one-shot account approval for this run, tied to the site and address named on the confirm card. */
@@ -221,7 +223,8 @@ final class AccountGuard {
         if (runKey == null || runKey.isEmpty() || !isAccountConfirmSummary(summary)) return false;
         String site = extractCardSite(summary);
         String address = extractCardAddress(summary);
-        if (site == null || address == null || isThrowawayMail(address)) return false;
+        if (site == null || address == null) return false;
+        if (isThrowawayMail(address) && !CONFIRM_THROWAWAY.matcher(summary).find()) return false;
         String siteName = siteNameOf(site);
         if (siteName.length() < 2) return false;
         ONE_SHOT.put(runKey, new Grant(nowMs, site, siteName, address, isNewAccountConfirmSummary(summary)));
@@ -363,7 +366,7 @@ final class AccountGuard {
         if (grant == null || command == null) return false;
         String cmd = command.trim();
         if (cmd.isEmpty()) return false;
-        if (isThrowawayMail(cmd)) return false;
+        if (isThrowawayMail(cmd) && !isThrowawayMail(grant.address)) return false;
         if (CMD_SIGNUP.matcher(cmd).find() && !grant.newAccount) return false;
         Set<String> cmdAddrs = extractCommandAddresses(cmd);
         for (String addr : cmdAddrs) {
@@ -449,10 +452,10 @@ final class AccountGuard {
         return out;
     }
 
-    /** Replaces email addresses in text so they never leak into logs or progress lines. */
-    static String redactEmails(String text) {
+    /** Replaces email addresses in text (e.g. so the AI never receives the owner's mail address). */
+    static String replaceEmails(String text, String replacement) {
         if (text == null || text.isEmpty()) return text;
-        return EMAIL_PAT.matcher(text).replaceAll("[account]");
+        return EMAIL_PAT.matcher(text).replaceAll(Matcher.quoteReplacement(replacement));
     }
 
     /** One-card text for a Sign up / Create account / Register press: says it opens an account, where, and address if visible. */
