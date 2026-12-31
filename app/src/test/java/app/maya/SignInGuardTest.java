@@ -729,7 +729,7 @@ public class SignInGuardTest {
         assertFalse("payload is not a pay app", Guard.moneyName("payload.com"));
         assertFalse(Guard.moneyName("otherwise.example"));
         for (String name : new String[]{"hdfcbank", "paytm", "phonepe", "googlepay", "paypal", "payoneer.com",
-                "hdfc bank", "bank", "wallet", "com.phonepe.app"}) {
+                "mybank", "hdfc bank", "bank", "wallet", "com.phonepe.app"}) {
             assertTrue("must match money name: " + name, Guard.moneyName(name));
         }
 

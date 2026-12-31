@@ -334,7 +334,7 @@ final class Guard {
                     + "(?<![a-z0-9])(?:upi|wise|transferwise|zelle|remitly|western\\s*union|westernunion|"
                     + "moneygram|worldremit|skrill|neteller|klarna|affirm|chime|n26|robinhood|zerodha|"
                     + "groww|upstox|plaid|bharatpe|mobikwik|freecharge|venmo|cash\\s*app|cashapp|stripe|"
-                    + "paisa|payoneer|paypal|paytm|googlepay|gpay|phonepe|bhim|"
+                    + "paisa|payoneer|paypal|paytm|googlepay|gpay|phonepe|bhim|mybank|"
                     + "(?:hdfc|icici|sbi|kotak|axis)(?:bank)?|chase|wells\\s*fargo|wellsfargo|revolut|monzo|starling|"
                     + "coinbase|binance|kraken)(?![a-z0-9]))");
     private static final Pattern MONEY_TOPIC = Pattern.compile(
