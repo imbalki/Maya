@@ -1207,16 +1207,17 @@ final class ShopPage {
         if (items == null || items.length() == 0) return new ShowPricesResult(null, "Refused: no items given.");
         boolean enforced = rule != null;
         String choice = enforced ? rule.choice : "";
-        if (enforced && !rule.force) {
-            String claim = checkVariantClaim(items, readPages, rule, choice);
+        if (enforced) {
+            String claim = openChoiceRefusal(items, readPages, rule, choice);
             if (claim != null) {
-                return new ShowPricesResult(null, "Refused: " + claim, true);
+                return new ShowPricesResult(null, "Refused: " + claim, claim.startsWith("a price-changing choice is open."));
             }
         }
         List<Offer> accepted = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         List<String> refusals = new ArrayList<>();
         Map<String, PageIndex> cache = new LinkedHashMap<>();
+        String firstVariant = null;
         for (int i = 0; i < items.length() && accepted.size() < MAX_PRICE_ITEMS; i++) {
             JSONObject obj = items.optJSONObject(i);
             if (obj == null) continue;
@@ -1242,24 +1243,18 @@ final class ShopPage {
                 if (noApprovedEx && !idx.nonExchangeAmounts.contains(price)) { refusals.add(canonical + " (price " + priceLabel + " is from an exchange line; never use an exchange figure as the price)"); continue; }
                 String site = SearchWatch.site(canonical);
                 if (site.isEmpty()) site = page.site;
-                if (enforced && rule.force) {
-                    String found = variantForPrice(page, price);
-                    if (found == null && (variant.isEmpty() || !variantOnPage(page, variant))) {
-                        found = singlePageVariant(pageVariants(page));
-                    }
-                    if (found != null) variant = found;
-                    else if (!variant.isEmpty() && !variantOnPage(page, variant)) variant = "";
-                } else if (enforced && !variant.isEmpty() && !variantOnPage(page, variant)) {
+                String shop = shopDisplayName(canonical, site);
+                if (enforced) {
                     List<PageVariant> pv = pageVariants(page);
-                    refusals.add(shopDisplayName(canonical, site) + " does not have " + variant
-                            + (pv.isEmpty() ? "" : " (page shows: " + variantOptionsText(pv, null) + ")"));
-                    continue;
-                } else if (enforced && variant.isEmpty()) {
-                    String found = variantForPrice(page, price);
-                    if (found == null) found = singlePageVariant(pageVariants(page));
-                    if (found != null) variant = found;
+                    if (variant.isEmpty()) {
+                        String found = variantForPrice(pv, price);
+                        variant = found != null ? found : nn(singlePageVariant(pv));
+                    }
+                    String wrong = checkItemVariant(shop, variant, price, priceLabel, pv, rule.userWords, choice, firstVariant);
+                    if (wrong != null) { refusals.add(wrong); continue; }
                 }
                 if (!seen.add(canonical + "|" + price + "|" + name.toLowerCase(Locale.ROOT))) continue;
+                if (enforced && !"any".equals(choice) && !variant.isEmpty() && firstVariant == null) firstVariant = variant;
 
                 String rawBank = obj.optString("bank_price", "").trim(), bankText = "", bankNote = "";
                 long bankPrice = parseMoney(rawBank);
@@ -1276,16 +1271,21 @@ final class ShopPage {
                 String seller = cleanLabel(obj.optString("seller", ""), 60);
                 if (seller.length() < 2 || !idx.normalizedText.contains(seller.toLowerCase(Locale.ROOT))) seller = "";
                 if (hasForbiddenCurrency(name, idx, itemUpTo, approved)) name = "";
-                accepted.add(new Offer(canonical, site, shopDisplayName(canonical, site), name, variant, price,
+                accepted.add(new Offer(canonical, site, shop, name, variant, price,
                         formatPriceLabel(price, idx.amountLabels.containsKey(price) ? idx.amountLabels.get(price) : rawPrice),
                         bankPrice, bankText, bankNote, seller, exUpTo, exText, false));
                 continue;
             }
             if (searchUrls != null && searchUrls.contains(canonical)) {
                 if (price <= 0) { refusals.add(canonical + " (search-only result needs a price)"); continue; }
+                String site = SearchWatch.site(canonical), shop = shopDisplayName(canonical, site);
+                if (enforced) {
+                    String wrong = checkItemVariant(shop, variant, price, rawPrice, Collections.emptyList(), rule.userWords, choice, firstVariant);
+                    if (wrong != null) { refusals.add(wrong); continue; }
+                }
                 if (!seen.add(canonical + "|" + price + "|" + name.toLowerCase(Locale.ROOT))) continue;
-                String site = SearchWatch.site(canonical);
-                accepted.add(new Offer(canonical, site, shopDisplayName(canonical, site),
+                if (enforced && !"any".equals(choice) && !variant.isEmpty() && firstVariant == null) firstVariant = variant;
+                accepted.add(new Offer(canonical, site, shop,
                         name, variant, price, formatPriceLabel(price, rawPrice), 0, "", "", "", 0, "", true));
                 continue;
             }
@@ -1338,16 +1338,36 @@ final class ShopPage {
         return new ShowPricesResult(new PriceList(accepted, sb.toString()), msg);
     }
 
-    // ---------------------------------------------------------------- variant pricing (Design C/D)
+    // ---------------------------------------------------------------- variant pricing
 
     private static final int MAX_OPTION_LABELS = 8;
-    private static final Pattern VARIANT_TOKEN_RE = Pattern.compile("(?iu)(?:\\b\\d+(?:\\.\\d+)?\\s*(?:gb|tb|mb|ram|rom|tons?|tonnes?|kg|\\bg|ml|l|litres?|liters?|inch(?:es)?|stars?|mp|mah|kw|w|cm|mm|ft)\\b|\\b(?:uk|us|eu)\\s*\\d+(?:\\.\\d+)?(?:\\s*(?:men|women|kids|children))?\\b|\\bpack\\s+of\\s+\\d+\\b|\\bsize\\s+\\d+\\b|\\b\\d+\\s*(?:men|women|kids|children)\\b)");
+    private static final int K_GB = 0, K_TON = 1, K_STAR = 2, K_INCH = 3, K_WEIGHT = 4, K_VOL = 5,
+            K_PACK = 6, K_SHOE = 7, K_BARE_SIZE = 8, K_GENDER = 9, K_LETTER = 10, K_CONN = 11;
+    private static final Pattern VARIANT_TOKEN_RE = Pattern.compile("(?iu)"
+            + "(?:\\b\\d+(?:\\.\\d+)?\\s*(?:gb)?\\s*[/+]\\s*\\d+(?:\\.\\d+)?\\s*(?:gb|tb)\\b"
+            + "|\\b\\d+(?:\\.\\d+)?(?:\\s*-\\s*|\\s*)(?:gb|tb|tonnes?|tons?|stars?|inches|inch|kgs?|grams?|gms?|ml|litres?|liters?)(?:\\s+ram)?\\b"
+            + "|\\b\\d+(?:\\.\\d+)?\\s+[gl]\\b|\\b(?![2-6]g\\b)\\d+(?:\\.\\d+)?[gl]\\b|\\b\\d+(?:\\.\\d+)?\"(?![\\d\\p{L}])"
+            + "|\\b(?:uk|us|eu)\\s*(?:size\\s+)?\\d+(?:\\.\\d+)?\\b|\\b\\d+(?:\\.\\d+)?\\s*(?:uk|us|eu)\\b"
+            + "|\\b(?:men['\u2019]?s?|women['\u2019]?s?|kids?|children['\u2019]?s?)\\b"
+            + "|\\bpack\\s+of\\s+\\d+\\b|\\b\\d+\\s*-?\\s*pack\\b|\\bsize\\s+\\d+(?:\\.\\d+)?\\b"
+            + "|\\bwi-?fi(?:\\s*(?:\\+|&|and)\\s*(?:cellular|lte|5g|4g))?\\b|\\bcellular\\b"
+            + "|\\b(?:xxs|2xs|xs|xxxl|3xl|xxl|2xl|4xl|5xl|xl)\\b|\\bsize\\s+[sml]\\b"
+            + "|(?:^|(?<=[\\s(/,\\-]))(?-i:S|M|L)(?=\\s*(?:—|-|\\||,|/|₹|Rs|\\$|€|£|\\)|$)))");
+    private static final Pattern STORAGE_PAIR_RE = Pattern.compile("(?iu)\\b(\\d+(?:\\.\\d+)?)\\s*(?:gb)?\\s*[/+]\\s*(\\d+(?:\\.\\d+)?)\\s*(gb|tb)\\b");
+    private static final Pattern UNIT_VAL_RE = Pattern.compile("(?iu)\\b(\\d+(?:\\.\\d+)?)(\\s*-\\s*|\\s*)(gb|tb|tonnes?|tons?|stars?|inches|inch|kgs?|grams?|gms?|g|ml|litres?|liters?|l)\\b|\\b(\\d+(?:\\.\\d+)?)\"(?![\\d\\p{L}])");
+    private static final Pattern PACK_RE = Pattern.compile("(?iu)\\bpack\\s+of\\s+(\\d+)\\b|\\b(\\d+)\\s*-?\\s*pack\\b");
+    private static final Pattern SHOE_RE = Pattern.compile("(?iu)\\b(?:(uk|us|eu)\\s*(?:size\\s+)?(\\d+(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)\\s*(uk|us|eu))\\b");
+    private static final Pattern BARE_SIZE_RE = Pattern.compile("(?iu)\\bsize\\s*[:\\-]?\\s*(\\d+(?:\\.\\d+)?)\\b");
+    private static final Pattern GENDER_RE = Pattern.compile("(?iu)\\b(mens?|mans?|womens?|womans?|kids?|child(?:ren)?s?)\\b");
+    private static final Pattern CELLULAR_RE = Pattern.compile("(?iu)\\b(?:wi-?fi\\s*(?:\\+|&|and)\\s*(?:cellular|lte|5g|4g)|cellular)\\b");
+    private static final Pattern WIFI_RE = Pattern.compile("(?iu)\\bwi-?fi\\b");
+    private static final Pattern LETTER_SIZE_RE = Pattern.compile("(?iu)(?<![a-z0-9.])(?:(xxs|2xs|xs|xxxl|3xl|xxl|2xl|4xl|5xl|xl)|(?<!\\d\\s)(?<!\\d)([sml]))(?![a-z0-9]|\\.[a-z])");
     private static final Pattern PRICE_TEXT_RE = Pattern.compile("(?iu)(?:₹|\\brs\\.?|\\binr\\b|\\$|€|£)\\s*\\d[\\d,]*(?:\\.\\d{1,2})?");
     private static final Pattern PER_UNIT_PRICE_RE = Pattern.compile("(?iu)(?:/\\s*(?:\\d+(?:\\.\\d+)?\\s*)?(?:g|gm|gms|gram|grams|kg|kgs|ml|l|litre|litres|liter|liters|unit|units|pc|pcs|piece|pieces)\\b"
             + "|\\bper\\s+(?:\\d+\\s*)?(?:g|gm|kg|ml|l|litre|liter|unit|pc|piece|100\\s*g|pack)\\b)");
     private static final Pattern DELIVERY_ADDON_RE = Pattern.compile("(?iu)\\b(?:delivery|shipping|dispatch|arrives|get\\s+it\\s+by|installation|installment|warranty|protection\\s+plan|add[\\s-]?on|combo|accessor(?:y|ies)|screen\\s+guard|back\\s+cover|tempered\\s+glass|extended\\s+warranty)\\b");
     private static final Pattern SIMILAR_PRODUCT_RE = Pattern.compile("(?iu)\\b(?:similar|sponsored|recommended|related\\s+(?:items?|products?)|you\\s+may\\s+also\\s+like|customers?\\s+(?:also\\s+)?(?:bought|viewed)|top\\s+picks?|people\\s+also|more\\s+items)\\b");
-    private static final Pattern SEARCH_URL_RE = Pattern.compile("(?iu)(?:/search(?:[/?#\\s]|$)|/s\\?[^#]*(?:#|$))");
+    private static final Pattern SEARCH_URL_RE = Pattern.compile("(?iu)(?:/search(?:[/?#\\s]|$)|/s/?\\?[^#]*(?:#|$))");
     private static final Pattern SEARCH_PAGE_TEXT_RE = Pattern.compile("(?iu)(?:^|\\b)(?:search\\s+results?|results\\s+for\\b|showing\\s+\\d+(?:\\s+of\\s+\\d+)?\\s+(?:results?|items?)|\\d+\\s+(?:results?|items?)\\s+for\\b)");
 
     static final class PageVariant {
@@ -1369,7 +1389,21 @@ final class ShopPage {
         return false;
     }
 
-    /** The page's own priced variants (name, price, in stock or not) gathered from JSON-LD and visible lines. */
+    private static String joinVariantTokens(String text) {
+        if (text == null || text.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        Matcher m = VARIANT_TOKEN_RE.matcher(text);
+        while (m.find()) {
+            String tok = m.group(0).trim();
+            if (!tok.isEmpty()) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(tok);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** The page's own priced variants (JSON-LD, or lines carrying both a label and its own price). */
     static List<PageVariant> pageVariants(Result r) {
         if (r == null || !r.ok || r.plainText == null || r.plainText.isEmpty()) return Collections.emptyList();
         if (isSearchResultsPage(r)) return Collections.emptyList();
@@ -1382,45 +1416,42 @@ final class ShopPage {
             int dash = rest.lastIndexOf(" — ");
             String left = dash >= 0 ? rest.substring(0, dash).trim() : rest;
             String right = dash >= 0 ? rest.substring(dash + 3).trim() : "";
-            String label = "";
+            String label;
             int open = left.lastIndexOf('('), close = left.lastIndexOf(')');
-            if (open >= 0 && close > open) label = left.substring(open + 1, close).trim();
-            else {
-                Matcher vm = VARIANT_TOKEN_RE.matcher(left);
-                if (vm.find()) label = vm.group(0).trim();
+            if (open >= 0 && close > open) {
+                String inside = left.substring(open + 1, close).trim();
+                String outside = joinVariantTokens(left.substring(0, open));
+                label = outside.isEmpty() || nameHasVariant(inside, outside) ? inside : outside + ", " + inside;
+            } else {
+                label = joinVariantTokens(left);
             }
             if (label.isEmpty()) continue;
-            String price = "";
             Matcher pm = PRICE_TEXT_RE.matcher(right);
-            if (pm.find()) price = pm.group(0).trim();
-            String avail = "";
+            String price = pm.find() ? pm.group(0).trim() : "";
             int ao = right.lastIndexOf('('), ac = right.lastIndexOf(')');
-            if (ao >= 0 && ac > ao) avail = right.substring(ao + 1, ac).trim();
+            String avail = ao >= 0 && ac > ao ? right.substring(ao + 1, ac).trim() : "";
             addPageVariant(ld, label, price, avail);
         }
         if (!ld.isEmpty()) return new ArrayList<>(ld.values());
         Map<String, PageVariant> out = new LinkedHashMap<>();
         for (String raw : lines) {
-            String line = cleanLine(raw);
+            String line = cleanLine(WAS_SPAN.matcher(raw).replaceAll(" "));
             if (line.isEmpty() || line.startsWith("JSON-LD:")) continue;
             if (PER_UNIT_PRICE_RE.matcher(line).find() || DELIVERY_ADDON_RE.matcher(line).find()
-                    || SIMILAR_PRODUCT_RE.matcher(line).find()) continue;
-            if (!PRICE_TEXT_RE.matcher(line).find()) continue;
-            if (BANK_OR_CARD_LINE.matcher(line).find() || EXCHANGE_WORD.matcher(line).find()) continue;
-            Matcher vm = VARIANT_TOKEN_RE.matcher(line);
-            if (!vm.find()) continue;
-            String label = vm.group(0).trim();
+                    || SIMILAR_PRODUCT_RE.matcher(line).find()
+                    || BANK_OR_CARD_LINE.matcher(line).find() || EXCHANGE_WORD.matcher(line).find()) continue;
             Matcher pm = PRICE_TEXT_RE.matcher(line);
-            String price = pm.find() ? pm.group(0).trim() : "";
-            addPageVariant(out, label, price, "");
+            if (!pm.find()) continue;
+            String label = joinVariantTokens(line);
+            if (label.isEmpty()) continue;
+            addPageVariant(out, label, pm.group(0).trim(), "");
         }
         return new ArrayList<>(out.values());
     }
 
     private static void addPageVariant(Map<String, PageVariant> out, String label, String price, String avail) {
         String key = normalizeVariant(label) + "|" + price;
-        if (key.equals("|")) return;
-        if (!out.containsKey(key)) out.put(key, new PageVariant(label, price, avail));
+        if (!key.equals("|") && !out.containsKey(key)) out.put(key, new PageVariant(label, price, avail));
     }
 
     private static String variantOptionsText(List<PageVariant> pv, JSONArray otherVariants) {
@@ -1442,73 +1473,70 @@ final class ShopPage {
             }
             String v = cleanLabel(o.optString("variant", o.optString("name", "")), 60);
             String p = cleanLabel(o.optString("price", ""), 30);
-            if (v.isEmpty() && p.isEmpty()) continue;
-            out.add(p.isEmpty() ? v : (v + " " + p));
+            if (!v.isEmpty() || !p.isEmpty()) out.add(p.isEmpty() ? v : (v + " " + p));
         }
-        StringBuilder sb = new StringBuilder();
-        for (String s : out) { if (sb.length() > 0) sb.append("; "); sb.append(s); }
-        return sb.toString();
+        return String.join("; ", out);
     }
 
-    private static String checkVariantClaim(JSONArray items, Map<String, Result> readPages, VariantRule rule, String choice) {
-        boolean validChoice = "said".equals(choice) || "chosen".equals(choice) || "any".equals(choice) || "single".equals(choice);
-        String options = variantOptionsText(pagesVariants(items, readPages), rule.otherVariants);
-        String ask = " Call ask now"
-                + (options.isEmpty() ? "" : " with these real options: " + options)
-                + ", then call show_prices again with the user's choice.";
-        if (!validChoice) return "a price-changing choice is open: choice must be said, chosen, any or single." + ask;
-        List<String> problems = new ArrayList<>();
-        String firstVariant = null;
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject obj = items.optJSONObject(i);
-            if (obj == null) continue;
-            String variant = obj.optString("variant", "").trim();
-            Result page = pageFor(readPages, obj);
-            boolean pageOk = page != null && page.ok;
-            List<PageVariant> pv = pageOk ? pageVariants(page) : Collections.emptyList();
-            Set<String> labels = new LinkedHashSet<>();
-            for (PageVariant x : pv) if (!x.label.isEmpty()) labels.add(normalizeVariant(x.label));
-            if (!obj.has("variant") || variant.isEmpty()) {
-                if (!"single".equals(choice) && (!pageOk ? true : labels.size() > 1)) {
-                    problems.add("variant is missing for an item");
+    private static String openChoiceRefusal(JSONArray items, Map<String, Result> readPages, VariantRule rule, String choice) {
+        boolean valid = "said".equals(choice) || "chosen".equals(choice) || "any".equals(choice) || "single".equals(choice);
+        List<PageVariant> open = new ArrayList<>();
+        boolean isOpen = false;
+        if (!rule.answered && !rule.anyAllowed && !rule.force && items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                Result page = pageFor(readPages, items.optJSONObject(i));
+                if (page == null || !page.ok) continue;
+                List<PageVariant> fit = new ArrayList<>();
+                Set<Long> prices = new LinkedHashSet<>();
+                for (PageVariant v : pageVariants(page)) {
+                    if (contradicts(v.label, rule.userWords)) continue;
+                    fit.add(v);
+                    long p = parseMoney(v.price);
+                    if (p > 0) prices.add(p);
                 }
-            }
-            boolean saidFits = !variant.isEmpty() && variantSaid(variant, rule.userWords);
-            if ("said".equals(choice) && !variant.isEmpty() && !saidFits) {
-                problems.add("\"" + variant + "\" is not in the user's words");
-            }
-            if ("chosen".equals(choice) && (!rule.answered || (!variant.isEmpty() && !saidFits))) {
-                problems.add(rule.answered ? "\"" + variant + "\" was not chosen in an answer" : "no question was answered in this job");
-            }
-            if ((("said".equals(choice) && saidFits) || ("chosen".equals(choice) && rule.answered && saidFits))
-                    && pageOk) {
-                String amb = ambiguousVariantOnPage(variant, pv, rule.userWords, parseMoney(obj.optString("price", "")));
-                if (amb != null) problems.add("the choice is still open: " + amb);
-            }
-            if ("any".equals(choice) && !rule.anyAllowed) {
-                problems.add("the user did not say any/all or skip the question");
-            }
-            if ("single".equals(choice) && labels.size() >= 2) {
-                problems.add("the page shows several priced variants");
-            }
-            if (pageOk && !variant.isEmpty() && !variantOnPage(page, variant)) {
-                String shop = shopFor(readPages, obj);
-                problems.add(shop + " does not have " + variant
-                        + (pv.isEmpty() ? "" : " (page shows: " + variantOptionsText(pv, null) + ")"));
-            }
-            if (!"any".equals(choice) && !variant.isEmpty()) {
-                if (firstVariant == null) firstVariant = variant;
-                else if (!tokensAgree(firstVariant, variant)) {
-                    String shop = shopFor(readPages, obj);
-                    if (pageOk && !variantOnPage(page, firstVariant))
-                        problems.add(shop + " does not have " + firstVariant + " (item says " + variant + ")");
-                    else problems.add(shop + " item says " + variant + " (other shop says " + firstVariant + ")");
+                if (prices.size() >= 2) {
+                    isOpen = true;
+                    open.addAll(fit);
                 }
             }
         }
-        if (problems.isEmpty()) return null;
-        LinkedHashSet<String> uniq = new LinkedHashSet<>(problems);
-        return "a price-changing choice is open (" + String.join("; ", uniq) + ")." + ask;
+        String options = variantOptionsText(open, rule.otherVariants);
+        String ask = " Call ask now" + (options.isEmpty() ? "" : " with these real options: " + options)
+                + ", then call show_prices again with the user's choice.";
+        if (!valid) return "choice must be said, chosen, any or single." + ask;
+        if ("any".equals(choice) && !rule.anyAllowed) return "the user did not say any/all or skip the question." + ask;
+        if ("chosen".equals(choice) && !rule.answered) return "no question was answered in this job." + ask;
+        return isOpen ? "a price-changing choice is open." + ask : null;
+    }
+
+    private static String checkItemVariant(String shop, String variant, long price, String priceLabel,
+                                           List<PageVariant> pv, String userWords, String choice, String firstVariant) {
+        if (variant.isEmpty()) return null;
+        if (contradicts(variant, userWords)) return shop + ": \"" + variant + "\" contradicts what the user asked or chose";
+        if (!"any".equals(choice) && firstVariant != null && contradicts(firstVariant, variant)) {
+            return shop + ": item says " + variant + " (other shop says " + firstVariant + ")";
+        }
+        if (pv.isEmpty()) return null;
+        PageVariant badAtPrice = null;
+        boolean fitAtPrice = false, anyFitsPage = false;
+        Set<String> distinct = new LinkedHashSet<>();
+        for (PageVariant v : pv) {
+            if (!v.label.isEmpty()) distinct.add(normalizeVariant(v.label));
+            boolean bad = contradicts(v.label, variant);
+            if (!bad) anyFitsPage = true;
+            if (parseMoney(v.price) == price) {
+                if (!bad) fitAtPrice = true;
+                else if (badAtPrice == null) badAtPrice = v;
+            }
+        }
+        boolean shopLacks = distinct.size() >= 2 && !anyFitsPage;
+        if (!fitAtPrice && badAtPrice != null) {
+            return shopLacks
+                    ? shop + " does not have " + variant + " (" + priceLabel + " is for " + badAtPrice.label
+                            + "; page shows: " + variantOptionsText(pv, null) + ")"
+                    : shop + ": " + priceLabel + " is for " + badAtPrice.label + ", not " + variant;
+        }
+        return shopLacks ? shop + " does not have " + variant + " (page shows: " + variantOptionsText(pv, null) + ")" : null;
     }
 
     private static Result pageFor(Map<String, Result> readPages, JSONObject item) {
@@ -1517,29 +1545,22 @@ final class ShopPage {
         return canonical.isEmpty() ? null : readPages.get(canonical);
     }
 
-    private static String shopFor(Map<String, Result> readPages, JSONObject item) {
-        String canonical = canonicalShopUrl(item.optString("url", "").trim());
-        String site = SearchWatch.site(canonical);
-        return site.isEmpty() ? canonical : shopDisplayName(canonical, site);
-    }
-
-    private static List<PageVariant> pagesVariants(JSONArray items, Map<String, Result> readPages) {
-        Map<String, PageVariant> out = new LinkedHashMap<>();
-        if (items != null) for (int i = 0; i < items.length(); i++) {
-            Result page = pageFor(readPages, items.optJSONObject(i));
-            if (page == null) continue;
-            for (PageVariant v : pageVariants(page)) addPageVariant(out, v.label, v.price, v.availability);
-        }
-        return new ArrayList<>(out.values());
-    }
-
     private static String singlePageVariant(List<PageVariant> pv) {
-        if (pv == null) return null;
         String found = null;
         for (PageVariant v : pv) {
             if (v.label.isEmpty()) continue;
             if (found == null) found = v.label;
             else if (!normalizeVariant(found).equals(normalizeVariant(v.label))) return null;
+        }
+        return found;
+    }
+
+    private static String variantForPrice(List<PageVariant> pv, long price) {
+        String found = null;
+        for (PageVariant v : pv) {
+            if (parseMoney(v.price) != price || v.label.isEmpty()) continue;
+            if (found == null) found = v.label;
+            else if (contradicts(found, v.label)) return null;
         }
         return found;
     }
@@ -1555,227 +1576,117 @@ final class ShopPage {
         return sb.toString();
     }
 
-    private static final Pattern VARIANT_TOKEN_PATTERN = Pattern.compile("\\d+(?:\\.\\d+)?|[a-z]+");
+    private static void addKind(Map<Integer, Set<String>> map, int kind, String val) {
+        map.computeIfAbsent(kind, k -> new LinkedHashSet<>()).add(val);
+    }
 
-    static List<String> variantTokens(String s) {
-        List<String> out = new ArrayList<>();
-        if (s == null) return out;
-        String low = s.toLowerCase(Locale.ROOT).replace("'", "").replace("\u2019", "");
-        Matcher m = VARIANT_TOKEN_PATTERN.matcher(low);
-        while (m.find()) out.add(canonicalVariantToken(m.group()));
+    private static String scaled(String num, double mult) {
+        try { return Long.toString(Math.round(Double.parseDouble(num) * mult * 1000.0)); }
+        catch (NumberFormatException e) { return num; }
+    }
+
+    private static Map<Integer, Set<String>> extractKinds(String raw) {
+        if (raw == null || raw.isEmpty()) return Collections.emptyMap();
+        Map<Integer, Set<String>> out = new LinkedHashMap<>();
+        String w = raw.replace("'", "").replace("\u2019", "");
+        Matcher sp = STORAGE_PAIR_RE.matcher(w);
+        StringBuffer sb = new StringBuffer();
+        while (sp.find()) {
+            double n1 = Double.parseDouble(sp.group(1)), n2 = Double.parseDouble(sp.group(2));
+            boolean tb = "tb".equalsIgnoreCase(sp.group(3));
+            addKind(out, K_GB, scaled(sp.group(2), tb ? 1024 : 1));
+            addKind(out, K_GB, scaled(sp.group(1), tb && !(n1 >= 4 && n2 <= 8) ? 1024 : 1));
+            sp.appendReplacement(sb, " ");
+        }
+        w = sp.appendTail(sb).toString();
+        Matcher um = UNIT_VAL_RE.matcher(w);
+        sb = new StringBuffer();
+        while (um.find()) {
+            if (um.group(4) != null) {
+                addKind(out, K_INCH, scaled(um.group(4), 1));
+                um.appendReplacement(sb, " ");
+                continue;
+            }
+            String num = um.group(1), sep = um.group(2), u = um.group(3).toLowerCase(Locale.ROOT);
+            if ("g".equals(u) && sep.isEmpty() && num.length() == 1 && num.charAt(0) >= '2' && num.charAt(0) <= '6') continue;
+            if ("gb".equals(u)) addKind(out, K_GB, scaled(num, 1));
+            else if ("tb".equals(u)) addKind(out, K_GB, scaled(num, 1024));
+            else if (u.startsWith("ton")) addKind(out, K_TON, scaled(num, 1));
+            else if (u.startsWith("star")) addKind(out, K_STAR, scaled(num, 1));
+            else if (u.startsWith("inch")) addKind(out, K_INCH, scaled(num, 1));
+            else if (u.startsWith("kg")) addKind(out, K_WEIGHT, scaled(num, 1000));
+            else if ("g".equals(u) || u.startsWith("gm") || u.startsWith("gram")) addKind(out, K_WEIGHT, scaled(num, 1));
+            else if ("ml".equals(u)) addKind(out, K_VOL, scaled(num, 1));
+            else addKind(out, K_VOL, scaled(num, 1000));
+            um.appendReplacement(sb, " ");
+        }
+        w = um.appendTail(sb).toString();
+        for (Matcher pm = PACK_RE.matcher(w); pm.find(); ) {
+            addKind(out, K_PACK, scaled(pm.group(1) != null ? pm.group(1) : pm.group(2), 1));
+        }
+        Matcher sm = SHOE_RE.matcher(w);
+        sb = new StringBuffer();
+        while (sm.find()) {
+            String reg = (sm.group(1) != null ? sm.group(1) : sm.group(4)).toLowerCase(Locale.ROOT);
+            String num = scaled(sm.group(2) != null ? sm.group(2) : sm.group(3), 1);
+            addKind(out, K_SHOE, reg + " " + num);
+            sm.appendReplacement(sb, " ");
+        }
+        w = sm.appendTail(sb).toString();
+        for (Matcher bm = BARE_SIZE_RE.matcher(w); bm.find(); ) addKind(out, K_BARE_SIZE, scaled(bm.group(1), 1));
+        for (Matcher gm = GENDER_RE.matcher(w); gm.find(); ) {
+            char c = Character.toLowerCase(gm.group(1).charAt(0));
+            addKind(out, K_GENDER, c == 'w' ? "women" : (c == 'm' ? "men" : "kids"));
+        }
+        Matcher cm = CELLULAR_RE.matcher(w);
+        sb = new StringBuffer();
+        while (cm.find()) { addKind(out, K_CONN, "cellular"); cm.appendReplacement(sb, " "); }
+        w = cm.appendTail(sb).toString();
+        if (WIFI_RE.matcher(w).find()) addKind(out, K_CONN, "wifi");
+        for (Matcher lm = LETTER_SIZE_RE.matcher(w); lm.find(); ) {
+            String sz = (lm.group(1) != null ? lm.group(1) : lm.group(2)).toLowerCase(Locale.ROOT);
+            if ("2xl".equals(sz)) sz = "xxl";
+            else if ("3xl".equals(sz)) sz = "xxxl";
+            else if ("2xs".equals(sz)) sz = "xxs";
+            addKind(out, K_LETTER, sz);
+        }
         return out;
     }
 
-    private static String canonicalVariantToken(String t) {
-        if (t.isEmpty() || Character.isDigit(t.charAt(0))) return t;
-        if ("mens".equals(t) || "man".equals(t) || "mans".equals(t)) return "men";
-        if ("womens".equals(t) || "woman".equals(t) || "womans".equals(t)) return "women";
-        if ("kid".equals(t) || "kids".equals(t) || "child".equals(t) || "children".equals(t) || "childrens".equals(t)) return "kids";
-        if ("inches".equals(t)) return "inch";
-        if ("tons".equals(t) || "tonne".equals(t) || "tonnes".equals(t)) return "ton";
-        if ("stars".equals(t)) return "star";
-        if ("kgs".equals(t)) return "kg";
-        if ("litres".equals(t) || "liters".equals(t) || "liter".equals(t) || "litre".equals(t)) return "l";
-        if ("gms".equals(t) || "gm".equals(t) || "gram".equals(t) || "grams".equals(t)) return "g";
-        return t;
-    }
-
-    /** True when every token of the shorter token list appears in the longer one, in order. */
-    private static boolean containsTokensInOrder(List<String> longer, List<String> shorter) {
-        if (shorter == null || shorter.isEmpty() || longer == null || longer.size() < shorter.size()) return false;
-        int j = 0;
-        for (String t : longer) {
-            if (t.equals(shorter.get(j))) {
-                j++;
-                if (j == shorter.size()) return true;
-            }
+    /** True only when both sides name the same kind with incompatible values; a kind on one side only never contradicts. */
+    static boolean contradicts(String a, String b) {
+        Map<Integer, Set<String>> ka = extractKinds(a), kb = extractKinds(b);
+        if (ka.isEmpty() || kb.isEmpty()) return false;
+        for (Map.Entry<Integer, Set<String>> e : ka.entrySet()) {
+            int k = e.getKey();
+            if (k == K_BARE_SIZE) continue;
+            Set<String> va = e.getValue(), vb = kb.get(k);
+            if (vb != null && !vb.containsAll(va) && !va.containsAll(vb)) return true;
         }
-        return false;
+        return bareSizeContradicts(ka, kb) || bareSizeContradicts(kb, ka);
     }
 
-    /** Splits text into parts; a number and its unit stay one part ("8 gb", "1.5 ton"), other words stand alone. */
-    private static List<String> variantParts(String s) {
-        List<String> tokens = variantTokens(s), parts = new ArrayList<>();
-        for (int i = 0; i < tokens.size(); i++) {
-            String t = tokens.get(i);
-            if (isNumberToken(t) && i + 1 < tokens.size() && isVariantUnit(tokens.get(i + 1))) {
-                parts.add(t + " " + tokens.get(++i));
-            } else parts.add(t);
-        }
-        return parts;
-    }
-
-    private static boolean tokensAgree(String a, String b) {
-        List<String> pa = variantParts(a), pb = variantParts(b);
-        if (pa.isEmpty() || pb.isEmpty()) return false;
-        return pa.size() <= pb.size() ? pb.containsAll(pa) : pa.containsAll(pb);
-    }
-
-    private static boolean containsPartsAdjacent(List<String> longer, List<String> shorter) {
-        if (shorter == null || shorter.isEmpty() || longer == null || longer.size() < shorter.size()) return false;
-        for (int i = 0; i + shorter.size() <= longer.size(); i++) {
-            boolean same = true;
-            for (int j = 0; j < shorter.size() && same; j++) {
-                if (!containsPart(longer, i, shorter.size(), shorter.get(j))) same = false;
-            }
-            for (int j = 0; j < shorter.size() && same; j++) {
-                if (!containsPart(shorter, 0, shorter.size(), longer.get(i + j))) same = false;
-            }
-            if (same) return true;
-        }
-        return false;
-    }
-
-    private static boolean containsPart(List<String> list, int from, int len, String part) {
-        for (int i = 0; i < len; i++) if (list.get(from + i).equals(part)) return true;
-        return false;
-    }
-
-    private static boolean isRegionToken(String t) {
-        return "uk".equals(t) || "us".equals(t) || "eu".equals(t);
-    }
-
-    private static boolean isGenderToken(String t) {
-        return "men".equals(t) || "women".equals(t) || "kids".equals(t);
-    }
-
-    private static String regionOf(List<String> tokens) {
-        for (String t : tokens) if (isRegionToken(t)) return t;
-        return "";
-    }
-
-    private static Set<String> genderGroups(List<String> tokens) {
-        Set<String> out = new LinkedHashSet<>();
-        for (String t : tokens) if (isGenderToken(t)) out.add(t);
-        return out;
-    }
-
-    private static boolean isNumberToken(String t) {
-        return t != null && !t.isEmpty() && Character.isDigit(t.charAt(0));
-    }
-
-    private static boolean hasTokenPair(List<String> tokens, String a, String b) {
-        for (int i = 0; i + 1 < tokens.size(); i++) if (tokens.get(i).equals(a) && tokens.get(i + 1).equals(b)) return true;
-        return false;
+    private static boolean bareSizeContradicts(Map<Integer, Set<String>> one, Map<Integer, Set<String>> other) {
+        Set<String> bare = one.get(K_BARE_SIZE);
+        if (bare == null) return false;
+        Set<String> otherBare = other.get(K_BARE_SIZE);
+        if (otherBare != null && !otherBare.containsAll(bare) && !bare.containsAll(otherBare)) return true;
+        Set<String> shoe = other.get(K_SHOE);
+        if (shoe == null) return false;
+        Set<String> shoeNums = new LinkedHashSet<>();
+        for (String s : shoe) { int sp = s.indexOf(' '); if (sp >= 0) shoeNums.add(s.substring(sp + 1)); }
+        return !shoeNums.containsAll(bare) && !bare.containsAll(shoeNums);
     }
 
     private static boolean nameHasVariant(String name, String variant) {
-        return tokensAgree(name, variant);
-    }
-
-    /** Variant words/numbers must be in the user's own words (or chat answer). */
-    static boolean variantSaid(String variant, String userWords) {
-        List<String> vt = variantTokens(variant), ut = variantTokens(userWords);
-        if (vt.isEmpty() || ut.isEmpty()) return false;
-        String vr = regionOf(vt), ur = regionOf(ut);
-        if (!vr.isEmpty() && !ur.isEmpty() && !vr.equals(ur)) return false;
-        Set<String> vg = genderGroups(vt), ug = genderGroups(ut);
-        if (!ug.containsAll(vg)) return false;
-        Set<String> units = new LinkedHashSet<>();
-        for (String t : vt) if (isVariantUnit(t)) units.add(t);
-        for (int i = 0; i + 1 < ut.size(); i++) {
-            if (!isNumberToken(ut.get(i))) continue;
-            String unit = ut.get(i + 1);
-            if (!units.contains(unit)) continue;
-            if (!hasTokenPair(vt, ut.get(i), unit)) return false;
-        }
-        boolean hasSegment = false, matched = false;
-        for (String clause : variant.split(",")) {
-            List<String> filtered = new ArrayList<>();
-            for (String t : variantTokens(clause)) {
-                if (isRegionToken(t) || isGenderToken(t) || "ram".equals(t) || "rom".equals(t)
-                        || "size".equals(t) || "pack".equals(t) || "of".equals(t)) continue;
-                filtered.add(t);
-            }
-            if (filtered.isEmpty()) continue;
-            boolean hasNumber = false;
-            for (String t : filtered) if (isNumberToken(t)) { hasNumber = true; break; }
-            if (!hasNumber) {
-                hasSegment = true;
-                if (containsTokensInOrder(ut, filtered)) matched = true;
-            } else {
-                List<List<String>> segments = new ArrayList<>();
-                List<String> leading = new ArrayList<>(), cur = null;
-                for (String t : filtered) {
-                    if (isNumberToken(t)) {
-                        cur = new ArrayList<>(leading);
-                        leading.clear();
-                        cur.add(t);
-                        segments.add(cur);
-                    } else if (cur != null) cur.add(t);
-                    else leading.add(t);
-                }
-                for (List<String> seg : segments) {
-                    hasSegment = true;
-                    if (containsTokensInOrder(ut, seg)) matched = true;
-                }
-            }
-        }
-        if (hasSegment) return matched;
-        return !vg.isEmpty() || !vr.isEmpty();
-    }
-
-    private static String ambiguousVariantOnPage(String variant, List<PageVariant> pv, String userWords, long itemPrice) {
-        long basePrice = itemPrice;
-        if (basePrice <= 0) for (PageVariant v : pv) if (variantMatchesVariant(v.label, variant)) {
-            long p = parseMoney(v.price);
-            if (p > 0) { basePrice = p; break; }
-        }
-        String variantKey = normalizeVariant(variant);
-        for (PageVariant v : pv) {
-            if (v.label.isEmpty() || normalizeVariant(v.label).equals(variantKey)) continue;
-            if (!variantSaid(v.label, userWords)) continue;
-            long p = parseMoney(v.price);
-            if (p > 0 && (basePrice <= 0 || p != basePrice))
-                return "another variant on the page fits the user's words at a different price (" + v.label
-                        + (v.price.isEmpty() ? "" : " " + v.price) + ")";
-        }
-        return null;
-    }
-
-    private static boolean isVariantUnit(String t) {
-        return t.equals("gb") || t.equals("tb") || t.equals("mb") || t.equals("ram") || t.equals("rom")
-                || t.equals("ton") || t.equals("kg") || t.equals("g") || t.equals("ml") || t.equals("l")
-                || t.equals("inch") || t.equals("star") || t.equals("mp") || t.equals("mah") || t.equals("kw") || t.equals("w")
-                || t.equals("cm") || t.equals("mm") || t.equals("ft");
-    }
-
-    /** True when the variant label is really on that shop's page (priced variants first, then page text). */
-    static boolean variantOnPage(Result page, String variant) {
-        if (page == null || !page.ok) return false;
-        if (variant == null || variant.trim().isEmpty()) return true;
-        List<PageVariant> pv = pageVariants(page);
-        for (PageVariant v : pv) if (variantMatchesVariant(v.label, variant)) return true;
-        List<List<String>> pageLines = new ArrayList<>();
-        if (page.plainText != null) for (String raw : page.plainText.split("\\r?\\n")) {
-            List<String> lp = variantParts(raw);
-            if (!lp.isEmpty()) pageLines.add(lp);
-        }
-        List<List<String>> parts = new ArrayList<>();
-        for (String part : variant.split(",")) {
-            List<String> pt = variantParts(part);
-            if (!pt.isEmpty()) parts.add(pt);
-        }
-        if (parts.isEmpty()) return true;
-        for (List<String> pt : parts) {
-            boolean found = false;
-            for (List<String> line : pageLines) if (containsPartsAdjacent(line, pt)) { found = true; break; }
-            if (!found) return false;
+        if (name == null || variant == null || variant.isEmpty()) return false;
+        Map<Integer, Set<String>> kv = extractKinds(variant), kn = extractKinds(name);
+        if (kv.isEmpty()) return name.toLowerCase(Locale.ROOT).contains(variant.toLowerCase(Locale.ROOT));
+        for (Map.Entry<Integer, Set<String>> e : kv.entrySet()) {
+            Set<String> inName = kn.get(e.getKey());
+            if (inName == null || !inName.containsAll(e.getValue())) return false;
         }
         return true;
-    }
-
-    private static boolean variantMatchesVariant(String pageLabel, String variant) {
-        return tokensAgree(pageLabel, variant);
-    }
-
-    private static String variantForPrice(Result page, long price) {
-        if (page == null) return null;
-        for (PageVariant v : pageVariants(page)) {
-            long p = parseMoney(v.price);
-            if (p > 0 && p == price && !v.label.isEmpty()) return v.label;
-        }
-        return null;
     }
 
     private static String amountLabel(long val, String raw, PageIndex idx) {

@@ -54,7 +54,7 @@ final class SearchWatch {
     /** Up to three short shopping question cards in one shopping job (before or after the one quick look). */
     static final int MAX_SHOP_ASKS = 3;
     /** The user said any/all or skipped the question: prices may show each variant. */
-    private static final Pattern ANY_CHOICE = Pattern.compile("(?iu)(?:\\bany\\s+(?:size|sizes|storage|variant|variants|colou?rs?|model|models|capacity|fit)\\b"
+    private static final Pattern ANY_CHOICE = Pattern.compile("(?iu)(?:\\bany\\s+(?:size|sizes|storage|ram|ton|star|variant|variants|colou?rs?|model|models|capacity|fit)\\b"
             + "|\\ball\\s+(?:variants?|sizes?|storage|colou?rs?|models?|options?)\\b"
             + "|\\bshow\\s+all\\b"
             + "|\\bdoesn'?t\\s+matter\\b|\\bno\\s+preference\\b|\\bwhatever\\b|\\banything\\b|\\bskip(?:\\s+this)?\\b)");
@@ -198,8 +198,8 @@ final class SearchWatch {
     private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked, storagePrompted;
     /** User words from this job and chat answers, and whether an answer/any/skip happened (variant rule). */
     private final List<String> saidWords = new ArrayList<>();
-    private boolean questionAnswered, skippedQuestion, saidAny;
-    private int askCount, variantRefusals;
+    private boolean questionAnswered, skippedQuestion, saidAny, openChoiceRefused;
+    private int askCount;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
     /** Shops or sites that brought a result (a successful page read, or a screen read after the site was opened). */
@@ -686,17 +686,16 @@ final class SearchWatch {
     }
 
     /**
-     * Handles variant-aware {@code show_prices(items, choice, other_variants)} (Design C): enforces the required
-     * variant on every item and one choice (said/chosen/any/single). A claim that does not hold is refused in one
-     * line while listing the real options from pages; after two such refusals the list is shown with variants named.
+     * Handles variant-aware {@code show_prices(items, choice, other_variants)}: refuses an open choice once with
+     * the page's real options (never again after any answer, skip, "any", or one refusal), and always refuses
+     * wrong-variant items that contradict the page's price entry or what the user said or chose.
      */
     synchronized String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
         usedShopTools = true;
-        boolean force = variantRefusals >= 2;
         ShopPage.VariantRule rule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
-                saidAny || skippedQuestion, force, otherVariants);
+                saidAny || skippedQuestion, openChoiceRefused, otherVariants);
         ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule);
-        if (res.claimRefused && !force) variantRefusals++;
+        if (res.claimRefused) openChoiceRefused = true;
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;
