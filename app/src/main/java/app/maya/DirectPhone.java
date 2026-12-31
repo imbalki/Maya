@@ -446,17 +446,38 @@ final class DirectPhone implements DirectRules.Phone {
 
     // ------------------------------------------------------------------ out
 
-    /** Runs step on the main thread, where still is asked and step goes in one go; step leaves in how what is known of it. */
-    private DirectRules.Went now(DirectRules.Went[] how, java.util.function.BooleanSupplier still, Runnable step) throws InterruptedException {
-        java.util.function.BooleanSupplier cancelled = () -> over() || paused() || locked();
-        NewNote.Start start = NewNote.start(svc::runOnMain, () -> {
-            if (still.getAsBoolean()) step.run();
+    /** Fresh socket hang-up check on a background thread (at most 500 ms) directly before committing a send or call. */
+    private boolean finalGone() {
+        if (sawGone) return true;
+        if (McpServer.freshGone(gone, McpServer.FINAL_GONE_TIMEOUT_MS)) {
+            sawGone = true;
+            return true;
+        }
+        return false;
+    }
+
+    /** Runs step on the posted thread after still, a fresh background gone probe (500 ms max), and a final over check. */
+    static DirectRules.Went runFinalStep(java.util.function.Consumer<Runnable> post,
+                                         java.util.function.BooleanSupplier still,
+                                         java.util.function.BooleanSupplier cancelled,
+                                         java.util.function.BooleanSupplier freshGoneCheck,
+                                         java.util.function.BooleanSupplier stillNotOver,
+                                         DirectRules.Went[] how,
+                                         Runnable step) throws InterruptedException {
+        NewNote.Start start = NewNote.start(post, () -> {
+            if (still.getAsBoolean() && !freshGoneCheck.getAsBoolean() && stillNotOver.getAsBoolean()) step.run();
             else how[0] = DirectRules.Went.CHANGED;
         }, START_MS, FINISH_MS, cancelled);
         if (start == NewNote.Start.TOO_LATE) {
             return cancelled.getAsBoolean() ? DirectRules.Went.CHANGED : DirectRules.Went.FAILED; // (it doesn't start any more)
         }
         return start == NewNote.Start.UNSURE ? DirectRules.Went.UNSURE : how[0];
+    }
+
+    /** Runs step on the main thread, where still is asked and step goes in one go; step leaves in how what is known of it. */
+    private DirectRules.Went now(DirectRules.Went[] how, java.util.function.BooleanSupplier still, Runnable step) throws InterruptedException {
+        java.util.function.BooleanSupplier cancelled = () -> over() || paused() || locked();
+        return runFinalStep(svc::runOnMain, still, cancelled, this::finalGone, () -> !over(), how, step);
     }
 
     @Override

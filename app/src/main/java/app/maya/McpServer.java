@@ -633,14 +633,16 @@ final class McpServer {
     /**
      * Per-connection hang-up check safe for concurrent callers (e.g. caller thread, phone-browser worker, parallel
      * product checks): at most one thread probes the socket at a time, never restores a 30 s timeout, concurrent
-     * callers return the last known answer immediately, and hang-up stays true once seen.
+     * ordinary callers return the last known answer immediately, and hang-up stays true once seen.
      * {@link #lastKnown()} reads the cached answer without touching the socket (safe on the main thread).
+     * {@link #freshCheck()} waits for any in-flight probe to end and then performs a fresh ~1 ms socket probe itself
+     * (used on a background thread for the final check before committing a send or call).
      */
     static final class GoneCheck implements java.util.function.BooleanSupplier {
         private final Socket s;
         private final InputStream in;
         private final java.util.concurrent.atomic.AtomicBoolean hungUp = new java.util.concurrent.atomic.AtomicBoolean(false);
-        private final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean(false);
+        private final java.util.concurrent.locks.ReentrantLock probeLock = new java.util.concurrent.locks.ReentrantLock(true);
 
         GoneCheck(Socket s, InputStream in) {
             this.s = s;
@@ -651,13 +653,10 @@ final class McpServer {
             return hungUp.get();
         }
 
-        @Override
-        public boolean getAsBoolean() {
+        private boolean probeLocked(int timeoutMs) {
             if (hungUp.get()) return true;
-            if (!checking.compareAndSet(false, true)) return hungUp.get();
             try {
-                if (hungUp.get()) return true;
-                s.setSoTimeout(50);
+                s.setSoTimeout(timeoutMs);
                 if (in.read() == -1) {
                     hungUp.set(true);
                     return true;
@@ -668,11 +667,44 @@ final class McpServer {
             } catch (IOException e) {
                 hungUp.set(true);
                 return true;
+            }
+        }
+
+        @Override
+        public boolean getAsBoolean() {
+            if (hungUp.get()) return true;
+            if (!probeLock.tryLock()) return hungUp.get();
+            try {
+                return probeLocked(50);
             } finally {
-                checking.set(false);
+                probeLock.unlock();
+            }
+        }
+
+        /** Waits for any ongoing probe to finish, then really probes the socket (~1 ms) without returning a stale answer. */
+        boolean freshCheck() {
+            if (hungUp.get()) return true;
+            try {
+                probeLock.lockInterruptibly();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return true;
+            }
+            try {
+                return probeLocked(1);
+            } finally {
+                probeLock.unlock();
             }
         }
     }
+
+    static final long FINAL_GONE_TIMEOUT_MS = 500L;
+    private static final java.util.concurrent.ExecutorService GONE_PROBES =
+            java.util.concurrent.Executors.newCachedThreadPool(r -> {
+                Thread t = new Thread(r, "maya-gone-probe");
+                t.setDaemon(true);
+                return t;
+            });
 
     static GoneCheck goneWatcher(Socket s, InputStream in) {
         return new GoneCheck(s, in);
@@ -681,6 +713,38 @@ final class McpServer {
     /** Non-blocking last-known hang-up state (never touches the socket; safe on the main thread). */
     static boolean lastKnownGone(java.util.function.BooleanSupplier gone) {
         return gone instanceof GoneCheck && ((GoneCheck) gone).lastKnown();
+    }
+
+    /**
+     * Fresh socket hang-up check run on a background thread (never on the caller/main thread), waiting at most
+     * {@code timeoutMs}. No answer in time (or interrupt/error) counts as gone ({@code true}).
+     */
+    static boolean freshGone(java.util.function.BooleanSupplier gone, long timeoutMs) {
+        if (gone == null) return false;
+        if (gone instanceof GoneCheck && ((GoneCheck) gone).lastKnown()) return true;
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean result = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.Future<?> f = GONE_PROBES.submit(() -> {
+            try {
+                boolean g = (gone instanceof GoneCheck) ? ((GoneCheck) gone).freshCheck() : gone.getAsBoolean();
+                result.set(g);
+            } catch (Throwable t) {
+                result.set(true);
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            if (!done.await(Math.max(1L, timeoutMs), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                f.cancel(true);
+                return true;
+            }
+            return result.get();
+        } catch (InterruptedException e) {
+            f.cancel(true);
+            Thread.currentThread().interrupt();
+            return true;
+        }
     }
 
     private JSONObject rpc(JSONObject req) throws JSONException {
