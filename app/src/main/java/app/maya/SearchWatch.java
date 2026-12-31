@@ -198,7 +198,7 @@ final class SearchWatch {
     private boolean searching, answered, keepLooking, delivered, pageRead, saidFirst, preSearchAsked, storagePrompted;
     /** User words from this job and chat answers, and whether an answer/any/skip happened (variant rule). */
     private final List<String> saidWords = new ArrayList<>();
-    private boolean questionAnswered, skippedQuestion, saidAny, openNudged, labelNudged;
+    private boolean questionAnswered, skippedQuestion, saidAny, openNudged, labelNudged, searchPriceNudged;
     private int askCount;
     /** Page reads in flight: step id → the page's address (may be empty). */
     private final Map<String, String> reading = new LinkedHashMap<>();
@@ -693,7 +693,8 @@ final class SearchWatch {
      */
     synchronized String showPrices(JSONArray items) {
         usedShopTools = true;
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, null, searchExchanges);
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, null, searchExchanges, searchPriceNudged);
+        if (res.nudge == 3) searchPriceNudged = true;
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;
@@ -704,15 +705,16 @@ final class SearchWatch {
 
     /**
      * Handles variant-aware {@code show_prices(items, choice, other_variants)}: nudges at most once for an open
-     * choice and at most once for a price/label mismatch, then lets the AI proceed with shop labels shown on rows.
+     * choice, at most once for a price/label mismatch, and at most once for a search-vs-product-page price difference.
      */
     synchronized String showPrices(JSONArray items, String choice, JSONArray otherVariants) {
         usedShopTools = true;
         ShopPage.VariantRule rule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
-                saidAny || skippedQuestion, openNudged, labelNudged, otherVariants);
-        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule, searchExchanges);
+                saidAny || skippedQuestion, openNudged, labelNudged, searchPriceNudged, otherVariants);
+        ShopPage.ShowPricesResult res = ShopPage.buildPriceList(items, readPages, searchUrls, approvedRealExchange, rule, searchExchanges, searchPriceNudged);
         if (res.nudge == 1) openNudged = true;
         else if (res.nudge == 2) labelNudged = true;
+        else if (res.nudge == 3) searchPriceNudged = true;
         if (res.list != null) {
             priceList = res.list;
             priceListAttached = false;

@@ -839,4 +839,98 @@ public class ShopPageTest {
         assertFalse("strips scripts", r.plainText.contains("payload_chunk_0123456789"));
         assertTrue("large search page parsed quickly (" + elapsedMs + " ms)", elapsedMs < 3_000L);
     }
+
+    @Test
+    public void searchPriceConflictsWithReadProductPageNudgesOnceAndBlocksProvenExactLink() throws Exception {
+        String searchUrl = "https://www.shopkart.example/search?q=55+inch+tv";
+        String pdpUrl = "https://www.shopkart.example/vision-tv-55/p/itm319";
+        String otherPdpUrl = "https://www.shopkart.example/vision-tv-43/p/itm111";
+        String pdpHtml = "<html><head><title>Vision TV 55 inch — ShopKart</title>"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"Vision TV 55 inch 2026\",\"offers\":{\"price\":\"48708\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}"
+                + "</script></head><body><h1>Vision TV 55 inch 2026</h1><div>₹48,708</div></body></html>";
+
+        // Case 1: Search page has no product link (e.g. script-driven mobile listing) -> nudge once, then allow if AI calls again unchanged.
+        ShopPage.Result searchNoLink = readHtml(searchUrl,
+                "<html><body><div>Vision TV 55 inch</div><div><s>₹53,900</s> ₹43,990</div></body></html>");
+        ShopPage.Result pdp = readHtml(pdpUrl, pdpHtml);
+        SearchWatch w1 = new SearchWatch("Find 55 inch TV price", T0);
+        w1.recordShopPage(searchNoLink);
+        w1.recordShopPage(pdp);
+        w1.userAnswered("ANSWER: \u201c55 inch\u201d");
+
+        JSONArray searchRow = new JSONArray().put(new JSONObject()
+                .put("url", searchUrl).put("name", "Vision TV 55 inch").put("variant", "55 inch").put("price", "₹43,990"));
+        String nudge = w1.showPrices(searchRow, "chosen", new JSONArray());
+        assertTrue("first call returns nudge naming PDP address, title, price and options: " + nudge,
+                nudge.contains(pdpUrl) && nudge.contains("Vision TV 55 inch 2026") && nudge.contains("48,708")
+                        && nudge.contains("same item") && nudge.contains("another item"));
+        assertNull("no price list built on nudge", w1.consumeUnattachedPriceList());
+
+        // Calling again unchanged (another item) is allowed once nudge was given; never loops.
+        String secondUnchanged = w1.showPrices(searchRow, "chosen", new JSONArray());
+        assertTrue("second call passes when not proven by exact link: " + secondUnchanged,
+                secondUnchanged.contains("Price list ready (1)"));
+
+        // Switching to the product page's address and price succeeds cleanly.
+        SearchWatch wFixed = new SearchWatch("Find 55 inch TV price", T0);
+        wFixed.recordShopPage(searchNoLink);
+        wFixed.recordShopPage(pdp);
+        wFixed.userAnswered("ANSWER: \u201c55 inch\u201d");
+        assertTrue("nudges once", wFixed.showPrices(searchRow, "chosen", new JSONArray()).contains(pdpUrl));
+        JSONArray fixedRow = new JSONArray().put(new JSONObject()
+                .put("url", pdpUrl).put("name", "Vision TV 55 inch 2026").put("variant", "55 inch").put("price", "₹48,708"));
+        assertTrue("product page row accepted", wFixed.showPrices(fixedRow, "chosen", new JSONArray()).contains("Price list ready (1)"));
+        assertTrue("saved list shows product page price", wFixed.formatShopAnswer("Checked ShopKart.").contains("₹48,708"));
+
+        // Case 2: Search page holds the exact canonical product link -> states it is the same item and refuses search price on retry.
+        ShopPage.Result searchWithLinks = readHtml(searchUrl,
+                "<html><body>"
+                        + "<div class=\"card\"><a href=\"/vision-tv-43/p/itm111?utm_source=s\">Vision TV 43 inch</a><div>₹32,250</div></div>"
+                        + "<div class=\"card\"><a href=\"/vision-tv-55/p/itm319?utm_source=s\">Vision TV 55 inch</a><div><s>₹53,900</s> ₹43,990</div></div>"
+                        + "</body></html>");
+        assertTrue("canonical link extracted with its search price",
+                searchWithLinks.linkPrices.containsKey(pdpUrl) && searchWithLinks.linkPrices.get(pdpUrl).contains(43_990L));
+        assertTrue("other item link kept separate",
+                searchWithLinks.linkPrices.containsKey(otherPdpUrl) && searchWithLinks.linkPrices.get(otherPdpUrl).contains(32_250L));
+
+        SearchWatch wExact = new SearchWatch("Find 55 inch TV price", T0);
+        wExact.recordShopPage(searchWithLinks);
+        wExact.recordShopPage(pdp);
+        wExact.userAnswered("ANSWER: \u201c55 inch\u201d");
+
+        String exactNudge = wExact.showPrices(searchRow, "chosen", new JSONArray());
+        assertTrue("exact-link nudge states it is the same item: " + exactNudge,
+                exactNudge.contains(pdpUrl) && exactNudge.contains("Vision TV 55 inch 2026")
+                        && exactNudge.contains("48,708") && exactNudge.contains("It is the same item"));
+        assertNull(wExact.consumeUnattachedPriceList());
+
+        // Still sending the search price after return is refused — never shown as current price.
+        String refused = wExact.showPrices(searchRow, "chosen", new JSONArray());
+        assertTrue("proven-same search price refused on retry: " + refused,
+                refused.startsWith("Refused:") && refused.contains(pdpUrl) && refused.contains("48,708"));
+        assertNull("search price never builds a list", wExact.consumeUnattachedPriceList());
+
+        // Another item on the same search page (43 inch at ₹32,250, different link) is NOT blocked after the nudge.
+        JSONArray otherItemRow = new JSONArray().put(new JSONObject()
+                .put("url", searchUrl).put("name", "Vision TV 43 inch").put("variant", "43 inch").put("price", "₹32,250"));
+        assertTrue("other item on same search page accepted after nudge",
+                wExact.showPrices(otherItemRow, "chosen", new JSONArray()).contains("Price list ready (1)"));
+
+        // Case 3: Unavailable product page with recommended items below does not falsely conflict.
+        ShopPage.Result unavailPdp = readHtml("https://www.bazaar.example/dp/B0UNAVAIL",
+                "<html><body><h1>Vision TV 55 inch</h1><div>Currently unavailable.</div>"
+                        + "<div>Loading recommendations for you</div><div>Other TV ₹48,990</div></body></html>");
+        ShopPage.Result bazaarSearch = readHtml("https://www.bazaar.example/s?k=vision+tv",
+                "<html><body><div>Vision TV 55 inch</div><div>₹51,490</div></body></html>");
+        SearchWatch wUnavail = new SearchWatch("Find 55 inch TV price", T0);
+        wUnavail.recordShopPage(bazaarSearch);
+        wUnavail.recordShopPage(unavailPdp);
+        wUnavail.userAnswered("ANSWER: \u201c55 inch\u201d");
+        JSONArray bazaarRow = new JSONArray().put(new JSONObject()
+                .put("url", "https://www.bazaar.example/s?k=vision+tv").put("name", "Vision TV 55 inch")
+                .put("variant", "55 inch").put("price", "₹51,490"));
+        assertTrue("unavailable PDP does not trigger false conflict",
+                wUnavail.showPrices(bazaarRow, "chosen", new JSONArray()).contains("Price list ready (1)"));
+    }
 }
