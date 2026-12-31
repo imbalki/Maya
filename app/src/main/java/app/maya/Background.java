@@ -399,6 +399,7 @@ final class Background {
     /** What the chat's display shows, as JPEG (maxWidth 0: full size); null when there's nothing to show. */
     static byte[] frame(Context c, String chat, int maxWidth, int quality) {
         if (!displays.containsKey(chat)) return null;
+        if (OtpCopy.hasActiveFill() && Tools.otpBlocksBackgroundFrame(chat)) return null;
         try {
             byte[] b = request(c, "frame\t" + chat + "\t" + maxWidth + "\t" + quality);
             return b.length == 0 ? null : b;

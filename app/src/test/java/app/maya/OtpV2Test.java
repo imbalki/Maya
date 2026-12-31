@@ -19,13 +19,13 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 /**
- * Tests for v2 one-time codes:
- * 1. Direct fill-in (single field, split boxes, target re-check, zero digit leaks afterwards)
- * 2. Bank and payment codes stay copy-only with a one-line reason
- * 3. Scam warning on outgoing texts/messages (including saved Always; warn-and-ask; ordinary numbers ignored)
- * 4. copy_code and fill only when the user's own words ask for a code
- * 5. Kept code screenshots without "OTP" words + exact-moment private-screen check
- * 6. Do not clear the clipboard when it cannot be read
+ * Tests for v2 one-time codes (including all review fixes):
+ * 1. Direct fill-in (single field, split boxes, target re-check, zero digit leaks in read_screen/step pictures/live frames)
+ * 2. Explicit code fields only (never chat/comment/search/compose/promo/coupon/PIN-code/ZIP; never messaging/mail apps)
+ * 3. Positive whole-name match to real app/package or URL host + bank/payment copy-only (English, Hindi, Tamil)
+ * 4. Screen-scoped post-fill hiding that ends when the screen leaves or after 10 minutes (Calculator/prices untouched)
+ * 5. Scam warning (meeting/order/promo codes ignored unless recent notification; DirectRules.Phone default checks recent codes)
+ * 6. Own-words gate, bare-code kept screenshots + exact-moment private check, unreadable clipboard never cleared
  * All names, numbers and codes here are made up.
  */
 public class OtpV2Test {
@@ -44,10 +44,10 @@ public class OtpV2Test {
         OtpCopy.forgetCodePictures();
     }
 
-    // ------------------------------------------------------------------ 1. Fill-in & split boxes & zero leaks
+    // ------------------------------------------------------------------ 1. Fill-in, split boxes & all picture paths blocked
 
     @Test
-    public void fillIntentAndSingleCodeFieldSelection() {
+    public void fillIntentExplicitCodeFieldAndAutofillHintSelection() {
         assertTrue(OtpRules.asksToFill("fill in the code"));
         assertTrue(OtpRules.asksToFill("use the verification code"));
         assertTrue(OtpRules.asksToFill("put the OTP in"));
@@ -57,6 +57,7 @@ public class OtpV2Test {
         assertFalse(OtpRules.asksToFill("copy the code, don't fill it"));
         assertFalse(OtpRules.asksToFill("summarize this page"));
 
+        // Recognised by hint/id
         List<OtpRules.Box> editables = Arrays.asList(
                 box(0, "com.example:id/search", "Search", null, 0, 0, 900, 100, -1, false, false),
                 box(1, "com.example:id/otp_input", "Enter verification code", null, 50, 300, 850, 420, 6, true, false));
@@ -64,15 +65,62 @@ public class OtpV2Test {
         assertEquals(1, picked.size());
         assertEquals(1, picked.get(0).index);
 
-        // Plain password field without OTP label is never chosen as a code field
+        // Recognised by autofill hint or label even without hint text
+        OtpRules.Box byAutofill = new OtpRules.Box(0, null, "android.widget.EditText", null, null, null, "one-time-code",
+                null, 50, 300, 850, 420, 6, true, false, true, true, true, true, false);
+        assertEquals(1, OtpRules.selectCodeBoxes(Collections.singletonList(byAutofill), "", 6).size());
+
+        OtpRules.Box byLabel = new OtpRules.Box(0, null, "android.widget.EditText", null, null, "Verification code", null,
+                null, 50, 300, 850, 420, 6, true, false, true, true, true, false, false);
+        assertEquals(1, OtpRules.selectCodeBoxes(Collections.singletonList(byLabel), "", 6).size());
+
+        // Plain password field without OTP label is never chosen
         List<OtpRules.Box> pwOnly = Collections.singletonList(
                 box(0, "com.example:id/password", "Password", null, 50, 300, 850, 420, -1, true, true));
         assertTrue(OtpRules.selectCodeBoxes(pwOnly, "Sign in to Example", 6).isEmpty());
     }
 
     @Test
+    public void chatCommentSearchComposePromoCouponPinZipFieldsNeverChosenAndNoMessagingFill() {
+        // Dropping "screen says code" fallback: a chat screen showing "enter the verification code" MUST NOT pick chat box
+        OtpRules.Box chatBox = box(0, "com.chat:id/entry", "Type a message", null, 50, 1800, 850, 1920, -1, true, false);
+        assertTrue(OtpRules.selectCodeBoxes(Collections.singletonList(chatBox), "Please enter the verification code", 6).isEmpty());
+
+        OtpRules.Box unlabelled = box(0, "com.chat:id/input", null, null, 50, 1800, 850, 1920, -1, true, false);
+        assertTrue("unlabelled box must not be picked just because screen text says code",
+                OtpRules.selectCodeBoxes(Collections.singletonList(unlabelled), "Enter the verification code", 6).isEmpty());
+
+        OtpRules.Box multiLine = new OtpRules.Box(0, "com.app:id/otp_note", "android.widget.EditText",
+                "Verification code", null, null, null, null, 50, 300, 850, 700, -1, true, false, true, true, true, false, true);
+        assertTrue("multiline compose box must not be picked",
+                OtpRules.selectCodeBoxes(Collections.singletonList(multiLine), "Enter verification code", 6).isEmpty());
+
+        // Point 2 & Point 6: message, comment, search, compose, promo, coupon, PIN-code, ZIP fields are never code fields
+        for (String badHint : new String[]{
+                "Type a message", "Write a comment", "Search", "Compose email",
+                "Enter promo code", "Coupon code", "Delivery PIN code", "ZIP code", "Postal code", "Meeting code"
+        }) {
+            OtpRules.Box bad = box(0, null, badHint, null, 50, 300, 850, 420, -1, true, false);
+            assertTrue("must reject field: " + badHint,
+                    OtpRules.selectCodeBoxes(Collections.singletonList(bad), "Enter verification code", 6).isEmpty());
+        }
+
+        // Messaging and mail apps never fill at all
+        OtpRules.Box codeBox = box(0, "id/otp", "OTP", null, 50, 300, 850, 420, 6, true, false);
+        for (String pkg : new String[]{"com.whatsapp", "com.google.android.apps.messaging", "com.google.android.gm", "org.telegram.messenger"}) {
+            OtpRules.FillTarget t = new OtpRules.FillTarget(pkg, "Chat", null, "Verify", "", false, true, 1,
+                    Collections.singletonList(codeBox));
+            assertEquals(OtpRules.REASON_MESSAGING_APP,
+                    OtpRules.copyOnlyReason(t, "Chat", "Your Chat verification code is " + CODE, false, false));
+        }
+        OtpRules.FillTarget flagged = new OtpRules.FillTarget("com.custom.smsapp", "CustomApp", null, "Verify", "",
+                false, true, 1, Collections.singletonList(codeBox));
+        assertEquals(OtpRules.REASON_MESSAGING_APP,
+                OtpRules.copyOnlyReason(flagged, "CustomApp", "Your CustomApp verification code is " + CODE, false, true));
+    }
+
+    @Test
     public void splitBoxesOrderedLeftToRightAndPrefixedCodesNormalized() {
-        // Out-of-order horizontally aligned 6 split boxes
         List<OtpRules.Box> split = Arrays.asList(
                 box(2, "id/d3", null, "Digit 3", 320, 400, 420, 520, 1, false, false),
                 box(0, "id/d1", null, "Digit 1", 80, 400, 180, 520, 1, true, false),
@@ -80,7 +128,7 @@ public class OtpV2Test {
                 box(1, "id/d2", null, "Digit 2", 200, 400, 300, 520, 1, false, false),
                 box(4, "id/d5", null, "Digit 5", 560, 400, 660, 520, 1, false, false),
                 box(3, "id/d4", null, "Digit 4", 440, 400, 540, 520, 1, false, false));
-        List<OtpRules.Box> picked = OtpRules.selectCodeBoxes(split, "Enter the 6-digit code", 6);
+        List<OtpRules.Box> picked = OtpRules.selectCodeBoxes(split, "", 6);
         assertEquals(6, picked.size());
         for (int i = 0; i < 6; i++) assertEquals(i, picked.get(i).index);
 
@@ -98,7 +146,7 @@ public class OtpV2Test {
         assertTrue(card.contains("example.com"));
         assertFalse(OtpCopy.leaksDigits(card, CODE));
 
-        OtpRules.Box b1 = box(0, "id/code", "Code", null, 50, 300, 850, 420, 6, true, false);
+        OtpRules.Box b1 = box(0, "id/otp", "OTP", null, 50, 300, 850, 420, 6, true, false);
         OtpRules.FillTarget before = new OtpRules.FillTarget("com.android.chrome", "Chrome", "example.com",
                 "Verify", "Enter code", true, true, 7, Collections.singletonList(b1));
         OtpRules.FillTarget same = new OtpRules.FillTarget("com.android.chrome", "Chrome", "example.com",
@@ -120,42 +168,138 @@ public class OtpV2Test {
     }
 
     @Test
-    public void postFillRedactsScreenReadingsSplitBoxesAndBlocksPictures() {
-        OtpCopy.rememberFilled("com.example.app", "482 917", "482917", true, NOW);
-        OtpRules.FilledState st = new OtpRules.FilledState("com.example.app", "482 917", "482917", true, NOW);
+    public void stepPicturesAndLiveFramesAreAllBlockedWhileFilledCodeIsOnScreen() throws Exception {
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        int stepAt = tools.indexOf("final boolean otpBlockShot = otpScreenshotBlocked();");
+        assertTrue("Tools checks otpScreenshotBlocked before StepLog", stepAt >= 0);
+        String stepSlice = tools.substring(stepAt, tools.indexOf("if (fresh != null)", stepAt));
+        assertTrue("StepLog.record uses NOWHERE when otpBlockShot", stepSlice.contains("otpBlockShot || UNSEEN.contains(name) ? StepLog.NOWHERE"));
+        assertTrue("StepLog.look skipped when otpBlockShot", stepSlice.contains("else if (!otpBlockShot)"));
 
-        assertEquals("Code: [code hidden]", OtpRules.redact("Code: 482917", st, NOW + 1000));
-        assertEquals("Code: [code hidden]", OtpRules.redact("Code: 482 917", st, NOW + 1000));
-        assertEquals("Code: [code hidden]", OtpRules.redact("Code: 482-917", st, NOW + 1000));
-        assertEquals("Code: [code hidden]", OtpRules.redact("Code: 4 8 2 9 1 7", st, NOW + 1000));
-        assertTrue("split box single digit hidden in filled app",
-                OtpRules.shouldHideNodeText("com.example.app", true, "4", st, NOW + 1000));
-        assertFalse("unrelated app single digit not hidden",
-                OtpRules.shouldHideNodeText("com.other.app", true, "4", st, NOW + 1000));
+        String stepLog = TestFiles.read("src/main/java/app/maya/StepLog.java");
+        assertTrue("StepLog.record guards shot", stepLog.contains("!Tools.otpBlocksPicture(svc, chat, display)"));
+        String lookFn = stepLog.substring(stepLog.indexOf("static void look("), stepLog.indexOf("private static void given("));
+        assertTrue("StepLog.look guards picture", lookFn.contains("Tools.otpBlocksPicture("));
+        String shootFn = stepLog.substring(stepLog.indexOf("private static void shoot("));
+        assertTrue("StepLog.shoot checks before and on capture",
+                shootFn.indexOf("Tools.otpBlocksPicture(") >= 0
+                        && shootFn.lastIndexOf("Tools.otpBlocksPicture(") > shootFn.indexOf("onSuccess("));
 
-        assertTrue("screenshot blocked while filled split boxes visible",
-                OtpRules.shouldBlockScreenshot("com.example.app", true,
-                        Collections.singletonList("Verify"), Arrays.asList("4", "8"), st, NOW + 1000));
-        assertTrue("screenshot blocked if tree unreadable on filled app",
-                OtpRules.shouldBlockScreenshot("com.example.app", false,
-                        Collections.emptyList(), Collections.emptyList(), st, NOW + 1000));
-        assertFalse("screenshot allowed once app moved past code screen",
-                OtpRules.shouldBlockScreenshot("com.example.app", true,
-                        Collections.singletonList("Welcome back"), Collections.emptyList(), st, NOW + 1000));
-        assertFalse("screenshot allowed in another app",
-                OtpRules.shouldBlockScreenshot("com.other.app", true,
-                        Collections.singletonList("482917"), Collections.singletonList("4"), st, NOW + 1000));
+        String bg = TestFiles.read("src/main/java/app/maya/Background.java");
+        String frameFn = bg.substring(bg.indexOf("static byte[] frame("), bg.indexOf("static boolean gesture("));
+        assertTrue("Background.frame blocks live frames during active fill", frameFn.contains("Tools.otpBlocksBackgroundFrame("));
+
+        String web = TestFiles.read("src/main/java/app/maya/WebPlaces.java");
+        assertTrue("WebPlaces blocks live remote phone/background frames", web.contains("Tools.otpBlocksPicture("));
     }
 
-    // ------------------------------------------------------------------ 2. Bank and payment codes stay copy-only
+    // ------------------------------------------------------------------ 4. Scoped post-fill hiding & automatic end
+
+    @Test
+    public void postFillHidingIsScopedToFilledAppAndScreenAndEndsWhenScreenLeaves() {
+        OtpRules.FilledState appFill = new OtpRules.FilledState("com.example.app", 7, null, "482 917", "482917", true, NOW);
+
+        // Hidden on the filled app & window
+        assertEquals("Code: [code hidden]", OtpRules.redactForScreen("Code: 482917", "com.example.app", 7, null, appFill, NOW + 1000));
+        assertEquals("Code: [code hidden]", OtpRules.redactForScreen("Code: 482 917", "com.example.app", 7, null, appFill, NOW + 1000));
+        assertEquals("Code: [code hidden]", OtpRules.redactForScreen("Code: 482-917", "com.example.app", 7, null, appFill, NOW + 1000));
+        assertTrue("split box single digit hidden on filled app & window",
+                OtpRules.shouldHideNodeText("com.example.app", 7, null, true, "4", appFill, NOW + 1000));
+
+        // Calculator or price with same digits in another app / window is UNTOUCHED
+        assertEquals("482917", OtpRules.redactForScreen("482917", "com.android.calculator2", 99, null, appFill, NOW + 1000));
+        assertEquals("Rs 482917", OtpRules.redactForScreen("Rs 482917", "com.shop.other", 12, null, appFill, NOW + 1000));
+        assertEquals("482917", OtpRules.redactForScreen("482917", "com.example.app", 8, null, appFill, NOW + 1000));
+        assertFalse("unrelated app single digit untouched",
+                OtpRules.shouldHideNodeText("com.android.calculator2", 99, null, true, "4", appFill, NOW + 1000));
+
+        // Browser fill is scoped to that exact site host
+        OtpRules.FilledState webFill = new OtpRules.FilledState("com.android.chrome", 5, "example.com", CODE, CODE, false, NOW);
+        assertEquals("[code hidden]", OtpRules.redactForScreen(CODE, "com.android.chrome", 5, "example.com", webFill, NOW + 1000));
+        assertEquals(CODE, OtpRules.redactForScreen(CODE, "com.android.chrome", 5, "other.example", webFill, NOW + 1000));
+
+        // Ends when screen leaves, another app opens, site changes, or after 10 minutes
+        assertFalse("still active while filled boxes visible",
+                OtpRules.shouldEndFill("com.example.app", 7, null, true,
+                        Collections.singletonList("Verify"), Arrays.asList("4", "8"), appFill, NOW + 1000));
+        assertFalse("stays active if filled app is temporarily unreadable",
+                OtpRules.shouldEndFill("com.example.app", 7, null, false,
+                        Collections.emptyList(), Collections.emptyList(), appFill, NOW + 1000));
+        assertTrue("ends when filled app moved past OTP screen",
+                OtpRules.shouldEndFill("com.example.app", 7, null, true,
+                        Collections.singletonList("Welcome back"), Collections.emptyList(), appFill, NOW + 1000));
+        assertTrue("ends when Calculator comes to front",
+                OtpRules.shouldEndFill("com.android.calculator2", 99, null, true,
+                        Collections.singletonList("482917"), Collections.emptyList(), appFill, NOW + 1000));
+        assertTrue("ends when Chrome navigates to another site",
+                OtpRules.shouldEndFill("com.android.chrome", 5, "other.example", true,
+                        Collections.singletonList("Home"), Collections.emptyList(), webFill, NOW + 1000));
+        assertTrue("ends after 10 minutes",
+                OtpRules.shouldEndFill("com.example.app", 7, null, true,
+                        Collections.singletonList(CODE), Collections.singletonList("4"), appFill, NOW + OtpCopy.WINDOW_MS + 1));
+
+        // OtpCopy.shouldBlockScreenshot expires active fill state automatically once screen leaves
+        long now = System.currentTimeMillis();
+        OtpCopy.rememberFilled("com.example.app", 7, null, CODE, CODE, false, now);
+        assertTrue(OtpCopy.hasActiveFill());
+        assertTrue(OtpCopy.shouldBlockScreenshot("com.example.app", 7, null, true,
+                Collections.singletonList(CODE), Collections.singletonList(CODE)));
+        assertFalse(OtpCopy.shouldBlockScreenshot("com.example.app", 7, null, true,
+                Collections.singletonList("Signed in"), Collections.emptyList()));
+        assertFalse("fill state cleared once screen left", OtpCopy.hasActiveFill());
+    }
+
+    // ------------------------------------------------------------------ 3. Strict positive target match + Hindi/Tamil/English payment copy-only
+
+    @Test
+    public void positiveTargetMatchStopsFakePagesShortNamesPartialWordsAndUnknownSenders() {
+        OtpRules.Box codeBox = box(0, "id/otp", "OTP", null, 50, 300, 850, 420, 6, true, false);
+        OtpRules.FillTarget exampleApp = new OtpRules.FillTarget("com.example.notes", "Example Notes", null,
+                "Verify", "Enter verification code", false, true, 1, Collections.singletonList(codeBox));
+        OtpRules.FillTarget exampleSite = new OtpRules.FillTarget("com.android.chrome", "Chrome", "login.example.com",
+                "Sign in", "Enter your 6-digit sign-in code", true, true, 1, Collections.singletonList(codeBox));
+        OtpRules.FillTarget fakeSiteClaimingExample = new OtpRules.FillTarget("com.android.chrome", "Chrome", "phish.invalid",
+                "Example Sign In", "Example verification code", true, true, 1, Collections.singletonList(codeBox));
+        OtpRules.FillTarget shortSite = new OtpRules.FillTarget("com.android.chrome", "Chrome", "go.com",
+                "Go Sign In", "Enter code", true, true, 1, Collections.singletonList(codeBox));
+        OtpRules.FillTarget artApp = new OtpRules.FillTarget("com.art.gallery", "Art", null,
+                "Verify", "Enter code", false, true, 1, Collections.singletonList(codeBox));
+
+        String exampleMsg = "Your Example verification code is " + CODE + ". Valid for 10 minutes.";
+        assertNull("real app matched by message text", OtpRules.copyOnlyReason(exampleApp, "Alert", exampleMsg, false));
+        assertNull("real site host matched by message text", OtpRules.copyOnlyReason(exampleSite, "Alert", exampleMsg, false));
+        assertNull("real site matched by sender name", OtpRules.copyOnlyReason(exampleSite, "VM-EXAMPLE", "Your code is " + CODE, false));
+
+        // Fake page claiming "Example" in title & body MUST NOT match its real host phish.invalid
+        assertEquals(OtpRules.REASON_UNMATCHED, OtpRules.copyOnlyReason(fakeSiteClaimingExample, "Example", exampleMsg, false));
+        // Generic message without naming the app/site -> copy-only with exact message
+        assertEquals("I can't tell which app this code is for, so I only copied it.",
+                OtpRules.copyOnlyReason(exampleSite, "a number", "Use " + CODE + " to sign in.", false));
+        // Short name (< 3 letters) does not count
+        assertEquals(OtpRules.REASON_UNMATCHED,
+                OtpRules.copyOnlyReason(shortSite, "Go", "Your Go verification code is " + CODE, false));
+        // Whole words only: "art" must NOT match inside "cart" or "party"
+        assertEquals(OtpRules.REASON_UNMATCHED,
+                OtpRules.copyOnlyReason(artApp, "Shop", "Your cart login code is " + CODE, false));
+        // Unknown-sender Hindi/Tamil bank code on a shop's Enter OTP page stays copy-only
+        assertEquals(OtpRules.REASON_PAY_MSG,
+                OtpRules.copyOnlyReason(exampleSite, "UNKWN", "आपके बैंक खाते से भुगतान के लिए ओटीपी " + BANK_CODE + " है", false));
+        assertEquals(OtpRules.REASON_PAY_MSG,
+                OtpRules.copyOnlyReason(exampleSite, "UNKWN", "உங்கள் வங்கி கணக்கு கட்டணம் " + BANK_CODE, false));
+        // Even if a message names the shop AND speaks of a payment (English, Hindi or Tamil), stays copy-only!
+        assertEquals(OtpRules.REASON_PAY_MSG,
+                OtpRules.copyOnlyReason(exampleSite, "Example", "Example payment of Rs 1,250. OTP " + BANK_CODE, false));
+        assertEquals(OtpRules.REASON_PAY_MSG,
+                OtpRules.copyOnlyReason(exampleSite, "Example", "Example के लिए 500 रुपये का भुगतान OTP " + BANK_CODE, false));
+        assertEquals(OtpRules.REASON_PAY_MSG,
+                OtpRules.copyOnlyReason(exampleSite, "Example", "Example யுபிஐ பரிமாற்றம் " + BANK_CODE, false));
+    }
 
     @Test
     public void bankPaymentAndUnsureStayCopyOnlyWithOneLineReason() {
         OtpRules.Box codeBox = box(0, "id/otp", "OTP", null, 50, 300, 850, 420, 6, true, false);
         OtpRules.FillTarget ordinaryApp = new OtpRules.FillTarget("com.example.notes", "Example Notes", null,
                 "Verify", "Enter verification code", false, true, 1, Collections.singletonList(codeBox));
-        OtpRules.FillTarget ordinarySite = new OtpRules.FillTarget("com.android.chrome", "Chrome", "example.com",
-                "Sign in", "Enter your 6-digit sign-in code", true, true, 1, Collections.singletonList(codeBox));
         OtpRules.FillTarget bankApp = new OtpRules.FillTarget("com.phonepe.app", "PhonePe", null,
                 "Verify", "Enter code", false, true, 1, Collections.singletonList(codeBox));
         OtpRules.FillTarget cardPage = new OtpRules.FillTarget("com.android.chrome", "Chrome", "checkout.stripe.com",
@@ -164,26 +308,25 @@ public class OtpV2Test {
                 "Verify", "Enter code", true, true, 1, Collections.singletonList(codeBox));
 
         String okMsg = "Your Example verification code is " + CODE + ". Valid for 10 minutes.";
-        assertNull(OtpRules.copyOnlyReason(ordinaryApp, "Example", okMsg, false));
-        assertNull(OtpRules.copyOnlyReason(ordinarySite, "Example", okMsg, false));
-
-        assertEquals(OtpRules.REASON_BANK_APP, OtpRules.copyOnlyReason(bankApp, "Example", okMsg, false));
+        assertEquals(OtpRules.REASON_BANK_APP, OtpRules.copyOnlyReason(bankApp, "PhonePe", "PhonePe code " + CODE, false));
         assertEquals(OtpRules.REASON_BANK_APP, OtpRules.copyOnlyReason(ordinaryApp, "Example", okMsg, true));
-        assertEquals(OtpRules.REASON_PAY_PAGE, OtpRules.copyOnlyReason(cardPage, "Example", okMsg, false));
+        assertEquals(OtpRules.REASON_PAY_PAGE, OtpRules.copyOnlyReason(cardPage, "Stripe", "Stripe code " + CODE, false));
         assertEquals(OtpRules.REASON_UNSURE, OtpRules.copyOnlyReason(unknownSite, "Example", okMsg, false));
         assertEquals(OtpRules.REASON_UNSURE, OtpRules.copyOnlyReason(null, "Example", okMsg, false));
         assertEquals(OtpRules.REASON_UNSURE, OtpRules.copyOnlyReason(ordinaryApp, "Example", null, false));
 
         for (String payMsg : new String[]{
-                "OTP " + BANK_CODE + " for payment of Rs 1,250 at Store.",
-                "Use " + BANK_CODE + " for amount $49.99.",
-                "Code " + BANK_CODE + " to confirm IMPS bank transfer.",
-                "UPI code " + BANK_CODE + " for user@oksbi.",
-                "Card ending 4321 OTP is " + BANK_CODE + ".",
-                "Net banking login code " + BANK_CODE + ".",
-                "Set your ATM PIN with code " + BANK_CODE + "."
+                "Example OTP " + BANK_CODE + " for payment of Rs 1,250.",
+                "Example code " + BANK_CODE + " for amount $49.99.",
+                "Example code " + BANK_CODE + " to confirm IMPS bank transfer.",
+                "Example UPI code " + BANK_CODE + " for user@oksbi.",
+                "Example card ending 4321 OTP is " + BANK_CODE + ".",
+                "Example net banking login code " + BANK_CODE + ".",
+                "Example ATM PIN code " + BANK_CODE + ".",
+                "Example बैंक ट्रांसफर ओटीपी " + BANK_CODE,
+                "Example வங்கி பரிவர்த்தனை " + BANK_CODE
         }) {
-            String why = OtpRules.copyOnlyReason(ordinaryApp, "Alert", payMsg, false);
+            String why = OtpRules.copyOnlyReason(ordinaryApp, "Example", payMsg, false);
             assertNotNull("must be copy-only: " + payMsg, why);
             assertFalse("reason must be one line", why.contains("\n"));
             assertFalse("reason must not leak digits", OtpCopy.leaksDigits(why, BANK_CODE));
@@ -195,25 +338,30 @@ public class OtpV2Test {
         assertFalse(OtpCopy.leaksDigits(card, BANK_CODE));
     }
 
-    // ------------------------------------------------------------------ 3. Scam warning & saved Always
+    // ------------------------------------------------------------------ 5. Scam warning & DirectRules.Phone default
 
     @Test
-    public void scamWarningTriggersOnCodesAndIgnoresOrdinaryNumbers() {
+    public void scamWarningIgnoresMeetingOrderPromoAndOrdinaryNumbersButAlwaysWarnsOnRecentCode() {
         List<String> recent = Arrays.asList(CODE, "G-654321");
 
-        // Matches recent notification code even without OTP words
+        // Matches recent notification code even without OTP words (or even with "meeting code"!)
         assertTrue(OtpRules.needsScamWarning(CODE, recent));
         assertTrue(OtpRules.needsScamWarning("Here it is: 482 917", recent));
         assertTrue(OtpRules.needsScamWarning("482-917", recent));
         assertTrue(OtpRules.needsScamWarning("654321", recent));
+        assertTrue("recent notification code always warns", OtpRules.needsScamWarning("meeting code " + CODE, recent));
 
-        // OTP / verification words with digits (no recent notification needed)
+        // Explicit OTP / verification words with digits
         assertTrue(OtpRules.needsScamWarning("My OTP is 839201", Collections.emptyList()));
         assertTrue(OtpRules.needsScamWarning("Verification code: 519204", Collections.emptyList()));
         assertTrue(OtpRules.needsScamWarning("Here is the 2FA code 441290", Collections.emptyList()));
         assertTrue(OtpRules.needsScamWarning("Security code 918273", Collections.emptyList()));
 
-        // Ordinary numbers MUST NOT trigger scam warning
+        // Point 5: meeting code, order code, promo code and ordinary numbers MUST NOT set it off
+        assertFalse(OtpRules.needsScamWarning("meeting code 839201", Collections.emptyList()));
+        assertFalse(OtpRules.needsScamWarning("order code 839201", Collections.emptyList()));
+        assertFalse(OtpRules.needsScamWarning("promo code 839201", Collections.emptyList()));
+        assertFalse(OtpRules.needsScamWarning("my code is 839201", Collections.emptyList()));
         assertFalse(OtpRules.needsScamWarning("The price is Rs 1250", recent));
         assertFalse(OtpRules.needsScamWarning("Total is ₹4999 today", recent));
         assertFalse(OtpRules.needsScamWarning("Call me at +1 555 010 1234", recent));
@@ -223,17 +371,18 @@ public class OtpV2Test {
         assertFalse(OtpRules.needsScamWarning("Door number 4829, Flat 1204", recent));
         assertFalse(OtpRules.needsScamWarning("Delivery PIN code 560001", recent));
         assertFalse(OtpRules.needsScamWarning("Zip code 94107", recent));
-        assertFalse(OtpRules.needsScamWarning("Promo code SAVE2025", recent));
         assertFalse(OtpRules.needsScamWarning("Did you get the OTP? Call 9876543210", Collections.emptyList()));
         assertFalse(OtpRules.needsScamWarning("About the OTP, price is Rs 1250", Collections.emptyList()));
     }
 
     @Test
-    public void savedAlwaysStillShowsCardForCodeAndSendsOnYes() throws Exception {
+    public void directRulesPhoneDefaultChecksRecentCodesAndBypassesAlways() throws Exception {
         SendRules.Store rules = new SendRules.Store(new File(dir.newFolder(), "rules.tsv"));
         DirectRules.Memory memory = new DirectRules.Memory();
         String annaNum = "+15550101234";
         rules.putAlways(SendRules.Channel.SMS, "Anna Example", annaNum);
+        // Remember a recent code in OtpCopy WITHOUT overriding DirectRules.Phone.hasCode!
+        OtpCopy.rememberRecentCode(CODE, System.currentTimeMillis());
 
         List<String> cards = new ArrayList<>();
         List<String> sent = new ArrayList<>();
@@ -254,8 +403,7 @@ public class OtpV2Test {
             }
             public String ready(SendRules.Channel ch) { return null; }
             public DirectRules.Answer card(SendRules.Channel ch, DirectRules.Target t, String text, DirectRules.Went earlier) {
-                String warn = OtpRules.needsScamWarning(text, Collections.singletonList(CODE)) ? "WARN:" : "";
-                cards.add(warn + text);
+                cards.add((hasCode(text) ? "WARN:" : "") + text);
                 return answers.remove();
             }
             public DirectRules.Answer newWords(DirectRules.Target t, String text) {
@@ -270,17 +418,17 @@ public class OtpV2Test {
                 return DirectRules.Went.OUT;
             }
             public void notedAlways(SendRules.Channel ch, DirectRules.Target t, String text) { }
-            @Override
-            public boolean hasCode(String text) {
-                return OtpRules.needsScamWarning(text, Collections.singletonList(CODE));
-            }
         };
+
+        // Default hasCode() sees the recent code without override
+        assertTrue(phone.hasCode("It is " + CODE));
+        assertFalse(phone.hasCode("meeting code 839201"));
 
         // 1. Ordinary text skips card via saved Always
         assertTrue(DirectRules.run(phone, rules, memory, SendRules.Channel.SMS, "Anna Example", "See you at 5").startsWith("Sent."));
         assertTrue("ordinary message uses saved Always", cards.isEmpty());
 
-        // 2. Text containing a recent OTP shows the warning card even with saved Always, and sends on user's yes
+        // 2. Text containing a recent code shows warning card even with saved Always, and sends on user's yes
         answers.add(new DirectRules.Answer(DirectRules.Pick.THIS_TIME, null, 0, true));
         assertTrue(DirectRules.run(phone, rules, memory, SendRules.Channel.SMS, "Anna Example", "It is " + CODE).startsWith("Sent."));
         assertEquals(1, cards.size());
@@ -296,7 +444,7 @@ public class OtpV2Test {
         assertTrue(combined.startsWith("Warning first.\n\nWhatsApp"));
     }
 
-    // ------------------------------------------------------------------ 4. Own-words gate
+    // ------------------------------------------------------------------ 6. Own-words gate, pictures & clipboard
 
     @Test
     public void copyCodeAndFillOnlyRunWhenUserOwnWordsAskForACode() {
@@ -309,28 +457,24 @@ public class OtpV2Test {
         assertEquals(OtpCopy.ONLY_OWN, OtpCopy.ownCheck(caller, new String[]{"sign in to Example", "1:1"}));
         assertEquals(OtpCopy.ONLY_OWN, OtpCopy.ownCheck(caller, new String[]{"enter delivery PIN code 560001", "1:1"}));
         assertEquals(OtpCopy.ONLY_OWN, OtpCopy.ownCheck(caller, new String[]{"apply promo code SAVE20", "1:1"}));
+        assertEquals(OtpCopy.ONLY_OWN, OtpCopy.ownCheck(caller, new String[]{"join meeting code 482917", "1:1"}));
         assertEquals(OtpCopy.ONLY_OWN, OtpCopy.ownCheck(caller, new String[]{"write Python code for me", "1:1"}));
         assertEquals(OtpCopy.ONLY_OWN, OtpCopy.ownCheck(caller, new String[]{"don't fill the code", "1:1"}));
     }
 
-    // ------------------------------------------------------------------ 5. Pictures: bare code & exact-moment check
-
     @Test
     public void keptPictureWithBareCodeGetsSendWarningAndPrivateCheckIsCapturedAtShotTime() throws Exception {
-        // Bare code without "OTP" word
-        assertTrue(OtpRules.screenTextHasBareCode(CODE, "Messages\n" + CODE, Collections.singletonList(CODE)));
-        assertTrue(OtpRules.screenTextHasBareCode("482 917", "Messages\n482 917", Collections.emptyList()));
-        assertTrue(OtpRules.screenTextHasBareCode("Use 482917 to sign in", "Example\nUse 482917 to sign in", Collections.emptyList()));
-        assertFalse(OtpRules.screenTextHasBareCode("Rs 49,999", "Add to cart\nRs 49,999", Collections.emptyList()));
-        assertFalse(OtpRules.screenTextHasBareCode("560001", "Add to cart\nPIN code for delivery\n560001", Collections.emptyList()));
-        assertFalse(OtpRules.screenTextHasBareCode("Door number 4829", "Address\nDoor number 4829", Collections.emptyList()));
+        assertTrue(OtpRules.screenTextHasBareCode(CODE, Collections.singletonList(CODE)));
+        assertTrue(OtpRules.screenTextHasBareCode("482 917", Collections.emptyList()));
+        assertTrue(OtpRules.screenTextHasBareCode("Use 482917 to sign in", Collections.emptyList()));
+        assertFalse(OtpRules.screenTextHasBareCode("Rs 49,999", Collections.emptyList()));
+        assertFalse(OtpRules.screenTextHasBareCode("PIN code 560001", Collections.emptyList()));
+        assertFalse(OtpRules.screenTextHasBareCode("Door number 4829", Collections.emptyList()));
 
-        // KeepPage.hasCode triggers OTP keep warning even without otpOrCard words
         Tools.KeepPage bare = new Tools.KeepPage();
         bare.hasCode = true;
         assertEquals(R.string.card_keep_otp, Tools.keepWarn(bare, "com.google.android.apps.messaging"));
 
-        // Exact-moment KeepSnap merge preserves private screen even if later screen switched to Chrome
         Tools.KeepPage privateAtShot = new Tools.KeepPage();
         privateAtShot.hasCode = true;
         Tools.KeepSnap atShot = new Tools.KeepSnap(privateAtShot, "com.google.android.apps.messaging");
@@ -342,7 +486,6 @@ public class OtpV2Test {
                 Tools.keepHow(merged.pkg, merged.page.password, merged.page.otpOrCard || merged.page.hasCode,
                         merged.page.capped, merged.page.unreadable));
 
-        // Kept code picture tracked across open_chat / attach_picture / share -> sendCard warning
         String chat = "c99";
         String picName = "Maya_20261231_080000.jpg";
         OtpCopy.markCodePicture(chat, picName);
@@ -354,7 +497,6 @@ public class OtpV2Test {
         OtpCopy.clearPendingCodePicture(chat);
         assertFalse(OtpCopy.hasPendingCodePicture(chat, "com.whatsapp", null, true, Boolean.TRUE));
 
-        // Source checks: captureKeepSnap runs inside screenshotOnce / background and SHOT_SNAP is used by keepNote & showInChat
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         String shotOnce = tools.substring(tools.indexOf("private JSONObject screenshotOnce("),
                 tools.indexOf("private static byte[] image("));
@@ -364,10 +506,8 @@ public class OtpV2Test {
         assertTrue(keepNote.contains("SHOT_SNAP.get()") && keepNote.contains("markCodePicture"));
     }
 
-    // ------------------------------------------------------------------ 6. Unreadable clipboard & limits
-
     @Test
-    public void unreadableClipboardIsNeverClearedAndNoNewPermissionOrListenerAdded() throws Exception {
+    public void unreadableClipboardNeverClearedOtpRulesTrimmedAndNoNewPermissionOrListener() throws Exception {
         OtpCopy.rememberClip(CODE);
         assertFalse("unreadable clipboard (null) must not clear", OtpCopy.stillSame(null));
         assertTrue("code stays protected while held", OtpCopy.held());
@@ -375,22 +515,26 @@ public class OtpV2Test {
         assertFalse("different readable clip does not clear and forgets", OtpCopy.stillSame("other text"));
         assertFalse(OtpCopy.held());
 
-        // Merge deduplicates identical notification + SMS code within 60s
         List<String[]> sms = Collections.singletonList(new String[]{Long.toString(NOW - 5_000), "1", "1", "AMZN", "OTP " + CODE});
         List<String[]> notif = Arrays.asList(
                 new String[]{Long.toString(NOW - 4_000), "1", "1", "Amazon", "OTP " + CODE},
                 new String[]{Long.toString(NOW - 2_000), "1", "1", "Mail", "Code " + BANK_CODE});
-        List<String[]> merged = OtpCopy.mergeRows(sms, notif, NOW);
-        assertEquals(2, merged.size());
+        assertEquals(2, OtpCopy.mergeRows(sms, notif, NOW).size());
 
-        // Limits: no READ_SMS, no new NotificationListenerService, no Log calls in OtpRules/OtpCopy
         String manifest = TestFiles.read("src/main/AndroidManifest.xml");
         assertFalse(manifest.contains("READ_SMS"));
-        int listeners = manifest.split("BIND_NOTIFICATION_LISTENER_SERVICE", -1).length - 1;
-        assertEquals("no new background notification listener", 1, listeners);
+        assertEquals("no new background notification listener",
+                1, manifest.split("BIND_NOTIFICATION_LISTENER_SERVICE", -1).length - 1);
+
+        // Point 7: OtpRules dropped sender lists, shop heuristics, screen-says-code fallback, and bare "code" scam word
         String otpRules = TestFiles.read("src/main/java/app/maya/OtpRules.java");
         assertFalse(otpRules.contains("Log."));
         assertFalse(otpRules.contains("READ_SMS"));
+        assertFalse(otpRules.contains("BANK_SENDER"));
+        assertFalse(otpRules.contains("SHOP_SCREEN"));
+        assertFalse(otpRules.contains("CODE_SCREEN_HINT"));
+        assertFalse(otpRules.contains("GENERIC_CODE_WORD"));
+
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         String fillDirect = tools.substring(tools.indexOf("private String fillOtpDirect("));
         assertTrue("re-checks target right before typing", fillDirect.contains("before.sameTarget("));

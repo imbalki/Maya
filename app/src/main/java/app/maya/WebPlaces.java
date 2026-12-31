@@ -453,6 +453,10 @@ final class WebPlaces {
         String pkg = "phone".equals(which) ? svc.foregroundPkg() : Background.appOn(svc, which);
         if (pkg == null || pkg.isEmpty() || pkg.equals(c.getPackageName()) || !Prefs.webScreens(c)
                 || WebDevices.privateCard(svc)) return c.getString(R.string.web_on_phone);
+        int disp = "phone".equals(which) ? Display.DEFAULT_DISPLAY : Background.displayOf(which);
+        if (Tools.otpBlocksPicture(svc, "phone".equals(which) ? null : which, disp)) {
+            return c.getString(R.string.web_on_phone);
+        }
         return Guard.moneyApp(c, pkg) ? "A money app is in front: that screen is only shown on the phone." : null;
     }
 
@@ -472,6 +476,10 @@ final class WebPlaces {
         if (svc == null) return null;
         synchronized (shotLock) {
             String pkg = svc.foregroundPkg();
+            if (Tools.otpBlocksPicture(svc, null, Display.DEFAULT_DISPLAY)) {
+                lastShot = null;
+                return null;
+            }
             if (pkg == null || hiddenWhy(svc, "phone") != null) return null;
             final long takeovers = HandBack.takeovers(); // the person has control: nothing of the screen is taken
             if (HandBack.taken()) return null;

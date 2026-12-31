@@ -135,7 +135,9 @@ final class StepLog {
             }
         } catch (Exception ignored) {
         }
-        if (display != NOWHERE) shot(svc, chat, tool, d, new File(d, n + ".jpg"), false, display, seen);
+        if (display != NOWHERE && !Tools.otpBlocksPicture(svc, chat, display)) {
+            shot(svc, chat, tool, d, new File(d, n + ".jpg"), false, display, seen);
+        }
     }
 
     /** Tools that only look (no line in View steps), whose picture the chat's live window shows (see Work). */
@@ -149,7 +151,7 @@ final class StepLog {
      */
     static void look(MayaService svc, String chat, String tool, int display, ChatHub.Seen seen, byte[] image) {
         File d = chat == null || display == NOWHERE || !LOOKS.contains(tool) ? null : current.get(chat);
-        if (d == null) return;
+        if (d == null || Tools.otpBlocksPicture(svc, chat, display)) return;
         File out = new File(d, "s" + made.incrementAndGet() + ".jpg");
         if (image != null) given(svc, chat, d, out, display, seen, image);
         else shot(svc, chat, tool, d, out, true, display, seen);
@@ -162,7 +164,7 @@ final class StepLog {
      */
     private static void given(MayaService svc, String chat, File run, File out, int display, ChatHub.Seen seen, byte[] jpg) {
         shots.execute(() -> {
-            if (!run.isDirectory()) return;
+            if (!run.isDirectory() || Tools.otpBlocksPicture(svc, chat, display)) return;
             try {
                 Bitmap b = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
                 if (b == null) return;
@@ -198,7 +200,7 @@ final class StepLog {
         shots.execute(() -> {
             try {
                 // (the folder goes with the chat, and when it becomes incognito; a run just over keeps its last picture)
-                if (!run.isDirectory()) return;
+                if (!run.isDirectory() || Tools.otpBlocksPicture(svc, chat, display)) return;
                 boolean web = tool.startsWith("browser_");
                 Object[] last = web ? null : screens.get(chat);
                 File f = shot;
@@ -294,16 +296,17 @@ final class StepLog {
     private static void shoot(MayaService svc, String chat, int display, File out) {
         try {
             Thread.sleep(600);
+            if (Tools.otpBlocksPicture(svc, chat, display)) return;
             if (display != Display.DEFAULT_DISPLAY) {
                 // a background chat's steps happen on its own display: the picture comes from there, or from nowhere
                 String pkg = Prefs.webScreens(svc) ? Background.appOn(svc, chat) : null;
                 String before = eligible(svc, pkg) ? pkg : null;
                 byte[] jpg = Background.displayOf(chat) == display ? Background.frame(svc, chat, SHORT_SIDE, 60) : null;
-                if (jpg != null) try (FileOutputStream o = new FileOutputStream(out)) {
+                if (jpg != null && !Tools.otpBlocksPicture(svc, chat, display)) try (FileOutputStream o = new FileOutputStream(out)) {
                     o.write(jpg);
                 }
                 // Only a known hidden app, checked on both sides of this frame.
-                if (jpg != null && eligible(svc, before)
+                if (jpg != null && out.isFile() && eligible(svc, before)
                         && Background.displayOf(chat) == display && before.equals(Background.appOn(svc, chat)))
                     new File(out + ".web").createNewFile();
                 return;
@@ -319,8 +322,9 @@ final class StepLog {
                     try {
                         Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
                         r.getHardwareBuffer().close();
-                        if (hw != null && HandBack.takeovers() != takeovers) hw.recycle();
-                        else if (hw != null) {
+                        if (hw != null && (HandBack.takeovers() != takeovers || Tools.otpBlocksPicture(svc, chat, display))) {
+                            hw.recycle();
+                        } else if (hw != null) {
                             float scale = Math.min(1f, (float) SHORT_SIDE / Math.min(hw.getWidth(), hw.getHeight()));
                             Bitmap full = hw.copy(Bitmap.Config.ARGB_8888, false);
                             hw.recycle();
