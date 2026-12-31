@@ -569,6 +569,7 @@ final class OtpRules {
         final int displayId, windowId;
         final String pkg, site, rawCode, compactCode;
         final Set<String> boxKeys;
+        final Pattern[] hidePatterns;
         final boolean split;
         final long filledAt;
 
@@ -592,6 +593,21 @@ final class OtpRules {
                 if (!b.labelText().isEmpty() || b.autofillHint != null) keys.add("sig:" + b.sig());
             }
             this.boxKeys = keys.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(keys);
+            this.hidePatterns = buildHidePatterns(this.rawCode, this.compactCode);
+        }
+
+        private FilledState(int displayId, int windowId, String pkg, String site, String rawCode, String compactCode,
+                            Set<String> boxKeys, Pattern[] hidePatterns, boolean split, long filledAt) {
+            this.displayId = displayId; this.windowId = windowId;
+            this.pkg = pkg; this.site = site;
+            this.rawCode = rawCode; this.compactCode = compactCode;
+            this.boxKeys = boxKeys; this.hidePatterns = hidePatterns;
+            this.split = split; this.filledAt = filledAt;
+        }
+
+        FilledState withDisplayAndWindow(int newDisplayId, int newWindowId) {
+            return (displayId == newDisplayId && windowId == newWindowId) ? this
+                    : new FilledState(newDisplayId, newWindowId, pkg, site, rawCode, compactCode, boxKeys, hidePatterns, split, filledAt);
         }
 
         boolean active(long nowMs) {
@@ -599,8 +615,12 @@ final class OtpRules {
         }
 
         boolean matchesWindow(int curDisplay, int curWindow, String curPkg, String curSite) {
-            if (displayId != curDisplay || (curPkg != null && !eq(clean(curPkg), pkg))) return false;
-            if (windowId >= 0 && curWindow >= 0 && windowId != curWindow) return false;
+            if (displayId != curDisplay) return false;
+            if (pkg != null) {
+                if (curPkg != null && !eq(clean(curPkg), pkg)) return false;
+            } else if (windowId >= 0 && curWindow >= 0 && windowId != curWindow) {
+                return false;
+            }
             return site == null || curSite == null || site.equalsIgnoreCase(curSite.trim());
         }
 
@@ -633,9 +653,11 @@ final class OtpRules {
         return redactExact(text, state);
     }
 
+    private static final Pattern SPACE_OR_DASH = Pattern.compile("[\\s\\-]");
+
     private static boolean isMaskedCodeReveal(String trimmed, String compact) {
         if (compact == null || compact.isEmpty() || trimmed.length() < 2) return false;
-        String plain = trimmed.replaceAll("[\\s\\-]", "");
+        String plain = SPACE_OR_DASH.matcher(trimmed).replaceAll("");
         int i = 0;
         while (i < plain.length() && "•●*·".indexOf(plain.charAt(i)) >= 0) i++;
         String tail = plain.substring(i);
@@ -652,18 +674,24 @@ final class OtpRules {
         return (text == null || text.isEmpty() || state == null || !state.active(nowMs)) ? text : redactExact(text, state);
     }
 
+    private static Pattern[] buildHidePatterns(String raw, String compact) {
+        List<Pattern> list = new ArrayList<>(3);
+        if (!raw.isEmpty()) list.add(standalonePattern(raw));
+        if (!compact.isEmpty()) {
+            if (!compact.equals(raw)) list.add(standalonePattern(compact));
+            Pattern spaced = spacedPattern(compact);
+            if (spaced != null) list.add(spaced);
+        }
+        return list.toArray(new Pattern[0]);
+    }
+
+    private static Pattern standalonePattern(String token) {
+        return Pattern.compile("(?<![\\p{L}\\d])" + Pattern.quote(token) + "(?![\\p{L}\\d])");
+    }
+
     private static String redactExact(String text, FilledState state) {
         String out = text;
-        if (!state.rawCode.isEmpty()) {
-            out = Pattern.compile("(?<![\\p{L}\\d])" + Pattern.quote(state.rawCode) + "(?![\\p{L}\\d])")
-                    .matcher(out).replaceAll("[code hidden]");
-        }
-        if (!state.compactCode.isEmpty()) {
-            out = Pattern.compile("(?<![\\p{L}\\d])" + Pattern.quote(state.compactCode) + "(?![\\p{L}\\d])")
-                    .matcher(out).replaceAll("[code hidden]");
-            Pattern spaced = spacedPattern(state.compactCode);
-            if (spaced != null) out = spaced.matcher(out).replaceAll("[code hidden]");
-        }
+        for (Pattern p : state.hidePatterns) out = p.matcher(out).replaceAll("[code hidden]");
         return out;
     }
 
@@ -743,7 +771,6 @@ final class OtpRules {
         if (!state.active(nowMs) || windowClosed) return true;
         String pkg = clean(frontPkg);
         if (pkg == null || !eq(pkg, state.pkg)) return false;
-        if (state.windowId >= 0 && frontWindowId >= 0 && state.windowId != frontWindowId) return false;
         return !windowShowsCode(state, currentSite, treeReadable, visibleTexts, editableTexts, pageBoxes);
     }
 
@@ -828,9 +855,7 @@ final class OtpRules {
     }
 
     private static boolean containsStandalone(String text, String token) {
-        if (token == null || token.length() < 4) return false;
-        Pattern p = Pattern.compile("(?<![\\p{L}\\d])" + Pattern.quote(token) + "(?![\\p{L}\\d])");
-        return p.matcher(text).find();
+        return token != null && token.length() >= 4 && standalonePattern(token).matcher(text).find();
     }
 
     /**

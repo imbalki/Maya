@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -206,10 +207,10 @@ public class OtpV2Test {
         assertTrue("split box single digit hidden on filled app & window",
                 OtpRules.shouldHideNodeText("com.example.app", 7, null, true, "4", appFill, NOW + 1000));
 
-        // Calculator or price with same digits in another app / window is UNTOUCHED
+        // Calculator or price with same digits in another app is UNTOUCHED; another window of the SAME app hides rather than leak
         assertEquals("482917", OtpRules.redactForScreen("482917", "com.android.calculator2", 99, null, appFill, NOW + 1000));
         assertEquals("Rs 482917", OtpRules.redactForScreen("Rs 482917", "com.shop.other", 12, null, appFill, NOW + 1000));
-        assertEquals("482917", OtpRules.redactForScreen("482917", "com.example.app", 8, null, appFill, NOW + 1000));
+        assertEquals("[code hidden]", OtpRules.redactForScreen("482917", "com.example.app", 8, null, appFill, NOW + 1000));
         assertFalse("unrelated app single digit untouched",
                 OtpRules.shouldHideNodeText("com.android.calculator2", 99, null, true, "4", appFill, NOW + 1000));
 
@@ -370,6 +371,133 @@ public class OtpV2Test {
                 Collections.singletonList("Welcome back"), Collections.emptyList(), Collections.singletonList(searchBox));
         assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(homeSnap), NOW + 1000));
         assertFalse(OtpCopy.hasActiveFillOnDisplay(0, NOW + 1000));
+    }
+
+    @Test
+    public void newWindowIdOnSameDisplayAndSplitScreenInAndOutKeepHidingAndLeaveOtherAppUntouched() {
+        List<OtpRules.Box> splitBoxes = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            splitBoxes.add(box(i, "com.example:id/d" + i, null, "Digit " + (i + 1),
+                    60 + i * 120, 400, 150 + i * 120, 520, 1, i == 0, false));
+        }
+        OtpCopy.rememberFilled(0, 5, "com.example.app", null, splitBoxes, "482 917", CODE, true, NOW);
+        assertTrue(OtpCopy.hasFillKey(0, 5));
+
+        // 1. Rotate phone on display 0: window id changes 5 -> 12 while digits still show.
+        // Reads hide immediately even before a picture check runs, and blocksDisplayPicture moves key 0:5 -> 0:12.
+        assertEquals("Code: [code hidden]",
+                OtpCopy.scrubRead("Code: " + CODE, 0, 12, "com.example.app", null, false, NOW + 100));
+        assertEquals("[code hidden]",
+                OtpCopy.scrubRead("482-917", 0, 12, "com.example.app", null, false, NOW + 100));
+        assertEquals("[code hidden]",
+                OtpCopy.scrubRead("4", 0, 12, "com.example.app", null, true, NOW + 100));
+
+        OtpRules.WindowSnap rotated = new OtpRules.WindowSnap(12, "com.example.app", null, true,
+                Collections.singletonList("Verify"), Arrays.asList("4", "8"), splitBoxes);
+        assertTrue(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(rotated), NOW + 200));
+        assertFalse("stale window key removed", OtpCopy.hasFillKey(0, 5));
+        assertTrue("fill key moved to rotated window id", OtpCopy.hasFillKey(0, 12));
+
+        // 2. Enter split screen: window id changes 12 -> 14 alongside a second window 15 of the same app AND Calculator 99.
+        // Two windows of the same app hide in both; Calculator and another shop app stay untouched.
+        assertEquals("[code hidden]", OtpCopy.scrubRead(CODE, 0, 14, "com.example.app", null, false, NOW + 300));
+        assertEquals("[code hidden]", OtpCopy.scrubRead("9", 0, 14, "com.example.app", null, true, NOW + 300));
+        assertEquals("[code hidden]", OtpCopy.scrubRead(CODE, 0, 15, "com.example.app", null, false, NOW + 300));
+        assertEquals("[code hidden]", OtpCopy.scrubRead("9", 0, 15, "com.example.app", null, true, NOW + 300));
+        assertEquals(CODE, OtpCopy.scrubRead(CODE, 0, 99, "com.android.calculator2", null, false, NOW + 300));
+        assertEquals("4", OtpCopy.scrubRead("4", 0, 99, "com.android.calculator2", null, true, NOW + 300));
+        assertEquals("Rs " + CODE, OtpCopy.scrubRead("Rs " + CODE, 0, 88, "com.shop.other", null, false, NOW + 300));
+
+        OtpRules.WindowSnap appSecondaryClean = new OtpRules.WindowSnap(15, "com.example.app", null, true,
+                Collections.singletonList("Help header"), Collections.emptyList(), Collections.emptyList());
+        OtpRules.WindowSnap appSplitOtp = new OtpRules.WindowSnap(14, "com.example.app", null, true,
+                Collections.singletonList("Verify"), Arrays.asList("4", "8"), splitBoxes);
+        OtpRules.WindowSnap calcSplit = new OtpRules.WindowSnap(99, "com.android.calculator2", null, true,
+                Collections.singletonList(CODE), Collections.emptyList(), Collections.emptyList());
+        assertTrue(OtpCopy.blocksDisplayPicture(0, Arrays.asList(calcSplit, appSecondaryClean, appSplitOtp), NOW + 350));
+        assertFalse(OtpCopy.hasFillKey(0, 12));
+        assertTrue("fill key moved to split-screen OTP window id", OtpCopy.hasFillKey(0, 14));
+
+        // 3. Leave split screen: window id changes 14 -> 22; still hidden and key moves 0:14 -> 0:22.
+        assertEquals("[code hidden]", OtpCopy.scrubRead(CODE, 0, 22, "com.example.app", null, false, NOW + 450));
+        assertEquals("[code hidden]", OtpCopy.scrubRead("7", 0, 22, "com.example.app", null, true, NOW + 450));
+        OtpRules.WindowSnap fullAgain = new OtpRules.WindowSnap(22, "com.example.app", null, true,
+                Collections.singletonList("Verify"), Collections.emptyList(), splitBoxes);
+        assertTrue(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(fullAgain), NOW + 500));
+        assertFalse(OtpCopy.hasFillKey(0, 14));
+        assertTrue(OtpCopy.hasFillKey(0, 22));
+
+        // 4. Protection ends once window 22 moves to a readable page without the field or code.
+        OtpRules.WindowSnap signedIn = new OtpRules.WindowSnap(22, "com.example.app", null, true,
+                Collections.singletonList("Signed in"), Collections.emptyList(), Collections.emptyList());
+        assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(signedIn), NOW + 600));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(0, NOW + 600));
+        assertEquals(CODE, OtpCopy.scrubRead(CODE, 0, 22, "com.example.app", null, false, NOW + 600));
+    }
+
+    @Test
+    public void moveToMainDisplayWithTwoAppWindowsKeepsBoxKeysAndEndsOnCloseFieldGoneOrTimeout() throws Exception {
+        // Custom box whose post-fill verifying state sets editable=false and text=null: only preserved boxKeys match it.
+        OtpRules.Box atFill = new OtpRules.Box(0, "com.example:id/step_entry", "com.example.PinEntry",
+                null, null, null, null, null, 50, 300, 850, 420, 6, true, false, true, true, true, false, false);
+        OtpRules.Box postFillVerifying = new OtpRules.Box(0, "com.example:id/step_entry", "com.example.PinEntry",
+                null, null, null, null, null, 50, 300, 850, 420, 6, false, false, false, false, true, false, false);
+
+        OtpCopy.rememberFilled(2, 10, "com.example.app", null,
+                Collections.singletonList(atFill), "482 917", CODE, false, NOW);
+        OtpCopy.moveDisplay(2, 0);
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(2, NOW + 100));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(0, NOW + 100));
+
+        // Another clean window (30) of com.example.app is listed BEFORE the OTP window (31), plus Calculator (99).
+        OtpRules.WindowSnap appFirstClean = new OtpRules.WindowSnap(30, "com.example.app", null, true,
+                Collections.singletonList("Account"), Collections.emptyList(), Collections.emptyList());
+        OtpRules.WindowSnap appSecondOtp = new OtpRules.WindowSnap(31, "com.example.app", null, true,
+                Collections.singletonList("Checking"), Collections.emptyList(), Collections.singletonList(postFillVerifying));
+        OtpRules.WindowSnap otherApp = new OtpRules.WindowSnap(99, "com.android.calculator2", null, true,
+                Collections.singletonList(CODE), Collections.emptyList(), Collections.emptyList());
+
+        assertTrue("must keep boxKeys and check every window of the app before ending",
+                OtpCopy.blocksDisplayPicture(0, Arrays.asList(appFirstClean, appSecondOtp, otherApp), NOW + 200));
+        assertTrue(OtpCopy.hasActiveFillOnDisplay(0, NOW + 200));
+        assertTrue("migrates moved fill key to the live OTP window id", OtpCopy.hasFillKey(0, 31));
+        assertEquals("[code hidden]", OtpCopy.scrubRead(CODE, 0, 30, "com.example.app", null, false, NOW + 200));
+        assertEquals("[code hidden]", OtpCopy.scrubRead(CODE, 0, 31, "com.example.app", null, false, NOW + 200));
+        assertEquals(CODE, OtpCopy.scrubRead(CODE, 0, 99, "com.android.calculator2", null, false, NOW + 200));
+
+        // End condition A: OTP window 31 closes, leaving only clean window 30 of com.example.app.
+        assertFalse(OtpCopy.blocksDisplayPicture(0, Arrays.asList(appFirstClean, otherApp), NOW + 300));
+        assertFalse("closing OTP window ends protection", OtpCopy.hasActiveFillOnDisplay(0, NOW + 300));
+
+        // End condition B: single window closed and its windowId is reused by another package.
+        OtpCopy.rememberFilled(0, 44, "com.example.app", null, Collections.singletonList(atFill), CODE, CODE, false, NOW);
+        OtpRules.WindowSnap reusedIdByLauncher = new OtpRules.WindowSnap(44, "com.android.launcher3", null, true,
+                Collections.singletonList("Home"), Collections.emptyList(), Collections.emptyList());
+        assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(reusedIdByLauncher), NOW + 400));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(0, NOW + 400));
+
+        // End condition C: 10-minute expiry even if field still shows.
+        OtpCopy.rememberFilled(0, 50, "com.example.app", null, Collections.singletonList(atFill), CODE, CODE, false, NOW);
+        OtpRules.WindowSnap stillOtp = new OtpRules.WindowSnap(50, "com.example.app", null, true,
+                Collections.singletonList(CODE), Collections.emptyList(), Collections.singletonList(postFillVerifying));
+        assertTrue(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(stillOtp), NOW + OtpCopy.WINDOW_MS));
+        assertFalse(OtpCopy.blocksDisplayPicture(0, Collections.singletonList(stillOtp), NOW + OtpCopy.WINDOW_MS + 1));
+        assertFalse(OtpCopy.hasActiveFillOnDisplay(0, NOW + OtpCopy.WINDOW_MS + 1));
+        assertEquals(CODE, OtpCopy.scrubRead(CODE, 0, 50, "com.example.app", null, false, NOW + OtpCopy.WINDOW_MS + 1));
+
+        // Point 3: hide patterns are built once per fill and reused across reads and window/display moves.
+        OtpRules.FilledState s1 = new OtpRules.FilledState(0, 5, "com.example.app", null,
+                Collections.singletonList(atFill), "482 917", CODE, true, NOW);
+        assertEquals(3, s1.hidePatterns.length);
+        OtpRules.FilledState s2 = s1.withDisplayAndWindow(0, 12);
+        assertSame(s1.hidePatterns, s2.hidePatterns);
+        assertSame(s1.boxKeys, s2.boxKeys);
+        String otpRules = TestFiles.read("src/main/java/app/maya/OtpRules.java");
+        String redactExactFn = otpRules.substring(otpRules.indexOf("private static String redactExact("),
+                otpRules.indexOf("static boolean shouldHideNodeText("));
+        assertFalse("redactExact must reuse precompiled hidePatterns",
+                redactExactFn.contains("Pattern.compile") || redactExactFn.contains("spacedPattern(")
+                        || redactExactFn.contains("standalonePattern("));
     }
 
     @Test

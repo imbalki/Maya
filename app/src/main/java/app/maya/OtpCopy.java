@@ -408,14 +408,14 @@ final class OtpCopy {
     static void forgetFilled() { activeFills.clear(); }
     static void forgetWindow(int displayId, int windowId) { activeFills.remove(fillKey(displayId, windowId)); }
     static void forgetDisplay(int displayId) { activeFills.entrySet().removeIf(e -> e.getValue().displayId == displayId); }
+    static boolean hasFillKey(int displayId, int windowId) { return activeFills.containsKey(fillKey(displayId, windowId)); }
 
     static void moveDisplay(int fromDisplay, int toDisplay) {
         if (fromDisplay == toDisplay) return;
-        for (Map.Entry<String, OtpRules.FilledState> e : activeFills.entrySet()) {
+        for (Map.Entry<String, OtpRules.FilledState> e : new ArrayList<>(activeFills.entrySet())) {
             OtpRules.FilledState s = e.getValue();
             if (s.displayId == fromDisplay && activeFills.remove(e.getKey(), s)) {
-                activeFills.put(fillKey(toDisplay, -1), new OtpRules.FilledState(toDisplay, -1, s.pkg, s.site,
-                        Collections.<OtpRules.Box>emptyList(), s.rawCode, s.compactCode, s.split, s.filledAt));
+                activeFills.put(toDisplay + ":-1:" + e.getKey(), s.withDisplayAndWindow(toDisplay, -1));
             }
         }
     }
@@ -481,36 +481,46 @@ final class OtpCopy {
     static boolean blocksDisplayPicture(int displayId, List<OtpRules.WindowSnap> windowsOnDisplay, long nowMs) {
         if (!hasActiveFillOnDisplay(displayId, nowMs)) return false;
         if (windowsOnDisplay == null) return true;
-        boolean blocked = false;
-        for (Map.Entry<String, OtpRules.FilledState> e : activeFills.entrySet()) {
+        boolean anyNullPkgUnreadable = false;
+        for (OtpRules.WindowSnap w : windowsOnDisplay) {
+            if (w != null && !w.readable && w.pkg == null) { anyNullPkgUnreadable = true; break; }
+        }
+        boolean blocked = anyNullPkgUnreadable;
+        for (Map.Entry<String, OtpRules.FilledState> e : new ArrayList<>(activeFills.entrySet())) {
             OtpRules.FilledState s = e.getValue();
             if (s.displayId != displayId) continue;
-            OtpRules.WindowSnap exact = null;
-            List<OtpRules.WindowSnap> samePkg = null;
+            List<OtpRules.WindowSnap> appWins = null;
+            boolean idReusedByOtherPkg = false;
             for (OtpRules.WindowSnap w : windowsOnDisplay) {
                 if (w == null) continue;
-                if (!w.readable && w.pkg == null) {
-                    if (s.windowId < 0 || w.windowId == s.windowId) exact = w;
-                } else if (s.windowId >= 0 && w.windowId == s.windowId) {
-                    exact = w;
-                    break;
-                } else if (w.pkg != null && w.pkg.equals(s.pkg)) {
-                    if (s.windowId < 0) { exact = w; break; }
-                    if (samePkg == null) samePkg = new ArrayList<>(2);
-                    samePkg.add(w);
+                if ((s.pkg != null && s.pkg.equals(w.pkg))
+                        || (s.pkg == null && (s.windowId < 0 || w.windowId == s.windowId))) {
+                    if (appWins == null) appWins = new ArrayList<>(2);
+                    appWins.add(w);
+                } else if (s.windowId >= 0 && w.windowId == s.windowId && w.pkg != null) {
+                    idReusedByOtherPkg = true;
                 }
             }
-            if (exact != null) {
-                if (exact.pkg != null && !exact.pkg.equals(s.pkg)) activeFills.remove(e.getKey(), s);
-                else if (OtpRules.windowShowsCode(s, exact.site, exact.readable, exact.visibleTexts, exact.editableTexts, exact.boxes)) blocked = true;
-                else activeFills.remove(e.getKey(), s);
-            } else if (samePkg != null) {
-                boolean anyShows = false;
-                for (OtpRules.WindowSnap w : samePkg) {
-                    anyShows |= OtpRules.windowShowsCode(s, w.site, w.readable, w.visibleTexts, w.editableTexts, w.boxes);
+            if (appWins != null) {
+                Integer liveWinId = null;
+                for (OtpRules.WindowSnap w : appWins) {
+                    if (OtpRules.windowShowsCode(s, w.site, w.readable, w.visibleTexts, w.editableTexts, w.boxes)) {
+                        if (liveWinId == null || w.windowId == s.windowId) liveWinId = w.windowId;
+                    }
                 }
-                if (anyShows) blocked = true;
-                else activeFills.remove(e.getKey(), s);
+                if (liveWinId != null) {
+                    blocked = true;
+                    String newKey = fillKey(displayId, liveWinId);
+                    if (liveWinId >= 0 && (!newKey.equals(e.getKey()) || liveWinId != s.windowId)
+                            && (!activeFills.containsKey(newKey) || newKey.equals(e.getKey()))
+                            && activeFills.remove(e.getKey(), s)) {
+                        activeFills.put(newKey, s.withDisplayAndWindow(displayId, liveWinId));
+                    }
+                } else if (!anyNullPkgUnreadable) {
+                    activeFills.remove(e.getKey(), s);
+                }
+            } else if (idReusedByOtherPkg && !anyNullPkgUnreadable) {
+                activeFills.remove(e.getKey(), s);
             }
         }
         return blocked;
