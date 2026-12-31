@@ -52,9 +52,15 @@ final class PhoneTools {
             DirectPhone.SEARCH, OtpCopy.NAME));
 
     private final MayaService svc;
+    private final OtpCopy.FillDriver otpDriver;
 
     PhoneTools(MayaService svc) {
+        this(svc, null);
+    }
+
+    PhoneTools(MayaService svc, OtpCopy.FillDriver otpDriver) {
         this.svc = svc;
+        this.otpDriver = otpDriver;
     }
 
     /** The tools' descriptions, for the agent. */
@@ -179,7 +185,7 @@ final class PhoneTools {
             case DirectPhone.TEXT: return text(DirectPhone.run(svc, SendRules.Channel.SMS, a.optString("to"), a.optString("text")));
             case DirectPhone.SEARCH: return text(DirectPhone.search(svc, a.optString("name")));
             case DirectPhone.CALL: return text(DirectPhone.run(svc, SendRules.Channel.CALL, a.optString("to"), null));
-            case OtpCopy.NAME: return text(OtpCopy.run(svc, a));
+            case OtpCopy.NAME: return text(OtpCopy.run(svc, a, otpDriver));
             default: throw new IllegalArgumentException("Unknown tool " + name);
         }
     }
@@ -334,6 +340,9 @@ final class PhoneTools {
             String chat = McpServer.CALLER_CHAT.get();
             File out = FilesProvider.shareFile(svc, chat, f.getName());
             if (out == null) return "Could not share that file from this chat.";
+            if (OtpCopy.isCodePicture(chat, f.getName()) || OtpCopy.isCodePicture(chat, path)) {
+                OtpCopy.notePendingCodePicture(chat, null, f.getName());
+            }
             copy(new FileInputStream(f), new java.io.FileOutputStream(out));
             Uri u = FilesProvider.shareUri(chat, out.getName());
             if (u == null) return "Could not share that file from this chat.";
@@ -646,6 +655,7 @@ final class PhoneTools {
         java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(svc);
         String q = app.toLowerCase(Locale.ROOT);
         int n = 0;
+        boolean codes = Prefs.smsCodes(svc);
         for (android.service.notification.StatusBarNotification s : all) {
             android.app.Notification no = s.getNotification();
             if (s.getPackageName().equals(svc.getPackageName())
@@ -664,10 +674,12 @@ final class PhoneTools {
             if (!note.messages.isEmpty()) {
                 int from = Math.max(0, note.messages.size() - 3);
                 for (Triggers.Line l : note.messages.subList(from, note.messages.size())) {
-                    b.append("\n    ").append(l.mine ? "(the user)" : l.who).append(": ").append(l.text.replace('\n', ' '));
+                    String line = OtpCopy.redactFilled(hideCodes(l.text, codes));
+                    b.append("\n    ").append(l.mine ? "(the user)" : l.who).append(": ").append(line == null ? "" : line.replace('\n', ' '));
                 }
             } else if (!note.text.isEmpty()) {
-                b.append(": ").append(note.text.replace('\n', ' '));
+                String line = OtpCopy.redactFilled(hideCodes(note.text, codes));
+                b.append(": ").append(line == null ? "" : line.replace('\n', ' '));
             }
             b.append('\n');
         }

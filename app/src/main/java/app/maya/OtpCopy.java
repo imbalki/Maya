@@ -1,5 +1,6 @@
 package app.maya;
 
+import android.app.Notification;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -8,13 +9,18 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
+import android.service.notification.StatusBarNotification;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -24,9 +30,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * One tool, copy only: the newest one-time code in the last 10 minutes of SMS, through the background helper (Maya
- * holds no SMS permission). Digits never leave this class except onto a sensitive clipboard. Filling a field, hiding
- * after that, and a send warning are not here.
+ * One-time codes from recent notifications (and existing background SMS helper when set up; Maya holds no SMS
+ * permission and adds no new listener). Digits never leave this class/Tools into AI answers, logs, steps, saved chats,
+ * screen readings or pictures afterwards. Bank and payment codes always stay copy-only.
  */
 final class OtpCopy {
     static final String NAME = "copy_code";
@@ -42,6 +48,7 @@ final class OtpCopy {
     static final String LEAVE_IT = "That clipboard holds a one-time code. The owner can paste it.";
     static final String REFUSE_CLIP = LEAVE_IT;
     static final String NOT_COPIED = "Not copied.";
+    static final String NOT_FILLED = "Not filled in.";
     static final String COPIED = "Copied to the clipboard. It clears in a minute. Do not type the code; the user pastes it.";
 
     /**
@@ -68,32 +75,86 @@ final class OtpCopy {
     private static volatile String clipDigest;
     private static ClipboardManager.OnPrimaryClipChangedListener clipWatch;
 
+    /** In-memory state of the last directly filled code for post-fill redaction; never logged or persisted. */
+    private static volatile OtpRules.FilledState lastFilled;
+    /** Codes seen recently (for 10-minute scam warning even after notification dismissal); never logged or persisted. */
+    private static final Map<String, Long> recentSeenCodes = new ConcurrentHashMap<>();
+    /** Kept screenshots known to show a code (keyed by chat|filename -> timestamp). */
+    private static final Map<String, Long> codePictures = new ConcurrentHashMap<>();
+    private static final long CODE_PIC_TTL_MS = 2 * 60 * 60_000L;
+    private static final long PENDING_PIC_TTL_MS = 15 * 60_000L;
+
+    private static final class PendingPic {
+        final String targetPkg;
+        final String fileName;
+        final long atMs;
+
+        PendingPic(String targetPkg, String fileName, long atMs) {
+            this.targetPkg = targetPkg;
+            this.fileName = fileName;
+            this.atMs = atMs;
+        }
+    }
+
+    private static final Map<String, PendingPic> pendingCodePics = new ConcurrentHashMap<>();
+
+    /** Phone screen driver for direct OTP fill (implemented by Tools; fakeable in JVM tests). */
+    interface FillDriver {
+        OtpRules.FillTarget readTarget(int codeLen);
+
+        boolean isMoneyApp(String pkg);
+
+        /** Re-checks target right before typing, then types directly without pressing Verify/Continue. */
+        String fillDirect(OtpRules.FillTarget before, String rawCode, String toType, String sender, String body)
+                throws InterruptedException;
+    }
+
     private OtpCopy() {
     }
 
     static void list(JSONArray t) throws org.json.JSONException {
-        t.put(Tools.tool(NAME, "When the user asks for a one-time code, use this; never type a code yourself. It copies "
-                        + "the newest code from their SMS of the last 10 minutes to the clipboard. Maya asks first. The "
-                        + "digits never come back in the answer.",
-                Tools.props().put("from", Tools.strProp("Optional: the service or sender the user named"))));
+        t.put(Tools.tool(NAME, "When the user asks for, or asks to fill in, a one-time code, use this; never type a code "
+                        + "yourself. It finds the newest code from recent notifications/messages (last 10 minutes). "
+                        + "When the user asked to use or fill in the code and a non-bank code field is in front, Maya "
+                        + "asks once and fills it straight into the field (split boxes too) without returning the digits; "
+                        + "bank and payment codes always stay copy-only. Maya never presses Verify/Continue as part of this.",
+                Tools.props().put("from", Tools.strProp("Optional: the service or sender the user named"))
+                        .put("fill", Tools.boolProp("Optional: set false to copy only; fill runs only when the user's own words ask to use or fill in a code"))));
     }
 
     static String run(MayaService svc, JSONObject a) throws Exception {
-        String gate = ownGate(svc);
+        return run(svc, a, null);
+    }
+
+    static String run(MayaService svc, JSONObject a, FillDriver driver) throws Exception {
+        String[] ownOut = new String[1];
+        String gate = ownGate(svc, ownOut);
         if (gate != null) return gate;
-        if (!Background.setUp(svc)) return SETUP;
-        String[] why = new String[1];
         long now = System.currentTimeMillis();
-        List<String[]> rows = new PhoneTools(svc).inboxSms(now - WINDOW_MS, PhoneTools.READ_MAX, why);
-        if (rows == null) return HELPER;
-        Pick p = pick(hits(rows, now), a.optString("from"));
+        List<String[]> notifRows = notificationRows(svc, now);
+        List<String[]> smsRows = null;
+        boolean bgSetUp = Background.setUp(svc);
+        if (bgSetUp) {
+            String[] why = new String[1];
+            smsRows = new PhoneTools(svc).inboxSms(now - WINDOW_MS, PhoneTools.READ_MAX, why);
+        }
+        if (notifRows == null && !bgSetUp) return SETUP;
+        if (notifRows == null && smsRows == null) return HELPER;
+        List<String[]> rows = mergeRows(smsRows, notifRows, now);
+        List<Hit> allHits = hits(rows, now);
+        rememberRecentHits(allHits, now);
+        Pick p = pick(allHits, a.optString("from"));
         if (p.one == null && (p.which == null || p.which.isEmpty())) return NONE;
         Hit chosen = p.one;
         if (chosen == null) {
             chosen = askWhich(svc, p.which);
             if (chosen == null) return NOT_COPIED;
         }
-        return copyAfterCard(svc, chosen);
+        boolean wantsFill = OtpRules.asksToFill(ownOut[0]) && a.optBoolean("fill", true);
+        if (wantsFill && driver != null) {
+            return fillOrCopy(svc, driver, chosen);
+        }
+        return copyAfterCard(svc, chosen, null);
     }
 
     // ------------------------------------------------------------------ pick (pure)
@@ -103,12 +164,26 @@ final class OtpCopy {
         final String service;
         final String payment;
         private final String code;
+        private final String body;
 
         Hit(long date, String service, String payment, String code) {
+            this(date, service, payment, code, null);
+        }
+
+        Hit(long date, String service, String payment, String code, String body) {
             this.date = date;
             this.service = service;
             this.payment = payment;
             this.code = code;
+            this.body = body;
+        }
+
+        String bodyText() {
+            return body;
+        }
+
+        String codeDigits() {
+            return code;
         }
 
         @Override
@@ -164,10 +239,16 @@ final class OtpCopy {
     }
 
     static String cardText(Hit h) {
+        return cardText(h, null);
+    }
+
+    static String cardText(Hit h, String copyOnlyReason) {
         String service = h == null ? null : Guard.cleanText(h.service);
         String payment = h == null ? null : Guard.cleanText(h.payment);
         String head = service == null ? "Copy to the clipboard." : service + ": copy to the clipboard.";
-        return payment == null ? head : head + " Payment of " + payment + ".";
+        String base = payment == null ? head : head + " Payment of " + payment + ".";
+        String why = Guard.cleanText(copyOnlyReason);
+        return why == null ? base : base + "\n" + why;
     }
 
     static String whichQuestion(List<String> labels) {
@@ -186,6 +267,34 @@ final class OtpCopy {
     }
 
     /**
+     * Combines SMS rows and active notification rows, skipping notification duplicates of the same code already read
+     * from SMS within 60 seconds so one SMS does not look like two codes.
+     */
+    static List<String[]> mergeRows(List<String[]> smsRows, List<String[]> notifRows, long now) {
+        List<String[]> out = new ArrayList<>();
+        if (smsRows != null) out.addAll(smsRows);
+        if (notifRows == null || notifRows.isEmpty()) return out;
+        for (String[] nr : notifRows) {
+            if (nr == null || nr.length < 5) continue;
+            String nCode = firstCode(nr[4]);
+            long nDate = num(nr[0]);
+            boolean dup = false;
+            if (nCode != null && smsRows != null) {
+                for (String[] sr : smsRows) {
+                    if (sr == null || sr.length < 5) continue;
+                    String sCode = firstCode(sr[4]);
+                    if (nCode.equals(sCode) && Math.abs(num(sr[0]) - nDate) <= 60_000L) {
+                        dup = true;
+                        break;
+                    }
+                }
+            }
+            if (!dup) out.add(nr);
+        }
+        return out;
+    }
+
+    /**
      * Rows as sms_list reads them: date, read, type, address, body. Newest of the last 10 minutes that hold a code.
      */
     static List<Hit> hits(List<String[]> rows, long now) {
@@ -198,7 +307,7 @@ final class OtpCopy {
             if (date < from) continue;
             String code = firstCode(r[4]);
             if (code == null) continue;
-            out.add(new Hit(date, senderLabel(r[3]), paymentAmount(r[4]), code));
+            out.add(new Hit(date, senderLabel(r[3]), paymentAmount(r[4]), code, r[4]));
         }
         out.sort((a, b) -> Long.compare(b.date, a.date));
         return out;
@@ -237,6 +346,9 @@ final class OtpCopy {
     static void rememberClip(String digits) {
         clipDigest = digest(digits);
         clipOurs = clipDigest != null;
+        if (digits != null && !digits.trim().isEmpty()) {
+            rememberRecentCode(digits, System.currentTimeMillis());
+        }
     }
 
     static void forgetClip() {
@@ -280,12 +392,13 @@ final class OtpCopy {
     }
 
     /**
-     * Clear after 60s only if the live clip is still this code. Unreadable (null) while held: trust clipWatch.
+     * Clear after 60s only if the live clip can be read and is still this code.
+     * Unreadable (null): do NOT clear the clipboard; keep held() so Maya still refuses pasting/reading it.
      * A different clip: forget, do not clear.
      */
     static boolean stillSame(String currentText) {
         if (!held()) return false;
-        if (currentText == null) return true;
+        if (currentText == null) return false;
         if (!ours(currentText)) {
             forgetClip();
             return false;
@@ -303,6 +416,189 @@ final class OtpCopy {
         } catch (Exception e) {
             return Integer.toHexString(s.hashCode());
         }
+    }
+
+    // ------------------------------------------------------------------ post-fill redaction & recent codes
+
+    static void rememberFilled(String pkg, String rawCode, String typedCode, boolean split, long nowMs) {
+        lastFilled = new OtpRules.FilledState(pkg, rawCode, typedCode, split, nowMs);
+        rememberRecentCode(rawCode, nowMs);
+        rememberRecentCode(typedCode, nowMs);
+    }
+
+    static void forgetFilled() {
+        lastFilled = null;
+    }
+
+    static boolean hasActiveFill() {
+        OtpRules.FilledState s = lastFilled;
+        return s != null && s.active(System.currentTimeMillis());
+    }
+
+    static String redactFilled(String text) {
+        return OtpRules.redact(text, lastFilled, System.currentTimeMillis());
+    }
+
+    static boolean shouldHideNodeText(String nodePkg, boolean editable, String nodeText) {
+        return OtpRules.shouldHideNodeText(nodePkg, editable, nodeText, lastFilled, System.currentTimeMillis());
+    }
+
+    static boolean shouldBlockScreenshot(String frontPkg, boolean treeReadable,
+                                         List<String> visibleTexts, List<String> editableTexts) {
+        return OtpRules.shouldBlockScreenshot(frontPkg, treeReadable, visibleTexts, editableTexts,
+                lastFilled, System.currentTimeMillis());
+    }
+
+    static void rememberRecentCode(String code, long nowMs) {
+        if (code == null || code.trim().isEmpty()) return;
+        pruneRecent(nowMs);
+        recentSeenCodes.put(code.trim(), nowMs);
+    }
+
+    private static void rememberRecentHits(List<Hit> hits, long nowMs) {
+        if (hits == null) return;
+        for (Hit h : hits) if (h != null) rememberRecentCode(h.code, nowMs);
+    }
+
+    static void forgetRecentCodes() {
+        recentSeenCodes.clear();
+    }
+
+    private static void pruneRecent(long nowMs) {
+        for (Map.Entry<String, Long> e : recentSeenCodes.entrySet()) {
+            if (nowMs - e.getValue() > WINDOW_MS || nowMs < e.getValue()) {
+                recentSeenCodes.remove(e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    /** Recent one-time codes from notifications Maya can see, alive SMS helper, and recent OtpCopy memory. */
+    static List<String> recentCodes(MayaService svc) {
+        long now = System.currentTimeMillis();
+        pruneRecent(now);
+        Set<String> out = new LinkedHashSet<>(recentSeenCodes.keySet());
+        if (svc != null) {
+            List<String[]> notif = notificationRows(svc, now);
+            if (notif != null) {
+                for (String[] r : notif) {
+                    if (r == null || r.length < 5 || num(r[0]) < now - WINDOW_MS) continue;
+                    String c = firstCode(r[4]);
+                    if (c != null) out.add(c);
+                }
+            }
+            try {
+                if (Background.setUp(svc) && Background.alive(svc)) {
+                    List<String[]> sms = new PhoneTools(svc).inboxSms(now - WINDOW_MS, 15, new String[1]);
+                    if (sms != null) {
+                        for (String[] r : sms) {
+                            if (r == null || r.length < 5 || num(r[0]) < now - WINDOW_MS) continue;
+                            String c = firstCode(r[4]);
+                            if (c != null) out.add(c);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return new ArrayList<>(out);
+    }
+
+    /** True when outgoing message text contains a recent notification code or OTP/verification wording with digits. */
+    static boolean textHasCode(MayaService svc, String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        return OtpRules.needsScamWarning(text, recentCodes(svc));
+    }
+
+    // ------------------------------------------------------------------ kept screenshots with codes
+
+    static void markCodePicture(String chat, String fileName) {
+        if (chat == null || fileName == null || fileName.trim().isEmpty()) return;
+        long now = System.currentTimeMillis();
+        pruneCodePictures(now);
+        codePictures.put(chat + "|" + Tools.keepAskedName(fileName), now);
+    }
+
+    static boolean isCodePicture(String chat, String nameOrPath) {
+        if (chat == null || nameOrPath == null || nameOrPath.trim().isEmpty()) return false;
+        long now = System.currentTimeMillis();
+        pruneCodePictures(now);
+        String name = Tools.keepAskedName(nameOrPath);
+        if (name == null || name.isEmpty()) return false;
+        Long at = codePictures.get(chat + "|" + name);
+        return at != null && now - at <= CODE_PIC_TTL_MS;
+    }
+
+    static void notePendingCodePicture(String chat, String targetPkg, String fileName) {
+        if (chat == null || fileName == null || fileName.trim().isEmpty()) return;
+        pendingCodePics.put(chat, new PendingPic(targetPkg, Tools.keepAskedName(fileName), System.currentTimeMillis()));
+    }
+
+    static boolean hasPendingCodePicture(String chat, String currentPkg, String attachName,
+                                         boolean hasAttachment, Boolean attachState) {
+        if (chat == null) return false;
+        if (attachName != null && isCodePicture(chat, attachName)) return true;
+        PendingPic p = pendingCodePics.get(chat);
+        if (p == null) return false;
+        long now = System.currentTimeMillis();
+        if (now - p.atMs > PENDING_PIC_TTL_MS) {
+            pendingCodePics.remove(chat, p);
+            return false;
+        }
+        if (attachName != null && attachName.contains(p.fileName)) return true;
+        boolean pkgMatches = p.targetPkg == null || (currentPkg != null && p.targetPkg.equals(currentPkg));
+        return pkgMatches && (hasAttachment || Boolean.TRUE.equals(attachState) || attachState == null);
+    }
+
+    static void clearPendingCodePicture(String chat) {
+        if (chat != null) pendingCodePics.remove(chat);
+    }
+
+    static void forgetCodePictures() {
+        codePictures.clear();
+        pendingCodePics.clear();
+    }
+
+    private static void pruneCodePictures(long nowMs) {
+        for (Map.Entry<String, Long> e : codePictures.entrySet()) {
+            if (nowMs - e.getValue() > CODE_PIC_TTL_MS) codePictures.remove(e.getKey(), e.getValue());
+        }
+    }
+
+    // ------------------------------------------------------------------ notifications Maya can already see
+
+    /**
+     * Reads active notifications Maya can already see via NotificationWatcher (no new permission, no new listener).
+     * Returns null when Maya has no active notification access.
+     */
+    static List<String[]> notificationRows(MayaService svc, long now) {
+        StatusBarNotification[] all = NotificationWatcher.active();
+        Context w = NotificationWatcher.context();
+        if (all == null || w == null) return null;
+        String myPkg = svc == null ? null : svc.getPackageName();
+        long from = now - WINDOW_MS;
+        List<String[]> out = new ArrayList<>();
+        for (StatusBarNotification s : all) {
+            if (s == null) continue;
+            Notification no = s.getNotification();
+            if (no == null) continue;
+            if (myPkg != null && myPkg.equals(s.getPackageName())) continue;
+            if ((no.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_FOREGROUND_SERVICE
+                    | Notification.FLAG_GROUP_SUMMARY)) != 0) continue;
+            Triggers.Note note = Triggers.Note.of(w, s);
+            if (note == null || note.hidden() || note.fromMe) continue;
+            if (!note.messages.isEmpty()) {
+                for (Triggers.Line l : note.messages) {
+                    if (l == null || l.mine || l.text == null || l.text.isEmpty()) continue;
+                    long ts = l.at > 0 ? l.at : s.getPostTime();
+                    if (ts < from) continue;
+                    String sender = (l.who != null && !l.who.isEmpty()) ? l.who : note.who();
+                    out.add(new String[]{Long.toString(ts), "1", "1", sender, l.text});
+                }
+            } else if (s.getPostTime() >= from && note.text != null && !note.text.isEmpty()) {
+                out.add(new String[]{Long.toString(s.getPostTime()), "1", "1", note.who(), note.text});
+            }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ the phone
@@ -331,14 +627,19 @@ final class OtpCopy {
     static String ownCheck(Caller who, String[] own) {
         if (who != null && who.ses != null && (who.ses.autoRun || who.ses.scheduledRun)) return ONLY_OWN;
         if (own == null || own.length < 1 || own[0] == null || own[0].trim().isEmpty()) return ONLY_OWN;
+        if (!OtpRules.asksForCode(own[0])) return ONLY_OWN;
         return null;
     }
 
-    private static String ownGate(MayaService svc) throws InterruptedException {
+    private static String ownGate(MayaService svc, String[] ownOut) throws InterruptedException {
         final Caller who = takeCaller(svc);
         final String[] why = new String[1];
         Runnable check = () -> {
-            why[0] = ownCheck(who, ChatHub.get(svc).ownWords(who.chat));
+            String[] own = ChatHub.get(svc).ownWords(who.chat);
+            String combined = own == null ? null
+                    : DirectRules.MEMORY.words(who.chat, own.length > 1 ? own[1] : null, own[0]);
+            if (ownOut != null && ownOut.length > 0) ownOut[0] = combined;
+            why[0] = ownCheck(who, new String[]{combined, own != null && own.length > 1 ? own[1] : null});
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {
             check.run();
@@ -371,12 +672,54 @@ final class OtpCopy {
         return null;
     }
 
-    private static String copyAfterCard(MayaService svc, Hit hit) throws Exception {
+    /**
+     * Fill-in flow when the user's own words asked to use or fill in the code.
+     * Bank/payment/unsure or missing/mismatched field stays copy-only with a one-line reason.
+     */
+    private static String fillOrCopy(MayaService svc, FillDriver driver, Hit hit) throws Exception {
+        String compact = hit.code == null ? "" : hit.code.replaceAll("[ -]", "");
+        OtpRules.FillTarget target = driver.readTarget(compact.length());
+        boolean money = target != null && target.pkg != null && driver.isMoneyApp(target.pkg);
+        String reason = OtpRules.copyOnlyReason(target, hit.service, hit.body, money);
+        if (reason != null) {
+            String localized = localizedCopyOnlyReason(svc, reason);
+            String res = copyAfterCard(svc, hit, localized);
+            return COPIED.equals(res) ? localized + " " + res : res;
+        }
+        if (target == null || !target.hasField()) {
+            String res = copyAfterCard(svc, hit, OtpRules.REASON_NO_FIELD);
+            return COPIED.equals(res) ? OtpRules.REASON_NO_FIELD + " " + res : res;
+        }
+        String toType = OtpRules.codeCharsForBoxes(hit.code, target.boxes.size(), target.split, target.screenText);
+        if (toType == null) {
+            String res = copyAfterCard(svc, hit, OtpRules.REASON_BOX_MISMATCH);
+            return COPIED.equals(res) ? OtpRules.REASON_BOX_MISMATCH + " " + res : res;
+        }
+        String card = OtpRules.fillCardText(svc.getString(R.string.card_otp_fill), hit.service, target.destLabel());
         List<String> options = new ArrayList<>();
         options.add(svc.getString(R.string.card_just_this_time));
         options.add(svc.getString(R.string.card_no));
         MayaCards.next(MayaCards.Action.QUESTION);
-        String t = svc.askQuestion(cardText(hit), options, false, null);
+        String t = svc.askQuestion(card, options, false, null);
+        String said = quoted(t);
+        if (!said.equals(svc.getString(R.string.card_just_this_time))) return NOT_FILLED;
+        return driver.fillDirect(target, hit.code, toType, hit.service, hit.body);
+    }
+
+    private static String localizedCopyOnlyReason(MayaService svc, String reason) {
+        if (OtpRules.REASON_BANK_APP.equals(reason)) return svc.getString(R.string.card_otp_copy_only_bank);
+        if (OtpRules.REASON_PAY_PAGE.equals(reason)) return svc.getString(R.string.card_otp_copy_only_page);
+        if (OtpRules.REASON_PAY_MSG.equals(reason)) return svc.getString(R.string.card_otp_copy_only_msg);
+        if (OtpRules.REASON_UNSURE.equals(reason)) return svc.getString(R.string.card_otp_copy_only_unsure);
+        return reason;
+    }
+
+    private static String copyAfterCard(MayaService svc, Hit hit, String copyOnlyReason) throws Exception {
+        List<String> options = new ArrayList<>();
+        options.add(svc.getString(R.string.card_just_this_time));
+        options.add(svc.getString(R.string.card_no));
+        MayaCards.next(MayaCards.Action.QUESTION);
+        String t = svc.askQuestion(cardText(hit, copyOnlyReason), options, false, null);
         String said = quoted(t);
         if (!said.equals(svc.getString(R.string.card_just_this_time))) return NOT_COPIED;
         String err = putClip(svc, hit.code);
@@ -421,14 +764,14 @@ final class OtpCopy {
         if (!held()) return;
         try {
             ClipboardManager cm = (ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
             String live = null;
             try {
+                if (!cm.hasPrimaryClip()) return;
                 ClipData clip = cm.getPrimaryClip();
                 if (clip != null && clip.getItemCount() > 0) {
                     CharSequence t = clip.getItemAt(0).coerceToText(svc);
                     if (t != null) live = t.toString();
-                } else {
-                    live = "";
                 }
             } catch (Exception unreadable) {
                 live = null;
