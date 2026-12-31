@@ -336,6 +336,11 @@ final class DirectRules {
         /** A line in the chat when a contact is set to Never, saying it can be changed on Saved. */
         default void notedNever(SendRules.Channel ch, Target t) {
         }
+
+        /** True when this outgoing text contains a one-time code (scam warning card, never skipped by Always). */
+        default boolean hasCode(String text) {
+            return OtpRules.needsScamWarning(text, OtpCopy.recentCodes(null));
+        }
     }
 
     /** One text or call at a time: a second one asked for meanwhile first hears what the user said to this one. */
@@ -403,10 +408,11 @@ final class DirectRules {
         while (true) {
             what = ch + "|" + t.number + "|" + now;
             earlier = memory.tried(chat, what);
-            usedAlways = skipByAlways(ASK_EVERY_MESSAGE, earlier, changed, ch, rules, t);
+            boolean codeWarn = !call && p.hasCode(now);
+            usedAlways = skipByAlways(ASK_EVERY_MESSAGE, earlier, changed, ch, rules, t, false, codeWarn);
             if (usedAlways) break;
             Answer a = p.card(ch, t, now, earlier);
-            if (keepAlwaysFromTap(ASK_EVERY_MESSAGE, a, t, ch)) {
+            if (!codeWarn && keepAlwaysFromTap(ASK_EVERY_MESSAGE, a, t, ch)) {
                 rules.putAlways(ch, t.name, t.number);
                 break;
             }
@@ -470,7 +476,12 @@ final class DirectRules {
 
     static boolean skipByAlways(boolean askEvery, Went earlier, boolean changed, SendRules.Channel ch,
                                 SendRules.Store rules, Target t, boolean attached) {
-        if (askEvery || attached) return false;
+        return skipByAlways(askEvery, earlier, changed, ch, rules, t, attached, false);
+    }
+
+    static boolean skipByAlways(boolean askEvery, Went earlier, boolean changed, SendRules.Channel ch,
+                                SendRules.Store rules, Target t, boolean attached, boolean hasCode) {
+        if (askEvery || attached || hasCode) return false;
         if (earlier != null || changed) return false;
         if (!offersAlways(false, ch, t)) return false;
         return rules != null && rules.always(ch, t.name, t.number);

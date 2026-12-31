@@ -68,7 +68,7 @@ final class Tools {
     Tools(MayaService svc) {
         this.svc = svc;
         browser = new BrowserTools(svc);
-        phone = new PhoneTools(svc);
+        phone = new PhoneTools(svc, otpDriver());
     }
 
     // ---------------------------------------------------------------- schema
@@ -673,6 +673,7 @@ final class Tools {
         final int shown = shownOn(name, a);
         final String fresh = freshScreen(name, firstText(r)); // (also lets the screen come to rest before its picture)
         if (ACTIONS.contains(name) && Boolean.TRUE.equals(WENT.get())) paceLine();
+        final boolean otpBlockShot = otpScreenshotBlocked();
         if (STEPPED.contains(name) && !("routine".equals(name) && !"run".equals(a.optString("action")))) {
             JSONArray content = r.optJSONArray("content");
             JSONObject first = content == null ? null : content.optJSONObject(0);
@@ -690,8 +691,9 @@ final class Tools {
                     if (args != null && args.has("text")) args.put("text", "…");
                 }
             }
-            StepLog.record(svc, McpServer.CALLER_CHAT.get(), name, kept, said, UNSEEN.contains(name) ? StepLog.NOWHERE : shown, seen);
-        } else {
+            StepLog.record(svc, McpServer.CALLER_CHAT.get(), name, kept, said,
+                    otpBlockShot || UNSEEN.contains(name) ? StepLog.NOWHERE : shown, seen);
+        } else if (!otpBlockShot) {
             // (a screenshot's step keeps the very picture the agent got, rather than taking another)
             StepLog.look(svc, McpServer.CALLER_CHAT.get(), name, shown, seen, "screenshot".equals(name) ? image(r) : null);
         }
@@ -824,6 +826,7 @@ final class Tools {
         WENT.remove();
         REST.remove();
         AIM.remove();
+        WIN_SITES.get().clear();
         HandBack.forget();
         String revoked = svc.controlRevoked();
         if (revoked != null && !"notify".equals(name)) return text(revoked);
@@ -1624,14 +1627,17 @@ final class Tools {
         }
         if (Triggers.userAnswered(chat)) return answeredItself(n);
         if (Triggers.wroteAgain(chat)) return wroteAgain(chat, n);
-        boolean mail = SendRules.mailApp(n.pkg);
+        boolean isMail = SendRules.mailApp(n.pkg);
+        boolean codeWarn = OtpCopy.textHasCode(svc, text);
+        boolean mail = isMail || codeWarn; // neither mail nor a one-time code may auto-approve
         String beforePkg = n.pkg, beforeWho = n.who(), beforeSig = n.sig();
-        // like a tap on Send: no earlier yes counts; for mail, always a card (never auto-approved or Always)
-        if (!Guard.takeApproval(Guard.Must.SEND, true, text, false)) {
+        // like a tap on Send: no earlier yes counts; for mail or a one-time code, always a card (never auto-approved)
+        if (codeWarn || !Guard.takeApproval(Guard.Must.SEND, true, text, false)) {
             final String forChat = chat;
             MayaCards.next(MayaCards.Action.MESSAGE);
-            String card = mail ? MailFlow.notifyReplyCard(n.app, n.who(), text)
+            String card = isMail ? MailFlow.notifyReplyCard(n.app, n.who(), text)
                     : svc.getString(R.string.tools_card_reply, n.who(), n.app, text);
+            if (codeWarn) card = OtpRules.withScamWarning(svc.getString(R.string.card_otp_scam_warning), card);
             String answer = svc.askRuleReply(card, chat,
                     () -> Triggers.wroteAgain(forChat) || Triggers.userAnswered(forChat), !mail);
             if (MayaService.STALE.equals(answer)) return Triggers.userAnswered(chat) ? answeredItself(n) : wroteAgain(chat, n);
@@ -1735,15 +1741,20 @@ final class Tools {
 
     /** Every look at the screen starts here. */
     private List<AccessibilityWindowInfo> windows() {
-        if (Boolean.TRUE.equals(KEPT.get())) FreshTree.again();
+        boolean kept = Boolean.TRUE.equals(KEPT.get());
+        if (kept) FreshTree.again();
         else FreshTree.look(svc);
         int d = display();
+        List<AccessibilityWindowInfo> out;
         if (d == Display.DEFAULT_DISPLAY) {
             HandBack.look();
-            return svc.getWindows();
+            out = svc.getWindows();
+        } else {
+            List<AccessibilityWindowInfo> l = svc.getWindowsOnAllDisplays().get(d);
+            out = l == null ? new ArrayList<>() : l;
         }
-        List<AccessibilityWindowInfo> l = svc.getWindowsOnAllDisplays().get(d);
-        return l == null ? new ArrayList<>() : l;
+        if (!kept) syncOtpRead(d, out);
+        return out;
     }
 
     /**
@@ -1925,7 +1936,7 @@ final class Tools {
                     w.getBoundsInScreen(bar);
                     if (Settle.statusBar(str(root.getPackageName()), bar.top, bar.height(), dm.heightPixels)) continue;
                 }
-                CharSequence title = w.getTitle();
+                CharSequence title = readWin(w.getId(), root == null ? null : str(root.getPackageName()), w.getTitle());
                 mayaShown |= Guard.isMaya(root);
                 if (root == null) {
                     // an app can hide its windows from accessibility services that aren't assistive tools (Gmail
@@ -1955,7 +1966,7 @@ final class Tools {
             if (lastNodes.size() >= MAX_NODES) sb.append("\n(Truncated at ").append(MAX_NODES).append(" elements; scroll for more.)\n");
             if (emptyPage && (!after || rested())) extra.append(FreshScreen.EMPTY_PAGE);
             String toast = svc.takeToast(TOAST_FRESH_MS);
-            if (toast != null) extra.append("\n(A toast just showed: \"").append(clip(toast)).append("\")\n");
+            if (toast != null) extra.append("\n(A toast just showed: \"").append(clip(readToast(toast, app))).append("\")\n");
             extra.append(Tips.once(svc, McpServer.CALLER_CHAT.get(), app));
             body = sb.toString();
             String who = screenKey() + "@" + display();
@@ -1978,10 +1989,12 @@ final class Tools {
         }
         FreshTree.page(n);
         if (n.isEditable()) sawBox(n);
-        CharSequence text = n.getText();
-        CharSequence desc = n.getContentDescription();
-        CharSequence error = n.getError(), tooltip = n.getTooltipText(), pane = n.getPaneTitle();
-        boolean interesting = !empty(text) || !empty(desc) || n.isClickable() || n.isEditable()
+        boolean edit = takesText(n);
+        CharSequence text = readNode(n, n.getText(), edit), desc = readNode(n, n.getContentDescription(), edit);
+        CharSequence error = readNode(n, n.getError(), false), tooltip = readNode(n, n.getTooltipText(), false),
+                pane = readNode(n, n.getPaneTitle(), false), stateDesc = readNode(n, n.getStateDescription(), false),
+                hint = edit ? readNode(n, n.getHintText(), false) : null;
+        boolean interesting = !empty(text) || !empty(desc) || n.isClickable() || edit
                 || n.isScrollable() || n.isCheckable() || n.isLongClickable()
                 || !empty(error) || !empty(tooltip) || !empty(pane);
         if (interesting) {
@@ -1996,10 +2009,10 @@ final class Tools {
             if (!empty(text)) sb.append(" \"").append(clip(text)).append('"');
             if (!empty(desc) && (empty(text) || !desc.toString().equals(text.toString())))
                 sb.append(" desc=\"").append(clip(desc)).append('"');
-            if (n.isEditable() && n.isShowingHintText()) sb.append(" (hint)");
-            else if (n.isEditable() && !empty(n.getHintText())) sb.append(" hint=\"").append(clip(n.getHintText())).append('"');
+            if (edit && n.isShowingHintText()) sb.append(" (hint)");
+            else if (edit && !empty(hint)) sb.append(" hint=\"").append(clip(hint)).append('"');
             if (!empty(error)) sb.append(" error=\"").append(clip(error)).append('"');
-            if (!empty(n.getStateDescription())) sb.append(" state=\"").append(clip(n.getStateDescription())).append('"');
+            if (!empty(stateDesc)) sb.append(" state=\"").append(clip(stateDesc)).append('"');
             if (!empty(tooltip) && !tooltip.toString().equals(String.valueOf(desc))) sb.append(" tooltip=\"").append(clip(tooltip)).append('"');
             if (!empty(pane)) sb.append(" pane=\"").append(clip(pane)).append('"');
             if (!readOnly) sb.append(" @").append(r.centerX()).append(',').append(r.centerY());
@@ -2069,7 +2082,7 @@ final class Tools {
     private String coverName(AccessibilityWindowInfo w) {
         if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return KEYBOARD;
         AccessibilityNodeInfo root = FreshTree.root(w);
-        CharSequence title = w.getTitle();
+        CharSequence title = readWin(w.getId(), root == null ? null : str(root.getPackageName()), w.getTitle());
         if (!empty(title)) return "\"" + clip(title) + "\"";
         return root != null && root.getPackageName() != null ? "a window of " + root.getPackageName() : "another window";
     }
@@ -2169,7 +2182,8 @@ final class Tools {
         if (n == null || out.size() > 2000) return;
         if (!n.isVisibleToUser()) return;
         FreshTree.page(n);
-        CharSequence t = n.getText(), d = n.getContentDescription();
+        boolean edit = takesText(n);
+        CharSequence t = readNode(n, n.getText(), edit), d = readNode(n, n.getContentDescription(), edit);
         if (!empty(t)) out.add(t.toString().trim());
         else if (!empty(d)) out.add(d.toString().trim());
         for (AccessibilityNodeInfo c : FreshTree.parts(n)) texts(c, out);
@@ -2193,10 +2207,11 @@ final class Tools {
     private void findIn(AccessibilityNodeInfo n, String want, AccessibilityNodeInfo[] best) {
         if (n == null || best[0] != null || !n.isVisibleToUser()) return;
         FreshTree.page(n);
-        for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(),
-                n.isEditable() ? n.getHintText() : null}) {
-            if (empty(c)) continue;
-            String v = c.toString().trim().toLowerCase(Locale.ROOT);
+        boolean edit = takesText(n);
+        for (CharSequence raw : new CharSequence[]{n.getText(), n.getContentDescription(), edit ? n.getHintText() : null}) {
+            String s = matchableNodeText(n, raw, edit && raw != n.getHintText());
+            if (s == null) continue;
+            String v = s.toLowerCase(Locale.ROOT);
             if (v.equals(want)) {
                 best[0] = n;
                 return;
@@ -2867,9 +2882,11 @@ final class Tools {
     private void allIn(AccessibilityNodeInfo n, String want, boolean part, List<AccessibilityNodeInfo> out, int depth) {
         if (n == null || depth > 80 || out.size() > 50 || !n.isVisibleToUser()) return;
         FreshTree.page(n);
-        for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(), n.isEditable() ? n.getHintText() : null}) {
-            if (empty(c)) continue;
-            String v = c.toString().trim().toLowerCase(Locale.ROOT);
+        boolean edit = takesText(n);
+        for (CharSequence raw : new CharSequence[]{n.getText(), n.getContentDescription(), edit ? n.getHintText() : null}) {
+            String s = matchableNodeText(n, raw, edit && raw != n.getHintText());
+            if (s == null) continue;
+            String v = s.toLowerCase(Locale.ROOT);
             if (part ? v.contains(want) : v.equals(want)) {
                 out.add(n);
                 break;
@@ -3070,8 +3087,10 @@ final class Tools {
     /** A short text of the element's own, or null. */
     private static String ownText(AccessibilityNodeInfo n) {
         // a text field by its hint or description, never by what's typed in it
-        for (CharSequence c : n.isEditable() ? new CharSequence[]{n.getHintText(), n.getContentDescription()}
+        boolean edit = takesText(n);
+        for (CharSequence raw : edit ? new CharSequence[]{n.getHintText(), n.getContentDescription()}
                 : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            CharSequence c = readNode(n, raw, false);
             if (empty(c)) continue;
             String t = c.toString().trim();
             if (!t.isEmpty() && t.length() <= 80 && t.indexOf('\n') < 0) return t;
@@ -3093,7 +3112,8 @@ final class Tools {
 
     /** A text field's name for a routine: its hint, else its description (never what's typed in it). */
     private static String fieldName(AccessibilityNodeInfo n) {
-        for (CharSequence c : new CharSequence[]{n.getHintText(), n.getContentDescription()}) {
+        for (CharSequence raw : new CharSequence[]{n.getHintText(), n.getContentDescription()}) {
+            CharSequence c = readNode(n, raw, false);
             if (empty(c)) continue;
             String t = c.toString().trim();
             if (!t.isEmpty() && t.length() <= 80 && t.indexOf('\n') < 0) return t;
@@ -3214,9 +3234,11 @@ final class Tools {
                             + "brought it to the middle. Call read_screen to act on it.";
                     n.getBoundsInScreen(r);
                 }
-                String found = "FOUND after " + i + (i == 1 ? " scroll" : " scrolls") + ": \"" + clip(n.getText() != null ? n.getText()
-                        : n.getContentDescription() != null ? n.getContentDescription() : q) + "\" at " + r.centerX() + ","
-                        + r.centerY() + ".";
+                boolean edit = takesText(n);
+                CharSequence shown = !empty(n.getText()) ? readNode(n, n.getText(), edit)
+                        : !empty(n.getContentDescription()) ? readNode(n, n.getContentDescription(), edit) : q;
+                String found = "FOUND after " + i + (i == 1 ? " scroll" : " scrolls") + ": \"" + clip(shown)
+                        + "\" at " + r.centerX() + "," + r.centerY() + ".";
                 return a.optBoolean("tap") ? tapFound(q, found) : found + " Call read_screen to act on it.";
             }
             String now = String.join("\n", visibleTexts());
@@ -3560,9 +3582,9 @@ final class Tools {
     /** The bubble's line and the step's own note of what is about to be tapped. */
     private void tapping(AccessibilityNodeInfo n) {
         if (n != null) used(n.getPackageName());
-        String label = Guard.buttonLabel(n);
-        svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
-                : svc.getString(R.string.activity_tapping, label), pictureKey());
+        CharSequence label = readNode(n, Guard.buttonLabel(n), takesText(n));
+        svc.showActivity(empty(label) ? svc.getString(R.string.activity_tapping_plain)
+                : svc.getString(R.string.activity_tapping, label.toString()), pictureKey());
         REC_NODE.set(n);
     }
 
@@ -3780,7 +3802,7 @@ final class Tools {
         if (TapMemory.reacted(before, rest.print, TapMemory.counts(Guard.buttonLabel(REC_NODE.get())),
                 android.os.SystemClock.elapsedRealtime() - start)) stepWorked();
         String toast = svc.takeToast(TOAST_FRESH_MS);
-        if (toast != null) return " A toast showed: \"" + clip(toast) + "\".";
+        if (toast != null) return " A toast showed: \"" + clip(readToast(toast, frontPkg())) + "\".";
         if (before == null || rest.moved) return "";
         return " " + NOTHING_CHANGED + ": the screen reads the same as before. It may have missed, the app may be slow, or it "
                 + "draws something Maya can't read (screenshot shows that). The element ids you have still work. Try "
@@ -3836,16 +3858,18 @@ final class Tools {
         n.getBoundsInScreen(r);
         String cls = String.valueOf(n.getClassName());
         seen[0] |= Settle.busy(cls, n.getRangeInfo() != null, n.getViewIdResourceName());
-        boolean web = Settle.WEB.equals(cls), had = seen[3];
+        boolean web = Settle.WEB.equals(cls), had = seen[3], edit = takesText(n);
         double share = web ? share(r) : 0;
         seen[1] |= web;
         seen[2] |= !empty(n.getText()) || !empty(n.getContentDescription());
+        CharSequence pText = readNode(n, n.getText(), edit), pDesc = readNode(n, n.getContentDescription(), edit),
+                pState = readNode(n, n.getStateDescription(), false);
         b.append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom)
                 .append(n.isChecked() ? " c" : "").append(n.isSelected() ? " s" : "").append(n.isFocused() ? " f" : "")
                 .append(n.isEnabled() ? "" : " d").append(' ')
-                .append(n.getText()).append('|').append(n.getContentDescription()).append('|').append(n.getStateDescription()).append('\n');
+                .append(pText).append('|').append(pDesc).append('|').append(pState).append('\n');
         if (web) seen[3] = false; // (its own name is the page's title, there before the page is)
-        else seen[3] |= n.isClickable() || n.isEditable() || !empty(n.getText()) || !empty(n.getContentDescription());
+        else seen[3] |= n.isClickable() || edit || !empty(n.getText()) || !empty(n.getContentDescription());
         if (Guard.must(svc, n) == Guard.Must.PAY) Guard.notePaySeen(str(n.getPackageName()));
         for (AccessibilityNodeInfo c : FreshTree.parts(n)) print(c, b, r, seen);
         boolean blank = Settle.emptyPage(cls, share, seen[3]);
@@ -5404,6 +5428,7 @@ final class Tools {
         }
         boolean canAuto = send && !SendRules.mailApp(frontPkg());
         if (before != null && SendRules.mailApp(before.app)) canAuto = false;
+        if (isSend && sendCardScamWarning(before) != 0) canAuto = false;
         String answer = ask(summary, canAuto, what);
         String holdId = MayaService.takeLastPressCardId();
         if (holdId != null) PRESS_HOLD.set(holdId);
@@ -5447,6 +5472,7 @@ final class Tools {
                 }
             }
             APPROVED_CARD.set(summary);
+            if (isSend) OtpCopy.clearPendingCodePicture(McpServer.CALLER_CHAT.get());
             return null;
         }
         releasePressHold();
@@ -5471,7 +5497,25 @@ final class Tools {
         String body = s != null && s.mail != null ? s.mail.body : s != null ? s.text : null;
         String quote = body != null ? svc.getString(R.string.tools_card_quote, body) : null;
         String place = s != null && s.app != null ? appNameOf(s.app) : frontName();
-        return MailFlow.withScheduleTime(sendCardText(place, s, quote), SCHEDULE_AT.get());
+        String card = MailFlow.withScheduleTime(sendCardText(place, s, quote), SCHEDULE_AT.get());
+        int warnRes = sendCardScamWarning(s);
+        return warnRes != 0 ? OtpRules.withScamWarning(svc.getString(warnRes), card) : card;
+    }
+
+    /** Returns the scam warning string res id for an outgoing message or kept code screenshot, or 0. */
+    private int sendCardScamWarning(Guard.ScreenSnap s) {
+        if (s == null) return 0;
+        String body = s.mail != null
+                ? ((s.mail.subject == null ? "" : s.mail.subject + "\n") + (s.mail.body == null ? "" : s.mail.body))
+                : s.text;
+        if (body != null && !body.trim().isEmpty() && OtpCopy.textHasCode(svc, body)) {
+            return R.string.card_otp_scam_warning;
+        }
+        boolean hasPicOrAttach = s.pictures > 0 || (s.mail != null && s.mail.attach);
+        if (OtpCopy.hasPendingCodePicture(McpServer.CALLER_CHAT.get(), s.app, s.attachName, hasPicOrAttach, s.attach)) {
+            return R.string.card_otp_scam_picture;
+        }
+        return 0;
     }
 
     private String appNameOf(String pkg) {
@@ -5658,7 +5702,8 @@ final class Tools {
             CharSequence now = target.isShowingHintText() ? "" : target.getText();
             String got = now == null ? "" : now.toString();
             if (FreshScreen.fieldDiffers(a.optBoolean("submit"), there, got, value)) {
-                result += " The field now reads “" + ChatHub.clip(got, 200) + "”: check it with read_screen.";
+                CharSequence sg = readNode(target, got, true);
+                result += " The field now reads “" + ChatHub.clip(sg == null ? "" : sg.toString(), 200) + "”: check it with read_screen.";
             }
         } else {
             Bundle args = new Bundle();
@@ -5673,7 +5718,8 @@ final class Tools {
                 CharSequence now = target.isShowingHintText() ? "" : target.getText();
                 String got = now == null ? "" : now.toString();
                 if (FreshScreen.fieldDiffers(a.optBoolean("submit"), there, got, value)) {
-                    result += " The field now reads “" + ChatHub.clip(got, 200) + "”: check it with read_screen.";
+                    CharSequence sg = readNode(target, got, true);
+                    result += " The field now reads “" + ChatHub.clip(sg == null ? "" : sg.toString(), 200) + "”: check it with read_screen.";
                 }
             }
         }
@@ -7161,6 +7207,9 @@ final class Tools {
                 return "Not opened: could not use picture (" + e.getMessage() + "). Go the normal way or ask the user.";
             }
             String chat = McpServer.CALLER_CHAT.get();
+            if (OtpCopy.isCodePicture(chat, src.getName()) || OtpCopy.isCodePicture(chat, plan.picture)) {
+                OtpCopy.notePendingCodePicture(chat, plan.pkg, src.getName());
+            }
             File copy = FilesProvider.shareFile(svc, chat, src.getName());
             if (copy == null) return "Not opened: could not prepare picture for " + appName + ".";
             try (java.io.FileInputStream in = new java.io.FileInputStream(src);
@@ -7255,18 +7304,27 @@ final class Tools {
     }
 
     private JSONObject screenshot(boolean show, boolean keep) throws Exception {
-        if (background()) {
-            byte[] jpg = Background.frame(svc, screenKey(), 0, 92);
-            Bitmap full = jpg == null ? null : android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
-            if (full == null) return text("The background screen shows nothing yet. Open an app with open_app first.");
-            return picture(full, show, keep);
-        }
+        if (otpScreenshotBlocked()) return text(OtpRules.SCREENSHOT_BLOCKED);
+        SHOT_SNAP.remove();
         try {
-            return screenshotOnce(show, keep);
-        } catch (IllegalStateException e) { // too soon after "View steps" took its own: once more, a second later
-            if (!String.valueOf(e.getMessage()).startsWith("Screenshots are rate-limited")) throw e;
-            Thread.sleep(1100);
-            return screenshotOnce(show, keep);
+            if (background()) {
+                KeepSnap beforeSnap = captureKeepSnap();
+                byte[] jpg = Background.frame(svc, screenKey(), 0, 92);
+                KeepSnap afterSnap = captureKeepSnap();
+                SHOT_SNAP.set(mergeKeepSnap(beforeSnap, afterSnap));
+                Bitmap full = jpg == null ? null : android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
+                if (full == null) return text("The background screen shows nothing yet. Open an app with open_app first.");
+                return picture(full, show, keep);
+            }
+            try {
+                return screenshotOnce(show, keep);
+            } catch (IllegalStateException e) { // too soon after "View steps" took its own: once more, a second later
+                if (!String.valueOf(e.getMessage()).startsWith("Screenshots are rate-limited")) throw e;
+                Thread.sleep(1100);
+                return screenshotOnce(show, keep);
+            }
+        } finally {
+            SHOT_SNAP.remove();
         }
     }
 
@@ -7276,12 +7334,15 @@ final class Tools {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Bitmap> shot = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
+        final AtomicReference<KeepSnap> afterRef = new AtomicReference<>();
+        final KeepSnap beforeSnap = captureKeepSnap();
         try {
             HandBack.look();
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {
                     try {
+                        afterRef.set(captureKeepSnap());
                         Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
                         if (hw != null) {
                             shot.set(hw.copy(Bitmap.Config.ARGB_8888, false));
@@ -7305,7 +7366,12 @@ final class Tools {
         } finally {
             svc.setBubblePassThrough(false);
         }
+        SHOT_SNAP.set(mergeKeepSnap(beforeSnap, afterRef.get()));
         Bitmap full = shot.get();
+        if (otpScreenshotBlocked()) {
+            if (full != null) full.recycle();
+            return text(OtpRules.SCREENSHOT_BLOCKED);
+        }
         if (full == null) throw new IllegalStateException(error.get() != null ? error.get() : "Screenshot timed out.");
         return picture(full, show, keep);
     }
@@ -7432,9 +7498,40 @@ final class Tools {
         return "Maya_shown_" + nowMs + "_" + seq + ".jpg";
     }
 
-    /** One walk of the screen for keep: password, OTP/card words, node cap, nothing readable. */
+    static final class KeepSnap {
+        final KeepPage page;
+        final String pkg;
+        KeepSnap(KeepPage page, String pkg) { this.page = page == null ? new KeepPage() : page; this.pkg = pkg; }
+    }
+
+    private static final ThreadLocal<KeepSnap> SHOT_SNAP = new ThreadLocal<>();
+
+    static KeepSnap mergeKeepSnap(KeepSnap a, KeepSnap b) {
+        if (a == null && b == null) {
+            KeepPage p = new KeepPage();
+            p.unreadable = true;
+            return new KeepSnap(p, null);
+        }
+        if (a == null) return b;
+        if (b == null) return a;
+        KeepPage p = new KeepPage();
+        p.password = a.page.password || b.page.password;
+        p.otpOrCard = a.page.otpOrCard || b.page.otpOrCard;
+        p.hasCode = a.page.hasCode || b.page.hasCode;
+        p.capped = a.page.capped || b.page.capped;
+        p.unreadable = a.page.unreadable || b.page.unreadable;
+        String pkg = (keepNeverApp(b.pkg) && !keepNeverApp(a.pkg)) || a.pkg == null || a.pkg.isEmpty() ? b.pkg : a.pkg;
+        if (a.pkg != null && !a.pkg.isEmpty() && b.pkg != null && !b.pkg.isEmpty() && !a.pkg.equals(b.pkg)) p.unreadable = true;
+        return new KeepSnap(p, pkg);
+    }
+
+    private KeepSnap captureKeepSnap() {
+        return new KeepSnap(lookKeepPage(), frontPkg());
+    }
+
+    /** One walk of the screen for keep: password, OTP/card words, bare code, node cap, nothing readable. */
     static final class KeepPage {
-        boolean password, otpOrCard, capped, unreadable;
+        boolean password, otpOrCard, hasCode, capped, unreadable;
     }
 
     private KeepPage lookKeepPage() {
@@ -7442,21 +7539,31 @@ final class Tools {
         try {
             int[] left = {400};
             boolean any = false;
+            List<String> texts = new ArrayList<>();
             for (AccessibilityWindowInfo w : windows()) {
                 AccessibilityNodeInfo root = FreshTree.root(w);
                 if (root != null) any = true;
-                walkKeep(root, left, page);
-                if (page.password || page.otpOrCard) return page;
+                walkKeep(root, left, page, texts);
+                if (page.password || page.otpOrCard) break;
             }
             if (!any) page.unreadable = true;
             if (left[0] <= 0) page.capped = true;
+            if (!texts.isEmpty()) {
+                List<String> recent = OtpCopy.recentCodes(svc);
+                for (String t : texts) {
+                    if (OtpRules.screenTextHasBareCode(t, recent)) {
+                        page.hasCode = true;
+                        break;
+                    }
+                }
+            }
         } catch (Exception e) {
             page.unreadable = true;
         }
         return page;
     }
 
-    private static void walkKeep(AccessibilityNodeInfo n, int[] left, KeepPage page) {
+    private static void walkKeep(AccessibilityNodeInfo n, int[] left, KeepPage page, List<String> texts) {
         if (n == null) return;
         if (left[0] <= 0) {
             page.capped = true;
@@ -7464,15 +7571,21 @@ final class Tools {
         }
         left[0]--;
         if (n.isPassword()) page.password = true;
-        if (keepSecretWords(str(n.getText())) || keepSecretWords(str(n.getHintText()))
-                || keepSecretWords(str(n.getContentDescription()))) page.otpOrCard = true;
-        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkKeep(c, left, page);
+        String t = str(n.getText()), h = str(n.getHintText()), d = str(n.getContentDescription());
+        if (keepSecretWords(t) || keepSecretWords(h) || keepSecretWords(d)
+                || (takesText(n) && OtpRules.isRecognisedCodeField(toOtpBox(0, n, true, false)))) page.otpOrCard = true;
+        if (texts != null) {
+            if (t != null && !t.trim().isEmpty()) texts.add(t);
+            if (d != null && !d.trim().isEmpty() && !d.equals(t)) texts.add(d);
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) walkKeep(c, left, page, texts);
     }
 
     private String keepNote(byte[] jpg) throws InterruptedException {
-        KeepPage page = lookKeepPage();
-        String pkg = frontPkg();
-        KeepHow how = keepHow(pkg, page.password, page.otpOrCard, page.capped, page.unreadable);
+        KeepSnap snap = SHOT_SNAP.get();
+        KeepPage page = snap != null ? snap.page : lookKeepPage();
+        String pkg = snap != null ? snap.pkg : frontPkg();
+        KeepHow how = keepHow(pkg, page.password, page.otpOrCard || page.hasCode, page.capped, page.unreadable);
         ChatHub hub = ChatHub.get(svc);
         String req = hub.currentRequest();
         boolean asked = keepAsked(req, DirectPhone.cardWords(svc, McpServer.CALLER_CHAT.get()));
@@ -7488,6 +7601,9 @@ final class Tools {
         String name = keepToGallery(jpg);
         if (name == null) return " Could not keep it: Android would not save the picture.";
         String path = keepToChat(jpg, name);
+        if (page.otpOrCard || page.hasCode || keepWarn(page, pkg) == R.string.card_keep_otp) {
+            OtpCopy.markCodePicture(McpServer.CALLER_CHAT.get(), name);
+        }
         if (path == null) return " Kept as Pictures/Maya/" + name + ".";
         return " Kept as Pictures/Maya/" + name + ". Path for share or attach_picture: " + path + ".";
     }
@@ -7495,7 +7611,7 @@ final class Tools {
     /** The one warning line on the keep card for a private, OTP, bank or password screen. */
     static int keepWarn(KeepPage page, String pkg) {
         boolean password = page != null && page.password;
-        boolean otpOrCard = page != null && page.otpOrCard;
+        boolean otpOrCard = page != null && (page.otpOrCard || page.hasCode);
         if (password) return R.string.card_keep_password;
         if (otpOrCard) {
             if (Guard.moneyApp(null, pkg) || Guard.buyingUnread(null, pkg)) return R.string.card_keep_bank;
@@ -7593,8 +7709,10 @@ final class Tools {
         try {
             String id = Attachments.importBytes(svc, jpg, "screenshot-" + System.nanoTime() + ".jpg");
             ChatHub.get(svc).fileSaved(chat, id);
-            KeepPage page = lookKeepPage();
-            KeepHow how = keepHow(frontPkg(), page.password, page.otpOrCard, page.capped, page.unreadable);
+            KeepSnap snap = SHOT_SNAP.get();
+            KeepPage page = snap != null ? snap.page : lookKeepPage();
+            String pkg = snap != null ? snap.pkg : frontPkg();
+            KeepHow how = keepHow(pkg, page.password, page.otpOrCard || page.hasCode, page.capped, page.unreadable);
             if (!shownPictureAllowed(how)) return "";
             String path = keepToChat(jpg, shownFileName(System.currentTimeMillis(), SHOWN_SEQ.incrementAndGet()));
             return path == null ? "" : path;
@@ -7613,5 +7731,324 @@ final class Tools {
             }
         }
         return contactRules;
+    }
+
+    // ---------------------------------------------------------- one-time code direct fill (OtpCopy)
+
+    /** Per-look windowId -> browser host map populated in windows() when an OTP fill is active on that display. */
+    private static final ThreadLocal<java.util.Map<Integer, String>> WIN_SITES =
+            ThreadLocal.withInitial(java.util.HashMap::new);
+
+    private static final class LiveOtpTarget {
+        final OtpRules.FillTarget target;
+        final List<AccessibilityNodeInfo> nodes;
+        LiveOtpTarget(OtpRules.FillTarget target, List<AccessibilityNodeInfo> nodes) {
+            this.target = target; this.nodes = nodes;
+        }
+    }
+
+    private OtpCopy.FillDriver otpDriver() {
+        return new OtpCopy.FillDriver() {
+            @Override public OtpRules.FillTarget readTarget(int codeLen) { return readOtpTarget(codeLen).target; }
+            @Override public boolean isMoneyApp(String pkg) { return Guard.moneyApp(svc, pkg) || Guard.buyingUnread(svc, pkg); }
+            @Override public boolean isMessagingApp(String pkg) { return Guard.messages(svc, pkg) || SendRules.mailApp(pkg); }
+            @Override public String fillDirect(OtpRules.FillTarget before, String rawCode, String toType, String sender, String body)
+                    throws InterruptedException { return fillOtpDirect(before, rawCode, toType, sender, body); }
+        };
+    }
+
+    private static boolean takesText(AccessibilityNodeInfo n) {
+        if (n == null) return false;
+        if (n.isEditable()) return true;
+        List<AccessibilityNodeInfo.AccessibilityAction> acts = n.getActionList();
+        return acts != null && acts.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+    }
+
+    /** Single unified read gate for all screen node, window title, and toast text reads. */
+    private static CharSequence readNode(AccessibilityNodeInfo n, CharSequence raw, boolean editableValue) {
+        if (empty(raw) || n == null || !OtpCopy.hasActiveFill()) return raw;
+        int winId = n.getWindowId();
+        return OtpCopy.scrubRead(raw.toString(), display(), winId, str(n.getPackageName()),
+                WIN_SITES.get().get(winId), editableValue && !n.isShowingHintText());
+    }
+
+    private static CharSequence readWin(int winId, String pkg, CharSequence raw) {
+        if (empty(raw) || !OtpCopy.hasActiveFill()) return raw;
+        return OtpCopy.scrubRead(raw.toString(), display(), winId, pkg, WIN_SITES.get().get(winId), false);
+    }
+
+    private static String readToast(String toast, String frontApp) {
+        if (toast == null || toast.isEmpty() || !OtpCopy.hasActiveFill()) return toast;
+        return OtpCopy.scrubRead(toast, display(), -1, frontApp, null, false);
+    }
+
+    private static String matchableNodeText(AccessibilityNodeInfo n, CharSequence raw, boolean editableValue) {
+        if (empty(raw)) return null;
+        CharSequence c = readNode(n, raw, editableValue);
+        if (empty(c) || ("[code hidden]".contentEquals(c) && !"[code hidden]".equals(raw.toString().trim()))) return null;
+        return c.toString().trim();
+    }
+
+    private void syncOtpRead(int disp, List<AccessibilityWindowInfo> wins) {
+        java.util.Map<Integer, String> sites = WIN_SITES.get();
+        sites.clear();
+        if (OtpCopy.hasActiveFillOnDisplay(disp)) syncOtpDisplay(svc, disp, wins, sites);
+    }
+
+    private boolean otpScreenshotBlocked() {
+        return otpBlocksPicture(svc, background() ? screenKey() : null, display());
+    }
+
+    /**
+     * Single unified picture gate for screenshot(), StepLog, Background.frame, and WebPlaces: checks all windows on
+     * display, ends fills positively known to be gone, and fails closed while any active filled window is on display.
+     */
+    static boolean otpBlocksPicture(MayaService svc, String chat, int display) {
+        if (!OtpCopy.hasActiveFillOnDisplay(display)) return false;
+        if (svc == null) return true;
+        FreshTree.look(svc);
+        return syncOtpDisplay(svc, display, windowsOn(svc, display), null);
+    }
+
+    private static boolean syncOtpDisplay(MayaService svc, int display, List<AccessibilityWindowInfo> wins,
+                                          java.util.Map<Integer, String> sitesOut) {
+        if (!OtpCopy.hasActiveFillOnDisplay(display)) return false;
+        if (svc == null || wins == null || wins.isEmpty()) return true;
+        String mayaPkg = svc.getPackageName();
+        List<OtpRules.WindowSnap> snaps = new ArrayList<>();
+        boolean anyAppWin = false;
+        try {
+            for (AccessibilityWindowInfo w : wins) {
+                if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                anyAppWin = true;
+                AccessibilityNodeInfo r = FreshTree.root(w);
+                String p = r == null ? null : str(r.getPackageName());
+                if (p != null && p.equals(mayaPkg)) continue;
+                if (r == null || p == null) {
+                    snaps.add(OtpRules.WindowSnap.unreadable(w.getId(), p));
+                } else if (OtpCopy.needsWindowInspection(display, w.getId(), p)) {
+                    OtpRules.WindowSnap snap = snapOtpWindow(svc, display, w.getId(), p, r);
+                    if (sitesOut != null && snap.site != null) sitesOut.put(w.getId(), snap.site);
+                    snaps.add(snap);
+                } else {
+                    snaps.add(new OtpRules.WindowSnap(w.getId(), p, null, true, null, null, null));
+                }
+            }
+        } catch (Exception e) {
+            FreshTree.again();
+            return true;
+        }
+        FreshTree.again();
+        if (!anyAppWin) return true;
+        return OtpCopy.blocksDisplayPicture(display, snaps, System.currentTimeMillis());
+    }
+
+    private static List<AccessibilityWindowInfo> windowsOn(MayaService svc, int display) {
+        if (display == Display.DEFAULT_DISPLAY) {
+            if (HandBack.taken()) return Collections.emptyList();
+            return svc.getWindows();
+        }
+        try {
+            android.util.SparseArray<List<AccessibilityWindowInfo>> all = svc.getWindowsOnAllDisplays();
+            return all == null ? Collections.emptyList() : all.get(display, Collections.emptyList());
+        } catch (Exception e) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static OtpRules.WindowSnap snapOtpWindow(MayaService svc, int display, int winId, String pkg,
+                                                     AccessibilityNodeInfo root) {
+        boolean browserApp = Guard.browser(svc, pkg);
+        String site = browserApp ? OtpRules.siteHost(urlBarInRoot(root, pkg)) : null;
+        List<String> vis = new ArrayList<>(), edits = new ArrayList<>();
+        List<OtpRules.Box> boxes = new ArrayList<>();
+        int[] left = {800};
+        collectOtpSnap(display, pkg, root, browserApp, false, left, vis, edits, boxes);
+        return new OtpRules.WindowSnap(winId, pkg, site, left[0] > 0, vis, edits, boxes);
+    }
+
+    private static void collectOtpSnap(int display, String pkg, AccessibilityNodeInfo n, boolean browserApp,
+                                       boolean insideWeb, int[] left, List<String> vis, List<String> edits,
+                                       List<OtpRules.Box> boxes) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        FreshTree.page(n);
+        boolean web = insideWeb || Settle.WEB.equals(String.valueOf(n.getClassName()));
+        boolean edit = takesText(n);
+        String t = n.isShowingHintText() ? null : str(n.getText()), d = str(n.getContentDescription()),
+                st = str(n.getStateDescription()), err = str(n.getError());
+        if (t != null && !t.isEmpty()) { vis.add(t); if (edit) edits.add(t); }
+        if (d != null && !d.isEmpty()) { vis.add(d); if (edit) edits.add(d); }
+        if (st != null && !st.isEmpty()) vis.add(st);
+        if (err != null && !err.isEmpty()) vis.add(err);
+        String vid = n.getViewIdResourceName();
+        if ((edit && !isBrowserBar(browserApp, web, vid)) || OtpCopy.matchesActiveBoxViewId(display, pkg, vid)) {
+            boxes.add(toOtpBox(boxes.size(), n, edit, web));
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) collectOtpSnap(display, pkg, c, browserApp, web, left, vis, edits, boxes);
+    }
+
+    private LiveOtpTarget readOtpTarget(int codeLen) {
+        String mayaPkg = svc.getPackageName(), targetPkg = null;
+        AccessibilityWindowInfo targetWin = null;
+        AccessibilityNodeInfo targetRoot = null;
+        List<AccessibilityWindowInfo> wins = windows();
+        if (wins != null) for (AccessibilityWindowInfo w : wins) {
+            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo r = FreshTree.root(w);
+            String pkg = r == null ? null : str(r.getPackageName());
+            if (mayaPkg != null && mayaPkg.equals(pkg)) continue;
+            if (targetWin == null || (w.isActive() && !targetWin.isActive())
+                    || (w.isActive() == targetWin.isActive() && w.getLayer() > targetWin.getLayer())) {
+                targetWin = w; targetRoot = r; targetPkg = pkg;
+            }
+        }
+        if (targetWin == null || targetRoot == null || targetPkg == null) {
+            return new LiveOtpTarget(new OtpRules.FillTarget(null, null, null, null, "", false, false, -1,
+                    Collections.emptyList()), Collections.emptyList());
+        }
+        boolean inBrowser = Guard.browser(svc, targetPkg);
+        String site = inBrowser ? OtpRules.siteHost(urlBarInRoot(targetRoot, targetPkg)) : null;
+        String winTitle = targetWin.getTitle() == null ? null : targetWin.getTitle().toString();
+        String webTitle = inBrowser ? findWebTitle(targetRoot) : null;
+        List<AccessibilityNodeInfo> editNodes = new ArrayList<>();
+        List<OtpRules.Box> editBoxes = new ArrayList<>();
+        List<String> screenTexts = new ArrayList<>();
+        collectOtpTargetNodes(targetRoot, inBrowser, false, new int[]{400}, editNodes, editBoxes, screenTexts);
+        String joinedText = android.text.TextUtils.join("\n", screenTexts);
+        List<OtpRules.Box> chosenBoxes = OtpRules.selectCodeBoxes(editBoxes, joinedText, codeLen);
+        List<AccessibilityNodeInfo> chosenNodes = new ArrayList<>(chosenBoxes.size());
+        for (OtpRules.Box b : chosenBoxes) if (b.index >= 0 && b.index < editNodes.size()) chosenNodes.add(editNodes.get(b.index));
+        return new LiveOtpTarget(new OtpRules.FillTarget(targetPkg, appNameOf(targetPkg), site,
+                webTitle != null ? webTitle : winTitle, joinedText, inBrowser, true, targetWin.getId(), chosenBoxes), chosenNodes);
+    }
+
+    private static String urlBarInRoot(AccessibilityNodeInfo root, String pkg) {
+        if (root == null) return null;
+        if (pkg != null) {
+            List<AccessibilityNodeInfo> bars = root.findAccessibilityNodeInfosByViewId(pkg + ":id/url_bar");
+            if (bars != null) for (AccessibilityNodeInfo bar : bars) {
+                if (bar == null || !bar.isVisibleToUser() || bar.isShowingHintText()) continue;
+                String raw = str(bar.getText());
+                if (raw != null && !raw.trim().isEmpty() && !raw.trim().contains(" ")) return raw.trim();
+            }
+        }
+        return findUrlBarText(root, new int[]{250});
+    }
+
+    private static String findUrlBarText(AccessibilityNodeInfo n, int[] left) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return null;
+        if (!n.isShowingHintText() && Guard.isUrlBarId(n.getViewIdResourceName())) {
+            String raw = str(n.getText());
+            if (raw != null && !raw.trim().isEmpty() && !raw.trim().contains(" ")) return raw.trim();
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            String found = findUrlBarText(c, left);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static OtpRules.Box toOtpBox(int idx, AccessibilityNodeInfo n, boolean edit, boolean web) {
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        String lbl = null, af = null;
+        try {
+            AccessibilityNodeInfo lb = n.getLabeledBy();
+            if (lb != null) lbl = str(lb.getText()) != null && !str(lb.getText()).trim().isEmpty()
+                    ? str(lb.getText()) : str(lb.getContentDescription());
+        } catch (Exception ignored) { }
+        try {
+            Bundle ex = n.getExtras();
+            if (ex != null) {
+                StringBuilder ab = new StringBuilder();
+                for (String k : ex.keySet()) {
+                    String kl = k == null ? "" : k.toLowerCase(Locale.ROOT);
+                    if (kl.contains("autofill") || kl.contains("autocomplete") || kl.contains("inputtype")) {
+                        Object v = ex.get(k);
+                        ab.append(v instanceof String[] ? android.text.TextUtils.join(" ", (String[]) v) : v != null ? v : "").append(' ');
+                    }
+                }
+                if (ab.length() > 0) af = ab.toString().trim();
+            }
+        } catch (Exception ignored) { }
+        return new OtpRules.Box(idx, n.getViewIdResourceName(), str(n.getClassName()),
+                str(n.getHintText()), str(n.getContentDescription()), lbl, af, n.isShowingHintText() ? null : str(n.getText()),
+                r.left, r.top, r.right, r.bottom, n.getMaxTextLength(),
+                n.isFocused(), n.isPassword(), edit, n.isEnabled(), n.isVisibleToUser(), web, n.isMultiLine());
+    }
+
+    private void collectOtpTargetNodes(AccessibilityNodeInfo n, boolean browserApp, boolean insideWeb, int[] left,
+                                       List<AccessibilityNodeInfo> editNodes, List<OtpRules.Box> editBoxes,
+                                       List<String> screenTexts) {
+        if (n == null || left[0]-- <= 0 || !n.isVisibleToUser()) return;
+        FreshTree.page(n);
+        boolean web = insideWeb || Settle.WEB.equals(String.valueOf(n.getClassName()));
+        String t = n.isShowingHintText() ? null : str(n.getText()), d = str(n.getContentDescription()), h = str(n.getHintText());
+        if (t != null && !t.trim().isEmpty() && !n.isPassword()) screenTexts.add(t.trim());
+        if (d != null && !d.trim().isEmpty()) screenTexts.add(d.trim());
+        if (h != null && !h.trim().isEmpty()) screenTexts.add(h.trim());
+        if (takesText(n) && n.isEnabled() && !isBrowserBar(browserApp, web, n.getViewIdResourceName())
+                && !Guard.offLimits(svc, n)) {
+            int idx = editNodes.size();
+            editNodes.add(n);
+            editBoxes.add(toOtpBox(idx, n, true, web));
+        }
+        for (AccessibilityNodeInfo c : FreshTree.parts(n)) {
+            collectOtpTargetNodes(c, browserApp, web, left, editNodes, editBoxes, screenTexts);
+        }
+    }
+
+    /**
+     * Re-checks right before typing that the same app/site and same code field(s) are still in front, then types
+     * the code directly (single field or split boxes) without using the clipboard or pressing Verify/Continue.
+     */
+    private String fillOtpDirect(OtpRules.FillTarget before, String rawCode, String toType,
+                                 String sender, String body) throws InterruptedException {
+        if (before == null || !before.hasField() || toType == null || toType.isEmpty()) return OtpRules.SCREEN_CHANGED;
+        if (!ownDisplay()) moveMayaToBack();
+        LiveOtpTarget live;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 1500;
+        while (true) {
+            if (stoppedNow() != null || Triggers.locked(svc) || (!background() && svc.paused())) return OtpRules.SCREEN_CHANGED;
+            live = readOtpTarget(toType.length());
+            if (before.sameTarget(live.target) && live.nodes.size() == before.boxes.size()) break;
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) return OtpRules.SCREEN_CHANGED;
+            Thread.sleep(100);
+        }
+        boolean money = live.target.pkg != null && (Guard.moneyApp(svc, live.target.pkg) || Guard.buyingUnread(svc, live.target.pkg));
+        boolean messaging = live.target.pkg != null && (Guard.messages(svc, live.target.pkg) || SendRules.mailApp(live.target.pkg));
+        if (OtpRules.copyOnlyReason(live.target, sender, body, money, messaging) != null
+                || !before.sameTarget(live.target) || live.nodes.size() != before.boxes.size()) return OtpRules.SCREEN_CHANGED;
+
+        int disp = display();
+        OtpCopy.rememberFilled(disp, live.target.windowId, live.target.pkg, live.target.site, live.target.boxes,
+                rawCode, toType, live.target.split, System.currentTimeMillis());
+        for (int i = 0; i < live.nodes.size(); i++) {
+            if (stoppedNow() != null || Triggers.locked(svc) || (!background() && svc.paused())) return OtpRules.SCREEN_CHANGED;
+            AccessibilityNodeInfo box = live.nodes.get(i);
+            if (i > 0) {
+                box.refresh();
+                if (!before.pkg.equals(str(box.getPackageName()))) return OtpRules.SCREEN_CHANGED;
+            }
+            if (Guard.offLimits(svc, box)) {
+                if (i == 0) OtpCopy.forgetWindow(disp, live.target.windowId);
+                return OtpRules.SCREEN_CHANGED;
+            }
+            HandBack.act();
+            if (!box.isFocused()) box.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    live.target.split ? String.valueOf(toType.charAt(i)) : toType);
+            HandBack.act();
+            if (!box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                if (i == 0) OtpCopy.forgetWindow(disp, live.target.windowId);
+                return live.target.split ? "Couldn't fill in the code into the split boxes. Try copying it instead."
+                        : "Couldn't fill in the code into that field. Try copying it instead.";
+            }
+            if (i + 1 < live.nodes.size()) Thread.sleep(50);
+        }
+        String dest = before.destLabel();
+        return "Filled in the code into " + (dest == null ? "the field" : dest)
+                + ". Maya did not press Verify or Continue.";
     }
 }

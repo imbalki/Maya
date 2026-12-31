@@ -369,9 +369,10 @@ final class Background {
 
     /** The chat's display goes, with what's on it. */
     static void close(Context c, String chat) {
-        boolean had = displays.remove(chat) != null;
+        Integer d = displays.remove(chat);
+        if (d != null) OtpCopy.forgetDisplay(d);
         TakeOver.closed(chat); // (after: a look() under way finds no display for it, and stores nothing new)
-        if (!had) return;
+        if (d == null) return;
         HiddenMute.check(c); // its apps are heard again
         new Thread(() -> {
             try {
@@ -398,7 +399,8 @@ final class Background {
 
     /** What the chat's display shows, as JPEG (maxWidth 0: full size); null when there's nothing to show. */
     static byte[] frame(Context c, String chat, int maxWidth, int quality) {
-        if (!displays.containsKey(chat)) return null;
+        Integer d = displays.get(chat);
+        if (d == null || Tools.otpBlocksPicture(MayaService.get(), chat, d)) return null;
         try {
             byte[] b = request(c, "frame\t" + chat + "\t" + maxWidth + "\t" + quality);
             return b.length == 0 ? null : b;
@@ -464,7 +466,10 @@ final class Background {
                 } catch (IOException ignored) {
                 }
             }
-            if (displays.remove(ses.id) != null) {
+            Integer d = displays.remove(ses.id);
+            if (d != null) {
+                if (moved) OtpCopy.moveDisplay(d, Display.DEFAULT_DISPLAY);
+                else OtpCopy.forgetDisplay(d);
                 try {
                     call(svc, "close\t" + ses.id);
                 } catch (IOException ignored) {

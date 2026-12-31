@@ -160,6 +160,9 @@ final class GalleryAttach {
         if (u == null) return "Could not attach that picture. Nothing was opened.";
         String app = a.optString("app", GMAIL).trim();
         if (app.isEmpty()) app = GMAIL;
+        if (OtpCopy.isCodePicture(chat, kept.getName()) || OtpCopy.isCodePicture(chat, a.optString("path"))) {
+            OtpCopy.notePendingCodePicture(chat, app, kept.getName());
+        }
         Intent send = new Intent(Intent.ACTION_SEND).setType("image/jpeg")
                 .putExtra(Intent.EXTRA_STREAM, u)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
