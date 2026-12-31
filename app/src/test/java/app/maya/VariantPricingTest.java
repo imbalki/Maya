@@ -68,7 +68,7 @@ public class VariantPricingTest {
         String ok = w.showPrices(new JSONArray().put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999")),
                 "said", new JSONArray());
         assertTrue("variant already said in request: " + ok, ok.contains("Price list ready (1)"));
-        assertTrue("row shows variant beside the name", w.formatShopAnswer("").contains("Nova X10 5G (256 GB)"));
+        assertTrue("row shows variant beside the name", w.formatShopAnswer("Prices.").contains("Nova X10 5G (256 GB)"));
 
         SearchWatch other = new SearchWatch("What is the price of Nova X10 5G on Shop A?", T0);
         other.recordShopPage(readHtml(SHOP_A, multiPhonePage()));
@@ -89,7 +89,7 @@ public class VariantPricingTest {
         String ok = answered.showPrices(new JSONArray().put(item(SHOP_A, "Nova X10 5G", "256 GB", "₹27,999")),
                 "chosen", new JSONArray());
         assertTrue("chosen after answer: " + ok, ok.contains("Price list ready (1)"));
-        assertTrue("chosen row names the variant", answered.formatShopAnswer("").contains("Nova X10 5G (256 GB)"));
+        assertTrue("chosen row names the variant", answered.formatShopAnswer("Prices.").contains("Nova X10 5G (256 GB)"));
 
         SearchWatch notAsked = new SearchWatch("What is the price of Nova X10 5G on Shop A?", T0);
         notAsked.recordShopPage(multi);
@@ -151,7 +151,7 @@ public class VariantPricingTest {
         String ok = wBook.showPrices(new JSONArray().put(item(SHOP_A, "The Example Book", "", "₹499")),
                 "single", new JSONArray());
         assertTrue("book with one kind needs no question: " + ok, ok.contains("Price list ready (1)"));
-        assertFalse("book row has no extra variant text", wBook.formatShopAnswer("").contains("The Example Book ("));
+        assertFalse("book row has no extra variant text", wBook.formatShopAnswer("Prices.").contains("The Example Book ("));
 
         ShopPage.Result multi = readHtml(SHOP_A, multiPhonePage());
         SearchWatch wMulti = new SearchWatch("What is the price of Nova X10 5G on Shop A?", T0);
