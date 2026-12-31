@@ -396,4 +396,45 @@ public class CardLayoutTest {
                         && views.contains("protected void onLayout(")
                         && views.contains("private void updateMore("));
     }
+
+    @Test
+    public void ownAnswerRestoresChoicesWhenEmptyKeyboardClosesOrOnOneBackWithWordsTyped() throws Exception {
+        // 1. Keyboard closes with nothing typed (IME Back, keyboard hide arrow, or tap outside): choices back at once.
+        assertTrue("empty own-answer restores choices on keyboard close",
+                CardLayout.restoreChoicesOnKeyboardClose(true, false, true, true, false));
+        assertFalse("before keyboard finishes opening (false -> false), choices stay hidden",
+                CardLayout.restoreChoicesOnKeyboardClose(false, false, true, true, false));
+        assertFalse("while keyboard is still open (true -> true), choices stay hidden",
+                CardLayout.restoreChoicesOnKeyboardClose(true, true, true, true, false));
+
+        // 2. With words typed, keyboard close keeps words (does not discard/reset), and one Back brings choices back
+        //    without closing the bubble.
+        assertFalse("with words typed, keyboard close keeps words waiting",
+                CardLayout.restoreChoicesOnKeyboardClose(true, false, true, true, true));
+        assertEquals("one Back after keyboard closes brings choices back without collapsing",
+                CardLayout.BackAction.END_CHANGE,
+                CardLayout.backAction(false, false, true, true, true));
+
+        // 3. When Bubble handles Back directly while keyboard is open in question own-answer:
+        //    both empty and typed close keyboard and bring choices back at once without closing the bubble.
+        assertEquals(CardLayout.BackAction.HIDE_KEYBOARD_AND_END_CHANGE,
+                CardLayout.backAction(true, false, true, true, false));
+        assertEquals(CardLayout.BackAction.HIDE_KEYBOARD_AND_END_CHANGE,
+                CardLayout.backAction(true, false, true, true, true));
+
+        // 4. Approval card Change with words typed hides keyboard first so Send still sends the Change;
+        //    with nothing typed it exits Change at once; after choices are back, Back collapses the bubble.
+        assertEquals(CardLayout.BackAction.HIDE_KEYBOARD,
+                CardLayout.backAction(true, false, true, false, true));
+        assertEquals(CardLayout.BackAction.HIDE_KEYBOARD_AND_END_CHANGE,
+                CardLayout.backAction(true, false, true, false, false));
+        assertEquals(CardLayout.BackAction.COLLAPSE,
+                CardLayout.backAction(false, false, false, true, false));
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue("Bubble wires keyboard close restore and CardLayout.backAction",
+                bubble.contains("CardLayout.restoreChoicesOnKeyboardClose(")
+                        && bubble.contains("CardLayout.backAction(")
+                        && bubble.contains("syncKeyboardClosed();"));
+    }
 }

@@ -301,6 +301,7 @@ final class Bubble implements ChatHub.Listener {
     }
     private int imeTop;
     private boolean imeFloating;
+    private boolean keyboardWasVisible;
     private ConfirmCallback pendingConfirm;
     /** A card that waits its turn behind the one shown (another chat asked meanwhile). */
     private static final class Card {
@@ -1342,6 +1343,17 @@ final class Bubble implements ChatHub.Listener {
             root.setPaddingRelative(0, 0, 0, pad);
             followEnd();
         }
+        syncKeyboardClosed();
+    }
+
+    private void syncKeyboardClosed() {
+        boolean now = expanded && keyboardVisible();
+        if (CardLayout.restoreChoicesOnKeyboardClose(keyboardWasVisible, now, changing, asking, hasTypedText())) {
+            keyboardWasVisible = false;
+            endChange();
+            return;
+        }
+        keyboardWasVisible = now;
     }
 
     /** Maya's text field or window gained or lost focus: check the composer is above the keyboard. */
@@ -1657,6 +1669,7 @@ final class Bubble implements ChatHub.Listener {
         svc.marks().setPanelOpen(false);
         updateViewing();
         unregisterBack();
+        keyboardWasVisible = false;
         hideKeyboard();
         keyboardDue = 0;
         root.removeCallbacks(keyboardLate);
@@ -2103,10 +2116,25 @@ final class Bubble implements ChatHub.Listener {
 
     private void onBack() {
         root.removeCallbacks(outsideCollapse);
-        if (keyboardVisible()) hideKeyboard();
-        else if (messageMenu != null) closeMessageMenu(); // (as Back closes the chat screen's sheet)
-        else if (changing) endChange();
-        else ownerCollapse();
+        switch (CardLayout.backAction(keyboardVisible(), messageMenu != null, changing, asking, hasTypedText())) {
+            case HIDE_KEYBOARD_AND_END_CHANGE:
+                keyboardWasVisible = false;
+                hideKeyboard();
+                endChange();
+                break;
+            case HIDE_KEYBOARD:
+                hideKeyboard();
+                break;
+            case CLOSE_MENU:
+                closeMessageMenu();
+                break;
+            case END_CHANGE:
+                endChange();
+                break;
+            case COLLAPSE:
+                ownerCollapse();
+                break;
+        }
     }
 
     private void hideKeyboard() {
@@ -3858,7 +3886,7 @@ final class Bubble implements ChatHub.Listener {
     private void endChange() {
         changing = false;
         if (shownCard != null) shownCard.saved.clearChange();
-        if (cardOnly && composer != null) composer.setVisibility(View.GONE);
+        if (cardOnly && composer != null && !(asking && hasTypedText())) composer.setVisibility(View.GONE);
         paintHint();
         hideKeyboard();
         if (asking) {
@@ -3866,6 +3894,7 @@ final class Bubble implements ChatHub.Listener {
             confirmOwn.setVisibility(View.VISIBLE);
         }
         paintHeard();
+        if (cardShell != null) cardShell.toTop();
         confirmCard.requestLayout();
     }
 

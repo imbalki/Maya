@@ -71,6 +71,41 @@ final class CardLayout {
     }
 
     /**
+     * What Back does in the expanded bubble when a card's "Type my own answer" / "Change" mode may be active.
+     */
+    enum BackAction { HIDE_KEYBOARD_AND_END_CHANGE, HIDE_KEYBOARD, CLOSE_MENU, END_CHANGE, COLLAPSE }
+
+    /**
+     * Decides what Back does in the expanded bubble:
+     * - When keyboard is up and the user is in a question card's "Type my own answer" (choices hidden), Back closes
+     *   the keyboard and brings the choices back at once (keeping any typed words, never closing the bubble).
+     * - When keyboard is up on an approval card's Change with nothing typed, Back closes the keyboard and exits Change;
+     *   with words typed on an approval card, Back closes the keyboard first so Send still sends the Change.
+     * - When keyboard is already closed and Change / own-answer is still active, one Back brings the choices back
+     *   (keeping any typed words) without closing the bubble.
+     */
+    static BackAction backAction(boolean keyboardVisible, boolean menuOpen,
+                                 boolean changing, boolean asking, boolean hasTypedText) {
+        if (keyboardVisible) {
+            if (changing && (asking || !hasTypedText)) return BackAction.HIDE_KEYBOARD_AND_END_CHANGE;
+            return BackAction.HIDE_KEYBOARD;
+        }
+        if (menuOpen) return BackAction.CLOSE_MENU;
+        if (changing) return BackAction.END_CHANGE;
+        return BackAction.COLLAPSE;
+    }
+
+    /**
+     * When the keyboard transitions from visible to hidden (IME Back, keyboard hide button, or tapping outside),
+     * restore hidden choices at once whenever nothing is typed. With words typed, the words stay and one Back brings
+     * the choices back without closing the bubble.
+     */
+    static boolean restoreChoicesOnKeyboardClose(boolean wasKeyboardVisible, boolean nowKeyboardVisible,
+                                                 boolean changing, boolean asking, boolean hasTypedText) {
+        return wasKeyboardVisible && !nowKeyboardVisible && changing && asking && !hasTypedText;
+    }
+
+    /**
      * Whether a waiting card is shown in the floating panel right now: only when a card waits, no picker/chats list
      * is open, and the panel is showing the chat the card belongs to (or the card comes from outside Maya's chats).
      */
