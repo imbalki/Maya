@@ -247,7 +247,7 @@ final class OtpRules {
                 stemIdx = parts.length - 3;
             }
             String stem = parts[stemIdx];
-            if (letterCount(stem) >= 3 && !GENERIC_SEGMENTS.contains(stem)) {
+            if (letterCount(stem) >= 3 && (!GENERIC_SEGMENTS.contains(stem) || isRealGoogleHost(parts, stemIdx))) {
                 out.add(stem);
                 StringBuilder domain = new StringBuilder();
                 for (int i = stemIdx; i < parts.length; i++) {
@@ -259,6 +259,9 @@ final class OtpRules {
             return out;
         }
         // Native app: trusted appName and package segments only (never screen text or window title)
+        if ("com.google.android.gms".equalsIgnoreCase(target.pkg)) {
+            out.add("google");
+        }
         if (target.appName != null) {
             String full = target.appName.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
             if (letterCount(full) >= 3 && !GENERIC_SEGMENTS.contains(full)) out.add(full);
@@ -272,6 +275,20 @@ final class OtpRules {
             }
         }
         return out;
+    }
+
+    private static boolean isRealGoogleHost(String[] parts, int stemIdx) {
+        if (parts == null || stemIdx < 0 || stemIdx >= parts.length || !"google".equals(parts[stemIdx])) return false;
+        int rem = parts.length - 1 - stemIdx;
+        if (rem == 1) {
+            String tld = parts[parts.length - 1];
+            return "com".equals(tld) || (tld.length() == 2 && letterCount(tld) == 2);
+        }
+        if (rem == 2) {
+            String sld = parts[parts.length - 2], tld = parts[parts.length - 1];
+            return SECOND_LEVEL_TLDS.contains(sld) && tld.length() == 2 && letterCount(tld) == 2;
+        }
+        return false;
     }
 
     private static int letterCount(String s) {
@@ -373,10 +390,14 @@ final class OtpRules {
         boolean hasField() { return readable && !boxes.isEmpty(); }
         String destLabel() { return inBrowser ? site : (appName != null ? appName : pkg); }
 
-        String fieldSignature() {
-            StringBuilder b = new StringBuilder().append(windowId).append('|').append(split).append('|').append(boxes.size());
+        String boxesSignature() {
+            StringBuilder b = new StringBuilder().append(split).append('|').append(boxes.size());
             for (Box box : boxes) b.append('#').append(box.sig());
             return b.toString();
+        }
+
+        String fieldSignature() {
+            return windowId + "|" + boxesSignature();
         }
 
         boolean sameTarget(FillTarget other) {
@@ -435,7 +456,7 @@ final class OtpRules {
         if (explicit.size() == 1) return Collections.singletonList(explicit.get(0));
         if (explicit.size() > 1) {
             for (Box b : explicit) if (b.focused) return Collections.singletonList(b);
-            return Collections.singletonList(explicit.get(0));
+            return Collections.emptyList();
         }
         return Collections.emptyList();
     }
@@ -492,7 +513,7 @@ final class OtpRules {
                 if (b.maxLen != 1) allMaxOne = false;
             }
             boolean matchesLen = codeLength > 0 && row.size() == codeLength;
-            if (!matchesLen && !anyCodeLabel && !allMaxOne) continue;
+            if (!anyCodeLabel && !allMaxOne) continue;
             int score = (matchesLen ? 4 : 0) + (anyFocused ? 2 : 0) + (anyCodeLabel ? 2 : 0) + (allMaxOne ? 1 : 0);
             if (score > bestScore) {
                 bestScore = score;
@@ -567,22 +588,28 @@ final class OtpRules {
 
     static final class FilledState {
         final int displayId, windowId;
-        final String pkg, site, rawCode, compactCode;
+        final String pkg, site, rawCode, compactCode, boxesSig, runKey;
         final Set<String> boxKeys;
         final Pattern[] hidePatterns;
         final boolean split;
         final long filledAt;
 
         FilledState(String pkg, int windowId, String site, String rawCode, String typedCode, boolean split, long filledAt) {
-            this(0, windowId, pkg, site, Collections.<Box>emptyList(), rawCode, typedCode, split, filledAt);
+            this(0, windowId, pkg, site, Collections.<Box>emptyList(), rawCode, typedCode, split, filledAt, null, null);
         }
 
         FilledState(int displayId, int windowId, String pkg, String site, Collection<Box> boxes,
                     String rawCode, String typedCode, boolean split, long filledAt) {
+            this(displayId, windowId, pkg, site, boxes, rawCode, typedCode, split, filledAt, null, null);
+        }
+
+        FilledState(int displayId, int windowId, String pkg, String site, Collection<Box> boxes,
+                    String rawCode, String typedCode, boolean split, long filledAt, String boxesSig, String runKey) {
             this.displayId = displayId; this.windowId = windowId;
             this.pkg = clean(pkg); this.site = clean(site);
             this.rawCode = rawCode == null ? "" : rawCode.trim();
             this.compactCode = typedCode == null ? "" : typedCode.trim();
+            this.boxesSig = clean(boxesSig); this.runKey = clean(runKey);
             this.split = split; this.filledAt = filledAt;
             Set<String> keys = new HashSet<>();
             if (boxes != null) for (Box b : boxes) if (b != null) {
@@ -597,17 +624,36 @@ final class OtpRules {
         }
 
         private FilledState(int displayId, int windowId, String pkg, String site, String rawCode, String compactCode,
-                            Set<String> boxKeys, Pattern[] hidePatterns, boolean split, long filledAt) {
+                            String boxesSig, String runKey, Set<String> boxKeys, Pattern[] hidePatterns, boolean split, long filledAt) {
             this.displayId = displayId; this.windowId = windowId;
             this.pkg = pkg; this.site = site;
             this.rawCode = rawCode; this.compactCode = compactCode;
+            this.boxesSig = boxesSig; this.runKey = runKey;
             this.boxKeys = boxKeys; this.hidePatterns = hidePatterns;
             this.split = split; this.filledAt = filledAt;
         }
 
         FilledState withDisplayAndWindow(int newDisplayId, int newWindowId) {
             return (displayId == newDisplayId && windowId == newWindowId) ? this
-                    : new FilledState(newDisplayId, newWindowId, pkg, site, rawCode, compactCode, boxKeys, hidePatterns, split, filledAt);
+                    : new FilledState(newDisplayId, newWindowId, pkg, site, rawCode, compactCode, boxesSig, runKey, boxKeys, hidePatterns, split, filledAt);
+        }
+
+        boolean sameFilledTarget(String curRunKey, int curDisplay, FillTarget target, String typedCode, long nowMs) {
+            if (!active(nowMs) || target == null || !target.hasField() || isBlank(typedCode)) return false;
+            if (!compactCode.equals(typedCode.trim())) return false;
+            if (!eq(clean(curRunKey), runKey)) return false;
+            if (displayId != curDisplay || !eq(pkg, target.pkg)) return false;
+            if (target.inBrowser) {
+                if (site == null || target.site == null || !site.equalsIgnoreCase(target.site)) return false;
+            } else if (site != null) {
+                return false;
+            }
+            if (windowId >= 0 && target.windowId >= 0 && windowId != target.windowId) return false;
+            if (split != target.split) return false;
+            if (boxesSig != null) return boxesSig.equals(target.boxesSignature());
+            if (boxKeys.isEmpty()) return false;
+            for (Box b : target.boxes) if (!matchesBox(b)) return false;
+            return true;
         }
 
         boolean active(long nowMs) {

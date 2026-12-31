@@ -443,10 +443,18 @@ final class Work {
         return brief(why, 320);
     }
 
+    static String safeTouchedLabel(String label) {
+        if (label == null || label.trim().isEmpty()) return null;
+        String scrubbed = OtpCopy.redactFilled(label);
+        if (!scrubbed.equals(label)) return null;
+        return SignInGuard.safeProgressLabel(scrubbed);
+    }
+
     /** What was touched on the screen, by its text (Tools knows it; the agent gave a number). */
     void touched(String label) {
-        if (label.isEmpty() || !"tap".equals(tool)) return;
-        past = str(R.string.work_tapped, brief(label));
+        String safe = safeTouchedLabel(label);
+        if (safe == null || !"tap".equals(tool)) return;
+        past = str(R.string.work_tapped, brief(safe));
         version++;
     }
 

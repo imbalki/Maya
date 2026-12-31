@@ -180,7 +180,17 @@ final class SignInGuard {
         }
     }
 
+    private static final class ThrowawayGrant {
+        final long grantedAt;
+        final String site, address;
+
+        ThrowawayGrant(long grantedAt, String site, String address) {
+            this.grantedAt = grantedAt; this.site = site; this.address = address;
+        }
+    }
+
     private static final Map<String, Flow> FLOWS = new ConcurrentHashMap<>();
+    private static final Map<String, ThrowawayGrant> THROWAWAY_GRANTS = new ConcurrentHashMap<>();
     private static final Map<String, String> USER_TYPED_PW = new ConcurrentHashMap<>();
     private static final Map<String, String> LAST_PHONE_PW = new ConcurrentHashMap<>();
 
@@ -304,7 +314,7 @@ final class SignInGuard {
                     + "complete\\s+your\\s+(?:registration|sign\\s*-?\\s*up)|set\\s+up\\s+your\\s+new\\s+account|"
                     + "by\\s+continuing,?\\s+you\\s+agree\\s+to\\s+create|(?:sign\\s*-?\\s*up|register|join)\\s+with\\s+(?:google|apple|microsoft|facebook))");
     private static final Pattern OAUTH_HOST = Pattern.compile(
-            "(?i)^(?:accounts\\.google\\.com|oauth\\.|login\\.microsoftonline\\.com|login\\.live\\.com|appleid\\.apple\\.com|idmsa\\.apple\\.com)");
+            "(?i)^(?:accounts\\.google\\.(?:com|(?:(?:com?|ac)\\.)?[a-z]{2})$|oauth\\.|login\\.microsoftonline\\.com$|login\\.live\\.com$|appleid\\.apple\\.com$|idmsa\\.apple\\.com$)");
     private static final Pattern SITE_CLAIMED = Pattern.compile(
             "(?i)(?:\\b([A-Za-z0-9][A-Za-z0-9.&' _-]{1,40}?)\\s+wants\\s+(?:additional\\s+)?access\\s+to\\s+your\\b"
                     + "|\\bthis\\s+will\\s+allow\\s+([A-Za-z0-9][A-Za-z0-9.&' _-]{1,40}?)\\s+to\\s*:"
@@ -338,8 +348,13 @@ final class SignInGuard {
 
     // ------------------------------------------------------------------ pure-Java helpers
 
+    /** Matches full or clipped email addresses (e.g. "sam.taylor@example.c…", "sam.taylor@") without matching "@handle". */
+    private static final Pattern EMAIL_LIKE = Pattern.compile("[^\\s@]+@\\S*");
+
     static String safeProgressLabel(String label) {
-        return label == null || label.trim().isEmpty() || AccountGuard.extractEmail(label) != null ? null : label;
+        if (label == null || label.trim().isEmpty()) return null;
+        if (AccountGuard.extractEmail(label) != null || EMAIL_LIKE.matcher(label).find()) return null;
+        return label;
     }
 
     static String cardForAi(String card) {
@@ -647,7 +662,7 @@ final class SignInGuard {
         } else {
             consentTap = consent && (rowEmail == null || CONSENT_APPROVE_BTN.matcher(p.controlLabel).find())
                     && (authSurface || CONSENT_APPROVE_BTN.matcher(p.controlLabel).find());
-            pickerRowTap = picker && !consentTap
+            pickerRowTap = picker && !consentTap && !p.targetIsTextBox
                     && (rowEmail != null || authSurface || CONSENT_APPROVE_BTN.matcher(p.controlLabel).find());
             boolean screen2NewAcct = flow != null && newAcct && CONSENT_APPROVE_BTN.matcher(p.controlLabel).find();
             loginFormSubmit = !federated && !pickerRowTap && !consentTap && !p.targetIsTextBox
@@ -717,6 +732,12 @@ final class SignInGuard {
             forgetFlow(runKey);
             String addr = tappedAcct != null ? tappedAcct
                     : (!accounts.isEmpty() ? accounts.get(0) : AccountGuard.extractEmail(p.rowOrFieldText));
+            if (addr != null && !ci.unreadable && ci.extraPerms.isEmpty() && mismatch == null
+                    && hasThrowawayGrant(runKey, display, addr, nowMs)) {
+                return new Analysis(Decision.ALLOW_GRANTED, display, realKey, originDisplay, mismatch,
+                        Collections.singletonList(addr), addr,
+                        ci.extraPerms, false, newAcct, pickerRowTap, consentTap, federated, null);
+            }
             return new Analysis(Decision.ASK_THROWAWAY, display, realKey, originDisplay, mismatch,
                     addr == null ? Collections.emptyList() : Collections.singletonList(addr), addr,
                     ci.extraPerms, ci.unreadable, newAcct, pickerRowTap, consentTap, federated, null);
@@ -831,9 +852,10 @@ final class SignInGuard {
     static void afterPress(String runKey, String pkg, String url, List<String> screenTexts, long nowMs) {
         Flow f = activeFlow(runKey, nowMs);
         if (f == null || f.stage == Stage.BEFORE_PICKER) return;
+        boolean auth = isAuthSurface(pkg, url);
         boolean consent = isConsentScreen(screenTexts);
-        if ((f.stage == Stage.AFTER_START && !isAuthSurface(pkg, url) && !isAccountPicker(pkg, url, screenTexts) && !consent)
-                || (f.stage == Stage.AFTER_PICKER && !consent)) {
+        if ((f.stage == Stage.AFTER_START && !auth && !isAccountPicker(pkg, url, screenTexts) && !consent)
+                || (f.stage == Stage.AFTER_PICKER && !auth && !consent)) {
             FLOWS.remove(runKey);
         }
     }
@@ -904,18 +926,48 @@ final class SignInGuard {
         }
     }
 
+    static void recordThrowawayGrant(String runKey, String site, String address, long nowMs) {
+        if (runKey == null || runKey.isEmpty() || site == null || address == null) return;
+        String s = siteKey(site), a = normAcct(address);
+        if (s.isEmpty() || "this site".equals(s) || "?".equals(s) || a == null || !AccountGuard.isThrowawayMail(a)) return;
+        THROWAWAY_GRANTS.put(runKey, new ThrowawayGrant(nowMs, s, a));
+    }
+
+    static boolean hasThrowawayGrant(String runKey, String site, String address, long nowMs) {
+        if (runKey == null || runKey.isEmpty() || site == null || address == null) return false;
+        ThrowawayGrant g = THROWAWAY_GRANTS.get(runKey);
+        if (g == null) return false;
+        if (nowMs - g.grantedAt < 0 || nowMs - g.grantedAt >= GRANT_MS) {
+            THROWAWAY_GRANTS.remove(runKey, g);
+            return false;
+        }
+        String a = normAcct(address);
+        return a != null && g.address.equalsIgnoreCase(a) && sameSite(g.site, site);
+    }
+
+    static boolean consumeThrowawayGrant(String runKey, String site, String address, long nowMs) {
+        if (!hasThrowawayGrant(runKey, site, address, nowMs)) return false;
+        ThrowawayGrant g = THROWAWAY_GRANTS.get(runKey);
+        return g != null && THROWAWAY_GRANTS.remove(runKey, g);
+    }
+
     static void forgetRun(String runKey) {
         if (runKey != null && !runKey.isEmpty()) {
             FLOWS.remove(runKey);
+            THROWAWAY_GRANTS.remove(runKey);
             USER_TYPED_PW.remove(runKey);
             LAST_PHONE_PW.remove(runKey);
         }
     }
 
-    static void screenTaken() { FLOWS.clear(); }
+    static void screenTaken() {
+        FLOWS.clear();
+        THROWAWAY_GRANTS.clear();
+    }
 
     static void clearForTests() {
         FLOWS.clear();
+        THROWAWAY_GRANTS.clear();
         USER_TYPED_PW.clear();
         LAST_PHONE_PW.clear();
     }
@@ -1012,8 +1064,9 @@ final class SignInGuard {
             if (phoneSettle) Guard.log("signin_" + a.decision.name().toLowerCase(Locale.ROOT), "block");
             return a.blockReason;
         }
-        if (a.decision == Decision.ALLOW_GRANTED && consumeFlowStep(runKey, a.realKey, a.accountPicker, a.consentScreen,
-                a.tappedAccount, a.accounts, a.extraPerms, a.unreadableConsent, a.newAccount, nowMs)) {
+        if (a.decision == Decision.ALLOW_GRANTED && (consumeFlowStep(runKey, a.realKey, a.accountPicker, a.consentScreen,
+                a.tappedAccount, a.accounts, a.extraPerms, a.unreadableConsent, a.newAccount, nowMs)
+                || consumeThrowawayGrant(runKey, a.site, a.tappedAccount, nowMs))) {
             if (phoneSettle) Guard.log("signin_grant", "go");
             return "";
         }
@@ -1238,7 +1291,7 @@ final class SignInGuard {
         if (w != null) afterPress(runKey, w.pkg, w.url, w.texts);
     }
 
-    static String guardThrowawayType(MayaService svc, String site, String typedText, boolean ruleRun,
+    static String guardThrowawayType(MayaService svc, String runKey, String site, String typedText, boolean ruleRun,
                                      Consumer<String> approvedCardOut) throws InterruptedException {
         if (!AccountGuard.isThrowawayMail(typedText)) return null;
         if (unattendedRun(svc, McpServer.CALLER_CHAT.get(), ruleRun)) return WAIT_FOR_USER_MSG;
@@ -1251,6 +1304,7 @@ final class SignInGuard {
         if (!answer.startsWith("APPROVED")) {
             return "BLOCKED by Maya's safety rule: the user did not approve using a throwaway email on " + where + ".";
         }
+        recordThrowawayGrant(runKey, where, addr, System.currentTimeMillis());
         if (approvedCardOut != null) approvedCardOut.accept(cardForAi(card));
         return "";
     }

@@ -818,7 +818,11 @@ final class Guard {
     }
 
     private static String shortLabel(AccessibilityNodeInfo n) {
-        for (CharSequence cs : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+        if (n == null || n.isPassword()) return null;
+        CharSequence[] srcs = n.isEditable()
+                ? new CharSequence[]{n.isShowingHintText() ? n.getText() : n.getHintText(), n.getContentDescription()}
+                : new CharSequence[]{n.getText(), n.getContentDescription()};
+        for (CharSequence cs : srcs) {
             if (cs == null) continue;
             String s = cs.toString().trim().replaceAll("\\s+", " ");
             if (s.isEmpty()) continue;

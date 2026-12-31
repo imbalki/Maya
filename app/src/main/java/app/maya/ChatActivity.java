@@ -49,57 +49,132 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
      * at once when a chat screen pauses (not at every key or every dictated word).
      */
     static final class Kept {
+        interface Store {
+            java.util.Map<String, String> loadAll();
+            void remove(String id);
+            void write(java.util.Map<String, String> batch);
+            void scheduleFlush(Runnable flush);
+            void cancelFlush(Runnable flush);
+        }
+
+        private final Store store;
         private final java.util.HashMap<String, String> map = new java.util.HashMap<>();
         private final java.util.HashSet<String> dirty = new java.util.HashSet<>();
-        private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        private final java.util.HashSet<String> removed = new java.util.HashSet<>();
         private final Runnable write = this::flush;
-        private boolean loaded;
+        private volatile boolean loaded;
 
-        private android.content.SharedPreferences sp() {
-            android.content.SharedPreferences p = Prefs.drafts(MayaApp.context());
-            if (!loaded) {
-                loaded = true;
-                for (java.util.Map.Entry<String, ?> e : p.getAll().entrySet()) {
-                    if (e.getValue() instanceof String && !map.containsKey(e.getKey())) map.put(e.getKey(), (String) e.getValue());
+        Kept() {
+            this(defaultStore());
+        }
+
+        Kept(Store store) {
+            this.store = store;
+        }
+
+        private static Store defaultStore() {
+            final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+            return new Store() {
+                @Override
+                public java.util.Map<String, String> loadAll() {
+                    java.util.HashMap<String, String> out = new java.util.HashMap<>();
+                    android.content.SharedPreferences p = Prefs.drafts(MayaApp.context());
+                    for (java.util.Map.Entry<String, ?> e : p.getAll().entrySet()) {
+                        if (e.getValue() instanceof String) out.put(e.getKey(), (String) e.getValue());
+                    }
+                    return out;
+                }
+
+                @Override
+                public void remove(String id) {
+                    android.content.SharedPreferences p = Prefs.drafts(MayaApp.context());
+                    if (p.contains(id)) p.edit().remove(id).apply();
+                }
+
+                @Override
+                public void write(java.util.Map<String, String> batch) {
+                    android.content.SharedPreferences.Editor e = Prefs.drafts(MayaApp.context()).edit();
+                    ChatHub hub = ChatHub.get(MayaApp.context());
+                    for (java.util.Map.Entry<String, String> it : batch.entrySet()) {
+                        Sessions.Session s = hub.sessions.find(it.getKey());
+                        String t = it.getValue();
+                        if (t == null || s == null || s.incognito) e.remove(it.getKey());
+                        else e.putString(it.getKey(), t);
+                    }
+                    e.apply();
+                }
+
+                @Override
+                public void scheduleFlush(Runnable flush) {
+                    main.removeCallbacks(flush);
+                    main.postDelayed(flush, 1000);
+                }
+
+                @Override
+                public void cancelFlush(Runnable flush) {
+                    main.removeCallbacks(flush);
+                }
+            };
+        }
+
+        /** Reads drafts from storage outside the lock so no lock is held during a disk read. */
+        private void load() {
+            if (loaded) return;
+            java.util.Map<String, String> disk = store.loadAll();
+            synchronized (this) {
+                if (!loaded) {
+                    if (disk != null) {
+                        for (java.util.Map.Entry<String, String> e : disk.entrySet()) {
+                            if (e.getValue() != null && !map.containsKey(e.getKey()) && !removed.contains(e.getKey())) {
+                                map.put(e.getKey(), e.getValue());
+                            }
+                        }
+                    }
+                    removed.clear();
+                    loaded = true;
                 }
             }
-            return p;
         }
 
         String get(String id) {
-            sp();
-            return map.get(id);
+            synchronized (this) {
+                if (loaded || map.containsKey(id) || removed.contains(id)) return map.get(id);
+            }
+            load();
+            synchronized (this) {
+                return map.get(id);
+            }
         }
 
         void put(String id, String text) {
-            sp();
-            if (text.equals(map.put(id, text))) return;
-            dirty.add(id);
-            main.removeCallbacks(write);
-            main.postDelayed(write, 1000);
+            synchronized (this) {
+                removed.remove(id);
+                if (text.equals(map.put(id, text))) return;
+                dirty.add(id);
+            }
+            store.scheduleFlush(write);
         }
 
         void remove(String id) {
-            android.content.SharedPreferences p = sp();
-            map.remove(id);
-            dirty.remove(id);
-            if (p.contains(id)) p.edit().remove(id).apply();
+            synchronized (this) {
+                if (!loaded) removed.add(id);
+                map.remove(id);
+                dirty.remove(id);
+            }
+            store.remove(id);
         }
 
         /** The changed drafts to disk (an incognito chat's never: it is taken off instead). */
         void flush() {
-            main.removeCallbacks(write);
-            if (dirty.isEmpty()) return;
-            android.content.SharedPreferences.Editor e = sp().edit();
-            ChatHub hub = ChatHub.get(MayaApp.context());
-            for (String id : dirty) {
-                Sessions.Session s = hub.sessions.find(id);
-                String t = map.get(id);
-                if (t == null || s == null || s.incognito) e.remove(id);
-                else e.putString(id, t);
+            store.cancelFlush(write);
+            java.util.HashMap<String, String> batch;
+            synchronized (this) {
+                if (dirty.isEmpty()) return;
+                batch = new java.util.HashMap<>(dirty.size());
+                for (String id : dirty) batch.put(id, map.get(id));
+                dirty.clear();
             }
-            dirty.clear();
-            e.apply();
+            store.write(batch);
         }
 
         /**
@@ -107,11 +182,22 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
          * kept in memory only is saved again. Its team's members and helpers changed with it: every draft is looked at.
          */
         void resave() {
-            android.content.SharedPreferences p = sp();
+            load();
+            java.util.Set<String> keys;
+            synchronized (this) {
+                keys = new java.util.HashSet<>(map.keySet());
+            }
+            android.content.SharedPreferences p = Prefs.drafts(MayaApp.context());
             ChatHub hub = ChatHub.get(MayaApp.context());
-            for (String id : map.keySet()) {
+            java.util.HashSet<String> changed = new java.util.HashSet<>();
+            for (String id : keys) {
                 Sessions.Session s = hub.sessions.find(id);
-                if (s != null && s.incognito == p.contains(id)) dirty.add(id);
+                if (s != null && s.incognito == p.contains(id)) changed.add(id);
+            }
+            if (!changed.isEmpty()) {
+                synchronized (this) {
+                    dirty.addAll(changed);
+                }
             }
             flush();
         }
@@ -123,14 +209,18 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
 
         java.util.Set<String> keySet() {
-            sp();
-            return map.keySet();
+            load();
+            synchronized (this) {
+                return new java.util.HashSet<>(map.keySet());
+            }
         }
 
         /** A copy of every kept draft's words, read from disk once and memory after that. */
         java.util.Map<String, String> snapshot() {
-            sp();
-            return new java.util.HashMap<>(map);
+            load();
+            synchronized (this) {
+                return new java.util.HashMap<>(map);
+            }
         }
     }
 
@@ -145,15 +235,19 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
     }
 
-    /**
-     * Every chat's kept draft, read once for a drawing: text from the kept store (disk once), and attached files
-     * from the kept trays of this run. Main thread.
-     */
-    static java.util.Map<String, Draft> keptDrafts() {
+    /** Every chat's kept draft text, loaded from storage once and memory after that. Safe off the main thread. */
+    static java.util.Map<String, String> keptDraftTexts() {
+        return KEPT.snapshot();
+    }
+
+    /** Combines already-loaded draft texts with the in-memory attachment trays of this run. Main thread. */
+    static java.util.Map<String, Draft> keptDrafts(java.util.Map<String, String> texts) {
         java.util.Map<String, Draft> out = new java.util.HashMap<>();
-        for (java.util.Map.Entry<String, String> e : KEPT.snapshot().entrySet()) {
-            if (e.getValue() == null) continue;
-            out.put(e.getKey(), new Draft(e.getValue(), 0));
+        if (texts != null) {
+            for (java.util.Map.Entry<String, String> e : texts.entrySet()) {
+                if (e.getValue() == null) continue;
+                out.put(e.getKey(), new Draft(e.getValue(), 0));
+            }
         }
         for (java.util.Map.Entry<String, java.util.List<String>> e : PENDING_FILES.entrySet()) {
             java.util.List<String> l = e.getValue();
@@ -170,6 +264,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             out.put(e.getKey(), new Draft(old == null ? "" : old.text, (old == null ? 0 : old.files) + n));
         }
         return out;
+    }
+
+    /**
+     * Every chat's kept draft, read once for a drawing: text from the kept store (disk once), and attached files
+     * from the kept trays of this run. Main thread.
+     */
+    static java.util.Map<String, Draft> keptDrafts() {
+        return keptDrafts(keptDraftTexts());
     }
     /** Each chat's mic, so a paused recording outlives its screen. */
     private static final java.util.HashMap<String, ManualMic> MICS = new java.util.HashMap<>();

@@ -3047,9 +3047,13 @@ final class Tools {
     }
 
     /** The text of what was tapped (its own, its button's or one inside it), "" without; never what a field holds. */
-    private static String touched(AccessibilityNodeInfo n) {
+    static String touched(AccessibilityNodeInfo n) {
         if (n == null) return "";
-        if (n.isPassword() || n.isEditable()) return n.getHintText() == null ? "" : n.getHintText().toString();
+        if (n.isPassword() || takesText(n)) {
+            CharSequence hint = n.getHintText();
+            String safe = safeProgressTapLabel(n, hint == null ? null : hint.toString());
+            return safe == null ? "" : safe;
+        }
         String text = ownText(n);
         for (AccessibilityNodeInfo p = n.getParent(); text == null && p != null && !n.isClickable(); p = p.getParent()) {
             if (p.isClickable()) {
@@ -3061,7 +3065,8 @@ final class Tools {
             AccessibilityNodeInfo in = textBelow(n, 0);
             text = in == null ? null : ownText(in);
         }
-        return text == null ? "" : text;
+        String safe = safeProgressTapLabel(n, text);
+        return safe == null ? "" : safe;
     }
 
     /**
@@ -3122,7 +3127,7 @@ final class Tools {
         boolean edit = takesText(n);
         for (CharSequence raw : edit ? new CharSequence[]{n.getHintText(), n.getContentDescription()}
                 : new CharSequence[]{n.getText(), n.getContentDescription()}) {
-            CharSequence c = readNode(n, raw, false);
+            CharSequence c = readNode(n, raw, edit);
             if (empty(c)) continue;
             String t = c.toString().trim();
             if (!t.isEmpty() && t.length() <= 80 && t.indexOf('\n') < 0) return t;
@@ -3612,11 +3617,20 @@ final class Tools {
         return p;
     }
 
+    /** Bubble/history tap label: hides filled OTP digits (incl. split/masked children) and full or clipped emails. */
+    static String safeProgressTapLabel(AccessibilityNodeInfo n, String raw) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        CharSequence scrubbed = n != null ? readNode(n, raw, true) : OtpCopy.redactFilled(raw);
+        if (empty(scrubbed)) return null;
+        String s = scrubbed.toString();
+        if (!s.equals(raw)) return null;
+        return SignInGuard.safeProgressLabel(s);
+    }
+
     /** The bubble's line and the step's own note of what is about to be tapped. */
     private void tapping(AccessibilityNodeInfo n) {
         if (n != null) used(n.getPackageName());
-        CharSequence label = readNode(n, Guard.buttonLabel(n), takesText(n));
-        String show = SignInGuard.safeProgressLabel(label == null ? null : label.toString());
+        String show = safeProgressTapLabel(n, Guard.buttonLabel(n));
         svc.showActivity(empty(show) ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, show), pictureKey());
         REC_NODE.set(n);
@@ -5731,7 +5745,7 @@ final class Tools {
             if (scriptBlock != null && !scriptBlock.isEmpty()) return scriptBlock;
         }
         if (!a.optBoolean("submit") && AccountGuard.isThrowawayMail(text)) {
-            String tw = SignInGuard.guardThrowawayType(svc, frontName(), text, ruleRun(), APPROVED_CARD::set);
+            String tw = SignInGuard.guardThrowawayType(svc, accountRunKey(), throwawaySite(target), text, ruleRun(), APPROVED_CARD::set);
             if (tw != null && !tw.isEmpty()) return tw;
         }
         REC_NODE.set(target);
@@ -7399,6 +7413,9 @@ final class Tools {
         }
     }
 
+    private static final java.util.concurrent.ExecutorService SHOT_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private JSONObject screenshotOnce(boolean show, boolean keep) throws Exception {
         svc.setBubblePassThrough(true);
         Thread.sleep(150);
@@ -7409,7 +7426,7 @@ final class Tools {
         final KeepSnap beforeSnap = captureKeepSnap();
         try {
             HandBack.look();
-            svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
+            svc.takeScreenshot(Display.DEFAULT_DISPLAY, SHOT_EXECUTOR, new AccessibilityService.TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {
                     try {
@@ -7823,9 +7840,21 @@ final class Tools {
             @Override public OtpRules.FillTarget readTarget(int codeLen) { return readOtpTarget(codeLen).target; }
             @Override public boolean isMoneyApp(String pkg) { return Guard.moneyApp(svc, pkg) || Guard.buyingUnread(svc, pkg); }
             @Override public boolean isMessagingApp(String pkg) { return Guard.messages(svc, pkg) || SendRules.mailApp(pkg); }
+            @Override public int displayId() { return display(); }
             @Override public String fillDirect(OtpRules.FillTarget before, String rawCode, String toType, String sender, String body)
                     throws InterruptedException { return fillOtpDirect(before, rawCode, toType, sender, body); }
         };
+    }
+
+    private String throwawaySite(AccessibilityNodeInfo target) {
+        String pkg = target == null ? null : str(target.getPackageName());
+        if (pkg != null && Guard.browser(svc, pkg)) {
+            AccessibilityNodeInfo top = target;
+            for (int i = 0; i < 60 && top.getParent() != null; i++) top = top.getParent();
+            String host = OtpRules.siteHost(urlBarInRoot(top, pkg));
+            if (host != null && !host.isEmpty()) return host;
+        }
+        return frontName();
     }
 
     private static boolean takesText(AccessibilityNodeInfo n) {
@@ -8093,7 +8122,8 @@ final class Tools {
 
         int disp = display();
         OtpCopy.rememberFilled(disp, live.target.windowId, live.target.pkg, live.target.site, live.target.boxes,
-                rawCode, toType, live.target.split, System.currentTimeMillis());
+                rawCode, toType, live.target.split, System.currentTimeMillis(),
+                live.target.boxesSignature(), McpServer.CALLER_RUN.get());
         for (int i = 0; i < live.nodes.size(); i++) {
             if (stoppedNow() != null || Triggers.locked(svc) || (!background() && svc.paused())) return OtpRules.SCREEN_CHANGED;
             AccessibilityNodeInfo box = live.nodes.get(i);

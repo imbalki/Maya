@@ -298,7 +298,7 @@ final class BrowserTools {
             if (blocked != null) return blocked;
             approved = true;
         }
-        String showLabel = SignInGuard.safeProgressLabel(label);
+        String showLabel = safeEchoLabel(label);
         step(key, showLabel == null ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, showLabel));
         Browser.eval(key, "__maya.armClick(" + ref + ")");
@@ -337,8 +337,15 @@ final class BrowserTools {
             }
         } catch (Exception ignored) {
         }
-        return after(key, "Tapped [" + ref + "]" + (label.isEmpty() ? "" : " “" + label + "”") + "." + again, before)
+        return after(key, "Tapped [" + ref + "]" + (showLabel == null ? "" : " “" + showLabel + "”") + "." + again, before)
                 + (dialog == null ? "" : "\n" + dialog);
+    }
+
+    static String safeEchoLabel(String label) {
+        String s = SignInGuard.safeProgressLabel(label);
+        if (s == null) return null;
+        String scrubbed = OtpCopy.redactFilled(s);
+        return scrubbed.equals(s) ? s : null;
     }
 
     /** No click event reached the item armed with armClick, and the tab is still on the same page. */
@@ -408,7 +415,9 @@ final class BrowserTools {
             return "Picked “" + c.optString("chosen") + "” in [" + ref + "].";
         }
         if (f.optBoolean("notField")) {
-            return "[" + ref + "] is a " + f.optString("role") + " “" + f.optString("label") + "”, not a text field. Use browser_click for it.";
+            String echo = safeEchoLabel(f.optString("label"));
+            return "[" + ref + "] is a " + f.optString("role") + (echo == null ? "" : " “" + echo + "”")
+                    + ", not a text field. Use browser_click for it.";
         }
         if (f.has("sensitive")) {
             return "BLOCKED: [" + ref + "] is a " + f.optString("sensitive") + " field. Agents never type passwords, one-time "
@@ -419,14 +428,15 @@ final class BrowserTools {
         String leave = OtpCopy.refuseText(text);
         if (leave != null) return leave;
         if (!submit && AccountGuard.isThrowawayMail(text)) {
-            String tw = SignInGuard.guardThrowawayType(svc, cleanSite(host(key)), text,
+            String tw = SignInGuard.guardThrowawayType(svc, browserRunKey(), cleanSite(host(key)), text,
                     Triggers.ruleRun(McpServer.CALLER_CHAT.get()), APPROVED_CARD::set);
             if (tw != null && !tw.isEmpty()) return tw;
         }
         if (!text.isEmpty()) Browser.insertText(key, text);
         else if (!append) Browser.key(key, "Backspace"); // empties the selected text
+        String fieldEcho = safeEchoLabel(f.optString("label"));
         String result = (text.isEmpty() ? "Emptied" : "Typed " + text.length() + " characters into") + " [" + ref + "]"
-                + (f.optString("label").isEmpty() ? "" : " “" + f.optString("label") + "”") + ".";
+                + (fieldEcho == null ? "" : " “" + fieldEcho + "”") + ".";
         if (!submit) return result;
         // Enter on a login page or a form with a password / autofilled password goes through the single SignInGuard gate
         String[] before = Browser.page(key);

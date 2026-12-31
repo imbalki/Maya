@@ -49,6 +49,7 @@ final class OtpCopy {
     static final String REFUSE_CLIP = LEAVE_IT;
     static final String NOT_COPIED = "Not copied.";
     static final String NOT_FILLED = "Not filled in.";
+    static final String ALREADY_FILLED = "That code is already filled in here. Maya did not press Verify or Continue.";
     static final String COPIED = "Copied to the clipboard. It clears in a minute. Do not type the code; the user pastes it.";
 
     /**
@@ -102,6 +103,8 @@ final class OtpCopy {
 
         boolean isMessagingApp(String pkg);
 
+        default int displayId() { return 0; }
+
         /** Re-checks target right before typing, then types directly without pressing Verify/Continue. */
         String fillDirect(OtpRules.FillTarget before, String rawCode, String toType, String sender, String body)
                 throws InterruptedException;
@@ -150,7 +153,7 @@ final class OtpCopy {
         }
         boolean wantsFill = OtpRules.asksToFill(ownOut[0]) && a.optBoolean("fill", true);
         if (wantsFill && driver != null) {
-            return fillOrCopy(svc, driver, chosen);
+            return fillOrCopy(svc, driver, chosen, McpServer.CALLER_RUN.get());
         }
         return copyAfterCard(svc, chosen, null);
     }
@@ -398,11 +401,26 @@ final class OtpCopy {
 
     static void rememberFilled(int displayId, int windowId, String pkg, String site, List<OtpRules.Box> boxes,
                                String rawCode, String typedCode, boolean split, long nowMs) {
+        rememberFilled(displayId, windowId, pkg, site, boxes, rawCode, typedCode, split, nowMs, null, null);
+    }
+
+    static void rememberFilled(int displayId, int windowId, String pkg, String site, List<OtpRules.Box> boxes,
+                               String rawCode, String typedCode, boolean split, long nowMs,
+                               String boxesSig, String runKey) {
         pruneFills(nowMs);
         activeFills.put(fillKey(displayId, windowId),
-                new OtpRules.FilledState(displayId, windowId, pkg, site, boxes, rawCode, typedCode, split, nowMs));
+                new OtpRules.FilledState(displayId, windowId, pkg, site, boxes, rawCode, typedCode, split, nowMs, boxesSig, runKey));
         rememberRecentCode(rawCode, nowMs);
         rememberRecentCode(typedCode, nowMs);
+    }
+
+    static boolean alreadyFilled(String runKey, int displayId, OtpRules.FillTarget target, String typedCode, long nowMs) {
+        if (activeFills.isEmpty() || target == null || !target.hasField()) return false;
+        pruneFills(nowMs);
+        for (OtpRules.FilledState s : activeFills.values()) {
+            if (s.sameFilledTarget(runKey, displayId, target, typedCode, nowMs)) return true;
+        }
+        return false;
     }
 
     static void forgetFilled() { activeFills.clear(); }
@@ -744,7 +762,7 @@ final class OtpCopy {
         return null;
     }
 
-    private static String fillOrCopy(MayaService svc, FillDriver driver, Hit hit) throws Exception {
+    static String fillOrCopy(MayaService svc, FillDriver driver, Hit hit, String runKey) throws Exception {
         String compact = hit.code == null ? "" : hit.code.replaceAll("[ -]", "");
         OtpRules.FillTarget target = driver.readTarget(compact.length());
         boolean money = target != null && target.pkg != null && driver.isMoneyApp(target.pkg);
@@ -754,6 +772,7 @@ final class OtpCopy {
         if (target == null || !target.hasField()) return copyWithReason(svc, hit, OtpRules.REASON_NO_FIELD);
         String toType = OtpRules.codeCharsForBoxes(hit.code, target.boxes.size(), target.split, target.screenText);
         if (toType == null) return copyWithReason(svc, hit, OtpRules.REASON_BOX_MISMATCH);
+        if (alreadyFilled(runKey, driver.displayId(), target, toType, System.currentTimeMillis())) return ALREADY_FILLED;
         String card = OtpRules.fillCardText(svc.getString(R.string.card_otp_fill), hit.service, target.destLabel());
         String yes = svc.getString(R.string.card_just_this_time);
         MayaCards.next(MayaCards.Action.QUESTION);

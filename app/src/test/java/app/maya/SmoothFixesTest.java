@@ -135,8 +135,9 @@ public class SmoothFixesTest {
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
         String bg = bubble.substring(bubble.indexOf("private void checkBackground(boolean now)"),
                 bubble.indexOf("private void paintBackgroundChip()"));
-        assertTrue("background thread loads kept drafts", bg.contains("ChatActivity.keptDrafts()"));
-        assertTrue("drafts load before main-thread delivery", bg.indexOf("ChatActivity.keptDrafts()") < bg.indexOf("svc.runOnMain("));
+        assertTrue("background thread loads kept draft texts", bg.contains("ChatActivity.keptDraftTexts()"));
+        assertTrue("draft texts load before main-thread delivery", bg.indexOf("ChatActivity.keptDraftTexts()") < bg.indexOf("svc.runOnMain("));
+        assertTrue("in-memory trays merge on main thread", bg.indexOf("svc.runOnMain(") < bg.indexOf("ChatActivity.keptDrafts(texts)"));
         assertTrue("last map kept and compared", bg.contains("sameDrafts(listDrafts, drafts)") && bg.contains("listDrafts = drafts"));
         assertTrue("changed drafts redraw the open list", bg.contains("draftsChanged")
                 && bg.contains("expanded && showingList") && bg.contains("scheduleSessionListRefresh()"));

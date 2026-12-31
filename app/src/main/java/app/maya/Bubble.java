@@ -6494,7 +6494,7 @@ final class Bubble implements ChatHub.Listener {
         new Thread(() -> {
             boolean hasLinux = Linux.installed(svc);
             int st = !Background.setUp(svc) ? 0 : Background.alive(svc) ? 2 : 1;
-            java.util.Map<String, ChatActivity.Draft> drafts = ChatActivity.keptDrafts();
+            java.util.Map<String, String> texts = ChatActivity.keptDraftTexts();
             svc.runOnMain(() -> {
                 if (!bgCheck.apply(seq)) return; // a newer load already landed
                 boolean linuxChanged = !linuxChecked || linuxInstalled != hasLinux;
@@ -6503,6 +6503,7 @@ final class Bubble implements ChatHub.Listener {
                 bgState = st;
                 if (bgChip != null) bgChip.setVisibility(!showingList && linuxInstalled ? View.VISIBLE : View.GONE);
                 paintBackgroundChip();
+                java.util.Map<String, ChatActivity.Draft> drafts = ChatActivity.keptDrafts(texts);
                 boolean draftsChanged = !sameDrafts(listDrafts, drafts);
                 listDrafts = drafts;
                 if (expanded && showingList && (draftsChanged || linuxChanged && picking)) scheduleSessionListRefresh();
