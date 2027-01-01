@@ -407,11 +407,21 @@ final class ShopPage {
 
     static boolean backgroundOnly(String request) { return request != null && BACKGROUND_ONLY.matcher(request).find(); }
 
+    static boolean backgroundOnly(String request, String shop) {
+        return BackgroundIntent.applies(request, shop, BACKGROUND_ONLY);
+    }
+
     /** True when this job must not open an app, page, or the shop browser on the phone's screen. */
     static boolean backgroundScreenBlocked(String request, boolean onHiddenDisplay,
                                            boolean runAllowed, boolean shopOnceAllowed) {
         if (onHiddenDisplay || runAllowed || shopOnceAllowed) return false;
         return backgroundOnly(request);
+    }
+
+    static boolean backgroundScreenBlocked(String request, String shop, boolean onHiddenDisplay,
+                                           boolean runAllowed, boolean shopOnceAllowed) {
+        if (onHiddenDisplay || runAllowed || shopOnceAllowed) return false;
+        return backgroundOnly(request, shop);
     }
 
     /** Plain refusal returned by screen-opening tools when the owner asked to stay in the background / not open apps. */

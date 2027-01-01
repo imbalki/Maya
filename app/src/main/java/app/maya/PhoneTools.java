@@ -241,7 +241,7 @@ final class PhoneTools {
         java.util.ArrayList<Integer> days = days(a.optString("days"));
         if (!days.isEmpty()) i.putExtra(AlarmClock.EXTRA_DAYS, days);
         if (!start(i)) return "The phone's Clock app doesn't take alarms from other apps. Open it with open_app instead.";
-        return String.format(Locale.ROOT, "Alarm set for %02d:%02d%s in the Clock app.", h, min,
+        return String.format(Locale.ROOT, "Requested an alarm for %02d:%02d%s in the Clock app; check the Clock app to confirm it was saved.", h, min,
                 days.isEmpty() ? "" : " (repeating)");
     }
 

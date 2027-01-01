@@ -208,7 +208,8 @@ final class SearchWatch {
             + "|compare|comparing|find|finding|see|seeing)\\b");
 
     private final long start;
-    private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, backgroundOnly, shopLookUpKind, askStorage;
+    private final boolean watch, wantsAll, compare, basket, skipEarly, shop, travel, shopLookUpKind, askStorage;
+    private final String backgroundRequest;
     private long dueAt, handedAt, twoShopsAt;
     private boolean wrapped, halting, userStopped, nearLimitDelivered, aiSilent;
     private JSONArray proposedItems;
@@ -290,7 +291,7 @@ final class SearchWatch {
         this.shopLookUpKind = shopLookUp;
         this.watch = shopLookUp || (!keepLooking && isLookUp(q) && !longSearch(q) && (!appAction(q) || mixedLookUp(q)));
         this.travel = travel(q);
-        this.backgroundOnly = ShopPage.backgroundOnly(q);
+        this.backgroundRequest = q;
         this.shop = shopLookUp || (watch && SHOP.matcher(q).find() && !this.travel);
         this.askStorage = !shopLookUp && !this.wantsAll && !this.keepLooking && needsStorageAsk(q);
         if (!q.isEmpty()) saidWords.add(q);
@@ -886,7 +887,7 @@ final class SearchWatch {
         if (!finalSite.isEmpty()) triedShops.add(finalSite);
         if (!r.ok) {
             if (r.directBlocked && !rSite.isEmpty()) blockedDirectShops.add(rSite);
-            ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r, backgroundOnly);
+            ShopPage.ChoiceRow row = ShopPage.ChoiceRow.of(r, ShopPage.backgroundOnly(backgroundRequest, ShopPage.shopDisplayName(r.url, r.site)));
             if (row != null) {
                 String key = !row.site.isEmpty() ? row.site : row.url;
                 failedShops.put(key, row);
