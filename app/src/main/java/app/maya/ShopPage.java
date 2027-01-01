@@ -407,11 +407,21 @@ final class ShopPage {
 
     static boolean backgroundOnly(String request) { return request != null && BACKGROUND_ONLY.matcher(request).find(); }
 
+    static boolean backgroundOnly(String request, String shop) {
+        return BackgroundIntent.applies(request, shop, BACKGROUND_ONLY);
+    }
+
     /** True when this job must not open an app, page, or the shop browser on the phone's screen. */
     static boolean backgroundScreenBlocked(String request, boolean onHiddenDisplay,
                                            boolean runAllowed, boolean shopOnceAllowed) {
         if (onHiddenDisplay || runAllowed || shopOnceAllowed) return false;
         return backgroundOnly(request);
+    }
+
+    static boolean backgroundScreenBlocked(String request, String shop, boolean onHiddenDisplay,
+                                           boolean runAllowed, boolean shopOnceAllowed) {
+        if (onHiddenDisplay || runAllowed || shopOnceAllowed) return false;
+        return backgroundOnly(request, shop);
     }
 
     /** Plain refusal returned by screen-opening tools when the owner asked to stay in the background / not open apps. */
@@ -2682,9 +2692,9 @@ final class ShopPage {
             "any", "both", "either", "whatever", "skip", "option", "options", "variant", "variants", "size", "sizes",
             "storage", "ram", "colour", "color", "pack", "packs", "model", "models",
             "men", "mens", "man", "women", "womens", "woman", "ladies", "kids", "kid", "boys", "boy", "girls", "girl", "unisex", "male", "female",
-            "amazon", "flipkart", "myntra", "decathlon", "bigbasket", "croma", "jiomart", "meesho", "nykaa", "ajio",
-            "tatacliq", "snapdeal", "reliance", "digital", "1mg", "tata", "blinkit", "zepto", "instamart", "swiggy",
             "online", "india", "today", "now", "under", "below", "above", "around", "within", "between", "what", "which"));
+
+    static { QUERY_STOPWORDS.addAll(ShopNames.WORDS); }
 
     private static final Pattern EDITION_WORD = Pattern.compile(
             "(?iu)(?<![\\p{L}\\d])(fe|pro|plus|max|ultra|mini|lite|se|air)(?![\\p{L}\\d])");

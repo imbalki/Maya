@@ -740,6 +740,17 @@ public final class Schedules extends BroadcastReceiver {
     }
 
     private static String scheduleMessage(Context c, Sessions.Session s, JSONObject a) {
+        android.content.SharedPreferences prefs = c.getSharedPreferences("reminder_place", Context.MODE_PRIVATE);
+        String preference = a.optString("reminder_preference").trim().toLowerCase(java.util.Locale.ROOT);
+        if (!preference.isEmpty()) {
+            if ("get".equals(preference)) return "Reminder default: " + prefs.getString("place", "maya")
+                    + (prefs.getBoolean("offered", false) ? ". The offer was already made." : ". No offer made yet.");
+            if (!"maya".equals(preference) && !"clock".equals(preference) && !"calendar".equals(preference))
+                return "Unknown reminder place. Use maya, clock, calendar, or get.";
+            if (!prefs.edit().putString("place", preference).putBoolean("offered", true).commit())
+                return "Could not save the reminder preference.";
+            return "Reminder default saved: " + preference + ".";
+        }
         String text = a.optString("message").trim();
         if (text.isEmpty()) return "Give the message to send.";
         long now = System.currentTimeMillis(), at;
@@ -753,6 +764,11 @@ public final class Schedules extends BroadcastReceiver {
             return "Give in_minutes or at.";
         }
         if (at <= now) return "That time has passed: it's " + english(now) + " now.";
+        String place = ReminderPlace.route(a.optBoolean("remind"), prefs.getString("place", "maya"),
+                a.optBoolean("reminder_use_maya"));
+        if (!"maya".equals(place)) return "Not scheduled in Maya. The saved reminder place is " + place
+                + "; use " + ("clock".equals(place) ? "set_alarm" : "add_calendar_event")
+                + " for " + english(at) + ". If it fails, call schedule_message again with reminder_use_maya=true and say it was saved in Maya.";
         if (at - now > MAX_AHEAD_MS) return "At most 30 days ahead.";
         if (s.later.size() >= MAX_LATER) return "This chat has " + MAX_LATER + " scheduled messages already. " + list(s);
         Later l = new Later(java.util.UUID.randomUUID().toString().substring(0, 6), at, text);
@@ -764,7 +780,11 @@ public final class Schedules extends BroadcastReceiver {
         ChatHub.get(c).sessions.save(s);
         setLater(c, s, l);
         ChatHub.get(c).changed();
-        return "Scheduled " + l.id + " for " + english(at) + (l.remind ? ". It's a reminder: Maya shows it to the user "
+        boolean offer = l.remind && !prefs.getBoolean("offered", false);
+        if (offer) prefs.edit().putBoolean("offered", true).commit();
+        return "Scheduled " + l.id + " for " + english(at) + (l.remind ? ". Saved in Maya. "
+                + (offer ? "In the same answer offer once to also save it in Clock or Calendar; do not wait to save this one. " : "")
+                + "It's a reminder: Maya shows it to the user "
                 + "then as a notification, without running you." : ". Maya sends it into this chat then, as a new message "
                 + "to you, also with the phone locked; the user sees it above the chat and can cancel it.")
                 + (exact(c) ? "" : " Android allows Maya no exact alarms, so it may come a few minutes late.");

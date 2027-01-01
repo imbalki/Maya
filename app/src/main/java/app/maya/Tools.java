@@ -498,16 +498,21 @@ final class Tools {
                         + "Maya sends it into this chat as a new message to you, also with the phone locked, and you work "
                         + "as usual. The user sees it above the chat and can cancel it. For something every day, tell "
                         + "the user about Chat options > Schedule instead. Never schedule another check by yourself "
-                        + "without the user saying yes to \"Shall I check again?\".",
-                props().put("message", strProp("What to do then, as a message to yourself with everything you'll need"))
+                        + "without the user saying yes to \"Shall I check again?\". For reminders, call schedule_message with remind=true; it routes to the saved place. "
+                        + "Save in Maya immediately by default. The first successful Maya reminder says it was saved and offers once in the same answer to also use Clock or Calendar. "
+                        + "After a choice or an explicit always request, save the choice with reminder_preference. Later use that place without asking; an explicit place applies only to that request unless always was said. "
+                        + "If the selected app fails, save in Maya and say so. Say where and when it was saved and that the place can be changed by saying so. "
+                        + "An unsaved Calendar editor still needs Save; never claim a save without confirmation.",
+                props().put("reminder_preference", strProp("For reminders only: maya, clock or calendar saves an explicitly chosen default. This call does not schedule anything."))
+                        .put("message", strProp("What to do then, as a message to yourself with everything you'll need"))
                         .put("in_minutes", intProp("In this many minutes"))
                         .put("at", strProp("Or at this time, the phone's: \"2026-10-28 09:00\", or \"09:00\" for the next one"))
+                        .put("reminder_use_maya", boolProp("For this reminder only, true when the user explicitly asks for Maya or the selected app failed."))
                         .put("remind", boolProp("A plain reminder for the user (\"remind me at 6 to call mom\"): at that "
                                 + "time Maya shows the message to them as a notification and in this chat, without "
                                 + "running you, so it uses none of their plan. The message is then for the user."))
                         .put("quiet", boolProp("For a check you'll run then (\"tell me if the price drops\"): you may "
-                                + "end that run without notifying the user when there's no news")),
-                "message"));
+                                + "end that run without notifying the user when there's no news"))));
         t.put(tool("add_notification_rule",
                 "Have Maya bring a notification into this chat whenever one matching arrives, with an instruction: "
                         + "\"when Sam writes on WhatsApp, answer that I'm driving\". Maya shows the user the rule "
@@ -4189,9 +4194,9 @@ final class Tools {
             }
             String unreadRunKey = accountRunKey();
             String signInUnread = signInGate(
-                    SignInGuard.phoneTapPress(unreadRunKey, null, null, null, windows(), svc.getPackageName(), windowPkg, frontName(), "", "", false, false),
+                    SignInGuard.phoneTapPress(svc, unreadRunKey, null, null, null, windows(), svc.getPackageName(), windowPkg, frontName(), "", "", false, false),
                     ChatHub.get(svc).currentRequest(), unreadRunKey,
-                    () -> SignInGuard.phoneTapPress(unreadRunKey, null, null, null, windows(), svc.getPackageName(), windowPkg, frontName(), "", "", false, true));
+                    () -> SignInGuard.phoneTapPress(svc, unreadRunKey, null, null, null, windows(), svc.getPackageName(), windowPkg, frontName(), "", "", false, true));
             if (signInUnread != null) return signInUnread.isEmpty() ? null : signInUnread;
             if (Guard.buyingUnread(svc, windowPkg)) {
                 ChatHub hub = ChatHub.get(svc);
@@ -4259,9 +4264,9 @@ final class Tools {
         }
         String runKey = accountRunKey();
         String signIn = signInGate(
-                SignInGuard.phoneTapPress(runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, false),
+                SignInGuard.phoneTapPress(svc, runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, false),
                 request, runKey,
-                () -> SignInGuard.phoneTapPress(runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, true));
+                () -> SignInGuard.phoneTapPress(svc, runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, true));
         if (signIn != null) return signIn.isEmpty() ? null : signIn;
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
@@ -6033,10 +6038,11 @@ final class Tools {
         if (Guard.offLimits(svc, target)) return ownScreen("types in");
         // passwords, PINs and codes are the user's to type: Maya doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
-        if (target.isPassword() || SignInGuard.isPasswordFieldHint(str(target.getHintText()),
-                str(target.getContentDescription()), target.getViewIdResourceName())) {
+        if (target.isPassword() || (SignInGuard.isPasswordFieldHint(str(target.getHintText()),
+                str(target.getContentDescription()), target.getViewIdResourceName())
+                && !SignInGuard.postalControl(svc, target, "", frontName(), windows(), svc.getPackageName()))) {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
-                    + "with this field in highlight so they enter it themselves, then go on.";
+                    + "with this field in highlight so they enter it themselves, then go on. If it isn't needed for the job, go on without it and say what couldn't be checked.";
         }
         String leave = OtpCopy.refuseText(text);
         if (leave != null) return leave;
@@ -7149,7 +7155,7 @@ final class Tools {
 
     private static String backgroundScreenBlockMessage(MayaService svc, boolean onHiddenDisplay, String shopOrApp) {
         String req = ChatHub.get(svc).currentRequest();
-        if (!ShopPage.backgroundScreenBlocked(req, onHiddenDisplay,
+        if (!ShopPage.backgroundScreenBlocked(req, shopOrApp, onHiddenDisplay,
                 ShopPage.phoneScreenAllowedForRun(screenAllowKey()), false)) return null;
         return ShopPage.backgroundScreenRefusal(shopOrApp);
     }
@@ -7229,7 +7235,7 @@ final class Tools {
         }
         String req = ChatHub.get(svc).currentRequest();
         if (!browserAllowedOnce && (Background.onFor(svc, caller)
-                || ShopPage.backgroundScreenBlocked(req, false, ShopPage.phoneScreenAllowedForRun(screenAllowKey()), false))) {
+                || ShopPage.backgroundScreenBlocked(req, ShopPage.shopDisplayName(url, SearchWatch.site(url)), false, ShopPage.phoneScreenAllowedForRun(screenAllowKey()), false))) {
             return ShopPage.PhoneReply.skipped("skipped because you asked to work in the background or without apps");
         }
         if (HandBack.taken() || svc.paused() || TakeOver.active(caller)) {
