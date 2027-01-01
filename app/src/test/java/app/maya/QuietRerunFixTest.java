@@ -537,4 +537,123 @@ public class QuietRerunFixTest {
                 ShopPage.CheckStatus.VARIANT_MISMATCH,
                 ShopPage.inspectCheckedProductPage(pdpAllConflict, pdpAllConflict.url, 600L, "Men, 256 GB", "said").status);
     }
+
+    @Test
+    public void point3PriceChangedBlockedUnlessPageStatesAskedVariant() throws Exception {
+        // 1. Paperback page at another price (markedPrice, no JSON-LD) for asked Hardcover row -> UNCHECKED, keeps search price.
+        String bookSearchUrl = "https://www.shopalpha.example/search?q=habit+guide+hardcover";
+        String bookPdpUrl = "https://www.shopalpha.example/habit-guide/dp/B000000101";
+        ShopPage.Result bookSearch = readHtml(bookSearchUrl,
+                "<html><body><div><a href='/habit-guide/dp/B000000101'>Habit Guide (Hardcover)</a><div>₹589</div></div></body></html>");
+        ShopPage.Result bookPdp = readHtml(bookPdpUrl,
+                "<html><head><title>Habit Guide (Paperback)</title>"
+                        + "<meta property='product:price:amount' content='359'/></head><body>"
+                        + "<h1>Habit Guide (Paperback)</h1><div>₹359</div></body></html>");
+        assertEquals("Paperback marked-price PDP for Hardcover must stay UNCHECKED",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(bookPdp, bookPdpUrl, 589L, "Hardcover", "said").status);
+        SearchWatch wBook = new SearchWatch("Habit Guide Hardcover on ShopAlpha", T0);
+        wBook.recordShopPage(bookSearch);
+        wBook.showPrices(new JSONArray().put(item(bookSearchUrl, "Habit Guide (Hardcover)", "Hardcover", "₹589")),
+                "said", new JSONArray(), (u, ms, st) -> bookPdp, () -> false, ShopPage.SEARCH_PAGE_NOTE);
+        String bookOut = wBook.formatShopAnswer("Found on ShopAlpha.");
+        assertTrue("keeps search price with mark: " + bookOut,
+                bookOut.contains("₹589") && bookOut.contains(ShopPage.SEARCH_PAGE_NOTE));
+        assertFalse("must not replace with Paperback price: " + bookOut, bookOut.contains("₹359"));
+
+        // 2. 8 UK (markedPrice, no JSON-LD) for asked 9 UK -> UNCHECKED, keeps search price.
+        ShopPage.Result shoePdp = readHtml("https://www.shopalpha.example/shoe/dp/B000000102",
+                "<html><head><title>Runner Shoe - 8 UK</title>"
+                        + "<meta property='product:price:amount' content='2299'/></head><body>"
+                        + "<h1>Runner Shoe - 8 UK</h1><div>₹2,299</div></body></html>");
+        assertEquals("8 UK marked-price PDP for 9 UK must stay UNCHECKED",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(shoePdp, shoePdp.url, 3695L, "9 UK", "said").status);
+
+        // 3. 256 GB White Titanium (both JSON-LD and markedPrice) for asked 256 GB Black Titanium -> UNCHECKED.
+        ShopPage.Result tiJsonLd = readHtml("https://www.shopalpha.example/phone/p/itmti256",
+                "<html><head><title>Phone 16 Pro (256 GB) - White Titanium</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone 16 Pro (256 GB) - White Titanium\","
+                        + "\"offers\":{\"price\":\"115900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Phone 16 Pro (256 GB) - White Titanium</h1><div>₹1,15,900</div></body></html>");
+        ShopPage.Result tiMarked = readHtml("https://www.shopalpha.example/phone/dp/B000000103",
+                "<html><head><title>Phone 16 Pro (256 GB) - White Titanium</title>"
+                        + "<meta property='product:price:amount' content='115900'/></head><body>"
+                        + "<h1>Phone 16 Pro (256 GB) - White Titanium</h1><div>₹1,15,900</div></body></html>");
+        assertEquals("256 GB White Titanium JSON-LD for 256 GB Black Titanium must stay UNCHECKED",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(tiJsonLd, tiJsonLd.url, 119900L, "256 GB, Black Titanium", "said").status);
+        assertEquals("256 GB White Titanium marked-price PDP for 256 GB Black Titanium must stay UNCHECKED",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(tiMarked, tiMarked.url, 119900L, "256 GB, Black Titanium", "said").status);
+
+        // 4. XL row on a page that states no size -> UNCHECKED, keeps search price with mark.
+        ShopPage.Result shirtPdp = readHtml("https://www.shopalpha.example/shirt/dp/B000000104",
+                "<html><head><title>Regular Fit Cotton T-Shirt</title>"
+                        + "<meta property='product:price:amount' content='649'/></head><body>"
+                        + "<h1>Regular Fit Cotton T-Shirt</h1><div>₹649</div></body></html>");
+        assertEquals("XL row on unstated-size PDP must stay UNCHECKED",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(shirtPdp, shirtPdp.url, 779L, "XL", "said").status);
+
+        // 5. Multi-offer in stock: chooses the offer stating the asked variant, never the cheaper other variant.
+        ShopPage.Result multiTi = readHtml("https://www.shopalpha.example/phone/p/itmmultiti",
+                "<html><head><title>Phone 16 Pro (256 GB) - Black Titanium</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone 16 Pro\",\"offers\":["
+                        + "{\"name\":\"256 GB, White Titanium\",\"price\":\"115900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"},"
+                        + "{\"name\":\"256 GB, Black Titanium\",\"price\":\"122900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}"
+                        + "]}</script></head><body><h1>Phone 16 Pro</h1></body></html>");
+        ShopPage.CheckedProduct chosenTi = ShopPage.inspectCheckedProductPage(multiTi, multiTi.url, 119900L, "256 GB, Black Titanium", "said");
+        assertEquals("must confirm Black Titanium offer with its own price", ShopPage.CheckStatus.PRICE_CHANGED, chosenTi.status);
+        assertEquals("must take Black Titanium price, never cheaper White Titanium", 122900L, chosenTi.price);
+
+        // Multi-offer where only another variant is in stock must stay UNCHECKED even if title mentions the asked variant.
+        ShopPage.Result multiOnlyOther = readHtml("https://www.shopalpha.example/phone/p/itmmultiti2",
+                "<html><head><title>Phone 16 Pro (256 GB) - Black Titanium</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone 16 Pro\",\"offers\":["
+                        + "{\"name\":\"256 GB, White Titanium\",\"price\":\"115900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"},"
+                        + "{\"name\":\"256 GB, Black Titanium\",\"price\":\"122900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/OutOfStock\"}"
+                        + "]}</script></head><body><h1>Phone 16 Pro</h1></body></html>");
+        assertEquals("other variant in stock on multi-variant page must stay UNCHECKED",
+                ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(multiOnlyOther, multiOnlyOther.url, 119900L, "256 GB, Black Titanium", "said").status);
+    }
+
+    @Test
+    public void point3PriceChangedStillConfirmedWhenTitleStatesVariantOrAnyOrNoVariant() {
+        // 1. Page title states asked "256 GB" and "Black" -> confirmed with new price (both JSON-LD and markedPrice).
+        ShopPage.Result phoneJsonLd = readHtml("https://www.shopalpha.example/phone/p/itmok1",
+                "<html><head><title>Nova Phone 16 (Black, 256 GB)</title>"
+                        + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Nova Phone 16 (Black, 256 GB)\","
+                        + "\"offers\":{\"price\":\"74900\",\"priceCurrency\":\"INR\",\"availability\":\"https://schema.org/InStock\"}}</script>"
+                        + "</head><body><h1>Nova Phone 16 (Black, 256 GB)</h1><div>₹74,900</div></body></html>");
+        ShopPage.Result phoneMarked = readHtml("https://www.shopalpha.example/phone/dp/B000000201",
+                "<html><head><title>Nova Phone 16 (Black, 256 GB)</title>"
+                        + "<meta property='product:price:amount' content='74900'/></head><body>"
+                        + "<h1>Nova Phone 16 (Black, 256 GB)</h1><div>₹74,900</div></body></html>");
+        ShopPage.CheckedProduct cp1 = ShopPage.inspectCheckedProductPage(phoneJsonLd, phoneJsonLd.url, 79900L, "256 GB, Black", "said");
+        assertEquals(ShopPage.CheckStatus.PRICE_CHANGED, cp1.status);
+        assertEquals(74900L, cp1.price);
+        ShopPage.CheckedProduct cp2 = ShopPage.inspectCheckedProductPage(phoneMarked, phoneMarked.url, 79900L, "256 GB, Black", "said");
+        assertEquals(ShopPage.CheckStatus.PRICE_CHANGED, cp2.status);
+        assertEquals(74900L, cp2.price);
+
+        // 2. "any is fine" (choice = "any") -> confirmed with new price even when page does not state variant.
+        ShopPage.Result shirtPdp = readHtml("https://www.shopalpha.example/shirt/dp/B000000202",
+                "<html><head><title>Regular Fit Cotton T-Shirt</title>"
+                        + "<meta property='product:price:amount' content='649'/></head><body>"
+                        + "<h1>Regular Fit Cotton T-Shirt</h1><div>₹649</div></body></html>");
+        ShopPage.CheckedProduct cpAny = ShopPage.inspectCheckedProductPage(shirtPdp, shirtPdp.url, 779L, "XL", "any");
+        assertEquals(ShopPage.CheckStatus.PRICE_CHANGED, cpAny.status);
+        assertEquals(649L, cpAny.price);
+
+        // 3. Product without variants (rowVariant empty) -> confirmed with new price.
+        ShopPage.Result mugPdp = readHtml("https://www.shopalpha.example/mug/dp/B000000203",
+                "<html><head><title>Ceramic Coffee Mug</title>"
+                        + "<meta property='product:price:amount' content='249'/></head><body>"
+                        + "<h1>Ceramic Coffee Mug</h1><div>₹249</div></body></html>");
+        ShopPage.CheckedProduct cpNoVar = ShopPage.inspectCheckedProductPage(mugPdp, mugPdp.url, 299L, "", "single");
+        assertEquals(ShopPage.CheckStatus.PRICE_CHANGED, cpNoVar.status);
+        assertEquals(249L, cpNoVar.price);
+    }
 }

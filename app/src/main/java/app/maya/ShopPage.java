@@ -3610,9 +3610,21 @@ final class ShopPage {
                 for (PageVariant v : inStock) {
                     if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, v.amount, formatPriceLabel(v.amount, v.price), cleanLabel(v.label, 60));
                 }
-                PageVariant chosen = inStock.get(0);
-                for (int i = 1; i < inStock.size(); i++) {
-                    if (inStock.get(i).amount < chosen.amount) chosen = inStock.get(i);
+                List<PageVariant> pricePool = inStock;
+                if (checkVariant) {
+                    List<PageVariant> stated = new ArrayList<>();
+                    for (PageVariant v : inStock) {
+                        if (statesAskedVariant(v.label, rowVariant)) stated.add(v);
+                    }
+                    if (!stated.isEmpty()) {
+                        pricePool = stated;
+                    } else if (!sameOfferLabels(pv) || !statesAskedVariant(pdp.title, rowVariant)) {
+                        return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+                    }
+                }
+                PageVariant chosen = pricePool.get(0);
+                for (int i = 1; i < pricePool.size(); i++) {
+                    if (pricePool.get(i).amount < chosen.amount) chosen = pricePool.get(i);
                 }
                 return new CheckedProduct(CheckStatus.PRICE_CHANGED, targetUrl, chosen.amount,
                         formatPriceLabel(chosen.amount, chosen.price), cleanLabel(chosen.label, 60));
@@ -3624,9 +3636,28 @@ final class ShopPage {
         if (pdp.markedPrice > 0) {
             String lbl = !pdp.markedPriceLabel.isEmpty() ? pdp.markedPriceLabel : formatPriceLabel(pdp.markedPrice, "");
             if (pdp.markedPrice == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, pdp.markedPrice, lbl);
+            if (checkVariant && !statesAskedVariant(pdp.title, rowVariant)) {
+                return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+            }
             return new CheckedProduct(CheckStatus.PRICE_CHANGED, targetUrl, pdp.markedPrice, lbl);
         }
         return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+    }
+
+    /** True when every word and number of {@code askedVariant} is stated in {@code text}. */
+    private static boolean statesAskedVariant(String text, String askedVariant) {
+        Set<String> wv = wordsOf(askedVariant), nv = numbersOf(askedVariant);
+        if (wv.isEmpty() && nv.isEmpty()) return true;
+        if (text == null || text.isEmpty()) return false;
+        if (!wv.isEmpty() && !wordsOf(text).containsAll(wv)) return false;
+        return nv.isEmpty() || numbersOf(text).containsAll(nv);
+    }
+
+    private static boolean sameOfferLabels(List<PageVariant> pv) {
+        if (pv.size() <= 1) return true;
+        String first = normalizeVariant(pv.get(0).label);
+        for (int i = 1; i < pv.size(); i++) if (!first.equals(normalizeVariant(pv.get(i).label))) return false;
+        return true;
     }
 
     private static boolean isTopOutOfStock(String plainText) {
