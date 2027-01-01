@@ -422,13 +422,17 @@ public class QuietRerunFixTest {
     }
 
     @Test
-    public void markedPriceIsUncheckedWhenOnlySelectorListsSeveralSizes() {
+    public void priceIsUncheckedWhenOnlySelectorListsSeveralSizes() {
         String url = "https://www.shopalpha.example/phone/p/itmselector";
-        ShopPage.Result page = readHtml(url, "<h1>Phone</h1>"
-                + "<meta property='product:price:amount' content='100'/>"
-                + "<p>Storage options: 128 GB, 256 GB</p><p>₹100</p>");
-        assertEquals(ShopPage.CheckStatus.UNCHECKED,
-                ShopPage.inspectCheckedProductPage(page, url, 100L, "256 GB", "said").status);
+        String marked = "<meta property='product:price:amount' content='100'/>";
+        String offer = "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone\","
+                + "\"offers\":{\"name\":\"Black\",\"price\":100}}</script>";
+        for (String price : new String[]{marked, offer}) {
+            ShopPage.Result page = readHtml(url, "<h1>Phone</h1>" + price
+                    + "<p>Storage options: 128 GB, 256 GB</p><p>₹100</p>");
+            assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                    ShopPage.inspectCheckedProductPage(page, url, 100L, "256 GB", "said").status);
+        }
     }
 
     @Test

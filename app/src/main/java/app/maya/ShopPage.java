@@ -3609,6 +3609,22 @@ final class ShopPage {
             return new CheckedProduct(mismatch, targetUrl, 0L, "");
         }
 
+        StringBuilder details = new StringBuilder();
+        if (checkVariant && (pv.isEmpty() || !titleStatesVariant)) {
+            // Check the visible buy box on its own so the title cannot hide a conflicting selection.
+            for (String line : topProductText(pdp.plainText).split("\\R")) {
+                line = line.trim();
+                if (!line.startsWith(titlePrefix) && !line.startsWith("JSON-LD:")
+                        && !line.equalsIgnoreCase(pdp.title) && !line.equalsIgnoreCase(htmlTitle)) {
+                    details.append(line).append('\n');
+                }
+            }
+        }
+        String productText = ramCapacity == null ? details.toString() : ramCapacity.matcher(details).replaceAll(" ");
+        Map<String, Set<String>> detailUnits = titleStatesVariant ? Collections.emptyMap() : extractUnitValues(productText);
+        boolean selectorIsAmbiguous = wantUnits.entrySet().stream().anyMatch(unit ->
+                !unit.getValue().containsAll(detailUnits.getOrDefault(unit.getKey(), Collections.emptySet())));
+
         // 1. Structured JSON-LD variants (price + stock).
         if (!pv.isEmpty()) {
             List<PageVariant> matching = new ArrayList<>();
@@ -3649,7 +3665,7 @@ final class ShopPage {
                         return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
                     } else sameLabels = sameOfferLabels(pv);
                 }
-                if (checkVariant && !statedOffer && (!exactItem || titleHasOtherValues || titleConflicts
+                if (checkVariant && !statedOffer && (!exactItem || titleHasOtherValues || titleConflicts || selectorIsAmbiguous
                         || (!titleStatesVariant && (!sameLabels || variantLabelHardConflict(pv.get(0).label, wantUnits, wantAudience))))) {
                     return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
                 }
@@ -3673,29 +3689,10 @@ final class ShopPage {
         // 2. No JSON-LD offers: check top-of-page buy-box availability first, then explicitly marked product price.
         if (isTopOutOfStock(pdp.plainText)) return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
         if (pdp.markedPrice > 0) {
-            if (checkVariant) {
-                if (!exactItem || titleHasOtherValues) {
-                    return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
-                }
-                // Check the buy box on its own so the title cannot hide a conflicting selection.
-                StringBuilder details = new StringBuilder();
-                for (String line : topProductText(pdp.plainText).split("\\R")) {
-                    line = line.trim();
-                    if (!line.startsWith(titlePrefix) && !line.equalsIgnoreCase(pdp.title)
-                            && !line.equalsIgnoreCase(htmlTitle)) details.append(line).append('\n');
-                }
-                String productText = ramCapacity == null ? details.toString() : ramCapacity.matcher(details).replaceAll(" ");
-                if (variantLabelHardConflict(productText, wantUnits, wantAudience)) {
-                    return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
-                }
-                if (!titleStatesVariant) {
-                    Map<String, Set<String>> detailUnits = extractUnitValues(productText);
-                    boolean selectorIsAmbiguous = wantUnits.entrySet().stream().anyMatch(unit ->
-                            !unit.getValue().containsAll(detailUnits.getOrDefault(unit.getKey(), Collections.emptySet())));
-                    if (pdp.markedPrice != rowPrice || selectorIsAmbiguous) {
-                        return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
-                    }
-                }
+            if (checkVariant && (!exactItem || titleHasOtherValues || selectorIsAmbiguous
+                    || variantLabelHardConflict(productText, wantUnits, wantAudience)
+                    || (!titleStatesVariant && pdp.markedPrice != rowPrice))) {
+                return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
             }
             String lbl = !pdp.markedPriceLabel.isEmpty() ? pdp.markedPriceLabel : formatPriceLabel(pdp.markedPrice, "");
             CheckStatus status = pdp.markedPrice == rowPrice ? CheckStatus.VERIFIED_SAME : CheckStatus.PRICE_CHANGED;
