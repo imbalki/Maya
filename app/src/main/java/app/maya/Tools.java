@@ -58,6 +58,23 @@ final class Tools {
     private int lastNodesDisplay = Display.DEFAULT_DISPLAY;
     /** How often the person had taken control when they were read: ids from before the last time are invalid. */
     private long lastNodesTaken;
+    private String proofReadChat, proofReadRun;
+    private long proofReadAt;
+    private boolean proofReadComplete;
+    private static final Object SHOP_PROOF_LOCK = new Object();
+    private static long shopActionEpoch;
+    private static int shopActionsRunning;
+    private static ShopTap pendingShopTap;
+    private static final ThreadLocal<Long> SHOP_CALL_EPOCH = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> SINGLE_SHOP_TAP = new ThreadLocal<>();
+    private static final ThreadLocal<ShopTap> SHOP_CANDIDATE = new ThreadLocal<>();
+    private static final ThreadLocal<ShopTap> SHOP_CONSUMED = new ThreadLocal<>();
+    private static final class ShopTap {
+        String chat, run, pkg, oldLabel, tapLabel, screen;
+        int window, display;
+        long taken, at, epoch;
+        boolean validPress;
+    }
     /** This call reads the user's real screen for a background chat (read_screen/screenshot with screen "user"). */
     private static final ThreadLocal<Boolean> USER_SCREEN = new ThreadLocal<>();
     /** What this call's last tap or typing went to: how Maya notes the step for a routine (see noteStep). */
@@ -640,6 +657,24 @@ final class Tools {
             // the "working" notification names it (once it has used the phone: browser_* calls alone don't count)
             if (!was && Background.outsideLastCall(outside) > 0) svc.runOnMain(svc::outsideChanged);
         }
+        synchronized (SHOP_PROOF_LOCK) {
+            ShopTap pending = pendingShopTap;
+            boolean same = pending != null && java.util.Objects.equals(pending.chat, asking)
+                    && java.util.Objects.equals(pending.run, McpServer.CALLER_RUN.get())
+                    && pending.taken == HandBack.takeovers() && java.util.Objects.equals(pending.screen, screenKey());
+            if (!same) pendingShopTap = null;
+            boolean acting = !"read_screen".equals(name) && !"screenshot".equals(name) && !"wait_for".equals(name);
+            if ("type_text".equals(name)) {
+                SHOP_CONSUMED.set(a != null && a.optBoolean("submit") && shopActionsRunning == 0 ? pendingShopTap : null);
+                pendingShopTap = null;
+            } else if (acting) pendingShopTap = null;
+            if (acting) {
+                shopActionsRunning++;
+                SHOP_CALL_EPOCH.set(++shopActionEpoch);
+            } else SHOP_CALL_EPOCH.remove();
+        }
+        SINGLE_SHOP_TAP.set("tap".equals(name) && a != null && a.has("element") && !a.has("found"));
+        SHOP_CANDIDATE.remove();
         if ("open_url".equals(name)) {
             ChatHub.get(svc).notePhonePricePage(asking, true, a == null ? "" : a.optString("url", ""), false, "", null);
         }
@@ -657,6 +692,13 @@ final class Tools {
                 calls(caller0, -1);
             }
             failed = notDone(r);
+            if ("read_screen".equals(name) || "screenshot".equals(name) || "wait_for".equals(name)) {
+                synchronized (SHOP_PROOF_LOCK) {
+                    if (pendingShopTap != null && (!Boolean.TRUE.equals(WENT.get()) || Boolean.TRUE.equals(USER_SCREEN.get())
+                            || pendingShopTap.display != display() || !pendingShopTap.pkg.equals(frontPkg())
+                            || pendingShopTap.taken != HandBack.takeovers())) pendingShopTap = null;
+                }
+            }
             if (failed) reason = firstText(r);
             if ("tap".equals(name)) { // what was tapped, by its text: the agent's step has only its number
                 if (!failed) seen.touched = touched(REC_NODE.get());
@@ -683,6 +725,13 @@ final class Tools {
                 final String why = DirectRules.logged(reason);
                 if (chat != null) svc.runOnMain(() -> ChatHub.get(svc).stepFailed(chat, name, in, t0, why));
             }
+            synchronized (SHOP_PROOF_LOCK) {
+                if (SHOP_CALL_EPOCH.get() != null) shopActionsRunning--;
+            }
+            SHOP_CALL_EPOCH.remove();
+            SINGLE_SHOP_TAP.remove();
+            SHOP_CANDIDATE.remove();
+            SHOP_CONSUMED.remove();
             if (outside != null) {
                 Background.outsideCall(outside, -1);
                 // its hidden screen opened (or closed) in this call: the notification, which names only those, again
@@ -692,12 +741,13 @@ final class Tools {
         }
         final int shown = shownOn(name, a);
         final String fresh = freshScreen(name, firstText(r)); // (also lets the screen come to rest before its picture)
-        if ("open_url".equals(name) || "read_screen".equals(name)) {
+        if (("open_url".equals(name) || "read_screen".equals(name) || fresh != null)
+                && !Boolean.TRUE.equals(USER_SCREEN.get())) {
             boolean opening = "open_url".equals(name);
             boolean opened = opening && !failed && firstText(r).startsWith("Opened ");
             String pkg = frontPkg();
             String actual = pkg != null && Guard.browser(svc, pkg) ? browserUrlBar(pkg) : "";
-            String screen = opening ? fresh : firstText(r);
+            String screen = opening ? fresh : "read_screen".equals(name) ? firstText(r) : fresh;
             String pageText = phoneBrowserPage(screen, pkg);
             ChatHub.get(svc).notePhonePricePage(McpServer.CALLER_CHAT.get(), opening,
                     opening ? a.optString("url", "") : "", opened, actual, pageText);
@@ -770,7 +820,7 @@ final class Tools {
 
     /** Only the browser web view, not address bars, other windows or keyboard suggestions. */
     private static String phoneBrowserPage(String screen, String pkg) {
-        if (screen == null || pkg == null || screen.contains("(Truncated at ")) return null;
+        if (screen == null || pkg == null) return null;
         String marker = "## App window [" + pkg + "]";
         int start = screen.indexOf(marker);
         if (start < 0) return null;
@@ -2001,6 +2051,10 @@ final class Tools {
             lastNodes.clear();
             lastNodesDisplay = display();
             lastNodesTaken = HandBack.takeovers();
+            proofReadChat = McpServer.CALLER_CHAT.get();
+            proofReadRun = McpServer.CALLER_RUN.get();
+            proofReadAt = android.os.SystemClock.elapsedRealtime();
+            proofReadComplete = !Boolean.TRUE.equals(USER_SCREEN.get());
             List<AccessibilityWindowInfo> windows = windows();
             boolean keyboard = false, mayaShown = false;
             emptyPage = false;
@@ -2023,6 +2077,7 @@ final class Tools {
                     // an app can hide its windows from accessibility services that aren't assistive tools (Gmail
                     // does): say so, or the agent taps blind on a screen it can't see
                     if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        proofReadComplete = false;
                         sb.append("\n## App window").append(title != null ? " \"" + title + "\"" : "")
                                 .append(w.isActive() ? " (active)" : "")
                                 .append(": Maya can't read this window (the app hides its screen, or it's still"
@@ -2044,6 +2099,7 @@ final class Tools {
             }
             if (mayaShown) sb.append("\n(").append(svc.getString(R.string.maya_stay_open_screen_note)).append(")\n");
             if (keyboard) sb.append("\n(The on-screen keyboard is open.)\n");
+            if (lastNodes.size() >= MAX_NODES) proofReadComplete = false;
             if (lastNodes.size() >= MAX_NODES) sb.append("\n(Truncated at ").append(MAX_NODES).append(" elements; scroll for more.)\n");
             if (emptyPage && (!after || rested())) extra.append(FreshScreen.EMPTY_PAGE);
             String toast = svc.takeToast(TOAST_FRESH_MS);
@@ -2236,13 +2292,39 @@ final class Tools {
             if (id < 0 || id >= lastNodes.size())
                 throw new IllegalArgumentException("Unknown element " + (id + firstId) + ". Call read_screen again.");
             AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(lastNodes.get(id));
+            ShopTap candidate = null;
+            String oldLabel = ownLabel(n);
+            String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
+            boolean noFields = true;
+            for (AccessibilityNodeInfo seen : lastNodes) if (takesText(seen)) { noFields = false; break; }
+            if (Boolean.TRUE.equals(SINGLE_SHOP_TAP.get()) && chat != null && run != null
+                    && chat.equals(proofReadChat) && run.equals(proofReadRun) && proofReadComplete && noFields
+                    && android.os.SystemClock.elapsedRealtime() - proofReadAt <= 30_000
+                    && n.isClickable() && !takesText(n) && ShopSearchProof.shop(str(n.getPackageName()))
+                    && str(n.getPackageName()).equals(frontPkg()) && !inWeb(n)) {
+                candidate = new ShopTap();
+                candidate.chat = chat; candidate.run = run; candidate.pkg = str(n.getPackageName());
+                candidate.window = n.getWindowId(); candidate.oldLabel = oldLabel;
+                candidate.display = display(); candidate.screen = screenKey();
+                candidate.taken = HandBack.takeovers(); candidate.at = android.os.SystemClock.elapsedRealtime();
+                Long epoch = SHOP_CALL_EPOCH.get();
+                candidate.epoch = epoch == null ? -1 : epoch;
+            }
             // gone since read_screen (a dialog closed, the page changed): say so instead of acting on a stale
             // node, which would also put a pointless approval card in front of the user
             if (!n.refresh())
                 throw new IllegalArgumentException("Element " + (id + firstId) + " is no longer on screen; the screen changed. "
                         + "Call read_screen again.");
+            if (candidate != null) { candidate.tapLabel = ownLabel(n); SHOP_CANDIDATE.set(candidate); }
             return n;
         }
+    }
+
+    private static String ownLabel(AccessibilityNodeInfo n) {
+        if (n == null) return "";
+        CharSequence d = n.getContentDescription();
+        CharSequence text = n.getText();
+        return !empty(d) ? d.toString() : text == null ? "" : text.toString();
     }
 
     // ------------------------------------------------------------- several steps, waiting, long lists
@@ -3471,7 +3553,19 @@ final class Tools {
         WAITED.set(false);
         FIELD.remove();
         try {
-            if (n != null) return tapElement(n, longPress, false);
+            if (n != null) {
+                String result = tapElement(n, longPress, false);
+                ShopTap candidate = SHOP_CANDIDATE.get();
+                if (!longPress && candidate != null && candidate.validPress
+                        && (result.startsWith("Tapped") || result.startsWith("Clicked"))) {
+                    synchronized (SHOP_PROOF_LOCK) {
+                        if (candidate.epoch == shopActionEpoch && shopActionsRunning == 1 && candidate.taken == HandBack.takeovers()
+                                && candidate.pkg.equals(frontPkg()) && candidate.display == display()
+                                && java.util.Objects.equals(candidate.screen, screenKey())) pendingShopTap = candidate;
+                    }
+                }
+                return result;
+            }
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
             return tapPoint(a.getInt("x"), a.getInt("y"), longPress);
         } finally {
@@ -3643,6 +3737,13 @@ final class Tools {
             if (now == null || now.window != null || way(now, cleared, before, finger) != way
                     || !TapPlan.same(was, button(n), true) || !TapPlan.same(press, press(way, now), true)) return TAP_CHANGED;
             aim = now;
+        }
+        ShopTap candidate = SHOP_CANDIDATE.get();
+        if (candidate != null) {
+            AccessibilityNodeInfo hit = way == TapPlan.Way.CLICK ? aim.own : aim.hit;
+            candidate.validPress = !longPress && !cleared && !WAITED.get() && hit != null
+                    && (hit.equals(n) || !hit.isClickable() && isInside(hit, n) && n.equals(clickableAncestor(hit, false))) && n.refresh()
+                    && candidate.tapLabel.equals(ownLabel(n));
         }
         tapping(n);
         if (way == TapPlan.Way.CLICK) {
@@ -5805,6 +5906,103 @@ final class Tools {
         return null;
     }
 
+    /** A complete bounded walk of the front application window, including the editable field. */
+    private boolean onlyShopField(AccessibilityNodeInfo target) {
+        List<AccessibilityNodeInfo> edits = new ArrayList<>();
+        int[] budget = {3000};
+        boolean found = false;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = FreshTree.root(w);
+            if (root == null) return false;
+            String pkg = str(root.getPackageName());
+            if (svc.getPackageName().equals(pkg)) continue;
+            if (!pkg.equals(str(target.getPackageName())) || w.getId() != target.getWindowId()) return false;
+            found = true;
+            if (!shopEdits(root, edits, budget)) return false;
+        }
+        return found && edits.size() == 1 && edits.get(0).equals(target);
+    }
+
+    private static boolean shopEdits(AccessibilityNodeInfo n, List<AccessibilityNodeInfo> edits, int[] left) {
+        if (n == null || --left[0] < 0) return false;
+        if (!n.isVisibleToUser()) return true;
+        if (takesText(n)) edits.add(n);
+        for (int i = 0; i < n.getChildCount(); i++) if (!shopEdits(n.getChild(i), edits, left)) return false;
+        return true;
+    }
+
+    private boolean shopButtonsClear(AccessibilityNodeInfo n) {
+        try { return shopButtonsClearReadable(n); }
+        catch (RuntimeException unreadable) { return false; }
+    }
+
+    private boolean shopButtonsClearReadable(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo around = n;
+        android.graphics.Rect r = new android.graphics.Rect();
+        int most = android.content.res.Resources.getSystem().getDisplayMetrics().heightPixels * 2 / 5;
+        for (int i = 0; i < 6; i++) {
+            AccessibilityNodeInfo parent = around.getParent();
+            if (parent == null) break;
+            parent.getBoundsInScreen(r);
+            if (r.height() > most) break;
+            around = parent;
+        }
+        AccessibilityNodeInfo replies = n;
+        for (int i = 0; i < 3 && replies.getParent() != null; i++) replies = replies.getParent();
+        return shopRegionReadable(around, new int[]{200}) && shopRegionReadable(replies, new int[]{200})
+                && !Guard.sendsBeside(n) && !Guard.repliesBeside(n);
+    }
+
+    private static boolean shopRegionReadable(AccessibilityNodeInfo n, int[] left) {
+        if (n == null || --left[0] < 0) return false;
+        if (n.isClickable() && !takesText(n)) {
+            String labels = str(n.getText()) + " " + str(n.getContentDescription()) + " " + str(n.getViewIdResourceName());
+            if (java.util.regex.Pattern.compile("(?iu)(?:^|[^a-z])(send|reply|post|submit|order|pay|delete)(?:$|[^a-z])")
+                    .matcher(labels).find()) return false;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) if (!shopRegionReadable(n.getChild(i), left)) return false;
+        return true;
+    }
+
+    private ShopSearchProof.Facts shopFacts(ShopTap tap, AccessibilityNodeInfo n, String text) {
+        if (tap == null || n == null) return null;
+        try {
+            ShopSearchProof.Facts f = new ShopSearchProof.Facts();
+            f.pkg = tap.pkg; f.oldLabel = tap.oldLabel; f.tapLabel = tap.tapLabel; f.hint = str(n.getHintText());
+            f.typed = text;
+            f.sameRequest = tap.chat.equals(McpServer.CALLER_CHAT.get()) && tap.run.equals(McpServer.CALLER_RUN.get());
+            f.timely = android.os.SystemClock.elapsedRealtime() - tap.at <= 30_000;
+            f.sameWindow = tap.window == n.getWindowId() && tap.pkg.equals(str(n.getPackageName())) && tap.pkg.equals(frontPkg())
+                    && tap.display == display() && java.util.Objects.equals(tap.screen, screenKey());
+            synchronized (SHOP_PROOF_LOCK) { f.noOtherAction = shopActionEpoch == tap.epoch + 1 && shopActionsRunning == 1; }
+            f.noTakeover = tap.taken == HandBack.takeovers();
+            f.nativeField = !inWeb(n); f.safeApp = !Guard.messages(svc, tap.pkg) && !Guard.moneyApp(svc, tap.pkg)
+                    && !ruleRun() && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()));
+            f.previousNoFields = true; f.controlValid = tap.validPress;
+            f.oneField = onlyShopField(n); f.focused = n.isFocused(); f.singleLine = !n.isMultiLine();
+            f.noPassword = !n.isPassword() && !SignInGuard.isPasswordFieldHint(str(n.getHintText()), str(n.getContentDescription()), n.getViewIdResourceName());
+            f.emptyBefore = n.isShowingHintText() || empty(n.getText()); f.noButtonsBefore = shopButtonsClear(n);
+            return f;
+        } catch (RuntimeException unreadable) { return null; }
+    }
+
+    private boolean finishShopFacts(ShopSearchProof.Facts f, ShopTap tap, AccessibilityNodeInfo n, AccessibilityNodeInfo original) {
+        if (f == null || tap == null || n == null) return false;
+        try {
+            f.readableAfter = n.refresh();
+            f.sameField = n.equals(original) && tap.window == n.getWindowId() && tap.pkg.equals(str(n.getPackageName()))
+                    && tap.pkg.equals(frontPkg()) && tap.taken == HandBack.takeovers() && tap.display == display()
+                    && java.util.Objects.equals(tap.screen, screenKey());
+            synchronized (SHOP_PROOF_LOCK) { f.noOtherAction &= shopActionEpoch == tap.epoch + 1 && shopActionsRunning == 1; }
+            f.timely &= android.os.SystemClock.elapsedRealtime() - tap.at <= 30_000;
+            f.oneFieldAfter = onlyShopField(n); f.focusedAfter = n.isFocused();
+            f.noButtonsAfter = shopButtonsClear(n) && !n.isPassword() && !n.isMultiLine() && !inWeb(n);
+            f.actual = n.isShowingHintText() ? "" : str(n.getText());
+            return ShopSearchProof.allows(f);
+        } catch (RuntimeException unreadable) { return false; }
+    }
+
     private String typeText(JSONObject a) throws Exception {
         String text = a.getString("text");
         AccessibilityNodeInfo target = node(a);
@@ -5852,6 +6050,9 @@ final class Tools {
                     && !Guard.repliesBeside(target)) && !Guard.sendsBeside(target);
         } else if (a.optBoolean("submit")) said = Guard.searchField(target);
         final boolean wasSearch = said;
+        ShopTap shopTap = SHOP_CONSUMED.get();
+        ShopSearchProof.Facts shopFacts = shopFacts(shopTap, target, text);
+        AccessibilityNodeInfo originalShopField = shopFacts == null ? null : AccessibilityNodeInfo.obtain(target);
         HandBack.act();
         if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         String value = text;
@@ -5904,11 +6105,19 @@ final class Tools {
                 boolean web = inWeb(target);
                 boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
                 boolean nowSearch = web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target);
+                boolean shopSearch = finishShopFacts(shopFacts, shopTap, target, originalShopField);
+                boolean nativeShop = !web && ShopSearchProof.shop(pkg);
+                boolean safeShopField = !nativeShop || (!target.isMultiLine() && !target.isPassword() && shopButtonsClear(target));
+                boolean nativeShopSearch = must == null && safeShopField && (shopTap != null ? shopSearch
+                        : Guard.searchEnter(wasSearch, nowSearch, must != null));
+                if (nativeShop && (!nativeShopSearch || ruleRun()
+                        || "strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))) mode = "hard";
                 boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                         && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
                         && (SendRules.mailApp(pkg) ? !MailFlow.mailEnterNeedsCard(pkg, nowSearch, !web && MailFlow.headerField(
                         target.getViewIdResourceName(), str(target.getHintText()), str(target.getContentDescription())))
                         : bar ? Guard.barSearch(value, target.getViewIdResourceName())
+                        : nativeShop ? nativeShopSearch
                         : Guard.searchEnter(wasSearch, nowSearch, must != null));
                 // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
                 if (search) Guard.afterSearch();
@@ -5936,6 +6145,8 @@ final class Tools {
                     HandBack.act();
                     sendsIn = target.getPackageName();
                     before = screenPrint();
+                    if (shopSearch && !finishShopFacts(shopFacts, shopTap, target, originalShopField))
+                        return result + " Not sent: the field or screen changed; ask before pressing Enter.";
                     sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
                 } finally {
                     releasePressHold();

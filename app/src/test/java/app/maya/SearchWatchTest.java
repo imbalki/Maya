@@ -463,8 +463,32 @@ public class SearchWatchTest {
         assertEquals(answer + "\n" + SearchWatch.UNCONFIRMED, search.markUnconfirmed(answer));
         search.phonePageRead(url, "Product ₹1,234");
         assertEquals(answer, search.markUnconfirmed(answer));
-        search.phonePageRead(url, "Sign in to view ₹1,234");
+        search.phoneOpen(url, true);
+        search.phonePageRead(url, "Sign in to view prices");
         assertEquals(answer + "\n" + SearchWatch.UNCONFIRMED, search.markUnconfirmed(answer));
+    }
+
+    @org.junit.Test public void existingFoundSiteStillSuppressesUnconfirmedAfterFailedPhoneOpen() {
+        SearchWatch search = new SearchWatch("Find the price", T0);
+        search.pageReading("read", "https://example.test/item");
+        search.pageResult("read", false);
+        search.phoneOpen("https://example.test/item", false);
+        String answer = "Example has ₹1,234.";
+        assertEquals(answer, search.markUnconfirmed(answer));
+    }
+
+    @org.junit.Test public void phonePageReadAccumulatesUntilNextOpen() {
+        SearchWatch search = new SearchWatch("Find the price", T0);
+        search.sawSearch();
+        String url = "https://www.example.test/rates", actual = "https://example.test/elsewhere";
+        String answer = "Example has ₹1,234 and ₹2,345.";
+        search.phoneOpen(url, true);
+        search.phonePageRead(actual, "A ₹1,234");
+        search.phonePageRead(actual, "B ₹2,345");
+        assertEquals(answer, search.markUnconfirmed(answer));
+        search.phoneOpen(url, true);
+        search.phonePageRead(actual, "B ₹2,345");
+        assertTrue(search.markUnconfirmed(answer).contains(SearchWatch.UNCONFIRMED));
     }
 
 }

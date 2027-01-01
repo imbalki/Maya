@@ -235,8 +235,10 @@ final class SearchWatch {
 
     synchronized void phonePageRead(String actualUrl, String pageText) {
         if (phoneOpenedUrl.isEmpty() || actualUrl == null || pageText == null) return;
+        if (!site(phoneOpenedUrl).equals(site(actualUrl))) return;
         phoneReadUrl = actualUrl;
-        phoneReadText = pageText;
+        int remaining = 100_000 - phoneReadText.length();
+        if (remaining > 1) phoneReadText += "\n" + pageText.substring(0, Math.min(pageText.length(), remaining - 1));
     }
 
     /** True only once {@code read_shop_page} or {@code show_prices} has been used in this job. */
@@ -1128,7 +1130,7 @@ final class SearchWatch {
      */
     synchronized String markUnconfirmed(String answer) {
         boolean priced = hasCurrencyPrice(answer) || (travel && hasPrice(answer));
-        if (answer == null || !(usedShopTools || ((shop || travel) && searching)) || !priced) return answer;
+        if (answer == null || !(usedShopTools || ((shop || travel) && searching)) || !found.isEmpty() || !priced) return answer;
         if (phoneOpenAttempted && !usedShopTools) {
             if (PhonePriceEvidence.supports(phoneOpenedUrl, phoneReadUrl, phoneReadText, answer)) return answer;
         } else if (!found.isEmpty()) return answer;

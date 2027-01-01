@@ -1,6 +1,6 @@
 package app.maya;
 
-import java.net.URI;
+import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -8,18 +8,13 @@ import java.util.regex.Pattern;
 /** Conservative evidence from a page actually read in the browser during this request. */
 final class PhonePriceEvidence {
     private static final Pattern PRICE = Pattern.compile("(?iu)(?:₹|\\brs\\.?|\\binr\\b|[$€£])\\s*\\d[\\d,]*(?:\\.\\d+)?");
-    private static final Pattern BLOCK = Pattern.compile("(?iu)\\b(?:sign[ -]?in|log[ -]?in|captcha|access denied|blocked|verify you are human|robot check)\\b");
+    private static final Pattern BLOCK = Pattern.compile("(?iu)\\b(?:captcha|access denied|verify you are human|robot check)\\b");
 
     static boolean supports(String expected, String actual, String screen, String answer) {
         if (expected == null || actual == null || screen == null || answer == null || BLOCK.matcher(screen).find()) return false;
         try {
-            URI e = new URI(expected), a = new URI(actual);
-            String eh = e.getHost(), ah = a.getHost();
-            if (eh == null || ah == null || !eh.equalsIgnoreCase(ah)
-                    || !("http".equalsIgnoreCase(e.getScheme()) || "https".equalsIgnoreCase(e.getScheme()))
-                    || !("http".equalsIgnoreCase(a.getScheme()) || "https".equalsIgnoreCase(a.getScheme()))
-                    || !path(e).equals(path(a)) || !java.util.Objects.equals(e.getRawQuery(), a.getRawQuery())) return false;
-            String host = eh.toLowerCase(Locale.ROOT).replaceFirst("^(www|m)\\.", "");
+            String host = SearchWatch.site(expected);
+            if (host.isEmpty() || !host.equals(SearchWatch.site(actual))) return false;
             String brand = host.split("\\.")[0];
             if (brand.length() < 3 || !Pattern.compile("(?iu)(?<![\\p{L}\\p{N}])" + Pattern.quote(brand)
                     + "(?![\\p{L}\\p{N}])").matcher(answer).find()) return false;
@@ -32,14 +27,25 @@ final class PhonePriceEvidence {
                 String wanted = amount(prices.group());
                 Matcher seen = PRICE.matcher(screen);
                 boolean found = false;
-                while (seen.find()) if (amount(seen.group()).equals(wanted)) { found = true; break; }
+                while (seen.find()) {
+                    String observed = amount(seen.group());
+                    if (observed.equals(wanted) || tenGrams(answer.substring(prices.end()), wanted, observed)) {
+                        found = true;
+                        break;
+                    }
+                }
                 if (!found) return false;
             }
             return any;
         } catch (Exception ignored) { return false; }
     }
 
-    private static String path(URI u) { return u.getRawPath() == null || u.getRawPath().isEmpty() ? "/" : u.getRawPath(); }
+    private static boolean tenGrams(String after, String wanted, String observed) {
+        if (!Pattern.compile("(?iu)^\\s*(?:per\\s+)?10\\s*(?:g|gm|gram|grams)\\b").matcher(after).find()) return false;
+        String[] a = wanted.split(":"), b = observed.split(":");
+        return a.length == 2 && b.length == 2 && a[0].equals(b[0])
+                && new BigDecimal(b[1]).multiply(BigDecimal.TEN).compareTo(new BigDecimal(a[1])) == 0;
+    }
     private static String amount(String s) {
         String lower = s.toLowerCase(Locale.ROOT);
         String currency = lower.startsWith("₹") || lower.startsWith("rs") || lower.startsWith("inr") ? "inr"
