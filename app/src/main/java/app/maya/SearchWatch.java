@@ -556,6 +556,11 @@ final class SearchWatch {
         return new LinkedHashSet<>(triedShops);
     }
 
+    synchronized boolean openedShopSite(String url) {
+        String h = site(url);
+        return shop && !h.isEmpty() && sites.contains(h);
+    }
+
     /**
      * Refuses {@code open_url} on the phone screen ONLY for a shop site this job has already tried with
      * {@code read_shop_page} (read, failed, or blocked), unless the user's own words/notes or a tapped answer allow it.

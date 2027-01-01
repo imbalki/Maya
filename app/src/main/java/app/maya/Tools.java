@@ -498,15 +498,16 @@ final class Tools {
                         + "Maya sends it into this chat as a new message to you, also with the phone locked, and you work "
                         + "as usual. The user sees it above the chat and can cancel it. For something every day, tell "
                         + "the user about Chat options > Schedule instead. Never schedule another check by yourself "
-                        + "without the user saying yes to \"Shall I check again?\". For reminders only, first read the saved place with reminder_preference=get. "
+                        + "without the user saying yes to \"Shall I check again?\". For reminders, call schedule_message with remind=true; it routes to the saved place. "
                         + "Save in Maya immediately by default. The first successful Maya reminder says it was saved and offers once in the same answer to also use Clock or Calendar. "
                         + "After a choice or an explicit always request, save the choice with reminder_preference. Later use that place without asking; an explicit place applies only to that request unless always was said. "
                         + "If the selected app fails, save in Maya and say so. Say where and when it was saved and that the place can be changed by saying so. "
                         + "An unsaved Calendar editor still needs Save; never claim a save without confirmation.",
-                props().put("reminder_preference", strProp("For reminders only: get reads the saved place; maya, clock or calendar saves an explicitly chosen default. These calls do not schedule anything."))
+                props().put("reminder_preference", strProp("For reminders only: maya, clock or calendar saves an explicitly chosen default. This call does not schedule anything."))
                         .put("message", strProp("What to do then, as a message to yourself with everything you'll need"))
                         .put("in_minutes", intProp("In this many minutes"))
                         .put("at", strProp("Or at this time, the phone's: \"2026-10-28 09:00\", or \"09:00\" for the next one"))
+                        .put("reminder_use_maya", boolProp("For this reminder only, true when the user explicitly asks for Maya or the selected app failed."))
                         .put("remind", boolProp("A plain reminder for the user (\"remind me at 6 to call mom\"): at that "
                                 + "time Maya shows the message to them as a notification and in this chat, without "
                                 + "running you, so it uses none of their plan. The message is then for the user."))
@@ -6025,7 +6026,7 @@ final class Tools {
                 str(target.getContentDescription()), target.getViewIdResourceName())
                 && !SignInGuard.postalControl(svc, target, "", frontName(), windows(), svc.getPackageName()))) {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
-                    + "only if essential; otherwise continue with what you have and explain the limit.";
+                    + "with this field in highlight so they enter it themselves, then go on. If it isn't needed for the job, go on without it and say what couldn't be checked.";
         }
         String leave = OtpCopy.refuseText(text);
         if (leave != null) return leave;

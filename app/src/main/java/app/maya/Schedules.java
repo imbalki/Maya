@@ -764,6 +764,11 @@ public final class Schedules extends BroadcastReceiver {
             return "Give in_minutes or at.";
         }
         if (at <= now) return "That time has passed: it's " + english(now) + " now.";
+        String place = ReminderPlace.route(a.optBoolean("remind"), prefs.getString("place", "maya"),
+                a.optBoolean("reminder_use_maya"));
+        if (!"maya".equals(place)) return "Not scheduled in Maya. The saved reminder place is " + place
+                + "; use " + ("clock".equals(place) ? "set_alarm" : "add_calendar_event")
+                + " for " + english(at) + ". If it fails, call schedule_message again with reminder_use_maya=true and say it was saved in Maya.";
         if (at - now > MAX_AHEAD_MS) return "At most 30 days ahead.";
         if (s.later.size() >= MAX_LATER) return "This chat has " + MAX_LATER + " scheduled messages already. " + list(s);
         Later l = new Later(java.util.UUID.randomUUID().toString().substring(0, 6), at, text);
@@ -861,4 +866,3 @@ public final class Schedules extends BroadcastReceiver {
         return "";
     }
 }
-

@@ -240,9 +240,19 @@ final class PhoneTools {
         if (!a.optString("label").isEmpty()) i.putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label"));
         java.util.ArrayList<Integer> days = days(a.optString("days"));
         if (!days.isEmpty()) i.putExtra(AlarmClock.EXTRA_DAYS, days);
+        long expected = AlarmCheck.nextTime(System.currentTimeMillis(), h, min, days);
         if (!start(i)) return "The phone's Clock app doesn't take alarms from other apps. Open it with open_app instead.";
-        return String.format(Locale.ROOT, "Requested an alarm for %02d:%02d%s in the Clock app; check the Clock app to confirm it was saved.", h, min,
-                days.isEmpty() ? "" : " (repeating)");
+        android.app.AlarmManager manager = svc.getSystemService(android.app.AlarmManager.class);
+        boolean matched = false;
+        for (int attempt = 0; attempt < 4 && !matched; attempt++) {
+            android.app.AlarmManager.AlarmClockInfo next;
+            try { next = manager == null ? null : manager.getNextAlarmClock(); }
+            catch (SecurityException denied) { break; }
+            matched = next != null && AlarmCheck.matches(expected, next.getTriggerTime());
+            if (!matched && attempt < 3) Thread.sleep(250);
+        }
+        return String.format(Locale.ROOT, matched ? "Alarm set for %02d:%02d%s in the Clock app."
+                : "Sent to the Clock app for %02d:%02d%s.", h, min, days.isEmpty() ? "" : " (repeating)");
     }
 
     private static java.util.ArrayList<Integer> days(String s) {

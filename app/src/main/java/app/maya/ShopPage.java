@@ -2628,9 +2628,9 @@ final class ShopPage {
             "any", "both", "either", "whatever", "skip", "option", "options", "variant", "variants", "size", "sizes",
             "storage", "ram", "colour", "color", "pack", "packs", "model", "models",
             "men", "mens", "man", "women", "womens", "woman", "ladies", "kids", "kid", "boys", "boy", "girls", "girl", "unisex", "male", "female",
-            "amazon", "flipkart", "myntra", "decathlon", "bigbasket", "croma", "jiomart", "meesho", "nykaa", "ajio",
-            "tatacliq", "snapdeal", "reliance", "digital", "1mg", "tata", "blinkit", "zepto", "instamart", "swiggy",
             "online", "india", "today", "now", "under", "below", "above", "around", "within", "between", "what", "which"));
+
+    static { QUERY_STOPWORDS.addAll(ShopNames.WORDS); }
 
     private static final Pattern EDITION_WORD = Pattern.compile(
             "(?iu)(?<![\\p{L}\\d])(fe|pro|plus|max|ultra|mini|lite|se|air)(?![\\p{L}\\d])");
