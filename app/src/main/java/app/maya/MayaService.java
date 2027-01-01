@@ -1840,18 +1840,20 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
         if (pressAfterApprove) LAST_PRESS_CARD_ID.set(cardId);
         else LAST_PRESS_CARD_ID.remove();
+        cardsOpen(chat, 1);
         main.post(() -> {
+            if (!cb.isOpen() || disconnected) return;
             if (bubble != null) {
                 bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless, say,
                         pressAfterApprove, reaskOf);
+                if (cb.isOpen()) Triggers.approvalShown(this, cardId, chat, text, cd,
+                        VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), null, from, action);
             } else {
-                pendingCards.enqueue(cb, cb::isOpen, b -> b.askConfirm(cardId, text, chat, cd, cb, key, from,
-                        action, unless, say, pressAfterApprove, reaskOf));
+                // The bubble was missing when this card arrived. It must wait for the user's answer.
+                pendingCards.enqueue(cb, cb::isOpen, b -> b.askConfirm(cardId, text, chat, 0, cb, key, from,
+                        action, unless, say, pressAfterApprove, reaskOf, true));
             }
         });
-        Triggers.approvalShown(this, cardId, chat, text, cd,
-                VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), null, from, action);
-        cardsOpen(chat, 1);
         String ended = null;
         try {
             java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
@@ -1859,22 +1861,24 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             while (ended == null && !done.await(1, TimeUnit.SECONDS)) {
                 if (stale != null && stale.getAsBoolean()) ended = STALE;
                 else if (System.currentTimeMillis() >= end || McpServer.over(run) || gone != null && gone.getAsBoolean()) ended = TIMED_OUT;
+                else if (key != null) ended = Background.outsideStopped(key);
             }
             if (ended == null && McpServer.over(run)) ended = TIMED_OUT; // (answered just as it was stopped)
         } finally {
-            if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
+            boolean cancel = gate.tryClose() || ended != null;
+            boolean last = cardsOpen(chat, -1) == 0;
+            if (cancel || last) main.post(() -> {
+                if (cancel) {
+                    pendingCards.cancel(cb);
+                    if (bubble != null) bubble.cancelConfirm(cb);
+                    if (phoneOnly) WebDevices.cardGone(text);
+                }
+                if (last && !cardWaiting(chat)) Triggers.approvalDone(this, chat);
+            });
+            if (phoneOnly && !cancel) WebDevices.cardGone(text);
         }
         if (cardTouches != touches) rereadNeeded = true; // they used the screen meanwhile: ids may be stale
-        if (ended != null) {
-            gate.tryClose();
-            main.post(() -> {
-                pendingCards.cancel(cb);
-                if (bubble != null) bubble.cancelConfirm(cb);
-                if (phoneOnly) WebDevices.cardGone(text);
-            });
-            return ended;
-        }
-        if (phoneOnly) WebDevices.cardGone(text); // (answered: it's off the bubble)
+        if (ended != null) return ended;
         if (auto.get()) return AUTO_APPROVED;
         if (change.get() != null) {
             return "CHANGES REQUESTED by the user: \u201c" + change.get() + "\u201d. Don't do it as it was; "

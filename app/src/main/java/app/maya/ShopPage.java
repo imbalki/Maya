@@ -1229,6 +1229,10 @@ final class ShopPage {
         headerLines.addAll(ldLines);
 
         StringBuilder full = new StringBuilder();
+        // Preserve the HTML title for price checks even when JSON-LD supplies Result.title.
+        if (!ldLines.isEmpty() && !title.isEmpty() && !bodyLines.isEmpty() && bodyLines.get(0).equalsIgnoreCase(title)) {
+            appendLine(full, "Page title: " + title);
+        }
         for (String h : headerLines) appendLine(full, h);
         for (String b : bodyLines) appendLine(full, b);
 
@@ -3579,9 +3583,10 @@ final class ShopPage {
         String targetUrl = !cardUrl.isEmpty() ? cardUrl : (!canonicalShopUrl(pdp.url).isEmpty() ? canonicalShopUrl(pdp.url) : pdp.url);
         List<PageVariant> pv = pageVariants(pdp);
         boolean checkVariant = !"any".equals(choice) && rowVariant != null && !rowVariant.trim().isEmpty();
-        if (checkVariant) {
-            CheckStatus mismatch = variantMismatchStatus(pdp, pv, rowVariant);
-            if (mismatch != null) return new CheckedProduct(mismatch, targetUrl, 0L, "");
+        boolean titleStatesVariant = checkVariant && productTitleStatesVariant(pdp, rowVariant);
+        CheckStatus mismatch = checkVariant ? variantMismatchStatus(pdp, pv, rowVariant) : null;
+        if (mismatch != null && (mismatch != CheckStatus.UNCHECKED || !titleStatesVariant)) {
+            return new CheckedProduct(mismatch, targetUrl, 0L, "");
         }
 
         // 1. Structured JSON-LD variants (price + stock).
@@ -3607,20 +3612,29 @@ final class ShopPage {
                 if (!hasExplicitInStock && isTopOutOfStock(pdp.plainText)) {
                     return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
                 }
-                for (PageVariant v : inStock) {
-                    if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, v.amount, formatPriceLabel(v.amount, v.price), cleanLabel(v.label, 60));
-                }
                 List<PageVariant> pricePool = inStock;
+                boolean statedOffer = false;
+                boolean sameLabels = true;
                 if (checkVariant) {
                     List<PageVariant> stated = new ArrayList<>();
                     for (PageVariant v : inStock) {
                         if (statesAskedVariant(v.label, rowVariant)) stated.add(v);
                     }
-                    if (!stated.isEmpty()) {
-                        pricePool = stated;
-                    } else if (!sameOfferLabels(pv) || !statesAskedVariant(pdp.title, rowVariant)) {
+                    statedOffer = !stated.isEmpty();
+                    if (statedOffer) pricePool = stated;
+                    else if (pv.stream().anyMatch(v -> statesAskedVariant(v.label, rowVariant))) {
                         return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+                    } else sameLabels = sameOfferLabels(pv);
+                }
+                if (statedOffer || sameLabels || titleStatesVariant) {
+                    for (PageVariant v : pricePool) {
+                        if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, v.amount,
+                                formatPriceLabel(v.amount, v.price), cleanLabel(v.label, 60));
                     }
+                }
+                if (checkVariant && !statedOffer
+                        && (mismatch != null || !sameLabels || !statesAskedVariant(pdp.title, rowVariant))) {
+                    return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
                 }
                 PageVariant chosen = pricePool.get(0);
                 for (int i = 1; i < pricePool.size(); i++) {
@@ -3635,13 +3649,39 @@ final class ShopPage {
         if (isTopOutOfStock(pdp.plainText)) return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
         if (pdp.markedPrice > 0) {
             String lbl = !pdp.markedPriceLabel.isEmpty() ? pdp.markedPriceLabel : formatPriceLabel(pdp.markedPrice, "");
-            if (pdp.markedPrice == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, pdp.markedPrice, lbl);
+            if (pdp.markedPrice == rowPrice) {
+                String loadedUrl = pdp.finalUrl.isEmpty() ? pdp.url : pdp.finalUrl;
+                if (checkVariant && !titleStatesVariant && (!sameProductItem(cardUrl, loadedUrl)
+                        || variantLabelHardConflict(topProductText(pdp.plainText), extractUnitValues(rowVariant), audienceOf(rowVariant)))) {
+                    return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+                }
+                return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, pdp.markedPrice, lbl);
+            }
             if (checkVariant && !statesAskedVariant(pdp.title, rowVariant)) {
                 return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
             }
             return new CheckedProduct(CheckStatus.PRICE_CHANGED, targetUrl, pdp.markedPrice, lbl);
         }
         return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+    }
+
+    private static boolean productTitleStatesVariant(Result pdp, String rowVariant) {
+        if (statesAskedVariant(pdp.title, rowVariant)) return true;
+        // Result.title can come from JSON-LD even when the HTML title is more specific.
+        String prefix = "Page title: ";
+        if (!pdp.plainText.startsWith(prefix)) return false;
+        int end = pdp.plainText.indexOf('\n');
+        return statesAskedVariant(pdp.plainText.substring(prefix.length(), end < 0 ? pdp.plainText.length() : end), rowVariant);
+    }
+
+    private static String topProductText(String plainText) {
+        StringBuilder top = new StringBuilder();
+        for (String line : plainText.split("\\r?\\n", 46)) {
+            if (top.length() + line.length() > 1_800 || LOW_PRIORITY_SECTION.matcher(line).find()
+                    || line.toLowerCase(Locale.ROOT).startsWith("loading recommendations")) break;
+            top.append(line).append('\n');
+        }
+        return top.toString();
     }
 
     /** True when every word and number of {@code askedVariant} is stated in {@code text}. */

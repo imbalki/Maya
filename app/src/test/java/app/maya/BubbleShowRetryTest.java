@@ -270,6 +270,85 @@ public class BubbleShowRetryTest {
     }
 
     @Test
+    public void retryWhileLockedDeliversManualConfirmationAndWaitingNotice() throws Exception {
+        String card = confirmCardMethod();
+        String dispatch = card.substring(card.indexOf("main.post("), card.indexOf("String ended = null;"));
+        int queued = dispatch.indexOf("pendingCards.enqueue(");
+        assertTrue(queued >= 0);
+        String delivery = dispatch.substring(queued);
+        java.util.regex.Matcher countdownArg = java.util.regex.Pattern.compile(
+                "b\\.askConfirm\\(cardId, text, chat, (cd|0), cb").matcher(delivery);
+        assertTrue(countdownArg.find());
+        int seconds = "cd".equals(countdownArg.group(1)) ? 5 : 0;
+        Bubble.Countdown countdown = new Bubble.Countdown();
+        CardAnswer.Gate gate = new CardAnswer.Gate();
+        BubbleShowRetry.PendingCards<Boolean> queue = new BubbleShowRetry.PendingCards<>();
+        queue.enqueue(gate, gate::isOpen, locked -> {
+            if (seconds > 0) countdown.start(seconds, 1000L, locked);
+            countdown.sync(false, locked, 1000L);
+        });
+        queue.deliverTo(true);
+        countdown.sync(false, true, 61_000L);
+        if (countdown.expired(61_000L)) gate.tryAnswer();
+        assertTrue("the delivered card still awaits its own answer", gate.isOpen());
+        assertFalse(countdown.active());
+
+        assertTrue("only the direct branch advertises a countdown", dispatch.indexOf("Triggers.approvalShown(") < queued);
+        assertEquals(1, dispatch.split("Triggers\\.approvalShown\\(", -1).length - 1);
+
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        assertTrue(delivery.contains("pressAfterApprove, reaskOf, true)"));
+        assertTrue(bubble.contains("if (noticeOnDelivery && cb.isOpen()) noticeWaitingCard(c);"));
+        assertTrue(bubble.contains("Triggers.approvalShown(svc, card.id, card.chat, card.text, 0,"));
+    }
+
+    @Test
+    public void queuedConfirmationClosesOnTimeoutOrStopBeforeRetry() throws Exception {
+        for (boolean stopped : new boolean[]{false, true}) {
+            BubbleShowRetry.PendingCards<String> queue = new BubbleShowRetry.PendingCards<>();
+            CardAnswer.Gate gate = new CardAnswer.Gate();
+            queue.enqueue(gate, gate::isOpen, b -> fail("a closed card was delivered"));
+            assertTrue(gate.tryClose());
+            if (!stopped) queue.cancel(gate);
+            queue.deliverTo("bubble"); // Stop can close the gate before the main-thread cancellation runs.
+            assertEquals(0, queue.size());
+            assertFalse(gate.tryAnswer());
+        }
+        String card = confirmCardMethod();
+        assertTrue(card.contains("System.currentTimeMillis() >= end || McpServer.over(run)"));
+        assertTrue(card.contains("else if (key != null) ended = Background.outsideStopped(key);"));
+        String cleanup = card.substring(card.indexOf("} finally {"));
+        assertTrue(cleanup.contains("gate.tryClose()"));
+        assertTrue(cleanup.contains("pendingCards.cancel(cb)"));
+    }
+
+    @Test
+    public void confirmationWithBubbleAlreadyShownKeepsCountdown() throws Exception {
+        assertTrue(confirmCardMethod().contains("bubble.askConfirm(cardId, text, chat, cd, cb"));
+        Bubble.Countdown countdown = new Bubble.Countdown();
+        countdown.start(5, 1000L, true);
+        countdown.sync(false, true, 1000L);
+        assertTrue(countdown.running());
+        assertFalse(countdown.expired(5999L));
+        assertTrue(countdown.expired(6000L));
+    }
+
+    @Test
+    public void failedShowUnregistersLiveVoiceUiBeforeRetry() throws Exception {
+        String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
+        String cleanup = bubble.substring(bubble.indexOf("private void cleanupFailedShow()"),
+                bubble.indexOf("private ControlStrip controlStrip;"));
+        assertTrue(cleanup.contains("CodexLive.removeUi(liveUi);"));
+        assertTrue(cleanup.contains("liveUi = null;"));
+    }
+
+    private static String confirmCardMethod() throws Exception {
+        String service = TestFiles.read("src/main/java/app/maya/MayaService.java");
+        return service.substring(service.indexOf("private String card(String text"),
+                service.indexOf("static final class QuestionAnswer"));
+    }
+
+    @Test
     public void point4SecondConnectOnSameServiceRemovesOldBubbleAndShowsNewOne() {
         FakeScheduler sched = new FakeScheduler();
         AtomicReference<String> activeBubble = new AtomicReference<>();

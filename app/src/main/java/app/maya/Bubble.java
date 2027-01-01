@@ -98,8 +98,14 @@ final class Bubble implements ChatHub.Listener {
         public void onLowMemory() {
         }
     };
+    private final Runnable pasteRefresh = this::updatePaste;
     private final ClipboardManager.OnPrimaryClipChangedListener clipListener = () -> {
-        if (Bubble.this.input != null) Bubble.this.input.post(this::updatePaste);
+        if (!Bubble.this.removed && Bubble.this.input != null) Bubble.this.input.post(pasteRefresh);
+    };
+    private final android.view.ViewTreeObserver.OnWindowFocusChangeListener windowFocusListener = has -> {
+        if (has) fitKeyboard();
+        refit();
+        updatePaste();
     };
     private CodexLive.Ui liveUi;
 
@@ -538,11 +544,7 @@ final class Bubble implements ChatHub.Listener {
             buildCollapsed();
             buildPanel();
             followKeyboard();
-            root.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
-                if (has) fitKeyboard();
-                refit();
-                updatePaste();
-            });
+            root.getViewTreeObserver().addOnWindowFocusChangeListener(windowFocusListener);
             svc.getSystemService(ClipboardManager.class).addPrimaryClipChangedListener(clipListener);
             winCtx.registerComponentCallbacks(windowCallbacks);
             root.setOnTouchListener((v, e) -> {
@@ -639,6 +641,7 @@ final class Bubble implements ChatHub.Listener {
     /** Tears down only windows and listeners added during a failed {@link #show()} before discarding this Bubble. */
     private void cleanupFailedShow() {
         removed = true;
+        cancelSessionListRefresh();
         try {
             winCtx.unregisterComponentCallbacks(windowCallbacks);
         } catch (Exception ignored) {
@@ -647,12 +650,21 @@ final class Bubble implements ChatHub.Listener {
             svc.getSystemService(ClipboardManager.class).removePrimaryClipChangedListener(clipListener);
         } catch (Exception ignored) {
         }
+        if (liveUi != null) {
+            CodexLive.removeUi(liveUi);
+            liveUi = null;
+        }
+        if (input != null) input.removeCallbacks(pasteRefresh);
         if (root != null && fitHeightListener != null) {
             root.getViewTreeObserver().removeOnGlobalLayoutListener(fitHeightListener);
             fitHeightListener = null;
         }
         if (hub != null) hub.removeListener(this);
         if (controlStrip != null) controlStrip.hide();
+        if (thumbWatching != null) Browser.unwatch(thumbWatching, thumb);
+        thumbWatching = null;
+        if (backgroundPoll != null && root != null) root.removeCallbacks(backgroundPoll);
+        backgroundPoll = null;
         if (thumbWindow != null) {
             try {
                 wm.removeView(thumbWindow);
@@ -660,6 +672,11 @@ final class Bubble implements ChatHub.Listener {
             }
         }
         if (root != null) {
+            root.getViewTreeObserver().removeOnWindowFocusChangeListener(windowFocusListener);
+            root.setWindowInsetsAnimationCallback(null);
+            root.setOnApplyWindowInsetsListener(null);
+            root.removeCallbacks(lateFit);
+            root.removeCallbacks(keyboardLate);
             root.removeCallbacks(stripTick);
             root.removeCallbacks(configRecheck);
             root.removeCallbacks(outsideCollapse);
@@ -684,6 +701,12 @@ final class Bubble implements ChatHub.Listener {
         if (breathing != null) breathing.cancel();
         if (ringSpin != null) ringSpin.cancel();
         faceWatch.removeCallbacks(listenCheck);
+        if (face != null) {
+            if (face.getDrawable() instanceof android.graphics.drawable.Animatable) {
+                ((android.graphics.drawable.Animatable) face.getDrawable()).stop();
+            }
+            face.setImageDrawable(null);
+        }
     }
 
     private ControlStrip controlStrip;
@@ -4482,11 +4505,18 @@ final class Bubble implements ChatHub.Listener {
     void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
                     MayaCards.Action action, java.util.function.BooleanSupplier unless, String say,
                     boolean pressAfterApprove, String reaskOf) {
+        askConfirm(cardId, summary, chat, countdown, cb, key, from, action, unless, say, pressAfterApprove, reaskOf, false);
+    }
+
+    void askConfirm(String cardId, String summary, String chat, int countdown, ConfirmCallback cb, String key, String from,
+                    MayaCards.Action action, java.util.function.BooleanSupplier unless, String say,
+                    boolean pressAfterApprove, String reaskOf, boolean noticeOnDelivery) {
         Card c = new Card(cardId, summary, null, chat, cb, true, countdown, action, say);
         c.unless = unless;
         c.pressAfterApprove = pressAfterApprove;
         c.reaskOf = reaskOf;
         showFrom(c, key, from);
+        if (noticeOnDelivery && cb.isOpen()) noticeWaitingCard(c);
     }
 
     /** A card's label when it comes from outside Maya: from the computer it names, or from another session. */
@@ -5281,8 +5311,12 @@ final class Bubble implements ChatHub.Listener {
     /** The screen went dark with a card waiting: it gets its notification (see Triggers.approvalShown). */
     void noticeWaitingCard() {
         if (pendingConfirm == null || shownCard == null) return;
-        Triggers.approvalShown(svc, shownCard.id, shownCard.chat, shownCard.text, 0, !asking && shownCard.open,
-                asking && shownCard.open ? askOptions : null, shownCard.from, shownCard.action); // (the main thread: no caller here)
+        noticeWaitingCard(shownCard);
+    }
+
+    private void noticeWaitingCard(Card card) {
+        Triggers.approvalShown(svc, card.id, card.chat, card.text, 0, card.options == null && card.open,
+                card.open ? card.options : null, card.from, card.action); // (the main thread: no caller here)
     }
 
     private boolean answerConfirm(String cardId, boolean approved, CardAnswer.Origin origin) {
