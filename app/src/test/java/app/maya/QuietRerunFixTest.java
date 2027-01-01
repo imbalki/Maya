@@ -329,7 +329,7 @@ public class QuietRerunFixTest {
     }
 
     @Test
-    public void equalPriceWithoutStatedOfferNeedsSameLabelsOrTitle() {
+    public void clearTitleVerifiesEqualAndChangedPricesWithColourOnlyOffers() {
         String url = "https://www.shopalpha.example/phone/p/itmambiguous";
         String offers = "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone\",\"offers\":["
                 + "{\"name\":\"Black\",\"price\":100},{\"name\":\"Blue\",\"price\":120}"
@@ -341,10 +341,21 @@ public class QuietRerunFixTest {
         ShopPage.Result titleMatches = readHtml(url, "<title>Phone 256 GB</title><h1>Phone</h1>" + offers);
         assertEquals(ShopPage.CheckStatus.VERIFIED_SAME,
                 ShopPage.inspectCheckedProductPage(titleMatches, url, 100L, "256 GB", "said").status);
+        ShopPage.CheckedProduct changed = ShopPage.inspectCheckedProductPage(titleMatches, url, 90L, "256 GB", "said");
+        assertEquals(ShopPage.CheckStatus.PRICE_CHANGED, changed.status);
+        assertEquals(100L, changed.price);
+    }
 
-        ShopPage.Result sameLabels = readHtml(url, "<h1>Phone</h1>" + offers.replace("Blue", "Black"));
-        assertEquals(ShopPage.CheckStatus.VERIFIED_SAME,
-                ShopPage.inspectCheckedProductPage(sameLabels, url, 100L, "256 GB", "said").status);
+    @Test
+    public void sharedOfferLabelWithoutRequestedVariantDoesNotVerifyEqualPrice() {
+        String url = "https://www.shopalpha.example/phone/p/itmambiguous";
+        ShopPage.Result sameLabels = readHtml(url, "<h1>Phone</h1>"
+                + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone\",\"offers\":["
+                + "{\"name\":\"Black\",\"price\":100},{\"name\":\"Black\",\"price\":120}]}</script>");
+        for (long rowPrice : new long[]{100L, 90L}) {
+            assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                    ShopPage.inspectCheckedProductPage(sameLabels, url, rowPrice, "256 GB", "said").status);
+        }
     }
 
     @Test
@@ -353,14 +364,28 @@ public class QuietRerunFixTest {
         String other = "https://www.shopalpha.example/phone/p/itmpln128";
         String marked = "<meta property='product:price:amount' content='100'/>";
         ShopPage.Result plain = readHtml(url, marked + "<h1>Phone</h1><p>₹100</p>");
-        assertEquals(ShopPage.CheckStatus.VERIFIED_SAME,
+        assertEquals(ShopPage.CheckStatus.UNCHECKED,
                 ShopPage.inspectCheckedProductPage(plain, url, 100L, "256 GB", "said").status);
+        assertEquals(ShopPage.CheckStatus.VERIFIED_SAME,
+                ShopPage.inspectCheckedProductPage(plain, url, 100L, "", "single").status);
         assertEquals(ShopPage.CheckStatus.UNCHECKED,
                 ShopPage.inspectCheckedProductPage(plain, other, 100L, "256 GB", "said").status);
 
         ShopPage.Result conflict = readHtml(url, marked + "<h1>Phone</h1><p>Storage: 128 GB</p><p>₹100</p>");
         assertEquals(ShopPage.CheckStatus.UNCHECKED,
                 ShopPage.inspectCheckedProductPage(conflict, url, 100L, "256 GB", "said").status);
+    }
+
+    @Test
+    public void exactItemWithVariantInTitleVerifiesEqualAndChangedMarkedPrices() {
+        String url = "https://www.shopalpha.example/phone/p/itm256title";
+        ShopPage.Result page = readHtml(url, "<h1>Phone 256 GB</h1>"
+                + "<meta property='product:price:amount' content='100'/><p>₹100</p>");
+        assertEquals(ShopPage.CheckStatus.VERIFIED_SAME,
+                ShopPage.inspectCheckedProductPage(page, url, 100L, "256 GB", "said").status);
+        ShopPage.CheckedProduct changed = ShopPage.inspectCheckedProductPage(page, url, 90L, "256 GB", "said");
+        assertEquals(ShopPage.CheckStatus.PRICE_CHANGED, changed.status);
+        assertEquals(100L, changed.price);
     }
 
     @Test
@@ -407,6 +432,41 @@ public class QuietRerunFixTest {
                 assertEquals(ShopPage.CheckStatus.UNCHECKED,
                         ShopPage.inspectCheckedProductPage(page, url, rowPrice, "256 GB", "said").status);
             }
+        }
+    }
+
+    @Test
+    public void redirectToDifferentItemIsUncheckedEvenWhenOfferNamesTheVariant() {
+        String url = "https://www.shopalpha.example/phone/p/itmoriginal";
+        String destination = "https://www.shopalpha.example/phone/p/itmredirected";
+        String html = "<h1>Phone</h1><script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone\","
+                + "\"offers\":{\"name\":\"256 GB\",\"price\":100,\"availability\":\"https://schema.org/InStock\"}}</script>";
+        for (String offer : new String[]{html, html.replace("InStock", "OutOfStock"), html.replace("256 GB", "128 GB")}) {
+            ShopPage.Result page = ShopPage.read(url, PUBLIC_DNS, (u, ms) -> u.equals(url)
+                    ? new ShopPage.HttpReply(302, destination, "", "")
+                    : new ShopPage.HttpReply(200, "", offer, ""), null);
+            assertEquals(destination, page.finalUrl);
+            for (long rowPrice : new long[]{100L, 120L}) {
+                assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                        ShopPage.inspectCheckedProductPage(page, url, rowPrice, "256 GB", "said").status);
+            }
+        }
+    }
+
+    @Test
+    public void redirectToDifferentItemIsUncheckedWithoutRequiredVariant() {
+        String url = "https://www.shopalpha.example/phone/p/itmoriginal";
+        String destination = "https://www.shopalpha.example/phone/p/itmredirected";
+        String html = "<h1>Phone</h1><meta property='product:price:amount' content='100'/><p>₹100</p>";
+        ShopPage.Result page = ShopPage.read(url, PUBLIC_DNS, (u, ms) -> u.equals(url)
+                ? new ShopPage.HttpReply(302, destination, "", "")
+                : new ShopPage.HttpReply(200, "", html, ""), null);
+        assertEquals(destination, page.finalUrl);
+        for (long rowPrice : new long[]{100L, 120L}) {
+            assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                    ShopPage.inspectCheckedProductPage(page, url, rowPrice, "", "single").status);
+            assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                    ShopPage.inspectCheckedProductPage(page, url, rowPrice, "256 GB", "any").status);
         }
     }
 

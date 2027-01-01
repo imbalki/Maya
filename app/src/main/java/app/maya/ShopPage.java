@@ -3580,7 +3580,8 @@ final class ShopPage {
     /** Inspects a fetched product page against a search-page candidate row's price and chosen variant. */
     static CheckedProduct inspectCheckedProductPage(Result pdp, String cardUrl, long rowPrice, String rowVariant, String choice) {
         if (pdp == null || !pdp.ok || pdp.plainText.isEmpty()) return new CheckedProduct(CheckStatus.UNCHECKED, cardUrl, 0L, "");
-        String targetUrl = !cardUrl.isEmpty() ? cardUrl : (!canonicalShopUrl(pdp.url).isEmpty() ? canonicalShopUrl(pdp.url) : pdp.url);
+        String loadedUrl = pdp.finalUrl.isEmpty() ? pdp.url : pdp.finalUrl;
+        if (!sameProductItem(cardUrl, loadedUrl)) return new CheckedProduct(CheckStatus.UNCHECKED, cardUrl, 0L, "");
         List<PageVariant> pv = pageVariants(pdp);
         boolean checkVariant = !"any".equals(choice) && rowVariant != null && !rowVariant.trim().isEmpty();
         Map<String, Set<String>> wantUnits = checkVariant ? extractUnitValues(rowVariant) : Collections.emptyMap();
@@ -3599,31 +3600,13 @@ final class ShopPage {
         boolean titleConflicts = checkVariant && (variantLabelHardConflict(title, wantUnits, wantAudience)
                 || variantLabelHardConflict(htmlVariantTitle, wantUnits, wantAudience));
         boolean titleStatesVariant = checkVariant && !titleHasOtherValues && !titleConflicts
-                && (productTitleStatesVariant(title, rowVariant, wantUnits)
-                || productTitleStatesVariant(htmlVariantTitle, rowVariant, wantUnits));
-        String loadedUrl = pdp.finalUrl.isEmpty() ? pdp.url : pdp.finalUrl;
-        boolean exactItem = !checkVariant || sameProductItem(cardUrl, loadedUrl);
+                && (clearlyStatesVariant(title, rowVariant, wantUnits)
+                || clearlyStatesVariant(htmlVariantTitle, rowVariant, wantUnits));
         CheckStatus mismatch = !checkVariant ? null : pv.isEmpty()
                 ? (titleConflicts ? CheckStatus.VARIANT_MISMATCH : null) : variantMismatchStatus(pdp, pv, rowVariant);
         if (mismatch != null && (mismatch != CheckStatus.UNCHECKED || !titleStatesVariant)) {
-            return new CheckedProduct(mismatch, targetUrl, 0L, "");
+            return new CheckedProduct(mismatch, cardUrl, 0L, "");
         }
-
-        StringBuilder details = new StringBuilder();
-        if (checkVariant && (pv.isEmpty() || !titleStatesVariant)) {
-            // Check the visible buy box on its own so the title cannot hide a conflicting selection.
-            for (String line : topProductText(pdp.plainText).split("\\R")) {
-                line = line.trim();
-                if (!line.startsWith(titlePrefix) && !line.startsWith("JSON-LD:")
-                        && !line.equalsIgnoreCase(pdp.title) && !line.equalsIgnoreCase(htmlTitle)) {
-                    details.append(line).append('\n');
-                }
-            }
-        }
-        String productText = ramCapacity == null ? details.toString() : ramCapacity.matcher(details).replaceAll(" ");
-        Map<String, Set<String>> detailUnits = titleStatesVariant ? Collections.emptyMap() : extractUnitValues(productText);
-        boolean selectorIsAmbiguous = wantUnits.entrySet().stream().anyMatch(unit ->
-                !unit.getValue().containsAll(detailUnits.getOrDefault(unit.getKey(), Collections.emptySet())));
 
         // 1. Structured JSON-LD variants (price + stock).
         if (!pv.isEmpty()) {
@@ -3639,72 +3622,75 @@ final class ShopPage {
                 if (avail.contains("outofstock") || avail.contains("soldout") || avail.contains("discontinued")) outCount++;
                 else if (v.amount > 0) inStock.add(v);
             }
-            if (inStock.isEmpty() && outCount > 0) return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
+            if (inStock.isEmpty() && outCount > 0) return new CheckedProduct(CheckStatus.OUT_OF_STOCK, cardUrl, 0L, "");
             if (!inStock.isEmpty()) {
                 boolean hasExplicitInStock = false;
                 for (PageVariant v : inStock) {
                     if (v.availability.toLowerCase(Locale.ROOT).contains("instock")) { hasExplicitInStock = true; break; }
                 }
                 if (!hasExplicitInStock && isTopOutOfStock(pdp.plainText)) {
-                    return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
+                    return new CheckedProduct(CheckStatus.OUT_OF_STOCK, cardUrl, 0L, "");
                 }
                 List<PageVariant> pricePool = inStock;
-                boolean statedOffer = false;
-                boolean sameLabels = true;
                 if (checkVariant) {
                     List<PageVariant> stated = new ArrayList<>();
                     for (PageVariant v : inStock) {
-                        // An offer can inherit the same multi-size name from its product.
                         String label = ramCapacity == null ? v.label : ramCapacity.matcher(v.label).replaceAll(" ");
-                        if (titleHasOtherValues ? productTitleStatesVariant(label, rowVariant, wantUnits)
-                                : statesAskedVariant(v.label, rowVariant)) stated.add(v);
+                        if (clearlyStatesVariant(label, rowVariant, wantUnits)) stated.add(v);
                     }
-                    statedOffer = !stated.isEmpty();
-                    if (statedOffer) pricePool = stated;
-                    else if (pv.stream().anyMatch(v -> statesAskedVariant(v.label, rowVariant))) {
-                        return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
-                    } else sameLabels = sameOfferLabels(pv);
-                }
-                if (checkVariant && !statedOffer && (!exactItem || titleHasOtherValues || titleConflicts || selectorIsAmbiguous
-                        || (!titleStatesVariant && (!sameLabels || variantLabelHardConflict(pv.get(0).label, wantUnits, wantAudience))))) {
-                    return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+                    if (!stated.isEmpty()) {
+                        pricePool = stated;
+                    } else if (!titleStatesVariant || pv.stream().anyMatch(v -> statesAskedVariant(v.label, rowVariant))) {
+                        return new CheckedProduct(CheckStatus.UNCHECKED, cardUrl, 0L, "");
+                    }
                 }
                 for (PageVariant v : pricePool) {
-                    if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, targetUrl, v.amount,
+                    if (v.amount == rowPrice) return new CheckedProduct(CheckStatus.VERIFIED_SAME, cardUrl, v.amount,
                             formatPriceLabel(v.amount, v.price), cleanLabel(v.label, 60));
-                }
-                if (checkVariant && !statedOffer
-                        && (mismatch != null || !sameLabels || !titleStatesVariant)) {
-                    return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
                 }
                 PageVariant chosen = pricePool.get(0);
                 for (int i = 1; i < pricePool.size(); i++) {
                     if (pricePool.get(i).amount < chosen.amount) chosen = pricePool.get(i);
                 }
-                return new CheckedProduct(CheckStatus.PRICE_CHANGED, targetUrl, chosen.amount,
+                return new CheckedProduct(CheckStatus.PRICE_CHANGED, cardUrl, chosen.amount,
                         formatPriceLabel(chosen.amount, chosen.price), cleanLabel(chosen.label, 60));
             }
         }
 
         // 2. No JSON-LD offers: check top-of-page buy-box availability first, then explicitly marked product price.
-        if (isTopOutOfStock(pdp.plainText)) return new CheckedProduct(CheckStatus.OUT_OF_STOCK, targetUrl, 0L, "");
+        if (isTopOutOfStock(pdp.plainText)) return new CheckedProduct(CheckStatus.OUT_OF_STOCK, cardUrl, 0L, "");
         if (pdp.markedPrice > 0) {
-            if (checkVariant && (!exactItem || titleHasOtherValues || selectorIsAmbiguous
-                    || variantLabelHardConflict(productText, wantUnits, wantAudience)
-                    || (!titleStatesVariant && pdp.markedPrice != rowPrice))) {
-                return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+            if (checkVariant) {
+                if (!titleStatesVariant) return new CheckedProduct(CheckStatus.UNCHECKED, cardUrl, 0L, "");
+                // Check the visible buy box on its own so the title cannot hide a conflicting selection.
+                StringBuilder details = new StringBuilder();
+                for (String line : topProductText(pdp.plainText).split("\\R")) {
+                    line = line.trim();
+                    if (!line.startsWith(titlePrefix) && !line.startsWith("JSON-LD:")
+                            && !line.equalsIgnoreCase(pdp.title) && !line.equalsIgnoreCase(htmlTitle)) {
+                        details.append(line).append('\n');
+                    }
+                }
+                String productText = ramCapacity == null ? details.toString() : ramCapacity.matcher(details).replaceAll(" ");
+                if (variantLabelHardConflict(productText, wantUnits, wantAudience)) {
+                    return new CheckedProduct(CheckStatus.UNCHECKED, cardUrl, 0L, "");
+                }
             }
             String lbl = !pdp.markedPriceLabel.isEmpty() ? pdp.markedPriceLabel : formatPriceLabel(pdp.markedPrice, "");
             CheckStatus status = pdp.markedPrice == rowPrice ? CheckStatus.VERIFIED_SAME : CheckStatus.PRICE_CHANGED;
-            return new CheckedProduct(status, targetUrl, pdp.markedPrice, lbl);
+            return new CheckedProduct(status, cardUrl, pdp.markedPrice, lbl);
         }
-        return new CheckedProduct(CheckStatus.UNCHECKED, targetUrl, 0L, "");
+        return new CheckedProduct(CheckStatus.UNCHECKED, cardUrl, 0L, "");
     }
 
-    private static boolean productTitleStatesVariant(String title, String rowVariant, Map<String, Set<String>> wantUnits) {
-        if (!statesAskedVariant(title, rowVariant)) return false;
-        Map<String, Set<String>> titleUnits = extractUnitValues(title);
-        return wantUnits.entrySet().stream().allMatch(unit -> unit.getValue().equals(titleUnits.get(unit.getKey())));
+    private static boolean clearlyStatesVariant(String text, String rowVariant, Map<String, Set<String>> wantUnits) {
+        if (!wantUnits.isEmpty()) {
+            Map<String, Set<String>> actualUnits = extractUnitValues(text);
+            if (wantUnits.entrySet().stream().anyMatch(unit -> !unit.getValue().equals(actualUnits.get(unit.getKey())))) return false;
+            // The unit comparison already accounts for spellings such as L and litre.
+            rowVariant = VARIANT_PREFIX_SIZE.matcher(VARIANT_UNIT_PAIR.matcher(rowVariant).replaceAll(" ")).replaceAll(" ");
+        }
+        return statesAskedVariant(text, rowVariant);
     }
 
     private static String topProductText(String plainText) {
@@ -3724,13 +3710,6 @@ final class ShopPage {
         if (text == null || text.isEmpty()) return false;
         if (!wv.isEmpty() && !wordsOf(text).containsAll(wv)) return false;
         return nv.isEmpty() || numbersOf(text).containsAll(nv);
-    }
-
-    private static boolean sameOfferLabels(List<PageVariant> pv) {
-        if (pv.size() <= 1) return true;
-        String first = normalizeVariant(pv.get(0).label);
-        for (int i = 1; i < pv.size(); i++) if (!first.equals(normalizeVariant(pv.get(i).label))) return false;
-        return true;
     }
 
     private static boolean isTopOutOfStock(String plainText) {
