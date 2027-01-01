@@ -57,8 +57,8 @@ const freshRun = async (tag) => {
   const p = (await import("data:text/javascript;base64," + Buffer.from(src + "\n//" + tag).toString("base64"))).default;
   let fn;
   await p.setup({ tool: { async hook(name, f) { if (name === "execute.before") fn = f; } }, session: ctx.session });
-  return async (tool, sessionID = "main") => {
-    try { await fn({ tool, sessionID, input: { url: "x" } }); return ""; } catch (e) { return e.message; }
+  return async (tool, sessionID = "main", input = { url: "x" }) => {
+    try { await fn({ tool, sessionID, input }); return ""; } catch (e) { return e.message; }
   };
 };
 {
@@ -96,6 +96,9 @@ const freshRun = async (tag) => {
   check("cap counts phone_read_shop_page and stops cleanly with fewer than two shops",
     oneShop.startsWith("No more page reads for this look-up. ")
       && oneShop.includes("say which shop could not be read."));
+  const product = { url: "https://shop.example/item", fields: "delivery" };
+  check("a product tool call can still consult the chat cache after the cap",
+    (await run("phone_read_shop_page", "main", product)) === "" && product.cache_only === true);
   delete process.env.MAYA_SHOPPING;
 
   globalThis.fetch = realFetch;

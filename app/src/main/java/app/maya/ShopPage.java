@@ -1187,6 +1187,7 @@ final class ShopPage {
     private static final Pattern STRIKE_ATTR = Pattern.compile(
             "(?is)(?:text-decoration(?:-line)?\\s*:\\s*[^\"';>]*line-through|\\bclass\\s*=\\s*(?:\"[^\"]*(?:\\bstrike\\b|strikethrough|line-through|a-text-price|list-price|old-price|was-price|mrp-price|mrp_price|strike-price|struck)[^\"]*\"|'[^']*(?:\\bstrike\\b|strikethrough|line-through|a-text-price|list-price|old-price|was-price|mrp-price|mrp_price|strike-price|struck)[^']*'))");
     private static final Pattern TRAILING_CURRENCY = Pattern.compile("(?iu)(₹|\\brs\\.?|\\binr\\b|[$€£])(\\s*)$");
+    private static final Pattern PRODUCT_PRICE_LINE = Pattern.compile("(?iu)^(?:(?:current|sale|deal|selling|our)\\s+)?price\\s*[:—-]\\s*");
     private static final Pattern STANDALONE_CURRENCY = Pattern.compile("(?i)^(?:₹|rs\\.?|inr|[$€£])$");
     private static final Pattern TILDE_STRIKE = Pattern.compile("~~([^~\\r\\n]{1,40})~~");
     private static final Pattern COMBINING_STRIKE = Pattern.compile("([^\\s]*[\u0336\u0335][^\\s]*)");
@@ -1209,6 +1210,12 @@ final class ShopPage {
         String struck = isHtml ? replaceStruckHtml(stripScriptStyle(raw, '\n'), extractStruckCssClasses(raw)) : null;
         return buildResult(askedUrl, finalUrl, site, source, raw, struck,
                 isHtml ? decodeEntities(stripTags(struck, '\n')) : null, isHtml);
+    }
+
+    static Result productAlreadyOnScreen(String url, String webView) {
+        if (!isKnownProductUrl(url) || webView == null || !hasLivePhonePrice(webView)
+                || detectScreenBlock(webView) != null) return null;
+        return buildResult(url, url, SearchWatch.site(url), "phone browser", webView, false);
     }
 
     private static Result buildResult(String askedUrl, String finalUrl, String site, String source, String raw, String struckHtml, String decodedHtml, boolean isHtml) {
@@ -2255,6 +2262,7 @@ final class ShopPage {
         if (isLdType(obj, "ProductGroup")) {
             JSONArray vars = obj.optJSONArray("hasVariant");
             if (vars != null) for (int i = 0; i < vars.length() && out.size() < MAX_LD_LINES; i++) collectLdLines(vars.optJSONObject(i), jsonStr(obj, "name"), out);
+            addLdRating(obj, out);
         }
         if (isLdType(obj, "Product")) {
             String name = jsonStr(obj, "name");
@@ -2263,6 +2271,7 @@ final class ShopPage {
             Object offers = obj.opt("offers");
             if (offers instanceof JSONObject) addLdOfferLine(name, variant, (JSONObject) offers, out);
             else if (offers instanceof JSONArray) for (int i = 0; i < ((JSONArray) offers).length() && out.size() < MAX_LD_LINES; i++) addLdOfferLine(name, variant, ((JSONArray) offers).optJSONObject(i), out);
+            addLdRating(obj, out);
             return;
         }
         JSONArray graph = obj.optJSONArray("@graph"), items = obj.optJSONArray("itemListElement");
@@ -2289,6 +2298,20 @@ final class ShopPage {
         return String.join(", ", parts);
     }
 
+    private static void addLdRating(JSONObject product, List<String> out) {
+        JSONObject rating = product.optJSONObject("aggregateRating");
+        String value = jsonStr(rating, "ratingValue"), best = jsonStr(rating, "bestRating");
+        String count = jsonStr(rating, "ratingCount");
+        if (value.matches("\\d{1,2}(?:\\.\\d{1,2})?")) {
+            addLdDetail(out, "Rating: " + value + (best.matches("\\d{1,2}") ? "/" + best : ""));
+        }
+        if (count.matches("\\d[\\d,]{0,10}")) addLdDetail(out, "Rating count: " + count);
+    }
+
+    private static void addLdDetail(List<String> out, String line) {
+        if (out.size() < MAX_LD_LINES && !out.contains(line)) out.add(line);
+    }
+
     private static void addLdOfferLine(String name, String variant, JSONObject offer, List<String> out) {
         if (offer == null || out.size() >= MAX_LD_LINES) return;
         String rawPrice = jsonStr(offer, "price");
@@ -2313,6 +2336,12 @@ final class ShopPage {
                 + (!shownName.isEmpty() || !shownVar.isEmpty() ? " — " : "") + priceStr
                 + (avail.isEmpty() ? "" : " (" + avail + ")");
         if (!out.contains(line)) out.add(line);
+        String seller = cleanLabel(jsonStr(offer.optJSONObject("seller"), "name"), 60);
+        if (!seller.isEmpty()) addLdDetail(out, "Seller: " + seller);
+        JSONObject returns = offer.optJSONObject("hasMerchantReturnPolicy");
+        String days = jsonStr(returns, "merchantReturnDays"), category = jsonStr(returns, "returnPolicyCategory");
+        if (category.endsWith("MerchantReturnNotPermitted")) addLdDetail(out, "No returns");
+        else if (days.matches("\\d{1,3}")) addLdDetail(out, "Returns: " + days + " days");
     }
 
     private static String jsonStr(JSONObject o, String key) {
@@ -2457,6 +2486,41 @@ final class ShopPage {
     }
 
     private static boolean insideAny(int s, int e, List<int[]> spans) { for (int[] sp : spans) if (s >= sp[0] && e <= sp[1]) return true; return false; }
+
+    /** Product text before the shop starts listing recommendations or individual reviews. */
+    static String productFactsText(String text) {
+        StringBuilder out = new StringBuilder();
+        for (String line : text.split("\\r?\\n")) {
+            if (LOW_PRIORITY_SECTION.matcher(line).find()) break;
+            appendLine(out, line);
+        }
+        return out.toString();
+    }
+
+    static String productFactPrice(Result page, String text) {
+        if (page.markedPrice > 0) return formatPriceLabel(page.markedPrice, page.markedPriceLabel);
+        Set<String> labeled = new LinkedHashSet<>();
+        for (String line : text.split("\\r?\\n")) {
+            Matcher prefix = PRODUCT_PRICE_LINE.matcher(line);
+            if (!prefix.find()) continue;
+            Matcher amount = PAGE_AMOUNT.matcher(line.substring(prefix.end()));
+            if (!amount.lookingAt()) continue;
+            long price = parseMoney(amount.group());
+            if (price > 0) labeled.add(formatPriceLabel(price, amount.group()));
+        }
+        if (labeled.size() == 1) return labeled.iterator().next();
+        PageIndex idx = scanPageText(text);
+        Set<Long> prices = idx.realAmounts(Collections.emptySet());
+        prices.removeAll(idx.bankLineAmounts);
+        if (prices.size() != 1) return "";
+        return amountLabel(prices.iterator().next(), "", idx);
+    }
+
+    static String productFactExchange(String text) {
+        PageIndex idx = scanPageText(text);
+        long amount = maxPositive(idx.upToAmounts);
+        return amount > 0 ? amountLabel(amount, "", idx) : "";
+    }
 
     private static long matchingExchangeX(long cand, PageIndex idx, Set<Long> extraUpTo, Set<Long> approved, long tol) {
         if (cand <= 0 || idx.bankLineAmounts.contains(cand)) return 0;
@@ -2737,7 +2801,8 @@ final class ShopPage {
                 if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) continue;
                 boolean pref = matchesProposedItem(proposedItems, pageUrl, site, price, title);
                 Offer o = new Offer(pageUrl, site, shop, title, "", price, formatPriceLabel(price, priceLabel),
-                        0, "", "", "", 0, "", false, !isKnownProductUrl(pageUrl));
+                        0, "", "", "", 0, "", false,
+                        !isKnownProductUrl(pageUrl) || !statesRequestedOptions(title, reqUnits, reqSizes));
                 mergeFallbackCand(byKey, productCardKey(pageUrl), new FallbackCand(o, pref));
                 continue;
             }
@@ -2757,7 +2822,7 @@ final class ShopPage {
                 String offerUrl = cardUrl;
                 if (pdp != null && pdp.ok) {
                     if (isPageOutOfStock(pdp)) continue;
-                    if (pdp.markedPrice > 0) {
+                    if (pdp.markedPrice > 0 && statesRequestedOptions(pdp.title, reqUnits, reqSizes)) {
                         price = pdp.markedPrice;
                         priceLabel = pdp.markedPriceLabel;
                         unchecked = false;
@@ -3246,6 +3311,7 @@ final class ShopPage {
                 if (site.isEmpty()) site = page.site;
                 String shop = shopDisplayName(canonical, site);
 
+                String submittedVariant = variant;
                 if (enforced) {
                     List<PageVariant> pv = pageVariants(page);
                     String nudge = !rule.labelNudged && !variant.isEmpty() ? labelMismatchNudge(shop, variant, price, priceLabel, pv) : null;
@@ -3292,8 +3358,20 @@ final class ShopPage {
                             uncheckedSearchPage = true;
                         }
                     }
-                } else if (!isKnownProductUrl(canonical)) {
-                    uncheckedSearchPage = true;
+                } else {
+                    String loaded = canonicalShopUrl(page.finalUrl);
+                    if (isKnownProductUrl(loaded)) offerUrl = loaded;
+                    uncheckedSearchPage = !isKnownProductUrl(offerUrl)
+                            || enforced && !directVersionConfirmed(page, price, submittedVariant, variant, rule);
+                    if (uncheckedSearchPage && enforced && isKnownProductUrl(loaded)
+                            && variant.equals(submittedVariant) && !clearlyStatesVariant(page.title, variant, extractUnitValues(variant))) {
+                        variant = "";
+                        if (hasCleanProductName(page.title)) name = cleanLabel(page.title, 120);
+                    }
+                    if (isPageOutOfStock(page)) {
+                        droppedOos.add(!name.isEmpty() ? name : shop);
+                        continue;
+                    }
                 }
 
                 if (!seen.add(offerUrl + "|" + offerPrice + "|" + name.toLowerCase(Locale.ROOT))) continue;
@@ -3345,6 +3423,8 @@ final class ShopPage {
             if (c != 0) return c;
             c = Boolean.compare(a.fromSearch || a.uncheckedSearchPage || isSearchListingUrl(a.url),
                     b.fromSearch || b.uncheckedSearchPage || isSearchListingUrl(b.url));
+            if (c != 0) return c;
+            c = Boolean.compare(!isKnownProductUrl(a.url), !isKnownProductUrl(b.url));
             return c != 0 ? c : Boolean.compare(a.fromSearch, b.fromSearch);
         });
         if (accepted.size() > MAX_PRICE_ITEMS) accepted = new ArrayList<>(accepted.subList(0, MAX_PRICE_ITEMS));
@@ -3382,6 +3462,35 @@ final class ShopPage {
                 + (refusals.isEmpty() ? "" : " Refused: " + String.join("; ", refusals) + ".")
                 + " Write only one or two short sentences without repeating the list.";
         return new ShowPricesResult(new PriceList(accepted, sb.toString()), msg);
+    }
+
+    private static boolean directVersionConfirmed(Result page, long price, String submitted, String shown, VariantRule rule) {
+        Map<String, Set<String>> units = extractNormalizedUnits(rule.userWords);
+        Set<String> sizes = extractStandaloneSizes(rule.userWords);
+        boolean any = "any".equals(rule.choice) && rule.anyAllowed;
+        List<PageVariant> variants = pageVariants(page);
+        if (!variants.isEmpty()) {
+            Set<String> labels = new LinkedHashSet<>();
+            for (PageVariant v : variants) if (v.amount == price) labels.add(v.label);
+            if (labels.size() != 1) return false;
+            String label = labels.iterator().next();
+            if (!any && !submitted.isEmpty() && !clearlyStatesVariant(label, submitted, extractUnitValues(submitted))) return false;
+            return any || statesRequestedOptions(label + " " + page.title, units, sizes);
+        }
+        String title = page.title.isEmpty() ? firstCleanLine(page.plainText) : page.title;
+        if (!shown.isEmpty() && !clearlyStatesVariant(title, shown, extractUnitValues(shown))) return false;
+        if (!any && !statesRequestedOptions(title, units, sizes)) return false;
+        return price == parseMoney(productFactPrice(page, productFactsText(page.plainText)));
+    }
+
+    private static boolean statesRequestedOptions(String text, Map<String, Set<String>> units, Set<String> sizes) {
+        Map<String, Set<String>> shown = extractNormalizedUnits(text);
+        for (Map.Entry<String, Set<String>> want : units.entrySet()) {
+            Set<String> actual = shown.getOrDefault(want.getKey(), Collections.emptySet());
+            if (actual.size() != 1 || !want.getValue().containsAll(actual)) return false;
+        }
+        Set<String> actualSizes = extractStandaloneSizes("size " + text);
+        return sizes.isEmpty() || actualSizes.size() == 1 && sizes.containsAll(actualSizes);
     }
 
     // ---------------------------------------------------------------- Search-card resolution & parallel product checks

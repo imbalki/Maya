@@ -229,7 +229,7 @@ function redirectShopWebfetch(event) {
   return true;
 }
 
-async function refuseUnlessLifted() {
+async function refuseUnlessLifted(event) {
   const ep = endpoint();
   if (ep) {
     try {
@@ -241,6 +241,10 @@ async function refuseUnlessLifted() {
     } catch (e) {
       // no answer: the limit stands
     }
+  }
+  if (isShopPageTool(event.tool) && /^https:\/\//i.test(event.input?.url || "")) {
+    event.input.cache_only = true; // the app can still answer from a fresh product read, without another visit
+    return;
   }
   throw new Error(shoppingLookUp() && shopPages < 2 ? NO_MORE_SHOP_READS : NO_MORE_READS);
 }
@@ -339,7 +343,7 @@ export default {
         } catch (e) {
           // the read goes on with its own limit
         }
-        if (overPageReads(event)) return refuseUnlessLifted();
+        if (overPageReads(event)) return refuseUnlessLifted(event);
       });
     } catch (e) {
       // an OpenCode without this hook: the notes below still work

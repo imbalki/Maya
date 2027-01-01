@@ -1,6 +1,7 @@
 package app.maya;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -43,13 +44,15 @@ final class SearchWatch {
     static final long NEAR_LIMIT_AFTER_HANDED_MS = 20_000, NEAR_LIMIT_AFTER_DUE_MS = 35_000;
     /** Working silence (excluding waiting cards, pause, takeover) before the app decides the AI stopped answering. */
     static final long AI_SILENCE_MS = 90_000;
+    static final long READY_PRICES_SILENCE_MS = 15_000;
     /** First shop page that has a price: say it at once, then a second shop. */
     static final String FIRST_LINE = "Read the page and take the current price of the exact asked version — not a "
             + "struck-out (was) price, add-on, or similar product; if the page shows another version, say so. "
             + "Say this shop's result in one line before your next step. Then a second shop, "
             + "or say which could not be read and why. Exchange: say only 'exchange available, up to X'; "
             + "never subtract an 'up to' amount. After a price look-up call show_prices once and write only "
-            + "one or two short sentences, without repeating the list.";
+            + "one or two short sentences, without repeating the list. Lead with the best bank offer, exchange up to, "
+            + "delivery and any notable returns or warranty that the product pages showed.";
     /** Search snippets are not a shop page. */
     static final String SEARCH_TEXT = "Search text is only to find the shop page. Use phone_read_shop_page on the "
             + "shop's own page (sorted search pages first) before giving a price. Any price only seen in search "
@@ -270,6 +273,10 @@ final class SearchWatch {
     private ShopPage.ExchangeGuard cachedGuard = ShopPage.ExchangeGuard.INACTIVE;
     /** App-built sorted L1/L2/L3 price list from {@code show_prices}, attached once under the reply. */
     private ShopPage.PriceList priceList;
+    private final ShopPageMemory productPages;
+    private final java.util.function.LongSupplier elapsed;
+    private long priceListReadyAt;
+    private boolean postedReadyPrices, shopScreenAfterHandBack;
     private boolean priceListAttached;
     private boolean speakListOnLastReply;
     private String lastShortAnswer = "";
@@ -279,7 +286,15 @@ final class SearchWatch {
     }
 
     SearchWatch(String request, long startMs, boolean shopLookUp) {
+        this(request, startMs, shopLookUp, null, () -> startMs);
+    }
+
+    SearchWatch(String request, long startMs, boolean shopLookUp, SearchWatch previous,
+                java.util.function.LongSupplier elapsed) {
         this.start = startMs;
+        this.elapsed = elapsed;
+        this.productPages = previous == null ? new ShopPageMemory() : previous.productPages;
+        productPages.ownerSaid(request, false);
         String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
         this.keepLooking = saysKeepLooking(q);
         this.wantsAll = longSearch(q);
@@ -607,6 +622,27 @@ final class SearchWatch {
         return worked.applyAsLong(lastEventAt) >= AI_SILENCE_MS;
     }
 
+    synchronized boolean readyPricesSilent(boolean held, boolean writing, long lastEventAt,
+                                           java.util.function.LongUnaryOperator worked) {
+        return !held && !writing && !userStopped && !wrapped && priceList != null && !priceListAttached
+                && worked.applyAsLong(Math.max(lastEventAt, priceListReadyAt)) >= READY_PRICES_SILENCE_MS;
+    }
+
+    synchronized boolean waitingToAttachPrices() {
+        return priceList != null && !priceListAttached;
+    }
+
+    synchronized long priceListReadyAt() { return priceListReadyAt; }
+
+    synchronized String postReadyPrices() {
+        if (userStopped) return null;
+        String list = consumeUnattachedPriceList();
+        postedReadyPrices = list != null;
+        return list;
+    }
+
+    synchronized boolean postedReadyPrices() { return postedReadyPrices; }
+
     /**
      * Shared watchSearch decision for silence wrap-up: fires at 90 s of working silence for all non-on-phone runs
      * (including PC/LAN servers and runs where one shop succeeded and another timed out), never while held (card,
@@ -645,12 +681,10 @@ final class SearchWatch {
         if (userStopped) return null;
         List<ShopPage.ChoiceRow> failed = new ArrayList<>(failedShops.values());
         if (priceList != null && !priceListAttached) {
-            priceListAttached = true;
-            speakListOnLastReply = true;
-            lastShortAnswer = "";
             answered = true;
-            if (failed.isEmpty()) return priceList.text;
-            StringBuilder sb = new StringBuilder(priceList.text);
+            String list = consumeUnattachedPriceList();
+            if (failed.isEmpty()) return list;
+            StringBuilder sb = new StringBuilder(list);
             List<ShopPage.ChoiceRow> extra = new ArrayList<>();
             for (ShopPage.ChoiceRow row : failed) {
                 if (row != null && !found.contains(row.site)) extra.add(row);
@@ -763,6 +797,7 @@ final class SearchWatch {
 
     /** The user wrote something while the search runs (a note): "keep looking" stops the reminder. */
     synchronized void userSaid(String text) {
+        productPages.ownerSaid(text, false);
         if (saysKeepLooking(text)) keepLooking = true;
         if (hasStorageSpecified(text)) storagePrompted = true;
         if (text != null && !text.trim().isEmpty()) saidWords.add(text.trim());
@@ -902,6 +937,7 @@ final class SearchWatch {
             found.add(h);
             failedShops.remove(h);
         }
+        if (!finalKey.isEmpty()) shopPages.removeIf(old -> finalKey.equals(ShopPage.canonicalShopUrl(old.finalUrl)));
         shopPages.add(r);
         if (!askedKey.isEmpty() && (h.isEmpty() || ShopPage.sameShopSite(h, r.url))) {
             readPages.put(askedKey, r);
@@ -912,6 +948,77 @@ final class SearchWatch {
             allowedLinks.add(finalKey);
         }
         cachedGuard = ShopPage.buildExchangeGuard(shopPages, approvedRealExchange, searchExchanges);
+    }
+
+    ShopPageMemory.Read beginProductRead(String url, String fields) {
+        return productPages.begin(url, fields, System.currentTimeMillis());
+    }
+
+    void endProductRead(ShopPageMemory.Read read) {
+        productPages.end(read);
+    }
+
+    synchronized String productReadReply(ShopPageMemory.Read read, ShopPage.Result result) {
+        if (userStopped) return "Stopped.";
+        long now = System.currentTimeMillis();
+        if (result == null) {
+            if (read.cached == null) return "This product page is already being read.";
+            if (productPages.fresh(read.cached.url, now) == read.cached) recordShopPage(read.cached.result);
+            return hidePostalPin(read.cached.reply(now, productPages.pin(), true)) + postalPinHint();
+        }
+        recordShopPage(result);
+        ShopPageMemory.Entry entry = productPages.keep(result, read, now);
+        if (entry != null) return hidePostalPin(entry.reply(now, productPages.pin(), false)) + postalPinHint();
+        if (!result.ok && read.cached != null) {
+            return hidePostalPin(result.text + "\n\n" + read.cached.reply(now, productPages.pin(), true)) + postalPinHint();
+        }
+        return hidePostalPin(result.text) + postalPinHint();
+    }
+
+    String rememberedPostalPin() { return productPages.pin(); }
+
+    String postalPinHint() {
+        return rememberedPostalPin().isEmpty() ? "" : "\nA postal PIN is already known for this chat. Do not ask again.";
+    }
+
+    static String withPostalPinHint(SearchWatch watch, String ownerWords, String prompt) {
+        ShopPageMemory memory = watch == null ? new ShopPageMemory() : watch.productPages;
+        memory.ownerSaid(ownerWords, false);
+        String pin = memory.pin();
+        return pin.isEmpty() ? prompt : prompt.replace(pin, "[postal PIN kept in this chat]")
+                + "\n\nA postal PIN is already known for this chat. Do not ask again.";
+    }
+
+    String postalPinQuestion(String question) {
+        return productPages.pinQuestion(question) ? postalPinHint().trim() : "";
+    }
+
+    String postalPinAnswer(String question, String answer) {
+        return productPages.pinAnswer(question, unwrapAnswer(answer)) ? postalPinHint().trim() : answer;
+    }
+
+    synchronized String postalPinAfterHandBack(String url, String webView, String screen) {
+        String pin = productPages.ownerShopPin(url, webView, screen);
+        if (pin.isEmpty()) return hidePostalPin(screen);
+        ShopPage.Result visible = ShopPage.productAlreadyOnScreen(url, webView);
+        if (visible != null && visible.ok) {
+            recordShopPage(visible);
+            productPages.keep(visible, null, System.currentTimeMillis());
+        }
+        return hidePostalPin(screen) + postalPinHint();
+    }
+
+    String hidePostalPin(String text) {
+        String pin = rememberedPostalPin();
+        return text == null || pin.isEmpty() ? text : text.replace(pin, "[postal PIN kept in this chat]");
+    }
+
+    synchronized void expectShopScreenAfterHandBack() { shopScreenAfterHandBack = true; }
+
+    synchronized boolean takeShopScreenAfterHandBack() {
+        boolean expected = shopScreenAfterHandBack;
+        shopScreenAfterHandBack = false;
+        return expected;
     }
 
     /**
@@ -959,11 +1066,19 @@ final class SearchWatch {
     String showPrices(JSONArray items, String choice, JSONArray otherVariants,
                       ShopPage.ProductChecker checker, java.util.function.BooleanSupplier stopped,
                       String searchPageNote) {
-        Set<String> toCheck;
+        Map<String, ShopPageMemory.Read> claims = new LinkedHashMap<>();
         synchronized (this) {
             usedShopTools = true;
             if (userStopped || (stopped != null && stopped.getAsBoolean())) return "Stopped.";
             if (items != null && items.length() > 0) proposedItems = copyItems(items);
+            long now = System.currentTimeMillis();
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String url = ShopPage.canonicalShopUrl(item.optString("url"));
+                ShopPageMemory.Entry kept = productPages.fresh(url, now);
+                if (kept != null && readPages.get(url) != kept.result) recordShopPage(kept.result);
+            }
             if (choice != null) {
                 ShopPage.VariantRule preRule = new ShopPage.VariantRule(choice, userWords(), questionAnswered,
                         saidAny || skippedQuestion, openNudged, labelNudged, otherVariants);
@@ -973,15 +1088,28 @@ final class SearchWatch {
                     return openNudge;
                 }
             }
-            toCheck = checker == null ? Collections.emptySet()
+            Set<String> toCheck = checker == null ? Collections.emptySet()
                     : ShopPage.candidateProductUrlsToCheck(items, readPages, checkedPages, blockedDirectShops);
+            for (String url : toCheck) {
+                ShopPageMemory.Read claim = productPages.begin(url, "", now);
+                if (claim.fetch) claims.put(url, claim);
+                else if (claim.cached != null && productPages.fresh(url, now) == claim.cached) checkedPages.put(url, claim.cached.result);
+            }
         }
         Map<String, ShopPage.Result> fetched = Collections.emptyMap();
-        if (!toCheck.isEmpty()) {
+        if (!claims.isEmpty()) {
             java.util.function.BooleanSupplier isStopped = () -> isUserStopped() || (stopped != null && stopped.getAsBoolean());
-            if (isStopped.getAsBoolean()) return "Stopped.";
-            fetched = ShopPage.fetchProductPagesParallel(toCheck, checker, isStopped, ShopPage.PRODUCT_CHECK_TIMEOUT_MS);
-            if (isStopped.getAsBoolean()) return "Stopped.";
+            try {
+                if (isStopped.getAsBoolean()) return "Stopped.";
+                fetched = ShopPage.fetchProductPagesParallel(claims.keySet(), checker, isStopped, ShopPage.PRODUCT_CHECK_TIMEOUT_MS);
+                if (isStopped.getAsBoolean()) return "Stopped.";
+                long now = System.currentTimeMillis();
+                for (Map.Entry<String, ShopPage.Result> entry : fetched.entrySet()) {
+                    productPages.keep(entry.getValue(), claims.get(entry.getKey()), now);
+                }
+            } finally {
+                for (ShopPageMemory.Read claim : claims.values()) productPages.end(claim);
+            }
         }
         synchronized (this) {
             if (userStopped || (stopped != null && stopped.getAsBoolean())) return "Stopped.";
@@ -994,10 +1122,11 @@ final class SearchWatch {
             else if (res.nudge == 2) labelNudged = true;
             if (res.list != null) {
                 priceList = res.list;
+                priceListReadyAt = elapsed.getAsLong();
                 priceListAttached = false;
                 for (ShopPage.Offer o : res.list.items) allowedLinks.add(o.url);
             }
-            return res.message;
+            return res.list == null ? res.message : res.message + postalPinHint();
         }
     }
 
@@ -1065,10 +1194,35 @@ final class SearchWatch {
         if (priceList != null && !priceListAttached) {
             priceListAttached = true;
             speakListOnLastReply = true;
-            lastShortAnswer = "";
-            return priceList.text;
+            lastShortAnswer = readyPriceExtras();
+            return lastShortAnswer.isEmpty() ? priceList.text : lastShortAnswer + "\n\n" + priceList.text;
         }
         return null;
+    }
+
+    private String readyPriceExtras() {
+        ShopPage.Offer first = priceList.l1(), bank = null, exchange = null;
+        long now = System.currentTimeMillis();
+        if (first == null || first.fromSearch || first.uncheckedSearchPage) return "";
+        ShopPageMemory.Entry kept = productPages.fresh(first.url, now);
+        if (kept == null) return "";
+        for (ShopPage.Offer item : priceList.items) {
+            if (item.fromSearch || item.uncheckedSearchPage || productPages.fresh(item.url, now) == null) continue;
+            if (item.bankOfferPrice > 0 && (bank == null || item.bankOfferPrice < bank.bankOfferPrice)) bank = item;
+            if (item.exchangeUpTo > 0 && (exchange == null || item.exchangeUpTo > exchange.exchangeUpTo)) exchange = item;
+        }
+        List<String> offers = new ArrayList<>();
+        if (bank != null) offers.add(bank.shop + " lists " + bank.bankOfferText + " with a bank offer");
+        if (exchange != null) offers.add(exchange.shop + " lists exchange up to " + exchange.exchangeText);
+        List<String> terms = new ArrayList<>();
+        for (ShopPageMemory.Field field : new ShopPageMemory.Field[]{
+                ShopPageMemory.Field.DELIVERY, ShopPageMemory.Field.RETURNS, ShopPageMemory.Field.WARRANTY}) {
+            String value = kept.fact(field, productPages.pin());
+            if (!value.isEmpty() && !kept.earlier.contains(field)) terms.add(value.replaceAll("[.!?]+$", ""));
+        }
+        String firstLine = offers.isEmpty() ? "" : String.join(", and ", offers) + ".";
+        String nextLine = terms.isEmpty() ? "" : first.shop + " lists " + String.join(", ", terms) + ".";
+        return (firstLine + " " + nextLine).trim();
     }
 
     /**
@@ -1089,7 +1243,16 @@ final class SearchWatch {
     synchronized String spokenShopAnswer(String savedAnswer) {
         if (!usedShopTools || savedAnswer == null || savedAnswer.isEmpty()) return savedAnswer;
         if (speakListOnLastReply && priceList != null) {
-            return ShopPage.spokenAnswer(lastShortAnswer, priceList);
+            String spoken = ShopPage.spokenAnswer(lastShortAnswer, priceList);
+            if (!postedReadyPrices) return spoken;
+            StringBuilder all = new StringBuilder(spoken);
+            for (int i = 1; i < priceList.items.size(); i++) {
+                ShopPage.Offer offer = priceList.items.get(i);
+                all.append(' ').append(offer.shop).append(" lists ").append(offer.priceText);
+                if (offer.fromSearch || offer.uncheckedSearchPage) all.append(", check before buying");
+                all.append('.');
+            }
+            return all.toString();
         }
         return savedAnswer;
     }

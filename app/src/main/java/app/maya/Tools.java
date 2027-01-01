@@ -809,7 +809,11 @@ final class Tools {
             if (callerGone != null && callerGone.getAsBoolean()) return r;
         }
         String notes = hub.takeNotes(caller);
-        if (notes != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + noteText(mark, notes)));
+        if (notes != null) {
+            SearchWatch watch = shopPageWatch();
+            if (watch != null) notes = watch.hidePostalPin(notes);
+            r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + noteText(mark, notes)));
+        }
         String reminder = hub.takeSearchReminder(caller);
         if (reminder == null && fresh != null && !hub.wantsAllResults(caller)) reminder = resultsHint(caller, fresh);
         if (reminder != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + reminder));
@@ -984,7 +988,7 @@ final class Tools {
         if (ShopPage.TOOL.equals(name)) {
             svc.onToolActivity(name, false);
             WENT.set(true);
-            return text(readShopPage(a.optString("url")));
+            return text(readShopPage(a.optString("url"), a.optString("fields"), a.optBoolean("cache_only")));
         }
         if (ShopPage.SHOW_PRICES_TOOL.equals(name)) {
             svc.onToolActivity(name, false);
@@ -1005,7 +1009,11 @@ final class Tools {
             if ("point_out".equals(name)) return text(toScreen("point_out marks things on the user's screen"));
             // the user has this chat's app on their own screen: the step waits until they give it back (TakeOver)
             String held = TakeOver.hold(screenKey(), McpServer.CALLER_GONE.get());
-            if (held != null) return text(held);
+            if (held != null) {
+                SearchWatch watch = shopPageWatch();
+                if (watch != null && held.contains("and gave it back.")) watch.expectShopScreenAfterHandBack();
+                return text(held);
+            }
             stopped = stoppedNow(); // Stop came while this call was on its way: its screen stays closed
             if (stopped != null) return text(stopped);
             try {
@@ -1119,6 +1127,7 @@ final class Tools {
                 SignInGuard.notePhoneHandoverFinished(accountRunKey(), null, windows(), svc.getPackageName());
                 String screen = readScreen();
                 HandBack.look();
+                screen = shopScreenAfterHandBack(screen);
                 svc.screenRead();
                 r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", screen));
                 return r;
@@ -1217,6 +1226,10 @@ final class Tools {
                 return text(answer);
             }
             case "ask": {
+                SearchWatch watch = shopPageWatch();
+                String question = a.optString("question");
+                String pinHint = watch == null ? "" : watch.postalPinQuestion(question);
+                if (!pinHint.isEmpty()) return text("Refused: " + pinHint);
                 MayaCards.next(MayaCards.Action.QUESTION);
                 String say = a.optString("say", "").trim();
                 JSONArray o = a.optJSONArray("options");
@@ -1235,7 +1248,8 @@ final class Tools {
                 if (alreadyAsked != null) return text(alreadyAsked);
                 if (!fallback.isEmpty() && AskRules.mayGoOn(a.getString("question"), options, fallback, handsOn)) {
                     String said = svc.askWithFallback(a.getString("question"), options, fallback, say);
-                    return text(said.startsWith("NO ANSWER") ? said : DirectPhone.heard(svc, said, options));
+                    String answer = watch == null ? said : watch.postalPinAnswer(question, said);
+                    return text(answer.startsWith("NO ANSWER") ? answer : DirectPhone.heard(svc, answer, options));
                 } // (any other question waits, as without it)
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
                 if (inBrowser != null && inBrowser.length() > 0)
@@ -1262,7 +1276,8 @@ final class Tools {
                         SignInGuard.notePhoneHandoverFinished(accountRunKey(), pwBeforeAsk, windows(), svc.getPackageName());
                     }
                     recordPhoneScreenTap(qa, options);
-                    return text(DirectPhone.heard(svc, qa.text, options));
+                    String answer = watch == null ? qa.text : watch.postalPinAnswer(question, qa.text);
+                    return text(DirectPhone.heard(svc, answer, options));
                 } finally {
                     if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().clear());
                 }
@@ -2112,7 +2127,13 @@ final class Tools {
             lastBody = Boolean.TRUE.equals(USER_SCREEN.get()) ? null : body; // (its elements can't be used)
             if (after && FreshScreen.same(body, last)) firstId = was; // (it isn't given again: the same ids go on)
         }
-        return after ? FreshScreen.part(body, last, extra.toString(), rested()) : head + body + extra;
+        String screen = after ? FreshScreen.part(body, last, extra.toString(), rested()) : head + body + extra;
+        SearchWatch watch = shopPageWatch();
+        if (watch != null && !Boolean.TRUE.equals(USER_SCREEN.get())) {
+            if (!after && watch.takeShopScreenAfterHandBack()) return shopScreenAfterHandBack(screen);
+            return watch.hidePostalPin(screen);
+        }
+        return screen;
     }
 
     /** The screen being read has a web page with nothing on it yet; set while its nodes are walked. */
@@ -7005,12 +7026,15 @@ final class Tools {
                         + "Uses ordinary mobile headers (10 s) and, if that fails, is empty or is a check page (except a plain 404), opens "
                         + "the address once in the phone's browser and reads the screen (up to 8 s, returning once product prices settle), pressing nothing, then "
                         + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
-                        + "accounts. Returns the page's visible plain text (at most ~6000 chars, struck-out amounts "
-                        + "marked '(was ...)', JSON-LD product info first when present including the page's own variants "
-                        + "(name, variant, price, in stock or not) compactly when the page data has them, links left out). "
-                        + "Read the page text and take the current price of the exact asked version, not a struck-out "
-                        + "price, add-on, or similar product.",
-                props().put("url", strProp("Public https address of a shop's search or product page")), "url");
+                        + "accounts. Product pages return compact facts kept in this chat with their age. Reuse these "
+                        + "facts for follow-ups. Specify fields only if a follow-up needs a fact the kept result lacked. "
+                        + "Search pages return visible text. Use the current price of the exact version.",
+                props().put("url", strProp("Public https address of a shop's search or product page"))
+                        .put("fields", strProp("Optional comma-separated fields needed for a follow-up: price, mrp, offers, "
+                                + "bank, exchange, variants, stock, seller, delivery, returns, warranty, rating, rating_count"))
+                        .put("cache_only", new JSONObject().put("type", "boolean")
+                                .put("description", "Use a kept product read only, without visiting the page.")),
+                "url");
     }
 
     /**
@@ -7018,8 +7042,33 @@ final class Tools {
      * (up to 8 s, polling every ~0.5 s until product content settles) pressing nothing and returning where the owner
      * was, step (c) "Could not be read" with reason.
      */
-    private String readShopPage(String url) {
+    private SearchWatch shopPageWatch() {
+        String chat = McpServer.CALLER_CHAT.get();
+        return chat == null ? null : ChatHub.activeSearch(ChatHub.get(svc).sessions.find(chat), chat, McpServer.CALLER_RUN.get());
+    }
+
+    private String shopScreenAfterHandBack(String screen) {
+        SearchWatch watch = shopPageWatch();
+        String pkg = frontPkg();
+        String url = pkg != null && Guard.browser(svc, pkg) ? browserUrlBar(pkg) : "";
+        return watch == null || url.isEmpty() ? screen
+                : watch.postalPinAfterHandBack(url, phoneBrowserPage(screen, pkg), screen);
+    }
+
+    private String readShopPage(String url, String fields, boolean cacheOnly) {
         if (ruleRun()) return "Could not be read: a notification rule's run does not read web pages.";
+        SearchWatch watch = shopPageWatch();
+        ShopPageMemory.Read read = watch == null ? null : watch.beginProductRead(url, fields);
+        if (read != null && !read.fetch) return watch.productReadReply(read, null);
+        try {
+            if (cacheOnly) return "No more page reads for this look-up. Answer with the product facts you already have.";
+            return fetchShopPage(url, watch, read);
+        } finally {
+            if (watch != null) watch.endProductRead(read);
+        }
+    }
+
+    private String fetchShopPage(String url, SearchWatch watch, ShopPageMemory.Read read) {
         ShopPage.setTimingLogger(msg -> android.util.Log.i("MayaShop", msg));
         String caller = McpServer.CALLER_CHAT.get();
         ChatHub hub = ChatHub.get(svc);
@@ -7060,12 +7109,14 @@ final class Tools {
             }
         };
         ShopPage.Result res = ShopPage.read(url, fallback, () -> shopBrowserStopped(caller));
-        hub.noteShopPage(caller, res);
+        if (watch != null && shopPageWatch() != watch) return "Stopped.";
+        String result = watch == null ? res.text : watch.productReadReply(read, res);
+        if (watch == null) hub.noteShopPage(caller, res);
         if (res.ok) {
             String first = hub.takeFirstShopPage(caller, res);
-            if (first != null) return res.text + "\n\n" + first;
+            if (first != null) return result + "\n\n" + first;
         }
-        return res.text;
+        return result;
     }
 
     /** Key identifying the active job for per-job background phone-screen permission. */

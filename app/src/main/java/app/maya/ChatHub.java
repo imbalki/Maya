@@ -1154,7 +1154,7 @@ final class ChatHub {
                 FreeModels.ContinuePlan.applyAtLaunch(sendCont, sessionCont, resuming, forAgent);
         forAgent = launchPrompt.prompt;
         final boolean consumeSessionCont = launchPrompt.consumeSessionContinuation;
-        final String finalForAgent = forAgent;
+        final String finalForAgent = SearchWatch.withPostalPinHint(ses.search, text, forAgent);
         final String finalRunModel = runModel;
         final FreeModels.Selection finalOcSel = ocSel;
         final String finalText = text;
@@ -5094,8 +5094,8 @@ final class ChatHub {
         ses.handHadReminder = false;
         SearchWatch watch = keepSearch != null ? keepSearch
                 : (ses.parent.isEmpty() && ses.member.isEmpty()
-                        ? (ses.shopLookUpRun ? new SearchWatch(lastUserPrompt(ses), ses.runFrom, true)
-                                : new SearchWatch(lastUserPrompt(ses), ses.runFrom))
+                        ? new SearchWatch(lastUserPrompt(ses), ses.runFrom, ses.shopLookUpRun,
+                                ses.search, SystemClock::elapsedRealtime)
                         : null);
         ses.search = watch;
         Tools.runStarted(ses.id);
@@ -5115,16 +5115,30 @@ final class ChatHub {
         main.postDelayed(() -> {
             SearchWatch w = ses.search;
             if (!ses.running || ses.runId != runId || w == null || ses.outcome != null) return;
-            // a team's, a routine's or a schedule's run goes its own way; a lite agent's next turn is a new conversation
-            if (ses.team != null || ses.schedule != null || ses.scheduledRun || ruleRuns.contains(ses.id) || Lite.on(ses)) return;
+            // A team's, routine's or schedule's run goes its own way.
+            if (ses.team != null || ses.schedule != null || ses.scheduledRun || ruleRuns.contains(ses.id)) return;
             MayaService svc = MayaService.get();
             long now = SystemClock.elapsedRealtime();
             boolean held = MayaService.cardWaiting(ses.id) || TakeOver.active(ses.id) || svc != null && svc.paused()
                     || ses.textAt > 0 && now - ses.textAt < WRITING_MS;
             Providers.P lp = Providers.of(Models.effective(ses));
             boolean onPhone = lp != null && OnPhone.ID.equals(lp.id);
-            boolean timeUp = !held && w.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now));
-            boolean silent = SearchWatch.shouldSilenceWrap(held, onPhone, w, now, ses.lastEventAt,
+            boolean writingPrices = w.waitingToAttachPrices()
+                    && (ses.liveMsg != null || ses.textAt > 0 && ses.textAt >= w.priceListReadyAt());
+            if (w.readyPricesSilent(held, writingPrices, ses.lastEventAt, from -> WaitTimes.CARDS.working(ses.id, from, now))) {
+                String list = w.postReadyPrices();
+                if (list != null) {
+                    showUnattachedPrices(ses, w, list);
+                    haltForAnswer(ses);
+                    return;
+                }
+            }
+            if (Lite.on(ses)) {
+                watchSearch(ses, runId);
+                return; // Lite has no separate answer turn.
+            }
+            boolean timeUp = !held && !writingPrices && w.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now));
+            boolean silent = SearchWatch.shouldSilenceWrap(held || writingPrices, onPhone, w, now, ses.lastEventAt,
                     from -> WaitTimes.CARDS.working(ses.id, from, now));
             if (silent) w.markAiSilent();
             if (timeUp || silent) haltForAnswer(ses);
@@ -5224,7 +5238,8 @@ final class ChatHub {
     private void wrapUpFinds(Sessions.Session ses) {
         SearchWatch w = ses.search;
         if (w != null && w.isUserStopped()) return;
-        String appReply = w != null && (w.shopping() || w.usedShopTools())
+        boolean pricesPosted = w != null && w.postedReadyPrices();
+        String appReply = !pricesPosted && w != null && (w.shopping() || w.usedShopTools())
                 ? w.buildAppFallbackReply(app.getString(R.string.shop_from_search_not_checked)) : null;
         if (w != null) {
             w.takeAnswerTurn();
@@ -5233,10 +5248,22 @@ final class ChatHub {
         ses.outcome = null;
         ses.running = false;
         ses.status = "";
-        add(ses, Bubble.Kind.MAYA, appReply != null ? appReply : SearchWatch.WRAP_UP);
+        if (!pricesPosted) add(ses, Bubble.Kind.MAYA, appReply != null ? appReply : SearchWatch.WRAP_UP);
         runEnded(ses);
         jobEnded(ses, false); // (an end like any: the saved list goes on from here too)
         if (!ses.member.isEmpty()) Team.reported(this, ses);
+        changed();
+    }
+
+    private void showUnattachedPrices(Sessions.Session ses, SearchWatch watch, String text) {
+        sessions.add(ses, Bubble.Kind.MAYA, text, null);
+        ses.lastReply = text;
+        ses.gotText = true;
+        Sessions.Msg message = ses.messages.get(ses.messages.size() - 1);
+        for (Listener listener : new ArrayList<>(listeners)) listener.onMessage(ses, message);
+        String spoken = watch.spokenShopAnswer(text);
+        if (SpokenAsk.aloud(app, ses) && !CodexLive.on()) Voice.speakFor(app, ses.id, spoken);
+        CodexLive.agentSaid(ses, spoken);
         changed();
     }
 
@@ -5299,16 +5326,7 @@ final class ChatHub {
         SearchWatch w = ses.search;
         if (!handed && !"stopped".equals(ses.outcome) && w != null && ses.parent.isEmpty()) {
             String unattached = w.consumeSilentEndReply(ses.gotText, ses.outcome);
-            if (unattached != null) {
-                sessions.add(ses, Bubble.Kind.MAYA, unattached, null);
-                ses.lastReply = unattached;
-                ses.gotText = true;
-                Sessions.Msg pm = ses.messages.get(ses.messages.size() - 1);
-                for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, pm);
-                String spoken = w.spokenShopAnswer(unattached);
-                if (SpokenAsk.aloud(app, ses) && !CodexLive.on()) Voice.speakFor(app, ses.id, spoken);
-                CodexLive.agentSaid(ses, spoken);
-            }
+            if (unattached != null) showUnattachedPrices(ses, w, unattached);
             for (ShopPage.ChoiceRow row : w.takeFailedShops()) {
                 Sessions.Msg cm = new Sessions.Msg(Bubble.Kind.NOTE, row.label());
                 cm.shopChoice = row;
