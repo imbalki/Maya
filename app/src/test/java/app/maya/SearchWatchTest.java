@@ -450,4 +450,21 @@ public class SearchWatchTest {
         shop.answered(shop.markUnconfirmed(confirmed));
         assertFalse("confirmed shop answer is saved", shop.due(T0 + SearchWatch.LIMIT_MS));
     }
+    @org.junit.Test public void phonePriceNeedsAnOpenedPageContainingTheAnswerPrice() {
+        String url = "https://example.test/item", answer = "Example offers it for ₹1,234.";
+        SearchWatch search = new SearchWatch("Find the price", T0);
+        search.sawSearch();
+        assertEquals(answer + "\n" + SearchWatch.UNCONFIRMED, search.markUnconfirmed(answer));
+        search.phoneOpen(url, false);
+        search.phonePageRead(url, "Product ₹1,234");
+        assertEquals(answer + "\n" + SearchWatch.UNCONFIRMED, search.markUnconfirmed(answer));
+        search.phoneOpen(url, true);
+        search.phonePageRead(url, "Product ₹2,345");
+        assertEquals(answer + "\n" + SearchWatch.UNCONFIRMED, search.markUnconfirmed(answer));
+        search.phonePageRead(url, "Product ₹1,234");
+        assertEquals(answer, search.markUnconfirmed(answer));
+        search.phonePageRead(url, "Sign in to view ₹1,234");
+        assertEquals(answer + "\n" + SearchWatch.UNCONFIRMED, search.markUnconfirmed(answer));
+    }
+
 }

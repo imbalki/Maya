@@ -640,6 +640,9 @@ final class Tools {
             // the "working" notification names it (once it has used the phone: browser_* calls alone don't count)
             if (!was && Background.outsideLastCall(outside) > 0) svc.runOnMain(svc::outsideChanged);
         }
+        if ("open_url".equals(name)) {
+            ChatHub.get(svc).notePhonePricePage(asking, true, a == null ? "" : a.optString("url", ""), false, "", null);
+        }
         REC_NODE.remove();
         final long t0 = android.os.SystemClock.elapsedRealtime();
         String reason = "";
@@ -689,6 +692,17 @@ final class Tools {
         }
         final int shown = shownOn(name, a);
         final String fresh = freshScreen(name, firstText(r)); // (also lets the screen come to rest before its picture)
+        if ("open_url".equals(name) || "read_screen".equals(name)) {
+            boolean opening = "open_url".equals(name);
+            boolean opened = opening && !failed && firstText(r).startsWith("Opened ");
+            String pkg = frontPkg();
+            String actual = pkg != null && Guard.browser(svc, pkg) ? browserUrlBar(pkg) : "";
+            String screen = opening ? fresh : firstText(r);
+            String pageText = phoneBrowserPage(screen, pkg);
+            ChatHub.get(svc).notePhonePricePage(McpServer.CALLER_CHAT.get(), opening,
+                    opening ? a.optString("url", "") : "", opened, actual, pageText);
+        }
+
         if (ACTIONS.contains(name) && Boolean.TRUE.equals(WENT.get())) paceLine();
         final boolean otpBlockShot = otpScreenshotBlocked();
         if (STEPPED.contains(name) && !("routine".equals(name) && !"run".equals(a.optString("action")))) {
@@ -752,6 +766,30 @@ final class Tools {
         String first = hub.takeFirstShop(caller, fresh);
         if (first != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + first));
         return r;
+    }
+
+    /** Only the browser web view, not address bars, other windows or keyboard suggestions. */
+    private static String phoneBrowserPage(String screen, String pkg) {
+        if (screen == null || pkg == null || screen.contains("(Truncated at ")) return null;
+        String marker = "## App window [" + pkg + "]";
+        int start = screen.indexOf(marker);
+        if (start < 0) return null;
+        int end = screen.indexOf("\n## ", start + marker.length());
+        String window = screen.substring(start, end < 0 ? screen.length() : end);
+        StringBuilder page = new StringBuilder();
+        int depth = -1;
+        for (String line : window.split("\n")) {
+            int spaces = 0;
+            while (spaces < line.length() && line.charAt(spaces) == ' ') spaces++;
+            String trimmed = line.substring(spaces);
+            if (depth < 0) {
+                if (trimmed.matches("\\[\\d+\\] WebView(?:\\s.*)?")) { depth = spaces; page.append(line).append('\n'); }
+            } else {
+                if (!trimmed.isEmpty() && spaces <= depth) break;
+                page.append(line).append('\n');
+            }
+        }
+        return depth < 0 ? null : page.toString();
     }
 
     private static final ResultsHint RESULTS = new ResultsHint();

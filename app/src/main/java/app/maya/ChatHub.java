@@ -4716,6 +4716,14 @@ final class ChatHub {
         }
     }
 
+    void notePhonePricePage(String chat, boolean opening, String requested, boolean opened,
+                            String actual, String pageText) {
+        SearchWatch w = activeSearch(byId(chat), chat, McpServer.CALLER_RUN.get());
+        if (w == null) return;
+        if (opening) w.phoneOpen(requested, opened);
+        if (pageText != null) w.phonePageRead(actual, pageText);
+    }
+
     /** First shop page with a price: the agent says that result now. Null when this screen is not that page. */
     String takeFirstShop(String chat, String screen) {
         return firstShopForRun(byId(chat), chat, McpServer.CALLER_RUN.get(), screen);
