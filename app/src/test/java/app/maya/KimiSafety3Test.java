@@ -168,7 +168,7 @@ public class KimiSafety3Test {
         // a phone-browser timeout (and svc.paused() is false), the 90 s silence wrap still fires and ends the job.
         int ws = hub.indexOf("private void watchSearch(");
         assertTrue("watchSearch present", ws > 0);
-        String wsBody = hub.substring(ws, Math.min(hub.length(), ws + 1200));
+        String wsBody = hub.substring(ws, Math.min(hub.length(), ws + 2600));
         assertFalse("watchSearch held must not depend on controlActive()", wsBody.contains("controlActive("));
         assertTrue("watchSearch calls SearchWatch.shouldSilenceWrap", wsBody.contains("SearchWatch.shouldSilenceWrap("));
 

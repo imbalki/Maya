@@ -11,7 +11,7 @@ public class SearchReminderTest {
     @Test
     public void reminderGoesThroughTheStepHookOnceAndNeverCutsTheJobOff() throws Exception {
         String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
-        assertTrue(hub.contains("new SearchWatch(lastUserPrompt(ses), ses.runFrom)"));
+        assertTrue(hub.contains("new SearchWatch(lastUserPrompt(ses), ses.runFrom, ses.shopLookUpRun,"));
         assertTrue(hub.contains("w.reminder(SystemClock.elapsedRealtime())"));
         assertTrue(hub.contains("w.reminderDelivered()"));
         assertTrue("one hand-over with the user's notes and the reminder", hub.contains("s.handHadReminder = reminder != null;"));
