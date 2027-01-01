@@ -809,11 +809,7 @@ final class Tools {
             if (callerGone != null && callerGone.getAsBoolean()) return r;
         }
         String notes = hub.takeNotes(caller);
-        if (notes != null) {
-            SearchWatch watch = shopPageWatch();
-            if (watch != null) notes = watch.hidePostalPin(notes);
-            r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + noteText(mark, notes)));
-        }
+        if (notes != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + noteText(mark, notes)));
         String reminder = hub.takeSearchReminder(caller);
         if (reminder == null && fresh != null && !hub.wantsAllResults(caller)) reminder = resultsHint(caller, fresh);
         if (reminder != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + reminder));
@@ -2129,9 +2125,8 @@ final class Tools {
         }
         String screen = after ? FreshScreen.part(body, last, extra.toString(), rested()) : head + body + extra;
         SearchWatch watch = shopPageWatch();
-        if (watch != null && !Boolean.TRUE.equals(USER_SCREEN.get())) {
-            if (!after && watch.takeShopScreenAfterHandBack()) return shopScreenAfterHandBack(screen);
-            return watch.hidePostalPin(screen);
+        if (watch != null && !Boolean.TRUE.equals(USER_SCREEN.get()) && !after && watch.takeShopScreenAfterHandBack()) {
+            return shopScreenAfterHandBack(screen);
         }
         return screen;
     }

@@ -275,6 +275,7 @@ final class SearchWatch {
     private ShopPage.PriceList priceList;
     private final ShopPageMemory productPages;
     private final java.util.function.LongSupplier elapsed;
+    private final boolean moreToDo;
     private long priceListReadyAt;
     private boolean postedReadyPrices, shopScreenAfterHandBack;
     private boolean priceListAttached;
@@ -296,6 +297,7 @@ final class SearchWatch {
         this.productPages = previous == null ? new ShopPageMemory() : previous.productPages;
         productPages.ownerSaid(request, false);
         String q = request == null ? "" : request.toLowerCase(Locale.ROOT).trim();
+        this.moreToDo = appAction(q);
         this.keepLooking = saysKeepLooking(q);
         this.wantsAll = longSearch(q);
         this.compare = asksToCompare(q);
@@ -624,7 +626,8 @@ final class SearchWatch {
 
     synchronized boolean readyPricesSilent(boolean held, boolean writing, long lastEventAt,
                                            java.util.function.LongUnaryOperator worked) {
-        return !held && !writing && !userStopped && !wrapped && priceList != null && !priceListAttached
+        // A request that also asks for something after the prices (send, save, open) is not ended early.
+        return !held && !writing && !moreToDo && !userStopped && !wrapped && priceList != null && !priceListAttached
                 && worked.applyAsLong(Math.max(lastEventAt, priceListReadyAt)) >= READY_PRICES_SILENCE_MS;
     }
 
@@ -964,29 +967,33 @@ final class SearchWatch {
         if (result == null) {
             if (read.cached == null) return "This product page is already being read.";
             if (productPages.fresh(read.cached.url, now) == read.cached) recordShopPage(read.cached.result);
-            return hidePostalPin(read.cached.reply(now, productPages.pin(), true)) + postalPinHint();
+            return read.cached.reply(now, productPages.pin(), true) + postalPinHint();
         }
         recordShopPage(result);
         ShopPageMemory.Entry entry = productPages.keep(result, read, now);
-        if (entry != null) return hidePostalPin(entry.reply(now, productPages.pin(), false)) + postalPinHint();
+        if (entry != null) return entry.reply(now, productPages.pin(), false) + postalPinHint();
         if (!result.ok && read.cached != null) {
-            return hidePostalPin(result.text + "\n\n" + read.cached.reply(now, productPages.pin(), true)) + postalPinHint();
+            return result.text + "\n\n" + read.cached.reply(now, productPages.pin(), true) + postalPinHint();
         }
-        return hidePostalPin(result.text) + postalPinHint();
+        return result.text + postalPinHint();
     }
 
     String rememberedPostalPin() { return productPages.pin(); }
 
     String postalPinHint() {
-        return rememberedPostalPin().isEmpty() ? "" : "\nA postal PIN is already known for this chat. Do not ask again.";
+        return hint(rememberedPostalPin());
+    }
+
+    /** The postal PIN is plain address data the owner gave in this chat: the AI needs it to fill a shop's delivery field. */
+    private static String hint(String pin) {
+        return pin.isEmpty() ? "" : "\nDelivery PIN code for this chat: " + pin + ". Use it for delivery checks and do not ask again.";
     }
 
     static String withPostalPinHint(SearchWatch watch, String ownerWords, String prompt) {
         ShopPageMemory memory = watch == null ? new ShopPageMemory() : watch.productPages;
         memory.ownerSaid(ownerWords, false);
         String pin = memory.pin();
-        return pin.isEmpty() ? prompt : prompt.replace(pin, "[postal PIN kept in this chat]")
-                + "\n\nA postal PIN is already known for this chat. Do not ask again.";
+        return pin.isEmpty() ? prompt : prompt + "\n" + hint(pin);
     }
 
     String postalPinQuestion(String question) {
@@ -994,23 +1001,19 @@ final class SearchWatch {
     }
 
     String postalPinAnswer(String question, String answer) {
-        return productPages.pinAnswer(question, unwrapAnswer(answer)) ? postalPinHint().trim() : answer;
+        productPages.pinAnswer(question, unwrapAnswer(answer)); // kept; the whole answer still goes on, with anything else said in it
+        return answer;
     }
 
     synchronized String postalPinAfterHandBack(String url, String webView, String screen) {
         String pin = productPages.ownerShopPin(url, webView, screen);
-        if (pin.isEmpty()) return hidePostalPin(screen);
+        if (pin.isEmpty()) return screen;
         ShopPage.Result visible = ShopPage.productAlreadyOnScreen(url, webView);
         if (visible != null && visible.ok) {
             recordShopPage(visible);
             productPages.keep(visible, null, System.currentTimeMillis());
         }
-        return hidePostalPin(screen) + postalPinHint();
-    }
-
-    String hidePostalPin(String text) {
-        String pin = rememberedPostalPin();
-        return text == null || pin.isEmpty() ? text : text.replace(pin, "[postal PIN kept in this chat]");
+        return screen + postalPinHint();
     }
 
     synchronized void expectShopScreenAfterHandBack() { shopScreenAfterHandBack = true; }

@@ -107,7 +107,7 @@ public class ShopPageMemoryTest {
         assertEquals("", ShopPageMemory.postalPinOnShopScreen("https://www.flipkart.example/login", field));
         SearchWatch watch = new SearchWatch("Check Atlas Phone delivery", NOW);
         String screen = field + "\nTextView \"Atlas Phone\"\nTextView \"₹12,000\"\nTextView \"Delivery tomorrow\"";
-        assertFalse(watch.postalPinAfterHandBack(ITEM, screen, screen).contains(PIN_A));
+        assertTrue(watch.postalPinAfterHandBack(ITEM, screen, screen).contains("Delivery PIN code for this chat: " + PIN_A));
         ShopPageMemory.Read read = watch.beginProductRead(ITEM, "delivery");
         assertFalse(read.fetch);
         assertTrue(watch.productReadReply(read, null).contains("tomorrow"));
@@ -124,7 +124,10 @@ public class ShopPageMemoryTest {
         assertFalse(read.fetch);
         assertTrue(second.productReadReply(read, null).contains("tomorrow"));
         assertEquals(PIN_A, second.rememberedPostalPin());
-        assertFalse(SearchWatch.withPostalPinHint(first, "", "Use " + PIN_A).contains(PIN_A));
+        String prompt = "Text Asha: my pin code is " + PIN_A;
+        assertTrue("the owner's own words reach the AI unchanged", SearchWatch.withPostalPinHint(first, "", prompt).startsWith(prompt));
+        assertEquals("the whole answer goes on", PIN_A + " and also check Nova Shop",
+                first.postalPinAnswer("What is your delivery PIN code?", PIN_A + " and also check Nova Shop"));
         SearchWatch otherChat = new SearchWatch("When does it arrive?", 2);
         assertTrue(otherChat.beginProductRead(ITEM, "delivery").fetch);
         assertEquals("", otherChat.rememberedPostalPin());
@@ -165,5 +168,12 @@ public class ShopPageMemoryTest {
         assertTrue(watch.spokenShopAnswer(list).contains("₹12,000"));
         assertTrue(watch.spokenShopAnswer(list).contains("₹13,000, check before buying"));
         assertNull(watch.consumeUnattachedPriceList());
+
+        SearchWatch more = new SearchWatch("Find the Atlas Phone price and send it to Asha", NOW, true, null, clock::get);
+        more.recordShopPage(page(PRODUCT));
+        assertTrue(more.showPrices(new JSONArray().put(new JSONObject().put("url", ITEM).put("name", "Atlas Phone")
+                .put("price", "₹12,000"))).startsWith("Price list ready"));
+        assertFalse("a request with a step after the prices is not ended early",
+                more.readyPricesSilent(false, false, NOW, from -> 60_000));
     }
 }
