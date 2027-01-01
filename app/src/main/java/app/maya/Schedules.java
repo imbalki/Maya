@@ -518,7 +518,8 @@ public final class Schedules extends BroadcastReceiver {
      * internet: the task waits, as notification rules' runs do.
      */
     static boolean busy(ChatHub hub, MayaService svc) {
-        return hub.runningCount() > 0 || Team.aboutToCarryOn(hub) || svc.paused() || (svc.bubble() != null && svc.bubble().confirming())
+        Bubble b = svc.bubble();
+        return hub.runningCount() > 0 || Team.aboutToCarryOn(hub) || svc.paused() || (b != null && b.confirming())
                 || svc.controlRevoked() != null || !online();
     }
 

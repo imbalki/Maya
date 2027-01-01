@@ -2797,8 +2797,8 @@ final class Tools {
             }
             // a card from someone else waits (another chat's, a question): the routine waits for the user's answer
             // rather than stopping at its next touch, as long as a card waits anyway
-            for (long until = android.os.SystemClock.elapsedRealtime() + 5 * 60_000L; svc.bubble() != null
-                    && svc.bubble().confirming() && android.os.SystemClock.elapsedRealtime() < until && stoppedNow() == null; )
+            for (long until = android.os.SystemClock.elapsedRealtime() + 5 * 60_000L; bubbleConfirming()
+                    && android.os.SystemClock.elapsedRealtime() < until && stoppedNow() == null; )
                 Thread.sleep(500);
             if (!step(i, st, true, out)) {
                 at = i;
@@ -3405,7 +3405,7 @@ final class Tools {
      */
     private String ready() {
         String print = beforeAction();
-        if (svc.bubble() == null || !svc.bubble().confirming()) passThrough(true); // (a waiting card stays: guard says so)
+        if (!bubbleConfirming()) passThrough(true); // (a waiting card stays: guard says so)
         return print;
     }
 
@@ -4012,7 +4012,7 @@ final class Tools {
             note.hit = hit;
             note.pending = Guard.approvalPending();
         }
-        if (svc.bubble() != null && svc.bubble().confirming()) {
+        if (bubbleConfirming()) {
             Guard.log("card_waiting", "block");
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't tap anything.";
         }
@@ -4251,7 +4251,8 @@ final class Tools {
         PRESS_HOLD.remove();
         if (holdId != null && svc != null) {
             svc.runOnMain(() -> {
-                if (svc.bubble() != null) svc.bubble().releasePressHold(holdId);
+                Bubble b = svc.bubble();
+                if (b != null) b.releasePressHold(holdId);
             });
         }
     }
@@ -4495,8 +4496,14 @@ final class Tools {
         return moved[0];
     }
 
+    private boolean bubbleConfirming() {
+        Bubble b = svc.bubble();
+        return b != null && b.confirming();
+    }
+
     private boolean bubbleUp() {
-        return svc.bubble() != null && (svc.bubble().expanded() || svc.bubble().confirming());
+        Bubble b = svc.bubble();
+        return b != null && (b.expanded() || b.confirming());
     }
 
     private String stopReason() {
@@ -5328,7 +5335,8 @@ final class Tools {
         if (harness == null) return guardAction(what, card, svc.getString(R.string.tools_card_no_reviewer), false, false);
         final String chat = McpServer.CALLER_CHAT.get(); // (not set on the main thread)
         svc.runOnMain(() -> {
-            if (svc.bubble() != null) svc.bubble().setStatus(svc.getString(R.string.tools_status_checking_tap), chat);
+            Bubble b = svc.bubble();
+            if (b != null) b.setStatus(svc.getString(R.string.tools_status_checking_tap), chat);
         });
         Reviewer.Decision d = Reviewer.review(svc, harness, cx == null ? null : cx[1], cx == null ? null : cx[2],
                 what + (app == null ? "" : " in " + app), Reviewer.screen(windows(), target));
@@ -6124,7 +6132,7 @@ final class Tools {
         if (Guard.current() == null) Guard.begin("stroke", xy, windows());
         Guard.Hit h = Guard.current();
         if (h != null) h.element = element;
-        if (svc.bubble() != null && svc.bubble().confirming()) {
+        if (bubbleConfirming()) {
             Guard.log("card_waiting", "block");
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't touch the screen.";
         }
@@ -6936,7 +6944,7 @@ final class Tools {
         if (HandBack.taken() || svc.paused() || TakeOver.active(caller)) {
             return ShopPage.PhoneReply.skipped("skipped because you are using the phone");
         }
-        if (MayaService.cardWaiting(caller) || (svc.bubble() != null && svc.bubble().confirming())) {
+        if (MayaService.cardWaiting(caller) || bubbleConfirming()) {
             return ShopPage.PhoneReply.skipped("skipped because a card is open");
         }
         if (Triggers.locked(svc)) return ShopPage.PhoneReply.skipped("skipped because the phone is locked");
@@ -7088,7 +7096,7 @@ final class Tools {
         boolean touched = ap != null && ap.lastTouch() > touchBefore;
         return touched || HandBack.takeovers() != takeoversBefore || HandBack.taken() || svc.paused()
                 || TakeOver.active(caller) || MayaService.cardWaiting(caller)
-                || (svc.bubble() != null && svc.bubble().confirming());
+                || bubbleConfirming();
     }
 
     /**

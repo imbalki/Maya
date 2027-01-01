@@ -354,8 +354,9 @@ final class StepLog {
     }
 
     private static boolean eligible(MayaService svc, String pkg) {
+        Bubble b = svc.bubble();
         return pkg != null && !pkg.isEmpty() && !pkg.equals(svc.getPackageName())
                 && Prefs.webScreens(svc) && !Guard.moneyApp(svc, pkg)
-                && (svc.bubble() == null || svc.bubble().pendingConfirmText() == null);
+                && (b == null || b.pendingConfirmText() == null);
     }
 }

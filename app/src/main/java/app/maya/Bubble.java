@@ -572,7 +572,7 @@ final class Bubble implements ChatHub.Listener {
             renderCurrent();
             applyEnabled();
         } catch (WindowManager.BadTokenException e) {
-            remove();
+            cleanupFailedShow();
             throw e;
         }
     }
@@ -601,19 +601,14 @@ final class Bubble implements ChatHub.Listener {
                 wm.removeView(arcs);
             } catch (Exception ignored) {
             }
-            arcs = null;
         }
         if (dismissWindow != null) {
             try {
                 wm.removeView(dismissWindow);
             } catch (Exception ignored) {
             }
-            dismissWindow = null;
         }
-        if (hub != null) {
-            hub.removeListener(this);
-            hub = null;
-        }
+        if (hub != null) hub.removeListener(this);
         if (thumbWatching != null) Browser.unwatch(thumbWatching, thumb);
         thumbWatching = null;
         backgroundPoll = null;
@@ -622,30 +617,73 @@ final class Bubble implements ChatHub.Listener {
                 wm.removeView(thumbWindow);
             } catch (Exception ignored) {
             }
-            thumbWindow = null;
         }
         if (breathing != null) breathing.cancel();
         if (root != null) {
             root.removeCallbacks(stripTick); // (one queued would paint the panel once more)
             root.removeCallbacks(configRecheck);
-            root.removeCallbacks(outsideCollapse);
-            root.removeCallbacks(saveThumbScale);
         }
         if (ringSpin != null) ringSpin.cancel();
         faceWatch.removeCallbacks(listenCheck);
         stopTalk(); // (the waves have a window of their own)
         manualMic.close(); // (the mic's recording ends with the bubble; its words stay in the box)
-        if (controlStrip != null) {
-            controlStrip.hide();
-            controlStrip = null;
-        }
+        if (controlStrip != null) controlStrip.hide();
         if (root != null) {
             try {
                 wm.removeView(root);
             } catch (Exception ignored) {
             }
-            root = null;
         }
+    }
+
+    /** Tears down only windows and listeners added during a failed {@link #show()} before discarding this Bubble. */
+    private void cleanupFailedShow() {
+        removed = true;
+        try {
+            winCtx.unregisterComponentCallbacks(windowCallbacks);
+        } catch (Exception ignored) {
+        }
+        try {
+            svc.getSystemService(ClipboardManager.class).removePrimaryClipChangedListener(clipListener);
+        } catch (Exception ignored) {
+        }
+        if (root != null && fitHeightListener != null) {
+            root.getViewTreeObserver().removeOnGlobalLayoutListener(fitHeightListener);
+            fitHeightListener = null;
+        }
+        if (hub != null) hub.removeListener(this);
+        if (controlStrip != null) controlStrip.hide();
+        if (thumbWindow != null) {
+            try {
+                wm.removeView(thumbWindow);
+            } catch (Exception ignored) {
+            }
+        }
+        if (root != null) {
+            root.removeCallbacks(stripTick);
+            root.removeCallbacks(configRecheck);
+            root.removeCallbacks(outsideCollapse);
+            root.removeCallbacks(saveThumbScale);
+            try {
+                wm.removeView(root);
+            } catch (Exception ignored) {
+            }
+        }
+        if (dismissWindow != null) {
+            try {
+                wm.removeView(dismissWindow);
+            } catch (Exception ignored) {
+            }
+        }
+        if (arcs != null) {
+            try {
+                wm.removeView(arcs);
+            } catch (Exception ignored) {
+            }
+        }
+        if (breathing != null) breathing.cancel();
+        if (ringSpin != null) ringSpin.cancel();
+        faceWatch.removeCallbacks(listenCheck);
     }
 
     private ControlStrip controlStrip;

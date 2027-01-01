@@ -4820,12 +4820,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     private void renderApproval() {
         MayaService svc = MayaService.get();
-        String ask = svc != null && svc.bubble() != null && svc.bubble().pendingChat() == ses ? svc.bubble().pendingConfirmText() : null;
-        final String cardId = ask == null ? null : svc.bubble().pendingCardId();
-        java.util.List<String> options = ask == null ? null : svc.bubble().pendingOptions();
-        String heard = ask == null ? null : svc.bubble().pendingHeard();
-        long[] countdown = ask == null ? new long[]{0, 0} : svc.bubble().countdown();
-        MayaCards.Action kind = ask == null ? null : svc.bubble().pendingAction();
+        Bubble b = svc == null ? null : svc.bubble();
+        String ask = b != null && b.pendingChat() == ses ? b.pendingConfirmText() : null;
+        final String cardId = ask == null ? null : b.pendingCardId();
+        java.util.List<String> options = ask == null ? null : b.pendingOptions();
+        String heard = ask == null ? null : b.pendingHeard();
+        long[] countdown = ask == null ? new long[]{0, 0} : b.countdown();
+        MayaCards.Action kind = ask == null ? null : b.pendingAction();
         Waiting.Item waiting = ask == null ? waiting() : null; // no card now: its reply may wait in the list
         String key = ask != null ? VoiceAnswers.chatApprovalKey(cardId, ask, options, countdown[0] > 0, kind, heard)
                 : waiting != null ? "\u0002" + waiting.at + Waiting.state(waiting) : null;

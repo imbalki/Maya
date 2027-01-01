@@ -1616,6 +1616,7 @@ final class CodexLive {
 
     /** The answers of the question the agent asked with the ask tool, or null: every other card stays as it is. */
     static List<String> questionOptions(Bubble b) {
+        if (b == null) return null;
         return b.pendingAction() == MayaCards.Action.QUESTION ? b.pendingOptions() : null;
     }
 

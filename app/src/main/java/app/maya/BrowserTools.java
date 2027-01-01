@@ -246,7 +246,8 @@ final class BrowserTools {
     }
 
     private String click(String key, int ref) throws Exception {
-        if (svc.bubble() != null && svc.bubble().confirming()) {
+        Bubble b = svc.bubble();
+        if (b != null && b.confirming()) {
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't tap anything.";
         }
         Object o = Browser.eval(key, "__maya.target(" + ref + ")");
