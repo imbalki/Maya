@@ -348,7 +348,7 @@ public class QuietRerunFixTest {
     }
 
     @Test
-    public void equalMarkedPriceChecksExactPlainItemOrStatedVariant() {
+    public void equalMarkedPriceChecksExactPlainItem() {
         String url = "https://www.shopalpha.example/phone/p/itmpln256";
         String other = "https://www.shopalpha.example/phone/p/itmpln128";
         String marked = "<meta property='product:price:amount' content='100'/>";
@@ -358,13 +358,89 @@ public class QuietRerunFixTest {
         assertEquals(ShopPage.CheckStatus.UNCHECKED,
                 ShopPage.inspectCheckedProductPage(plain, other, 100L, "256 GB", "said").status);
 
-        ShopPage.Result stated = readHtml(url, marked + "<h1>Phone 256 GB</h1><p>₹100</p>");
-        assertEquals(ShopPage.CheckStatus.VERIFIED_SAME,
-                ShopPage.inspectCheckedProductPage(stated, other, 100L, "256 GB", "said").status);
-
         ShopPage.Result conflict = readHtml(url, marked + "<h1>Phone</h1><p>Storage: 128 GB</p><p>₹100</p>");
         assertEquals(ShopPage.CheckStatus.UNCHECKED,
                 ShopPage.inspectCheckedProductPage(conflict, url, 100L, "256 GB", "said").status);
+    }
+
+    @Test
+    public void markedPriceIsUncheckedWhenTitleNamesTwoStorageSizes() {
+        String url = "https://www.shopalpha.example/phone/p/itmambiguous";
+        ShopPage.Result page = readHtml(url, "<h1>Phone (128 GB, 256 GB)</h1>"
+                + "<meta property='product:price:amount' content='100'/><p>₹100</p>");
+        for (long rowPrice : new long[]{100L, 120L}) {
+            assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                    ShopPage.inspectCheckedProductPage(page, url, rowPrice, "256 GB", "said").status);
+        }
+    }
+
+    @Test
+    public void offersWithoutOneStorageSizeAreUncheckedWhenTitleNamesTwo() {
+        String url = "https://www.shopalpha.example/phone/p/itmambiguous";
+        String html = "<title>Phone (128 GB, 256 GB)</title><h1>Phone</h1>"
+                + "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone\",\"offers\":["
+                + "{\"name\":\"Black\",\"price\":100},{\"name\":\"Blue\",\"price\":120}]}</script>";
+        for (String offers : new String[]{html, html.replace("Blue", "Black"),
+                html.replace("\"name\":\"Phone\"", "\"name\":\"Phone (128 GB, 256 GB)\"")
+                        .replace("\"name\":\"Black\",", "").replace("\"name\":\"Blue\",", "")}) {
+            ShopPage.Result page = readHtml(url, offers);
+            assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                    ShopPage.inspectCheckedProductPage(page, url, 100L, "256 GB", "said").status);
+        }
+    }
+
+    @Test
+    public void redirectToDifferentItemIsUncheckedEvenWhenTitleNamesTheVariant() {
+        String url = "https://www.shopalpha.example/phone/p/itmoriginal";
+        String destination = "https://www.shopalpha.example/phone/p/itmredirected";
+        String title = "<h1>Phone 256 GB</h1><p>₹100</p>";
+        String marked = "<meta property='product:price:amount' content='100'/>";
+        String offers = "<script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Phone 256 GB\","
+                + "\"offers\":{\"name\":\"Black\",\"price\":100}}</script>";
+        for (String price : new String[]{marked, offers}) {
+            ShopPage.Result page = ShopPage.read(url, PUBLIC_DNS, (u, ms) -> u.equals(url)
+                    ? new ShopPage.HttpReply(302, destination, "", "")
+                    : new ShopPage.HttpReply(200, "", title + price, ""), null);
+            assertEquals(url, page.url);
+            assertEquals(destination, page.finalUrl);
+            for (long rowPrice : new long[]{100L, 120L}) {
+                assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                        ShopPage.inspectCheckedProductPage(page, url, rowPrice, "256 GB", "said").status);
+            }
+        }
+    }
+
+    @Test
+    public void exactItemWithRamAndOneStorageSizeInTitleStillVerifies() {
+        String url = "https://www.shopalpha.example/phone/p/itm256ram8";
+        String marked = "<meta property='product:price:amount' content='100'/>";
+        String title = "Phone (8 GB RAM, 256 GB, 6.5 inch, 50 MP, 5000 mAh)";
+        ShopPage.Result page = readHtml(url, marked + "<h1>" + title + "</h1><p>₹100</p>"
+                + "<p>Other storage options: 128 GB, 256 GB</p>");
+        assertEquals(ShopPage.CheckStatus.VERIFIED_SAME,
+                ShopPage.inspectCheckedProductPage(page, url, 100L, "256 GB", "said").status);
+    }
+
+    @Test
+    public void markedPriceIsUncheckedWhenOnlySelectorListsSeveralSizes() {
+        String url = "https://www.shopalpha.example/phone/p/itmselector";
+        ShopPage.Result page = readHtml(url, "<h1>Phone</h1>"
+                + "<meta property='product:price:amount' content='100'/>"
+                + "<p>Storage options: 128 GB, 256 GB</p><p>₹100</p>");
+        assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                ShopPage.inspectCheckedProductPage(page, url, 100L, "256 GB", "said").status);
+    }
+
+    @Test
+    public void markedPriceIsUncheckedWhenBuyBoxContradictsTitle() {
+        String url = "https://www.shopalpha.example/phone/p/itmconflict";
+        ShopPage.Result page = readHtml(url, "<h1>Phone 256 GB</h1>"
+                + "<meta property='product:price:amount' content='100'/>"
+                + "<p>Selected storage: 128 GB</p><p>₹100</p>");
+        for (long rowPrice : new long[]{100L, 120L}) {
+            assertEquals(ShopPage.CheckStatus.UNCHECKED,
+                    ShopPage.inspectCheckedProductPage(page, url, rowPrice, "256 GB", "said").status);
+        }
     }
 
     @Test
