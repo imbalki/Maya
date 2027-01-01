@@ -12,7 +12,7 @@ final class ShopSearchProof {
                 || "com.amazon.mShop.android.shopping".equals(pkg);
     }
     static final class Facts {
-        String pkg, oldLabel, tapLabel, hint, typed, actual;
+        String pkg, oldLabel, nodeLabel, tapLabel, hint, typed, actual;
         boolean sameRequest, timely, sameWindow, noOtherAction, noTakeover, nativeField, safeApp;
         boolean previousNoFields, controlValid, oneField, focused, singleLine, noPassword, emptyBefore, noButtonsBefore;
         boolean sameField, oneFieldAfter, focusedAfter, noButtonsAfter, readableAfter;
@@ -22,11 +22,18 @@ final class ShopSearchProof {
                 || !f.noTakeover || !f.nativeField || !f.safeApp || !f.previousNoFields || !f.controlValid
                 || !f.oneField || !f.focused || !f.singleLine || !f.noPassword || !f.emptyBefore || !f.noButtonsBefore
                 || !f.sameField || !f.oneFieldAfter || !f.focusedAfter || !f.noButtonsAfter || !f.readableAfter) return false;
-        String old = clean(f.oldLabel), tap = clean(f.tapLabel), hint = clean(f.hint);
-        return old.matches("[a-z ]+") && tap.matches("[a-z ]+") && !old.equals(tap) && tap.equals(hint)
-                && !UNSAFE.matcher(old).find() && !UNSAFE.matcher(tap).find()
+        String old = clean(f.oldLabel), node = clean(f.nodeLabel), tap = clean(f.tapLabel), hint = clean(f.hint);
+        return cleanLabel(old) && cleanLabel(node) && cleanLabel(tap)
+                && (!old.equals(node) || !node.equals(tap)) && tap.equals(hint)
                 && f.typed != null && !f.typed.isEmpty() && f.typed.equals(f.actual);
     }
+    static boolean searchEnter(boolean ordinarySearch, boolean proof, boolean guarded) {
+        return ordinarySearch || proof && !guarded;
+    }
+    static boolean proofOnly(boolean search, boolean ordinarySearch, boolean proof, boolean signInHandled) {
+        return !signInHandled && search && !ordinarySearch && proof;
+    }
+    private static boolean cleanLabel(String s) { return s.matches("[a-z ]+") && !UNSAFE.matcher(s).find(); }
     private static String clean(String s) { return s == null ? "" : s.trim().toLowerCase(Locale.ROOT); }
     private ShopSearchProof() {}
 }

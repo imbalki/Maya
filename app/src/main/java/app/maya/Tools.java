@@ -70,7 +70,7 @@ final class Tools {
     private static final ThreadLocal<ShopTap> SHOP_CANDIDATE = new ThreadLocal<>();
     private static final ThreadLocal<ShopTap> SHOP_CONSUMED = new ThreadLocal<>();
     private static final class ShopTap {
-        String chat, run, pkg, oldLabel, tapLabel, screen;
+        String chat, run, pkg, oldLabel, nodeLabel, tapLabel, screen;
         int window, display;
         long taken, at, epoch;
         boolean validPress;
@@ -2315,7 +2315,7 @@ final class Tools {
             if (!n.refresh())
                 throw new IllegalArgumentException("Element " + (id + firstId) + " is no longer on screen; the screen changed. "
                         + "Call read_screen again.");
-            if (candidate != null) { candidate.tapLabel = ownLabel(n); SHOP_CANDIDATE.set(candidate); }
+            if (candidate != null) { candidate.nodeLabel = ownLabel(n); SHOP_CANDIDATE.set(candidate); }
             return n;
         }
     }
@@ -3742,8 +3742,8 @@ final class Tools {
         if (candidate != null) {
             AccessibilityNodeInfo hit = way == TapPlan.Way.CLICK ? aim.own : aim.hit;
             candidate.validPress = !longPress && !cleared && !WAITED.get() && hit != null
-                    && (hit.equals(n) || !hit.isClickable() && isInside(hit, n) && n.equals(clickableAncestor(hit, false))) && n.refresh()
-                    && candidate.tapLabel.equals(ownLabel(n));
+                    && (hit.equals(n) || !hit.isClickable() && isInside(hit, n) && n.equals(clickableAncestor(hit, false))) && n.refresh();
+            if (candidate.validPress) candidate.tapLabel = ownLabel(n);
         }
         tapping(n);
         if (way == TapPlan.Way.CLICK) {
@@ -5969,7 +5969,7 @@ final class Tools {
         if (tap == null || n == null) return null;
         try {
             ShopSearchProof.Facts f = new ShopSearchProof.Facts();
-            f.pkg = tap.pkg; f.oldLabel = tap.oldLabel; f.tapLabel = tap.tapLabel; f.hint = str(n.getHintText());
+            f.pkg = tap.pkg; f.oldLabel = tap.oldLabel; f.nodeLabel = tap.nodeLabel; f.tapLabel = tap.tapLabel; f.hint = str(n.getHintText());
             f.typed = text;
             f.sameRequest = tap.chat.equals(McpServer.CALLER_CHAT.get()) && tap.run.equals(McpServer.CALLER_RUN.get());
             f.timely = android.os.SystemClock.elapsedRealtime() - tap.at <= 30_000;
@@ -6105,20 +6105,14 @@ final class Tools {
                 boolean web = inWeb(target);
                 boolean bar = must == null && !web && Guard.browser(svc, target.getPackageName()); // a browser's own bar
                 boolean nowSearch = web ? Guard.pageSearch(target) && !Guard.sendsBeside(target) : Guard.searchField(target);
-                boolean shopSearch = finishShopFacts(shopFacts, shopTap, target, originalShopField);
-                boolean nativeShop = !web && ShopSearchProof.shop(pkg);
-                boolean safeShopField = !nativeShop || (!target.isMultiLine() && !target.isPassword() && shopButtonsClear(target));
-                boolean nativeShopSearch = must == null && safeShopField && (shopTap != null ? shopSearch
-                        : Guard.searchEnter(wasSearch, nowSearch, must != null));
-                if (nativeShop && (!nativeShopSearch || ruleRun()
-                        || "strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))) mode = "hard";
+                boolean ordinarySearch = Guard.searchEnter(wasSearch, nowSearch, must != null);
+                boolean shopSearch = must == null && finishShopFacts(shopFacts, shopTap, target, originalShopField);
                 boolean search = send && ("hard".equals(mode) || "smart".equals(mode)) && !ruleRun()
                         && !"strict".equals(ChatHub.get(svc).approvalsFor(McpServer.CALLER_CHAT.get()))
                         && (SendRules.mailApp(pkg) ? !MailFlow.mailEnterNeedsCard(pkg, nowSearch, !web && MailFlow.headerField(
                         target.getViewIdResourceName(), str(target.getHintText()), str(target.getContentDescription())))
                         : bar ? Guard.barSearch(value, target.getViewIdResourceName())
-                        : nativeShop ? nativeShopSearch
-                        : Guard.searchEnter(wasSearch, nowSearch, must != null));
+                        : ShopSearchProof.searchEnter(ordinarySearch, shopSearch, must != null));
                 // (an approval the agent got earlier wasn't for this Enter: it stays, for a send only)
                 if (search) Guard.afterSearch();
                 // the run rule covers Enter in a browser's own bar only: elsewhere it can send
@@ -6131,6 +6125,7 @@ final class Tools {
                         SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), value, fId, search, false, false),
                         ChatHub.get(svc).currentRequest(), runKey,
                         () -> SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), null, fId, search, false, true));
+                boolean proofOnly = ShopSearchProof.proofOnly(search, ordinarySearch, shopSearch, signInSubmit != null);
                 String blocked = signInSubmit != null ? (signInSubmit.isEmpty() ? null : signInSubmit)
                         : search ? null
                         : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, must)
@@ -6145,7 +6140,7 @@ final class Tools {
                     HandBack.act();
                     sendsIn = target.getPackageName();
                     before = screenPrint();
-                    if (shopSearch && !finishShopFacts(shopFacts, shopTap, target, originalShopField))
+                    if (proofOnly && !finishShopFacts(shopFacts, shopTap, target, originalShopField))
                         return result + " Not sent: the field or screen changed; ask before pressing Enter.";
                     sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
                 } finally {

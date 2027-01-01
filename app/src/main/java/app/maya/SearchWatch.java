@@ -1133,7 +1133,7 @@ final class SearchWatch {
         if (answer == null || !(usedShopTools || ((shop || travel) && searching)) || !found.isEmpty() || !priced) return answer;
         if (phoneOpenAttempted && !usedShopTools) {
             if (PhonePriceEvidence.supports(phoneOpenedUrl, phoneReadUrl, phoneReadText, answer)) return answer;
-        } else if (!found.isEmpty()) return answer;
+        }
         String clean = softenCheapest(answer);
         if (clean.contains(UNCONFIRMED) || clean.toLowerCase(Locale.ROOT).contains(ShopPage.SEARCH_ONLY_NOTE)) return clean;
         return clean + "\n" + UNCONFIRMED;
