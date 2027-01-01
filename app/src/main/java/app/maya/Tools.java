@@ -6142,6 +6142,7 @@ final class Tools {
                     before = screenPrint();
                     if (proofOnly && !finishShopFacts(shopFacts, shopTap, target, originalShopField))
                         return result + " Not sent: the field or screen changed; ask before pressing Enter.";
+                    HandBack.act(); // (the person can have taken the phone during that last look)
                     sent = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
                 } finally {
                     releasePressHold();
