@@ -499,77 +499,82 @@ final class Bubble implements ChatHub.Listener {
 
     void show() {
         removed = false;
-        root = new FrameLayout(svc) {
-            @Override
-            public boolean dispatchKeyEvent(KeyEvent e) {
-                if (expanded && (e.getKeyCode() == KeyEvent.KEYCODE_BACK || e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
-                    if (e.getAction() == KeyEvent.ACTION_UP) onBack();
-                    return true;
+        try {
+            root = new FrameLayout(svc) {
+                @Override
+                public boolean dispatchKeyEvent(KeyEvent e) {
+                    if (expanded && (e.getKeyCode() == KeyEvent.KEYCODE_BACK || e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
+                        if (e.getAction() == KeyEvent.ACTION_UP) onBack();
+                        return true;
+                    }
+                    return super.dispatchKeyEvent(e);
                 }
-                return super.dispatchKeyEvent(e);
-            }
 
-            @Override
-            public boolean dispatchTouchEvent(MotionEvent e) {
-                menuTouch(e, false);
-                boolean handled = super.dispatchTouchEvent(e);
-                menuTouch(e, true);
-                return handled;
-            }
-
-            @Override
-            protected void onConfigurationChanged(android.content.res.Configuration newConfig) {
-                super.onConfigurationChanged(newConfig);
-                Bubble.this.onConfigurationChanged(newConfig);
-            }
-
-            @Override
-            protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-                super.onSizeChanged(w, h, oldw, oldh);
-                if (expanded && !removed && (w != oldw || h != oldh)) {
-                    removeCallbacks(configRecheck);
-                    post(configRecheck);
+                @Override
+                public boolean dispatchTouchEvent(MotionEvent e) {
+                    menuTouch(e, false);
+                    boolean handled = super.dispatchTouchEvent(e);
+                    menuTouch(e, true);
+                    return handled;
                 }
-            }
-        };
-        refreshUiCtx(null, currentFontScale(null), currentDensityDpi(null));
-        st = MayaChatStyle.of(svc);
-        buildCollapsed();
-        buildPanel();
-        followKeyboard();
-        root.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
-            if (has) fitKeyboard();
-            refit();
-            updatePaste();
-        });
-        svc.getSystemService(ClipboardManager.class).addPrimaryClipChangedListener(clipListener);
-        winCtx.registerComponentCallbacks(windowCallbacks);
-        root.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null) {
-                // An edge swipe for Back also lands outside the panel; wait briefly so Back can cancel this.
-                root.removeCallbacks(outsideCollapse);
-                root.postDelayed(outsideCollapse, 350);
-            }
-            return false;
-        });
-        lp = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
-        root.addView(collapsed);
-        applyCollapsedParams();
-        createArcs();
-        createDismissTarget();
-        wm.addView(root, lp);
-        snapshotAppliedConfig();
-        controlStrip = new ControlStrip(svc);
-        createThumb();
-        hub = ChatHub.get(svc);
-        radial = new RadialMenu(svc, wm);
-        sessions = hub.sessions;
-        hub.addListener(this);
-        checkBackground(true);
-        renderCurrent();
-        applyEnabled();
+
+                @Override
+                protected void onConfigurationChanged(android.content.res.Configuration newConfig) {
+                    super.onConfigurationChanged(newConfig);
+                    Bubble.this.onConfigurationChanged(newConfig);
+                }
+
+                @Override
+                protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+                    super.onSizeChanged(w, h, oldw, oldh);
+                    if (expanded && !removed && (w != oldw || h != oldh)) {
+                        removeCallbacks(configRecheck);
+                        post(configRecheck);
+                    }
+                }
+            };
+            refreshUiCtx(null, currentFontScale(null), currentDensityDpi(null));
+            st = MayaChatStyle.of(svc);
+            buildCollapsed();
+            buildPanel();
+            followKeyboard();
+            root.getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
+                if (has) fitKeyboard();
+                refit();
+                updatePaste();
+            });
+            svc.getSystemService(ClipboardManager.class).addPrimaryClipChangedListener(clipListener);
+            winCtx.registerComponentCallbacks(windowCallbacks);
+            root.setOnTouchListener((v, e) -> {
+                if (e.getAction() == MotionEvent.ACTION_OUTSIDE && expanded && pendingConfirm == null) {
+                    // An edge swipe for Back also lands outside the panel; wait briefly so Back can cancel this.
+                    root.removeCallbacks(outsideCollapse);
+                    root.postDelayed(outsideCollapse, 350);
+                }
+                return false;
+            });
+            lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
+            root.addView(collapsed);
+            applyCollapsedParams();
+            createArcs();
+            createDismissTarget();
+            wm.addView(root, lp);
+            snapshotAppliedConfig();
+            controlStrip = new ControlStrip(svc);
+            createThumb();
+            hub = ChatHub.get(svc);
+            radial = new RadialMenu(svc, wm);
+            sessions = hub.sessions;
+            hub.addListener(this);
+            checkBackground(true);
+            renderCurrent();
+            applyEnabled();
+        } catch (WindowManager.BadTokenException e) {
+            remove();
+            throw e;
+        }
     }
 
     void remove() {
@@ -596,14 +601,19 @@ final class Bubble implements ChatHub.Listener {
                 wm.removeView(arcs);
             } catch (Exception ignored) {
             }
+            arcs = null;
         }
         if (dismissWindow != null) {
             try {
                 wm.removeView(dismissWindow);
             } catch (Exception ignored) {
             }
+            dismissWindow = null;
         }
-        if (hub != null) hub.removeListener(this);
+        if (hub != null) {
+            hub.removeListener(this);
+            hub = null;
+        }
         if (thumbWatching != null) Browser.unwatch(thumbWatching, thumb);
         thumbWatching = null;
         backgroundPoll = null;
@@ -612,18 +622,29 @@ final class Bubble implements ChatHub.Listener {
                 wm.removeView(thumbWindow);
             } catch (Exception ignored) {
             }
+            thumbWindow = null;
         }
         if (breathing != null) breathing.cancel();
-        root.removeCallbacks(stripTick); // (one queued would paint the panel once more)
-        root.removeCallbacks(configRecheck);
+        if (root != null) {
+            root.removeCallbacks(stripTick); // (one queued would paint the panel once more)
+            root.removeCallbacks(configRecheck);
+            root.removeCallbacks(outsideCollapse);
+            root.removeCallbacks(saveThumbScale);
+        }
         if (ringSpin != null) ringSpin.cancel();
         faceWatch.removeCallbacks(listenCheck);
         stopTalk(); // (the waves have a window of their own)
         manualMic.close(); // (the mic's recording ends with the bubble; its words stay in the box)
-        if (controlStrip != null) controlStrip.hide();
-        try {
-            wm.removeView(root);
-        } catch (Exception ignored) {
+        if (controlStrip != null) {
+            controlStrip.hide();
+            controlStrip = null;
+        }
+        if (root != null) {
+            try {
+                wm.removeView(root);
+            } catch (Exception ignored) {
+            }
+            root = null;
         }
     }
 

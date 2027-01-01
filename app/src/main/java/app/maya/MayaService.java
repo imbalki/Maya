@@ -30,6 +30,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Bubble bubble;
+    private BubbleShowRetry bubbleRetry;
+    private volatile boolean disconnected;
     private ControlIndicator control;
     /** After the user taps Stop on the control indicator, phone actions are refused until then (elapsedRealtime). */
     private volatile long revokedUntil;
@@ -126,7 +128,6 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         handBackBar = new HandBackBar(this);
         HandBack.set(false);
         marks = new Marks(this);
-        bubble = new Bubble(this);
         control = new ControlIndicator(this);
         windowExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "maya-windows");
@@ -136,7 +137,14 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         windowPoller = new WindowPoller<>(windowExec, this::readWindowSnapshot, main::post, this::applyWindowSnapshot);
         ChatHub.get(this).addListener(workNotice);
         workNotice.update(); // (clears one left by a process that was killed mid-run)
-        bubble.show();
+        disconnected = false;
+        bubbleRetry = new BubbleShowRetry(
+                BubbleShowRetry.DELAYS_MS,
+                () -> !disconnected && instance == MayaService.this,
+                this::tryShowBubble,
+                (r, ms) -> main.postDelayed(r, ms),
+                r -> main.removeCallbacks(r));
+        bubbleRetry.start();
         McpServer.load(this); // the tokens of runs that outlived an earlier process of Maya's
         server = new McpServer(Prefs.token(this), this);
         server.start();
@@ -155,7 +163,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         cards.addDataScheme(CardAnswer.URI_SCHEME);
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(cardReceiver, cards, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(cardReceiver, cards);
-        bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
+        if (bubble != null) bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
         if (!Prefs.onboarded(this)) main.postDelayed(this::showGuide, 600);
         main.postDelayed(() -> RemoteSession.ensure(this), 4000);
         main.postDelayed(() -> SshServer.ensure(this), 4000);
@@ -182,6 +190,22 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 }
             }
         }, 8000);
+    }
+
+    /** Adds Maya's overlay windows; returns false only on BadTokenException after cleaning up partial views/listeners. */
+    private boolean tryShowBubble() {
+        if (disconnected || instance != this || bubble != null) return true;
+        Bubble b = new Bubble(this);
+        try {
+            b.show();
+        } catch (android.view.WindowManager.BadTokenException e) {
+            b.remove();
+            android.util.Log.w("Maya", "bubble window token invalid, will retry", e);
+            return false;
+        }
+        bubble = b;
+        b.setLocked(!screenOn(this) || getSystemService(KeyguardManager.class).isKeyguardLocked());
+        return true;
     }
 
     /**
@@ -271,7 +295,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lockCheckedAt < 400) return;
         lockCheckedAt = now;
-        bubble.setLocked(!screenOn(this) || getSystemService(KeyguardManager.class).isKeyguardLocked());
+        if (bubble != null) bubble.setLocked(!screenOn(this) || getSystemService(KeyguardManager.class).isKeyguardLocked());
         handBackBar.visible();
     }
 
@@ -585,6 +609,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
      */
     @Override
     public boolean onUnbind(Intent intent) {
+        disconnected = true;
+        if (bubbleRetry != null) bubbleRetry.cancel();
         CodexLive.end(getString(R.string.maya_live_ended_service));
         Prefs.setAccessWanted(this, false);
         return super.onUnbind(intent);
@@ -720,6 +746,8 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     @Override
     public void onDestroy() {
+        disconnected = true;
+        if (bubbleRetry != null) bubbleRetry.cancel();
         CodexLive.end(getString(R.string.maya_live_ended_service)); // (the microphone never outlives the service)
         try {
             Background.stopWifiWait(this);
@@ -749,9 +777,12 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (marks != null) marks.clear();
         if (windowPoller != null) windowPoller.stop();
         if (windowExec != null) windowExec.shutdownNow();
-        if (bubble != null) bubble.remove();
+        if (bubble != null) {
+            bubble.remove();
+            bubble = null;
+        }
         if (control != null) control.end();
-        instance = null;
+        if (instance == this) instance = null;
         super.onDestroy();
     }
 
@@ -1151,7 +1182,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
     /** background: the call works on a background chat's own display, not on the phone's screen. */
     void onToolActivity(final String tool, final boolean background) {
         main.post(() -> {
-            bubble.onToolActivity(tool);
+            if (bubble != null) bubble.onToolActivity(tool);
             if (usesPhoneScreen(tool, background)) {
                 control.onActivity();
             }
@@ -1551,8 +1582,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final CountDownLatch done = new CountDownLatch(1);
         final boolean[] dimmed = {false};
         main.post(() -> {
-            dimmed[0] = bubble.dimming();
-            bubble.setPassThrough(on);
+            if (bubble != null) {
+                dimmed[0] = bubble.dimming();
+                bubble.setPassThrough(on);
+            }
             marks.setPassThrough(on);
             done.countDown();
         });
@@ -1796,8 +1829,10 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
         if (pressAfterApprove) LAST_PRESS_CARD_ID.set(cardId);
         else LAST_PRESS_CARD_ID.remove();
-        main.post(() -> bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless, say,
-                pressAfterApprove, reaskOf));
+        main.post(() -> {
+            if (bubble != null) bubble.askConfirm(cardId, text, chat, cd, cb, key, from, action, unless, say,
+                    pressAfterApprove, reaskOf);
+        });
         Triggers.approvalShown(this, cardId, chat, text, cd,
                 VoiceAnswers.originMayApprove(action, CardAnswer.Origin.TAP, true), null, from, action);
         cardsOpen(chat, 1);
@@ -1817,7 +1852,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (ended != null) {
             gate.tryClose();
             main.post(() -> {
-                bubble.cancelConfirm(cb);
+                if (bubble != null) bubble.cancelConfirm(cb);
                 if (phoneOnly) WebDevices.cardGone(text);
             });
             return ended;
@@ -1887,7 +1922,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                 final CountDownLatch looked = new CountDownLatch(1);
                 held.set(true);
                 main.post(() -> {
-                    held.set(!bubble.cardSeen(card.get()) || CodexLive.midTurn());
+                    held.set(bubble == null || !bubble.cardSeen(card.get()) || CodexLive.midTurn());
                     looked.countDown();
                 });
                 try {
@@ -1966,7 +2001,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         final MayaCards.Action action = MayaCards.takeNext();
         final java.util.function.BooleanSupplier unless = MayaCards.takeUnless();
         if (card != null) card.set(cardId);
-        main.post(() -> bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless, say));
+        main.post(() -> {
+            if (bubble != null) bubble.askQuestion(cardId, question, options, chat, handsOn, cb, key, from, action, unless, say);
+        });
         Triggers.approvalShown(this, cardId, chat, question, 0, false, handsOn ? null : options, from, action);
         cardsOpen(chat, 1);
         long waitStart = System.currentTimeMillis();
@@ -1985,7 +2022,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
             if (card != null) {
                 final CountDownLatch closed = new CountDownLatch(1);
                 main.post(() -> {
-                    bubble.cancelConfirm(cb);
+                    if (bubble != null) bubble.cancelConfirm(cb);
                     closed.countDown();
                 });
                 closed.await(3, TimeUnit.SECONDS);
@@ -1994,7 +2031,9 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
                     return new QuestionAnswer(UNANSWERED, CardAnswer.Origin.UNKNOWN);
                 }
             } else if (closedNow) {
-                main.post(() -> bubble.cancelConfirm(cb));
+                main.post(() -> {
+                    if (bubble != null) bubble.cancelConfirm(cb);
+                });
                 android.util.Log.i("Maya", "question closed: " + why[0] + ", waited " + waitedSec + "s");
                 String step = stepDone == null ? null : stepDone.get();
                 if (step != null) {
