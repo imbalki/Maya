@@ -50,6 +50,10 @@ public final class SmallFaultDecisionsTest {
         check(true, "if Croma isn't installed, check it in the background; open Flipkart", "Croma", bg);
         check(false, "if Croma isn't installed, check it in the background; open Flipkart", "Flipkart", bg);
         check(true, "check prices in the background", "Amazon", bg);
+        check(true, "check Reliance Digital in the background", "Reliance Digital", bg);
+        check(false, "check Amazon.in in the background. Open Flipkart", "Flipkart", bg);
+        check(true, "check Amazon.in in the background. Open Flipkart", "Amazon", bg);
+        check(true, "prices on Amazon and Flipkart. Do it in the background", "Flipkart", bg);
         check(false, "open Amazon; check Amazon in the background", "Amazon", bg);
         if (!"maya".equals(ReminderPlace.route(true, "maya", false)) || !"clock".equals(ReminderPlace.route(true, "clock", false))
                 || !"calendar".equals(ReminderPlace.route(true, "calendar", false)) || !"maya".equals(ReminderPlace.route(true, "clock", true))

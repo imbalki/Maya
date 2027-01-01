@@ -10,6 +10,8 @@ import java.util.regex.Pattern;
 final class BackgroundIntent {
     private static final Pattern GLOBAL = Pattern.compile("(?iu)\\b(?:don['’]?t|do not|never)\\s+open\\s+(?:any\\s+)?apps?\\b|\\bwithout\\s+(?:opening\\s+)?(?:any\\s+)?apps?\\b");
     private static final Pattern JOIN = Pattern.compile("(?iu)\\s*(?:(?:,\\s*)?(?:and|or|&)\\s*|,\\s*)");
+    /** A sentence ends at ; ! ? a new line, or a full stop that is not inside an address such as shop.in. */
+    private static final Pattern END = Pattern.compile("[;!?\\n]|\\.(?=\\s|$)");
     private BackgroundIntent() {}
 
     static boolean applies(String request, String shop, Pattern background) {
@@ -28,9 +30,12 @@ final class BackgroundIntent {
         }
         Matcher bg = background.matcher(text);
         while (bg.find()) {
-            int start = Math.max(text.lastIndexOf(';', bg.start()), Math.max(text.lastIndexOf('.', bg.start()), text.lastIndexOf('!', bg.start()))) + 1;
-            int end = text.indexOf(';', bg.end());
-            if (end < 0) end = text.length();
+            int start = 0, end = text.length();
+            Matcher stop = END.matcher(text);
+            while (stop.find()) {
+                if (stop.start() < bg.start()) start = stop.end();
+                else if (stop.start() >= bg.end()) { end = stop.start(); break; }
+            }
             String clause = text.substring(start, end);
             Matcher names = ShopNames.PATTERN.matcher(clause);
             List<String> words = new ArrayList<>();
@@ -46,8 +51,13 @@ final class BackgroundIntent {
             int first = nearest, last = nearest;
             while (first > 0 && JOIN.matcher(clause.substring(ends.get(first - 1), starts.get(first))).matches()) first--;
             while (last + 1 < words.size() && JOIN.matcher(clause.substring(ends.get(last), starts.get(last + 1))).matches()) last++;
-            for (int i = first; i <= last; i++) if (words.get(i).equals(name)) return true;
+            for (int i = first; i <= last; i++) if (same(words.get(i), name)) return true;
         }
         return false;
+    }
+
+    /** "reliance" in the request means the shop shown as "reliance digital"; "tatacliq" the one shown as "tata cliq". */
+    private static boolean same(String word, String name) {
+        return word.replace(" ", "").equals(name.replace(" ", "")) || (" " + name + " ").contains(" " + word + " ");
     }
 }
