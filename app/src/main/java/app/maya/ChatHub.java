@@ -3451,8 +3451,8 @@ final class ChatHub {
         }
         boolean spoken = spokenNote != null || ses.spokenAsk;
         boolean list = canJobQueue(ses);
-        boolean approval = list && approvalOpen(ses);
-        JobWait.Route route = JobWait.route(text, list && questionOpen(ses), approval, list);
+        boolean approval = approvalOpen(ses);
+        JobWait.Route route = JobWait.route(text, questionOpen(ses), approval, list);
         switch (route) {
             case IGNORE: // one- or two-word background chatter while the job runs: never a job or a change
                 lastNotePlace = JobWait.NotePlace.IGNORED;
@@ -3507,11 +3507,13 @@ final class ChatHub {
     /** Earlier words that didn't fit a question go to the job as a note, outside the card-answer path. */
     void liveJobNote(Sessions.Session ses, String text, boolean mayStart) {
         if (sessions.find(ses.id) != ses) return;
-        if (ses.running && !questionOpen(ses) && JobWait.isScrap(text)) return; // background scraps are ignored
-        if (approvalOpen(ses)) {
+        if (approvalOpen(ses)) { // an open approval card takes its answers before the background-scrap filter
             ChatActivity.keepUnsent(ses, text);
             changed();
-        } else if (ses.running && canJobQueue(ses) && !questionOpen(ses)) {
+            return;
+        }
+        if (ses.running && !questionOpen(ses) && JobWait.isScrap(text)) return; // background scraps are ignored
+        if (ses.running && canJobQueue(ses) && !questionOpen(ses)) {
             enqueueSpokenDuringJob(ses, text); // (a change to this job, or a new one for the waiting list)
         } else if (ses.running) {
             String prev = spokenNote;

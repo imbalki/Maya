@@ -193,7 +193,8 @@ final class JobWait {
         if (t.isEmpty()) return false;
         if (t.matches("(?:stop|pause|continue|resume)(?:\\s+(?:it|now|please))?")) return true;
         VoiceAnswers.Heard h = VoiceAnswers.parse(t);
-        return h == VoiceAnswers.Heard.YES || h == VoiceAnswers.Heard.NO || VoiceAnswers.refuses(t);
+        return h == VoiceAnswers.Heard.YES || h == VoiceAnswers.Heard.NO || h == VoiceAnswers.Heard.ONCE
+                || VoiceAnswers.refuses(t);
     }
 
     /**
@@ -205,11 +206,12 @@ final class JobWait {
     static Route route(String raw, boolean questionOpen, boolean approvalOpen, boolean listOn) {
         if (questionOpen) return Route.QUESTION;
         if (approvalOpen && listOn && plainAnswer(raw)) return Route.KEEP;
-        if (isScrap(raw)) return Route.IGNORE;
-        if (approvalOpen && CORRECTION_CLEAR.matcher(ownerWordsOnly(raw)).find() && classify(raw) == Kind.CHANGE) {
+        if (approvalOpen && listOn && CORRECTION_CLEAR.matcher(ownerWordsOnly(raw)).find()
+                && classify(raw) == Kind.CHANGE) {
             return Route.CHANGE; // a clear correction reaches the running job before any send waits on the card
         }
-        if (approvalOpen && listOn) return Route.LIST; // (as UNCLEAR, see kindFor: the owner says which it is)
+        if (approvalOpen && listOn) return Route.LIST; // approval card words stay off the scrap filter
+        if (isScrap(raw)) return Route.IGNORE;
         if (!listOn || classify(raw) == Kind.CHANGE) return Route.CHANGE;
         return Route.LIST;
     }
