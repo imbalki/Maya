@@ -1404,18 +1404,29 @@ final class ChatHub {
         if (code == Helper.BUSY) {
             SearchWatch w = ses.search;
             if (ses.answerTurn && w != null) {
-                // the previous helper was still exiting when the answer turn started: retry once it is gone
-                main.postDelayed(() -> {
-                    if (!ses.running || ses.runId != runId) return;
-                    ses.running = false;
-                    ses.status = "";
-                    w.retryAnswerTurn();
-                    if (!answerTurn(ses)) {
-                        if (w.needsWrap()) wrapUpFinds(ses);
-                        else { runEnded(ses); jobEnded(ses, false); }
-                    }
-                    changed();
-                }, 1500);
+                if (SearchWatch.canRetryAnswerTurn(ses.answerRetries)) {
+                    // the previous helper was still exiting when the answer turn started: retry once
+                    ses.answerRetries++;
+                    main.postDelayed(() -> {
+                        if (!ses.running || ses.runId != runId) return;
+                        ses.running = false;
+                        ses.status = "";
+                        w.retryAnswerTurn();
+                        if (!answerTurn(ses)) {
+                            if (w.needsWrap()) wrapUpFinds(ses);
+                            else { runEnded(ses); jobEnded(ses, false); }
+                        }
+                        changed();
+                    }, 1500);
+                    return;
+                }
+                // still busy after the one retry: end the run and show the best facts found (never loop)
+                ses.running = false;
+                ses.status = "";
+                ses.answerTurn = false;
+                if (w.needsWrap()) wrapUpFinds(ses);
+                else { runEnded(ses); jobEnded(ses, false); }
+                changed();
                 return;
             }
             if (w != null && w.needsWrap()) failRun(ses, app.getString(R.string.hub_helper_gone));
@@ -5367,6 +5378,7 @@ final class ChatHub {
         Prefs.setBusy(app, ses.id, true);
         ses.textAt = 0;
         ses.answerTurn = false;
+        if (keepSearch == null) ses.answerRetries = 0;
         if (keepSearch == null && watch != null) watchSearch(ses, ses.runId);
     }
 

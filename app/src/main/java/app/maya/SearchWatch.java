@@ -481,6 +481,11 @@ final class SearchWatch {
                 + notes.trim();
     }
 
+    /** Only one retry when the previous helper was still exiting (BUSY); never loop forever. */
+    static boolean canRetryAnswerTurn(int retriesUsed) {
+        return retriesUsed < 1;
+    }
+
     /** Re-arms the one answer turn after the previous helper was still exiting (BUSY). */
     synchronized void retryAnswerTurn() {
         if (!answered && !userStopped && !keepLooking) halting = true;

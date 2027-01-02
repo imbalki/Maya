@@ -318,6 +318,8 @@ final class Sessions {
         /** When a piece of the reply last came in (0: none this run); this run only answers, with no tools. */
         long textAt;
         boolean answerTurn;
+        /** BUSY retries already spent by the answer turn this run (at most one). */
+        int answerRetries;
         /** Phone actions that failed before the agent reported them: step text, elapsedRealtime and reason. */
         final java.util.List<Object[]> failedSoon = new java.util.ArrayList<>();
         String status = "";
