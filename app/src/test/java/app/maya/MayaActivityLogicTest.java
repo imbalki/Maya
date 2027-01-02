@@ -747,6 +747,23 @@ public class MayaActivityLogicTest {
     }
 
     @Test
+    public void futureReminderShowsItsRealDayNotToday() {
+        TimeZone utc = TimeZone.getTimeZone("UTC");
+        long now = utcMillis(utc, 2027, Calendar.JANUARY, 2, 10, 0);
+        long jan5 = utcMillis(utc, 2027, Calendar.JANUARY, 5, 16, 0);
+        MayaActivityLogic.DayKind kind = MayaActivityLogic.dayKind(jan5, now, utc);
+        assertFalse("a future reminder is not Today", kind == MayaActivityLogic.DayKind.TODAY);
+        assertEquals("shows the real weekday", "Tuesday", MayaChatListLogic.timeLabel(jan5, now, utc, Locale.ENGLISH, false));
+        assertEquals("same-day later time is still Today",
+                MayaActivityLogic.DayKind.TODAY,
+                MayaActivityLogic.dayKind(utcMillis(utc, 2027, Calendar.JANUARY, 2, 16, 0), now, utc));
+        long farFuture = utcMillis(utc, 2027, Calendar.JANUARY, 20, 16, 0);
+        assertEquals("far future shows a real date, not Today",
+                MayaActivityLogic.DayKind.EARLIER, MayaActivityLogic.dayKind(farFuture, now, utc));
+        assertFalse(MayaChatListLogic.timeLabel(farFuture, now, utc, Locale.ENGLISH, false).equalsIgnoreCase("Today"));
+    }
+
+    @Test
     public void aNewPrivateOrPendingCardIsANewRowEvenWhenRedactedFieldsMatch() {
         // Finding 1: two private approval cards from different prompts show the same neutral title and
         // no text/sender, but are different rows because their hidden open identity differs.

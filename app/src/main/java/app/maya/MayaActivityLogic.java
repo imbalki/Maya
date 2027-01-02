@@ -596,9 +596,10 @@ final class MayaActivityLogic {
         then.setTimeInMillis(timestamp);
         current.setTimeInMillis(now);
         int diff = dayNumber(current) - dayNumber(then);
-        if (diff <= 0) return DayKind.TODAY;
+        if (diff == 0) return DayKind.TODAY;
         if (diff == 1) return DayKind.YESTERDAY;
-        if (diff < 7) return DayKind.THIS_WEEK;
+        if (diff > 1 && diff < 7) return DayKind.THIS_WEEK;
+        if (diff < 0 && diff > -7) return DayKind.THIS_WEEK;
         return DayKind.EARLIER;
     }
 
