@@ -2,6 +2,8 @@ package app.maya;
 
 import android.content.Context;
 import android.net.Uri;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -10,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * An agent's requests to a service saved in Maya (Settings → Agents and models), with its API key: the agent is
@@ -20,6 +24,49 @@ import java.util.Map;
  */
 final class Relay {
     static final String PATH = "/llm/";
+    private static final int IN_MEMORY = 32 * 1024 * 1024;
+    private static final String STEP_ENDED = "maya_step_ended";
+    private static final Map<String, Run> runs = new ConcurrentHashMap<>();
+
+    private static final class Run {
+        final String token;
+        final Set<RelayStep> active = ConcurrentHashMap.newKeySet();
+        volatile String failure;
+        volatile boolean stopped;
+
+        Run(String token) {
+            this.token = token;
+        }
+
+        void stop() {
+            stopped = true;
+            for (RelayStep step : active) step.cancel();
+        }
+    }
+
+    static boolean waiting(String chat) {
+        Run run = runs.get(chat);
+        return run != null && !run.stopped && !run.active.isEmpty();
+    }
+
+    static String failure(String chat) {
+        Run run = runs.get(chat);
+        return run == null ? null : run.failure;
+    }
+
+    static boolean stop(String chat) {
+        Run run = runs.get(chat);
+        if (run == null) return false;
+        boolean slow = run.failure != null;
+        for (RelayStep step : run.active) slow |= step.quietFor(10_000);
+        run.stop();
+        return slow;
+    }
+
+    static void end(String chat) {
+        Run run = runs.remove(chat);
+        if (run != null) run.stop();
+    }
 
     private Relay() {
     }
@@ -430,6 +477,10 @@ final class Relay {
                 return;
             }
         }
+        if ("POST".equals(method) && generation(rest) && !OnPhone.ID.equals(p.id) && !local(base)) {
+            hosted(c, p, anthropic, base, rest, key, headers, body, from, length, out);
+            return;
+        }
         // Codex sends MCP tools grouped as "namespace" tools, which only OpenAI's own API knows; other services
         // drop them and the model never sees the phone tools. Those get them as plain tools, and calls back as Codex
         // wants them (flat name → namespace + name).
@@ -440,10 +491,195 @@ final class Relay {
             if (flat.isEmpty()) flat = null;
             else body = b;
         }
+        HttpURLConnection con = connection(method, anthropic, base, rest, key, headers);
+        con.setConnectTimeout(30_000);
+        con.setReadTimeout((local(base) ? 15 : 10) * 60_000); // a local model can read for long (ChatHub waits as long)
+        try {
+            upload(con, body, from, length);
+            int code = con.getResponseCode();
+            head(c, p, code, con.getHeaderFields(), out);
+            try (InputStream in = code >= 400 ? con.getErrorStream() : con.getInputStream()) {
+                if (in != null && code >= 400) {
+                    replyError(c, p, code, key, read(in), out);
+                } else if (in != null && flat != null) {
+                    String type = con.getContentType();
+                    if (type != null && type.contains("json")) {
+                        chunk(out, unflatten(read(in), flat).getBytes(StandardCharsets.UTF_8));
+                    } else unflattenStream(in, out, flat);
+                } else if (in != null) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) chunk(out, buf, n);
+                }
+            }
+            endChunks(out);
+        } finally {
+            con.disconnect();
+        }
+    }
+
+    private static boolean generation(String rest) {
+        String path = rest.split("\\?", 2)[0];
+        return path.endsWith("/chat/completions") || path.endsWith("/responses") || path.endsWith("/messages");
+    }
+
+    private static boolean local(String base) {
+        if (Providers.isLocal(base)) return true;
+        String host = Uri.parse(base).getHost();
+        if (host == null) return false;
+        host = host.replace("[", "").replace("]", "").toLowerCase(Locale.ROOT);
+        return "::1".equals(host) || "0:0:0:0:0:0:0:1".equals(host) || "::".equals(host)
+                || host.endsWith(".localhost") || host.endsWith(".lan") || host.endsWith(".internal")
+                || host.contains(":") && (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:"));
+    }
+
+    private static void hosted(Context c, Providers.P p, boolean anthropic, String base, String rest, String key,
+                               Map<String, String> headers, byte[] body, InputStream from, long length,
+                               OutputStream out) throws Exception {
+        String chat = McpServer.CALLER_CHAT.get(), token = McpServer.CALLER_RUN.get();
+        if (token != null && !McpServer.takesEvent(chat, token)) {
+            if (body == null) drain(from, length);
+            error(out, 422, STEP_ENDED, "This Maya run has ended.");
+            return;
+        }
+        Run run = token == null ? new Run(null) : runs.compute(chat, (id, old) -> {
+            if (old != null && token.equals(old.token)) return old;
+            if (old != null) old.stop();
+            return new Run(token);
+        });
+        if (run.stopped || run.failure != null) {
+            if (body == null) drain(from, length);
+            error(out, 422, STEP_ENDED, run.failure != null ? run.failure : "This Maya run has ended.");
+            return;
+        }
+        File spool = null;
+        try {
+            if (body == null && length <= IN_MEMORY) {
+                body = new byte[(int) length];
+                new java.io.DataInputStream(from).readFully(body);
+            } else if (body == null) {
+                // A large request already supported by the relay can still be replayed without holding it in RAM.
+                spool = File.createTempFile("maya-relay-", ".body", c.getCacheDir());
+                try (OutputStream file = new java.io.FileOutputStream(spool)) {
+                    copy(from, file, length);
+                }
+            }
+            Sessions.Session ses = chat == null ? null : ChatHub.get(c).sessions.find(chat);
+            if (body != null && ses != null && "opencode".equals(ses.backend)) body = RelayStep.trimHistory(body);
+            Map<String, String[]> flat = new java.util.HashMap<>();
+            if (body != null && !anthropic && rest.startsWith("/responses") && !isOpenAi(base)) {
+                body = flattenTools(body, flat);
+            }
+            hostedReply(c, p, anthropic, base, rest, key, headers, body, spool, length, out, chat, run, flat);
+        } finally {
+            if (spool != null) spool.delete();
+        }
+    }
+
+    private static void hostedReply(Context c, Providers.P p, boolean anthropic, String base, String rest, String key,
+                                    Map<String, String> headers, byte[] body, File spool, long length, OutputStream out,
+                                    String chat, Run run, Map<String, String[]> flat) throws Exception {
+        long size = body == null ? length : body.length;
+        boolean responses = rest.split("\\?", 2)[0].endsWith("/responses");
+        RelayStep step = new RelayStep();
+        run.active.add(step);
+        if (run.stopped || McpServer.over(run.token)) step.cancel();
+        try {
+            step.forward(new RelayStep.Request() {
+                @Override public HttpURLConnection open() throws Exception {
+                    if (McpServer.over(run.token) || run.stopped) throw new IOException("Maya run ended");
+                    return connection("POST", anthropic, base, rest, key, headers);
+                }
+
+                @Override public void upload(HttpURLConnection con) throws Exception {
+                    try (InputStream in = spool == null ? null : new java.io.FileInputStream(spool)) {
+                        Relay.upload(con, body, in, size);
+                    }
+                }
+            }, new RelayStep.Reply() {
+                private int code;
+                private boolean sse;
+                private long sequence = -1;
+
+                @Override public void start(int status, Map<String, List<String>> fields) throws Exception {
+                    code = status;
+                    for (Map.Entry<String, List<String>> field : fields.entrySet()) {
+                        if ("content-type".equalsIgnoreCase(field.getKey())) {
+                            for (String value : field.getValue()) sse |= value.toLowerCase(Locale.ROOT).startsWith("text/event-stream");
+                        }
+                    }
+                    head(c, p, code, fields, out);
+                }
+
+                @Override public void data(byte[] bytes) throws Exception {
+                    if (responses && sse) sequence = sequence(bytes, sequence);
+                    if (code >= 400) replyError(c, p, code, key, new String(bytes, StandardCharsets.UTF_8), out);
+                    else if (flat.isEmpty()) chunk(out, bytes);
+                    else if (sse) unflattenStream(new java.io.ByteArrayInputStream(bytes), out, flat);
+                    else chunk(out, unflatten(new String(bytes, StandardCharsets.UTF_8), flat).getBytes(StandardCharsets.UTF_8));
+                }
+
+                @Override public void end() throws Exception {
+                    endChunks(out);
+                }
+
+                @Override public void fail(String message, boolean started) throws Exception {
+                    if (run.stopped || McpServer.over(run.token)) return;
+                    run.failure = message; // the agent's own retry cannot open another billable attempt in this run
+                    Auto.relayAnswered(chat, p.id);
+                    if (chat != null) ChatHub.get(c).relayFailed(chat, run.token, message);
+                    if (!started) {
+                        // A retryable gateway status would make the agent start its own retry loop.
+                        error(out, 422, STEP_ENDED, message);
+                    } else {
+                        chunk(out, streamError(anthropic, responses, sequence + 1, message));
+                        endChunks(out);
+                    }
+                }
+
+                @Override public void attempt(int number) {
+                    android.util.Log.i("MayaRelay", "time_ms=" + System.currentTimeMillis()
+                            + " attempt=" + number + " bytes=" + size);
+                }
+
+                @Override public void slow(boolean answering) {
+                    if (chat != null) ChatHub.get(c).relaySlow(chat, run.token, answering);
+                }
+            }, RelayStep.firstMs(size), 45_000, LiveProgress.FIRST_MS);
+        } finally {
+            run.active.remove(step);
+        }
+    }
+
+    private static long sequence(byte[] event, long previous) {
+        String frame = new String(event, StandardCharsets.UTF_8);
+        int start = frame.indexOf("data:");
+        if (start < 0) return previous;
+        try {
+            return new org.json.JSONObject(frame.substring(start + 5)).optLong("sequence_number", previous);
+        } catch (org.json.JSONException ignored) {
+            return previous;
+        }
+    }
+
+    private static byte[] streamError(boolean anthropic, boolean responses, long sequence, String message) throws Exception {
+        org.json.JSONObject event = new org.json.JSONObject();
+        if (responses) {
+            event.put("type", "error").put("code", STEP_ENDED).put("message", message)
+                    .put("param", org.json.JSONObject.NULL).put("sequence_number", sequence);
+        } else {
+            org.json.JSONObject error = new org.json.JSONObject().put("type", "api_error").put("message", message);
+            if (anthropic) event.put("type", "error");
+            else error.put("code", STEP_ENDED);
+            event.put("error", error);
+        }
+        return ((anthropic || responses ? "event: error\n" : "") + "data: " + event + "\n\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static HttpURLConnection connection(String method, boolean anthropic, String base, String rest,
+                                                String key, Map<String, String> headers) throws Exception {
         HttpURLConnection con = (HttpURLConnection) new URL(trim(base) + rest).openConnection();
         con.setRequestMethod(method);
-        con.setConnectTimeout(30_000);
-        con.setReadTimeout((Providers.isLocal(base) ? 15 : 10) * 60_000); // a local model can read for long (ChatHub waits as long)
         con.setInstanceFollowRedirects(false);
         for (Map.Entry<String, String> h : headers.entrySet()) {
             String n = h.getKey();
@@ -454,11 +690,17 @@ final class Relay {
         }
         if (xApiKey(anthropic, base)) con.setRequestProperty("x-api-key", key);
         else if (!key.isEmpty()) con.setRequestProperty("Authorization", "Bearer " + key); // a local server needs none
+        return con;
+    }
+
+    private static void upload(HttpURLConnection con, byte[] body, InputStream from, long length) throws Exception {
         if (body != null && body.length > 0) {
             con.setDoOutput(true);
             con.setFixedLengthStreamingMode(body.length);
             try (OutputStream o = con.getOutputStream()) {
                 o.write(body);
+            } catch (IOException e) {
+                if (con.getResponseCode() < 400) throw e;
             }
         } else if (body == null && length > 0) { // as it comes in: a chat's pictures make a request tens of MB
             con.setDoOutput(true);
@@ -469,24 +711,37 @@ final class Relay {
                 while (left > 0) {
                     int n = from.read(buf, 0, (int) Math.min(buf.length, left));
                     if (n == -1) throw new java.io.IOException("unexpected end of body");
-                    o.write(buf, 0, n);
                     left -= n;
+                    o.write(buf, 0, n);
                 }
             } catch (java.io.IOException e) { // the service hung up early (it answers "too large" that way): its answer follows
                 if (left > 0) drain(from, left);
             }
         }
-        int code = con.getResponseCode();
+    }
+
+    private static void copy(InputStream in, OutputStream out, long length) throws IOException {
+        byte[] buf = new byte[64 * 1024];
+        while (length > 0) {
+            int n = in.read(buf, 0, (int) Math.min(length, buf.length));
+            if (n == -1) throw new IOException("unexpected end of body");
+            out.write(buf, 0, n);
+            length -= n;
+        }
+    }
+
+    private static void head(Context c, Providers.P p, int code, Map<String, List<String>> fields,
+                             OutputStream out) throws Exception {
         if (code >= 200 && code < 300 && Connections.isOpenRouter(p)) Connections.answered(c, p.id);
         // a service at its limit: Auto (issue #32) moves the chat on if the run then fails, until the time it gave
         // (any other answer after it means the agent's retry got through: only a run whose last answer was 429 counts)
         // (402: out of credits, as OpenRouter says it; no time given)
-        if (code == 429 || code == 402) Auto.relayLimited(McpServer.CALLER_CHAT.get(), p.id, con.getHeaderFields());
+        if (code == 429 || code == 402) Auto.relayLimited(McpServer.CALLER_CHAT.get(), p.id, fields);
         // (502, 503, 529: the service or the model behind it overloaded right now: the message moves on, nothing marked)
         else if (code == 502 || code == 503 || code == 529) Auto.relayBusy(McpServer.CALLER_CHAT.get(), p.id);
         else Auto.relayAnswered(McpServer.CALLER_CHAT.get(), p.id);
         StringBuilder h = new StringBuilder("HTTP/1.1 ").append(code).append(" Relayed\r\n");
-        for (Map.Entry<String, List<String>> e : con.getHeaderFields().entrySet()) {
+        for (Map.Entry<String, List<String>> e : fields.entrySet()) {
             String n = e.getKey();
             if (n == null) continue;
             String l = n.toLowerCase(Locale.ROOT);
@@ -497,40 +752,27 @@ final class Relay {
         h.append("Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
         out.write(h.toString().getBytes(StandardCharsets.UTF_8));
         out.flush();
-        // as it arrives: replies stream token by token
-        try (InputStream in = code >= 400 ? con.getErrorStream() : con.getInputStream()) {
-            if (in != null && code >= 400) { // an error may quote the key back, and the agent must never see it
-                String plain = hideKey(read(in), key), hinted = overflowHint(code, plain);
-                if (!hinted.equals(plain)) shortRequests(c, p.id);
-                byte[] said = hinted.getBytes(StandardCharsets.UTF_8);
-                if (said.length > 0) {
-                    out.write((Integer.toHexString(said.length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
-                    out.write(said);
-                    out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
-                    out.flush();
-                }
-            } else if (in != null && flat != null) {
-                String type = con.getContentType();
-                if (type != null && type.contains("json")) { // not streamed: the whole reply, however it's laid out
-                    byte[] b = unflatten(read(in), flat).getBytes(StandardCharsets.UTF_8);
-                    out.write((Integer.toHexString(b.length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
-                    out.write(b);
-                    out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
-                    out.flush();
-                } else unflattenStream(in, out, flat);
-            } else if (in != null) {
-                byte[] buf = new byte[16 * 1024];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write((Integer.toHexString(n) + "\r\n").getBytes(StandardCharsets.US_ASCII));
-                    out.write(buf, 0, n);
-                    out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
-                    out.flush();
-                }
-            }
-        } finally {
-            con.disconnect();
-        }
+    }
+
+    private static void replyError(Context c, Providers.P p, int code, String key, String raw, OutputStream out) throws Exception {
+        String plain = hideKey(raw, key), hinted = overflowHint(code, plain);
+        if (!hinted.equals(plain)) shortRequests(c, p.id);
+        chunk(out, hinted.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void chunk(OutputStream out, byte[] data) throws IOException {
+        chunk(out, data, data.length);
+    }
+
+    private static void chunk(OutputStream out, byte[] data, int n) throws IOException {
+        if (n == 0) return;
+        out.write((Integer.toHexString(n) + "\r\n").getBytes(StandardCharsets.US_ASCII));
+        out.write(data, 0, n);
+        out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+    }
+
+    private static void endChunks(OutputStream out) throws IOException {
         out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
         out.flush();
     }

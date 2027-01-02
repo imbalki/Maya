@@ -1557,7 +1557,7 @@ stream_opencode() {
               '{type:"assistant", message:{content:[{type:"text", text:$t}]}, maya_session:$s}' | post
             answered=1
           fi
-          if [ "$answered" = 1 ] || { [ "$refused" != 1 ] && [ "$raw_tool" != 1 ]; }; then
+          if [ "$answered" = 1 ]; then
             jq -cn --arg s "$SID" '{type:"result", subtype:"success", result:"", maya_session:$s}' | post
           fi
         else
@@ -2647,11 +2647,14 @@ fi
   trap - EXIT TERM INT HUP
   if [ "$BACKEND" = opencode ]; then
     if ! have opencode; then event maya_error "OpenCode isn't installed yet. Install it in Maya's Settings."; exit 0; fi
+    previous_session=$(cat "$S/opencode-session" 2>/dev/null)
     rm -f "$S/opencode-raw-tool"
     ended run_opencode | stream_opencode
     status=${PIPESTATUS[0]}
     # (not in lite: its run began a new conversation, whose id is there now; a retry would do the request twice)
-    if [ "$status" -ne 0 ] && [ "${LITE:-0}" != 1 ] && [ -s "$S/opencode-session" ] && grep -q -i -E 'not found|no such|session' "$S/last-error.log" 2>/dev/null; then
+    if [ "$status" -ne 0 ] && [ "${LITE:-0}" != 1 ] && [ -n "$previous_session" ] \
+        && [ "$previous_session" = "$(cat "$S/opencode-session" 2>/dev/null)" ] \
+        && grep -q -i -E '(session (not found|does not exist)|no such session|failed to (load|restore) (the )?session)' "$S/last-error.log" 2>/dev/null; then
       rm -f "$S/opencode-session"   # old session is gone; retry as a new conversation
       rm -f "$S/opencode-raw-tool"
       ended run_opencode | stream_opencode
