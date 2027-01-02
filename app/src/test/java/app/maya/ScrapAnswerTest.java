@@ -23,6 +23,8 @@ public class ScrapAnswerTest {
                 JobWait.notePlace(JobWait.Route.QUESTION, "once", false, true));
         assertEquals("an approval card's words are checked before the scrap filter",
                 JobWait.Route.LIST, JobWait.route("video banana", false, true, true));
+        assertEquals("even without a list, approval card words skip the scrap filter",
+                JobWait.Route.CHANGE, JobWait.route("video banana", false, true, false));
     }
 
     @Test

@@ -219,7 +219,7 @@ final class JobWait {
         if (approvalOpen && listOn && plainAnswer(raw)) return Route.KEEP;
         if (clearCorrection(raw)) return Route.CHANGE; // before isScrap, even for lone "correction" and a waiting card
         if (approvalOpen && listOn) return Route.LIST; // approval card words stay off the scrap filter
-        if (isScrap(raw)) return Route.IGNORE;
+        if (!approvalOpen && isScrap(raw)) return Route.IGNORE;
         if (!listOn || classify(raw) == Kind.CHANGE) return Route.CHANGE;
         return Route.LIST;
     }
