@@ -2585,11 +2585,21 @@ final class Bubble implements ChatHub.Listener {
         if (text.isEmpty()) return;
         if ((changing || asking) && pendingConfirm != null && cardShownHere()) { // typing while a question waits answers it
             String card = pendingCardId();
+            Sessions.Session answerChat = sessions.current;
+            // Clear the box before submitting: answering can fold the panel, whose draft flush must not save this
+            // answer as a chat draft that comes back into the main box later.
+            putInput("");
             if (LiveHold.question(pendingAction(), pendingOptions())) {
-                if (answerQuestionWords(card, text, CardAnswer.Origin.TYPED)) putInput("");
+                if (!answerQuestionWords(card, text, CardAnswer.Origin.TYPED)) {
+                    putInput(text); // not taken as an answer / noise: keep what they typed
+                    return;
+                }
             } else {
-                putInput("");
                 answerChange(card, text, CardAnswer.Origin.TYPED);
+            }
+            if (answerChat != null) {
+                ChatActivity.clearKeptDraft(answerChat.id);
+                ChatActivity.flushKeptDrafts();
             }
             return;
         }
