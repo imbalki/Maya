@@ -1266,9 +1266,9 @@ final class ChatHub {
             }
             ses.shopLookUpRun = finalShopLookUp;
             if (isUserReq) {
-                MayaService svc = MayaService.get();
-                ses.returnToChat = returnSurface == null || svc == null ? null : new ReturnToChat.Run(ses.id,
-                        returnSurface, rawRequest, SystemClock.uptimeMillis(), svc.lastOtherAppElapsed(), HandBack.takeovers());
+                MayaService phone = MayaService.get();
+                ses.returnToChat = returnSurface == null || phone == null ? null : new ReturnToChat.Run(ses.id,
+                        returnSurface, rawRequest, SystemClock.uptimeMillis(), phone.lastOtherAppElapsed(), HandBack.takeovers());
             }
             startRun(ses);
             if (rule) ruleRuns.add(ses.id);
