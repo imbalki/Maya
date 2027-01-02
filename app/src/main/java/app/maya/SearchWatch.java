@@ -889,11 +889,12 @@ final class SearchWatch {
         if (s.isEmpty()) return null;
         String parked = parkedShops.get(s);
         if (parked != null) return stopShopLine(s, parked);
-        int n = shopSteps.merge(s, 1, Integer::sum);
-        if (n > MAX_SHOP_STEPS) {
+        int n = shopSteps.getOrDefault(s, 0);
+        if (n >= MAX_SHOP_STEPS) {
             parkedShops.put(s, "it took more than 15 steps");
             return stopShopLine(s, "it took more than 15 steps");
         }
+        shopSteps.put(s, n + 1);
         return null;
     }
 
