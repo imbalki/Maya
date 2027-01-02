@@ -47,18 +47,26 @@ public class MailRedoFixTest {
         long t = System.currentTimeMillis();
         MailFlow.Mailto m = MailFlow.parseMailto("mailto:alice@example.com?subject=Hi&body=Hello%20there");
 
-        // Unreadable compose window: only the exact window Maya opened, only once, only while fresh
+        // Unreadable compose window: only the exact opened window, top-right Send area, fresh screenshot, once
         MailFlow.approved("c-u", "r-u", "com.google.android.gm", m, t);
-        assertFalse("not opened yet", MailFlow.takeUnreadSendTap("c-u", "r-u", 7, t));
+        assertFalse("not opened yet", MailFlow.takeUnreadSendTap("c-u", "r-u", "com.google.android.gm",
+                7, 950, 80, 1000, 2000, t));
         MailFlow.opened("c-u", "r-u", 7, t + 100);
-        assertFalse("another window stays refused", MailFlow.takeUnreadSendTap("c-u", "r-u", 8, t + 200));
-        assertTrue("one Send tap in the opened compose window", MailFlow.takeUnreadSendTap("c-u", "r-u", 7, t + 200));
-        assertFalse("a second tap is refused", MailFlow.takeUnreadSendTap("c-u", "r-u", 7, t + 300));
-        assertFalse("no approval means refused", MailFlow.takeUnreadSendTap("c-none", "r-none", 7, t + 200));
+        MailFlow.noteScreenshot("c-u", "r-u", t + 150);
+        assertFalse("another window stays refused", MailFlow.takeUnreadSendTap("c-u", "r-u", "com.google.android.gm",
+                8, 950, 80, 1000, 2000, t + 200));
+        assertTrue("one Send tap in the opened compose window", MailFlow.takeUnreadSendTap("c-u", "r-u",
+                "com.google.android.gm", 7, 950, 80, 1000, 2000, t + 200));
+        assertFalse("a second tap is refused", MailFlow.takeUnreadSendTap("c-u", "r-u", "com.google.android.gm",
+                7, 950, 80, 1000, 2000, t + 300));
+        assertFalse("no approval means refused", MailFlow.takeUnreadSendTap("c-none", "r-none", "com.google.android.gm",
+                7, 950, 80, 1000, 2000, t + 200));
 
         MailFlow.approved("c-old", "r-old", "com.google.android.gm", m, t);
         MailFlow.opened("c-old", "r-old", 9, t);
-        assertFalse("an old compose window is refused", MailFlow.takeUnreadSendTap("c-old", "r-old", 9, t + 10 * 60_000L));
+        MailFlow.noteScreenshot("c-old", "r-old", t + 10);
+        assertFalse("an old compose window is refused", MailFlow.takeUnreadSendTap("c-old", "r-old",
+                "com.google.android.gm", 9, 950, 80, 1000, 2000, t + 10 * 60_000L));
 
         // Readable compose window: the exact approved mail goes once; a changed mail asks again
         MailFlow.approved("c-r", "r-r", "com.google.android.gm", m, t);

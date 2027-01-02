@@ -83,6 +83,7 @@ final class Tools {
     private static final ThreadLocal<String> MAIL_SEND_TAP = new ThreadLocal<>();
     /** The accessibility window id under a bare point tap (for the one unreadable Send tap). */
     private static final ThreadLocal<Integer> TAP_WINDOW_ID = new ThreadLocal<>();
+    private static final ThreadLocal<int[]> TAP_POINT = new ThreadLocal<>();
     private final BrowserTools browser;
     private final PhoneTools phone;
 
@@ -711,6 +712,9 @@ final class Tools {
                 calls(caller0, -1);
             }
             failed = notDone(r);
+            if ("screenshot".equals(name) && !failed) {
+                MailFlow.noteScreenshot(asking, McpServer.CALLER_RUN.get(), System.currentTimeMillis());
+            }
             if ("read_screen".equals(name) || "screenshot".equals(name) || "wait_for".equals(name)) {
                 synchronized (SHOP_PROOF_LOCK) {
                     if (pendingShopTap != null && (!Boolean.TRUE.equals(WENT.get()) || Boolean.TRUE.equals(USER_SCREEN.get())
@@ -3734,11 +3738,13 @@ final class Tools {
         if (OtpCopy.held() && OtpCopy.pasteMenu(press)) return OtpCopy.LEAVE_IT;
         AccessibilityWindowInfo tapWindow = Guard.windowAt(ws, x, y);
         TAP_WINDOW_ID.set(tapWindow == null ? -1 : tapWindow.getId());
+        TAP_POINT.set(new int[]{x, y});
         try {
             String blocked = guard(null, hit, owner);
             if (blocked != null) return blocked;
         } finally {
             TAP_WINDOW_ID.remove();
+            TAP_POINT.remove();
         }
         if (WAITED.get()) { // what was approved must still be what's under the finger
             was = readyAgain();
@@ -4285,18 +4291,25 @@ final class Tools {
             String mailChat = McpServer.CALLER_CHAT.get(), mailRun = McpServer.CALLER_RUN.get();
             Integer tapWin = TAP_WINDOW_ID.get();
             int winId = tapWin == null ? -1 : tapWin;
-            if (MailFlow.takeUnreadSendTap(mailChat, mailRun, winId, System.currentTimeMillis())) {
-                Guard.log("mail_send_tap_go", "go");
-                String pendingPkg = MailFlow.pendingPackage(mailChat, mailRun);
-                MAIL_SEND_TAP.set(pendingPkg != null ? pendingPkg : "");
-                return null;
+            String pendingPkg = MailFlow.pendingPackage(mailChat, mailRun);
+            boolean mailWin = MailFlow.hasMailWindow(mailChat, mailRun, winId)
+                    && (windowPkg == null || pendingPkg != null && pendingPkg.equalsIgnoreCase(windowPkg.trim()));
+            if (mailWin) {
+                int[] pt = TAP_POINT.get();
+                DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                String winPkg = windowPkg != null ? windowPkg : pendingPkg;
+                if (MailFlow.takeUnreadSendTap(mailChat, mailRun, winPkg, winId,
+                        pt == null ? -1 : pt[0], pt == null ? -1 : pt[1], dm.widthPixels, dm.heightPixels,
+                        System.currentTimeMillis())) {
+                    Guard.log("mail_send_tap_go", "go");
+                    MAIL_SEND_TAP.set(pendingPkg != null ? pendingPkg : "");
+                    return null;
+                }
+                Guard.log("mail_send_refused", "refuse");
+                return MailFlow.SEND_CANT_TAP;
             }
             String unread = Guard.unreadRefuse(windowPkg);
             if (unread != null) {
-                if (MailFlow.hasMailWindow(mailChat, mailRun, winId)) {
-                    Guard.log("mail_send_once", "refuse");
-                    return MailFlow.SEND_CANT_TAP;
-                }
                 Guard.log("unreadRefuse", "unread");
                 return unread;
             }
@@ -7894,7 +7907,8 @@ final class Tools {
         if (to != null && to.activityInfo != null) {
             ChatHub.get(svc).noteMayaOpenedApp(callerChat, to.activityInfo.packageName);
         }
-        MailFlow.approved(chat, run, pkg, m, now);
+        long approvedAt = System.currentTimeMillis();
+        MailFlow.approved(chat, run, pkg, m, approvedAt);
         HandBack.act();
         try {
             if (background()) Background.startOnUserScreen(svc, i);

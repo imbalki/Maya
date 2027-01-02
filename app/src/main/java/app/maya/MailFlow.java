@@ -787,7 +787,7 @@ final class MailFlow {
         final String chat, run, pkg;
         final Mailto mail;
         final long approvedAt;
-        long openedAt;
+        long openedAt, screenshotAt;
         int windowId = -1;
         boolean used, sent;
 
@@ -801,6 +801,10 @@ final class MailFlow {
     }
 
     private static final long SEND_WINDOW_MS = 2 * 60_000L;
+    /** Strict window for one Send tap in an unreadable compose window: within one minute of the approval. */
+    private static final long UNREAD_SEND_MS = 60_000L;
+    /** A screenshot used to place that one Send tap must be fresh. */
+    private static final long FRESH_SCREENSHOT_MS = 30_000L;
     private static final long KEEP_MS = 15 * 60_000L;
     private static final java.util.Map<String, Approved> PENDING = new java.util.HashMap<>();
 
@@ -922,16 +926,34 @@ final class MailFlow {
         return true;
     }
 
+    /** A fresh screenshot was taken in this run (needed before placing the one unreadable Send tap). */
+    static synchronized void noteScreenshot(String chat, String run, long now) {
+        Approved p = PENDING.get(key(chat, run));
+        if (p != null && p.openedAt > 0) p.screenshotAt = now;
+    }
+
+    /** The small top-right area where a mail app puts Send (never the middle or bottom of the compose screen). */
+    static boolean inUnreadSendArea(int x, int y, int width, int height) {
+        if (width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width || y >= height) return false;
+        return y <= (int) Math.ceil(height * 0.18) && x >= (int) Math.floor(width * 0.60);
+    }
+
     /**
-     * A tap in a compose window Maya cannot read is allowed only for Send: only in the exact compose window Maya
-     * itself just opened with the exact approved mail, and only once. Every other unreadable tap stays refused.
+     * A tap in a compose window Maya cannot read is allowed only for Send: one tap, inside the small top-right Send
+     * area, in the exact compose window Maya just opened for the approved mail app package, within one minute of the
+     * approval and with a fresh screenshot taken after opening. Everything else stays refused.
      */
-    static synchronized boolean takeUnreadSendTap(String chat, String run, int windowId, long now) {
+    static synchronized boolean takeUnreadSendTap(String chat, String run, String windowPkg, int windowId,
+                                                  int x, int y, int width, int height, long now) {
         cleanup(now);
         Approved p = PENDING.get(key(chat, run));
-        if (p == null || p.used || p.openedAt <= 0) return false;
-        if (now - p.openedAt > SEND_WINDOW_MS || now < p.openedAt - 5000) return false;
+        if (p == null || p.used || p.openedAt <= 0 || p.approvedAt <= 0) return false;
+        if (now < p.approvedAt || now - p.approvedAt > UNREAD_SEND_MS) return false;
         if (p.windowId < 0 || windowId != p.windowId) return false;
+        if (p.pkg == null || windowPkg == null || !p.pkg.equalsIgnoreCase(windowPkg.trim())) return false;
+        if (p.screenshotAt <= 0 || p.screenshotAt < p.openedAt || now < p.screenshotAt
+                || now - p.screenshotAt > FRESH_SCREENSHOT_MS) return false;
+        if (!inUnreadSendArea(x, y, width, height)) return false;
         p.used = true;
         return true;
     }
