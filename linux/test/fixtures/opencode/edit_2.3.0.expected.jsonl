@@ -2,4 +2,3 @@
 {"maya_session":"fixture","diff":"@@ -1,2 +1,2 @@\n one\n-two\n+2","failed":false,"id":"p1","ms":40,"text":"Edit applied successfully.","type":"maya_result"}
 {"maya_session":"fixture","message":{"content":[{"id":"p2","input":{"command":"false"},"name":"Bash","type":"tool_use"}]},"type":"assistant"}
 {"maya_session":"fixture","failed":true,"id":"p2","ms":60,"text":"","type":"maya_result"}
-{"maya_session":"fixture","result":"","subtype":"success","type":"result"}

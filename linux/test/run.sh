@@ -246,7 +246,7 @@ jq -cn --arg s "\$sid" --arg t "\$title" --arg c "\$OPENCODE_CONFIG_CONTENT" \
   --arg pr "\${MAYA_PAGE_READS:-}" \
   '{resumed:\$s, title:\$t, config:(\$c | fromjson? // "invalid"), notes_url:\$nu, notes_token:\$nt, page_reads:\$pr}' >> "$H/oc-log"
 echo '{"type":"step_start","sessionID":"'"\$sid"'"}'
-if [ -n "\${OC_FAIL:-}" ]; then echo "Error: session ended" >&2; exit 1; fi
+if [ -n "\${OC_FAIL:-}" ]; then echo "Error: session not found" >&2; exit 1; fi
 case "\${OC_SCENARIO:-}" in
   send_then_dsml)
     step=\$(( \$(cat "$H/oc-sc-step" 2>/dev/null || echo 0) + 1 )); echo "\$step" > "$H/oc-sc-step"
@@ -388,7 +388,7 @@ oc_check opencode-websearch-own-env-key-untouched "$(cat "$H/.config/opencode/op
 rm -rf "$H/.config/opencode" "$H/.maya/sessions/runws" "$H/.maya/sessions/runwsdev" "$H/.maya/sessions/runwsrule" \
   "$H/.maya/sessions/runwslite" "$H/.maya/sessions/runwslitedev" "$H/.maya/sessions/runwsown" \
   "$H/.maya/sessions/runwsownc" "$H/.maya/sessions/runwsenv"
-# a failed run whose error names a session: tried again as a new conversation, but never in lite (that one was new)
+# a run whose saved session is gone: tried again as a new conversation, but never in lite (that one was new)
 oc_run runlite lite >/dev/null
 oc_check opencode-lite-failed-once "$(OC_FAIL=1 oc_run runlite lite | wc -l | tr -d ' ')" 1
 oc_check opencode-full-failed-retried "$(OC_FAIL=1 oc_run runfull | jq -r .resumed | paste -sd, -)" "ses_new3,ses_new$(( $(cat "$H/oc-calls") ))"
