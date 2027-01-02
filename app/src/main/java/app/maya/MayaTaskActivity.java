@@ -30,6 +30,8 @@ public class MayaTaskActivity extends Activity {
     private static final String KEY_DRAFT = "maya_task_draft";
 
     private String chatId = "";
+    private String laterId = "";
+    private Schedules.Later plannedReminder;
     private String feedback = "";
     private boolean feedbackError = false;
     private int scrollY = 0;
@@ -46,6 +48,8 @@ public class MayaTaskActivity extends Activity {
         chatId = MayaTaskLogic.resolveChatId(
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_CHAT_ID),
                 getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.LEGACY_EXTRA_ID));
+        String lid = getIntent() == null ? null : getIntent().getStringExtra(MayaTaskLogic.EXTRA_LATER_ID);
+        laterId = lid == null ? "" : lid.trim();
         if (savedInstanceState != null) {
             draft.restore(savedInstanceState.getBoolean(KEY_DIALOG_OPEN, false),
                     savedInstanceState.getString(KEY_DRAFT, null));
@@ -94,6 +98,8 @@ public class MayaTaskActivity extends Activity {
         MayaLook.apply(this);
 
         MayaChats.TaskInfo info = chatId.isEmpty() ? null : MayaChats.task(this, chatId);
+        plannedReminder = info != null && !laterId.isEmpty() ? Schedules.laterById(this, chatId, laterId) : null;
+        if (info != null && plannedReminder != null) info = MayaChats.plannedLater(info, plannedReminder);
         chatKnown = info != null;
         knownPrivate = !chatKnown || info.isPrivate;
         MayaLook.secureScreen(this, chatKnown, knownPrivate);
@@ -163,6 +169,13 @@ public class MayaTaskActivity extends Activity {
                     v -> openWaitingCard());
             LinearLayout waitCard = MayaLook.card(this, s, 10, wt, wb, openBtn);
             body.addView(waitCard);
+        }
+
+        if (plannedReminder != null) {
+            TextView pw = MayaLook.text(this, s, getString(R.string.maya_task_planned_when,
+                    Schedules.when(this, plannedReminder.at)), 18f, 700, s.p.ink);
+            TextView pb = MayaLook.secondary(this, s, plannedReminder.text);
+            body.addView(MayaLook.card(this, s, 10, pw, pb));
         }
 
         // Only real steps Buddy knows: stepsDone + currentStep. Never invent future steps.
@@ -252,8 +265,7 @@ public class MayaTaskActivity extends Activity {
             pair.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_task_tile_details),
                     v -> openScreen(MayaDetailsActivity.class)));
         } else if (btns.showCancelPlanned) {
-            Sessions.Session taskChat = chatId.isEmpty() ? null : ChatHub.get(this).sessions.find(chatId);
-            if (taskChat != null && !taskChat.later.isEmpty()) {
+            if (plannedReminder != null) {
                 pair.addView(MayaLook.dangerButton(this, s, getString(R.string.maya_task_cancel_reminder),
                         v -> performCancelPlanned()));
             }
@@ -342,10 +354,9 @@ public class MayaTaskActivity extends Activity {
     private void performCancelPlanned() {
         if (!guard.tryAcquire()) return;
         try {
-            Sessions.Session ses = chatId.isEmpty() ? null : ChatHub.get(this).sessions.find(chatId);
-            int n = ses == null ? 0 : Schedules.cancelAllLater(this, ses);
-            setFeedback(getString(n > 0 ? R.string.maya_task_reminder_cancelled
-                    : R.string.maya_task_reminder_cancel_none), n <= 0);
+            boolean ok = !laterId.isEmpty() && Schedules.cancelLaterById(this, chatId, laterId);
+            setFeedback(getString(ok ? R.string.maya_task_reminder_cancelled
+                    : R.string.maya_task_reminder_cancel_none), !ok);
         } finally {
             guard.release();
         }

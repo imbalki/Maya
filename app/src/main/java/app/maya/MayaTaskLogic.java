@@ -16,6 +16,8 @@ final class MayaTaskLogic {
     /** Primary Intent extra for opening any N5 screen. Buddy's old "id" extra is accepted as fallback. */
     static final String EXTRA_CHAT_ID = "chat_id";
     static final String LEGACY_EXTRA_ID = "id";
+    /** One reminder/message scheduled with schedule_message, opened from Activity. */
+    static final String EXTRA_LATER_ID = "later_id";
 
     static String resolveChatId(String primary, String fallback) {
         if (primary != null && !primary.trim().isEmpty()) return primary.trim();

@@ -390,7 +390,7 @@ public class MayaActivityActivity extends Activity {
         }
         if (row.action == MayaActivityLogic.Action.OPEN_TASK
                 && !MayaActivityLogic.safe(row.item.chatId).isEmpty()) {
-            openTask(row.item.chatId);
+            openTask(row.item.chatId, MayaActivityLogic.safe(row.item.laterId));
         }
     }
 
@@ -424,8 +424,13 @@ public class MayaActivityActivity extends Activity {
     }
 
     private void openTask(String chatId) {
+        openTask(chatId, "");
+    }
+
+    private void openTask(String chatId, String laterId) {
         Intent i = new Intent(this, MayaTaskActivity.class);
         i.putExtra(MayaTaskLogic.EXTRA_CHAT_ID, chatId);
+        if (laterId != null && !laterId.isEmpty()) i.putExtra(MayaTaskLogic.EXTRA_LATER_ID, laterId);
         startActivity(i);
     }
 

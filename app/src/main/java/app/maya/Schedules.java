@@ -387,34 +387,40 @@ public final class Schedules extends BroadcastReceiver {
         if (hub == null) return false;
         Sessions.Session s = hub.sessions.find(chat);
         if (s == null) return false;
-        for (Later l : new ArrayList<>(s.later)) {
-            if (!l.id.equals(id)) continue;
-            cancelLater(c, s, l);
-            s.later.remove(l);
-            hub.sessions.save(s);
-            hub.changed();
-            return true;
-        }
-        return false;
+        Later l = laterInChat(s, id);
+        if (l == null) return false;
+        cancelLater(c, s, l);
+        takeLater(s, id);
+        hub.sessions.save(s);
+        hub.changed();
+        return true;
     }
 
-    /** Cancels all of a chat's agent-scheduled messages and reminders (main thread). */
-    static int cancelAllLater(Context c, Sessions.Session s) {
-        if (c == null || s == null) return 0;
-        int n = 0;
-        for (Later l : new ArrayList<>(s.later)) {
-            cancelLater(c, s, l);
-            s.later.remove(l);
-            n++;
+    /** Removes only the reminder/message with this exact id from a chat's list; never touches its schedule. */
+    static Later takeLater(Sessions.Session chat, String id) {
+        if (chat == null || id == null || id.trim().isEmpty()) return null;
+        String want = id.trim();
+        for (int i = 0; i < chat.later.size(); i++) {
+            Later l = chat.later.get(i);
+            if (l != null && want.equals(l.id)) return chat.later.remove(i);
         }
-        if (n > 0) {
-            ChatHub hub = ChatHub.get(c);
-            if (hub != null) {
-                hub.sessions.save(s);
-                hub.changed();
-            }
-        }
-        return n;
+        return null;
+    }
+
+    /** One reminder/message of a chat by exact id, or null (pure helper for the opened reminder screen). */
+    static Later laterInChat(Sessions.Session chat, String id) {
+        if (chat == null || id == null || id.trim().isEmpty()) return null;
+        String want = id.trim();
+        for (Later l : chat.later) if (l != null && want.equals(l.id)) return l;
+        return null;
+    }
+
+    /** The reminder/message opened from Activity on its chat page, or null when it is no longer planned. */
+    static Later laterById(Context c, String chatId, String id) {
+        if (c == null || chatId == null || chatId.isEmpty()) return null;
+        ChatHub hub = ChatHub.get(c);
+        Sessions.Session chat = hub == null ? null : hub.sessions.find(chatId);
+        return laterInChat(chat, id);
     }
 
     /** One scheduled message or reminder, with the chat it sits in. */

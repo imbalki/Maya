@@ -1572,6 +1572,17 @@ final class MayaChats {
         return toTaskInfo(context.getApplicationContext(), h, s);
     }
 
+    /**
+     * The Task screen for one planned reminder/message opened from Activity: always shows Planned with its day and
+     * time, even when the chat also has older messages that would otherwise make the chat look Done.
+     */
+    static TaskInfo plannedLater(TaskInfo base, Schedules.Later later) {
+        if (base == null || later == null) return base;
+        return new TaskInfo(base.chatId, later.text, TaskState.PLANNED, false, false, PauseKind.NONE, false,
+                "", Collections.<String>emptyList(), 0, base.agentName, base.modelName, base.startedAt, 0L,
+                base.updatedAt, "", base.isPrivate, Collections.<String>emptyList());
+    }
+
     /** Returns full Details-screen information for one chat, or null if not found. Main thread. */
     static TaskDetail taskDetail(Context context, String chatId) {
         ChatHub h = hub(context);

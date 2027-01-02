@@ -592,6 +592,7 @@
     <string name="maya_team_helper_remove">Remove</string>
     <string name="maya_team_name_empty">Type a name first.</string>
     <string name="maya_team_name_taken">That name is already used.</string>
+    <string name="maya_task_planned_when">Planned for %1$s</string>
     <string name="maya_task_cancel_reminder">Cancel reminder</string>
     <string name="maya_task_reminder_cancelled">Reminder cancelled.</string>
     <string name="maya_task_reminder_cancel_none">Nothing to cancel.</string>
