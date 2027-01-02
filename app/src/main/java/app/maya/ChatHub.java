@@ -1145,14 +1145,18 @@ final class ChatHub {
         final int[] run = {-1}; // this run's id, once it has started
         final String filesArg = hasFiles ? android.text.TextUtils.join(",", files) : "";
         final String dev = rule ? "rule" : devArg(ses);
-        final String rawRequest = ask;
         final FreeModels.ContinuationRecord sendCont = replayingFromGate ? replayingContinuation : sendingContinuation;
         final FreeModels.ContinuationRecord sessionCont = ses.hasPendingContinuation()
                 ? new FreeModels.ContinuationRecord(ses.pendingContModel, ses.pendingContDone, ses.pendingContPrompt)
                 : null;
         final FreeModels.ContinuePlan.LaunchPrompt launchPrompt =
                 FreeModels.ContinuePlan.applyAtLaunch(sendCont, sessionCont, resuming, forAgent);
-        forAgent = launchPrompt.prompt;
+        FreeModels.ContinuationRecord previous = sendCont != null && sendCont.present() ? sendCont : sessionCont;
+        boolean continuedRun = previous != null && previous.doneSummary.startsWith(ENDED_RUN);
+        final String rawRequest = continuedRun && (resuming || HandBackWords.said(text, false) == HandBackWords.Said.CONTINUE)
+                ? previous.originalPrompt : ask;
+        forAgent = continuedRun
+                ? endedRunPrompt(previous, resuming, forAgent) : launchPrompt.prompt;
         final boolean consumeSessionCont = launchPrompt.consumeSessionContinuation;
         final String finalForAgent = SearchWatch.withPostalPinHint(ses.search, text, forAgent);
         final String finalRunModel = runModel;
@@ -1291,7 +1295,7 @@ final class ChatHub {
                 long quiet = WaitTimes.CARDS.working(ses.id, last, now);
                 // (later on, a quiet engine with no request is the agent waiting: on a card the user hasn't answered,
                 // a long tool; that isn't a model that stopped answering)
-                if (!held && quiet >= giveUp - 100 && (!again || !onPhone || OnPhone.busy())) {
+                if (!held && !Relay.waiting(ses.id) && quiet >= giveUp - 100 && (!again || !onPhone || OnPhone.busy())) {
                     giveUp(ses, app.getString(R.string.hub_no_answer));
                 } else {
                     if (onPhone) again = true;
@@ -1300,6 +1304,28 @@ final class ChatHub {
                 }
             }
         }, giveUp);
+    }
+
+    void relaySlow(String chat, String token, boolean answering) {
+        main.post(() -> {
+            Sessions.Session ses = sessions.find(chat);
+            if (ses == null || !ses.running || ses.outcome != null || !McpServer.takesEvent(chat, token)
+                    || !Relay.waiting(chat)) return;
+            String line = answering ? "The AI service is slow, and I’m waiting for the rest of its answer."
+                    : "The AI service is slow, and I’m trying again.";
+            add(ses, Bubble.Kind.NOTE, line);
+            CodexLive.agentSaid(ses, line);
+            changed();
+        });
+    }
+
+    void relayFailed(String chat, String token, String why) {
+        // Give the agent its terminal error and time to exit itself. Some clients instead keep trying.
+        main.postDelayed(() -> {
+            Sessions.Session ses = sessions.find(chat);
+            if (ses != null && ses.running && !"stopped".equals(ses.outcome)
+                    && McpServer.takesEvent(chat, token) && why.equals(Relay.failure(chat))) giveUp(ses, why);
+        }, 3_000);
     }
 
     /**
@@ -1362,7 +1388,7 @@ final class ChatHub {
     /** The run is over without the helper's maya_done: ended here as failed, with why and the agent's last error. */
     private void failRun(Sessions.Session ses, String why) {
         SearchWatch w = ses.search;
-        if (w != null && (w.needsWrap() || w.hasAppFallback())) {
+        if (w != null && Relay.failure(ses.id) == null && (w.needsWrap() || w.hasAppFallback())) {
             foldThought(ses);
             ses.running = false;
             ses.status = "";
@@ -1382,7 +1408,7 @@ final class ChatHub {
         }
         if (ses.outcome == null) ses.outcome = "failed";
         boolean handed = autoEnd(ses);
-        if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend)) {
+        if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend) && Relay.failure(ses.id) == null) {
             handed = handleFreeFailure(ses);
         }
         runEnded(ses, handed);
@@ -1757,7 +1783,10 @@ final class ChatHub {
         Limits.Limit limit = !on ? null : skipped ? (failed == null ? null : Limits.Limit.busy())
                 : "failed".equals(ses.outcome) ? Auto.limitOf(ses, failed, ses.runErrors) : null;
         if (limit == null) {
-            for (String e : held) showPlainError(ses, e, false); // (plain sentence, now that they aren't the limit)
+            for (String e : held) {
+                if ("failed".equals(ses.outcome)) runEndCause.putIfAbsent(ses.id, app.getString(errorMessage(PlainError.kind(e))));
+                else showPlainError(ses, e, false);
+            }
             if (hold || !"failed".equals(ses.outcome)) endWait(ses); // (it worked, or failed for another reason)
             return false;
         }
@@ -2801,6 +2830,9 @@ final class ChatHub {
         if (svc != null) svc.stopPaused();
         try {
             Helper.run(app, "stop", ses.id, McpServer.stopTag(ses.id)); // (working run and a grant that is only pending)
+            if (Relay.stop(ses.id) && !ses.autoSkip) {
+                rememberEndedRun(ses, "The user pressed Stop while waiting for a slow AI service.");
+            }
             // set now: the run's own maya_done can arrive before maya_stopped, and must not send the notes
             ses.outcome = "stopped";
             ses.gaveUp = null; // (the user's Stop, also when Maya was stopping it already: see giveUp)
@@ -3040,6 +3072,7 @@ final class ChatHub {
                 if (error && sw != null && sw.halting()) break;
                 if (error && ses.outcome == null) ses.outcome = "failed";
                 if (error) {
+                    if (Relay.failure(ses.id) != null) break;
                     String said;
                     if (r.isEmpty()) {
                         String ownText = app.getString(R.string.hub_agent_stopped, ses.brainName());
@@ -3090,10 +3123,11 @@ final class ChatHub {
             }
             case "maya_error": {
                 // the helper's own word on a run whose agent said nothing: not after the run said why itself
-                if (ev.optBoolean("quiet") && ses.outcome != null) break;
+                if ("stopped".equals(ses.outcome) || ev.optBoolean("quiet") && ses.outcome != null) break;
                 SearchWatch sw = ses.search;
                 if (sw != null && sw.halting()) break;
                 if (ses.outcome == null) ses.outcome = "failed";
+                if (Relay.failure(ses.id) != null) break;
                 String text = ev.optString("text", app.getString(R.string.hub_something_wrong));
                 String said;
                 if (PlainError.isRawError("maya_error", true, ev.optBoolean("raw"))) {
@@ -3141,11 +3175,12 @@ final class ChatHub {
                 if (ses.running) {
                     ses.running = false;
                     ses.status = "";
+                    if (ses.outcome == null && (ses.gaveUp != null || Relay.failure(ses.id) != null)) ses.outcome = "failed";
                     List<String> left0 = savedFiles.remove(ses.id); // saved, but no reply came to show them under
                     if (left0 != null && !left0.isEmpty()) add(ses, Bubble.Kind.MAYA, "", left0);
-                    if (answerTurn(ses)) break;
+                    if (Relay.failure(ses.id) == null && answerTurn(ses)) break;
                     SearchWatch sw = ses.search;
-                    if (sw != null && sw.needsWrap()) {
+                    if (Relay.failure(ses.id) == null && sw != null && sw.needsWrap()) {
                         wrapUpFinds(ses);
                         break;
                     }
@@ -3155,7 +3190,7 @@ final class ChatHub {
                         addOwnError(ses, none, none, true);
                     }
                     boolean handed = autoEnd(ses);
-                    if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend)) {
+                    if (!handed && "failed".equals(ses.outcome) && "opencode".equals(ses.backend) && Relay.failure(ses.id) == null) {
                         handed = handleFreeFailure(ses);
                     }
                     runEnded(ses, handed);
@@ -5079,6 +5114,7 @@ final class ChatHub {
         ses.failedSoon.clear();
         ses.otherToolAt = 0;
         ses.outcome = null;
+        runEndCause.remove(ses.id);
         ses.gotText = false;
         ses.lastReply = "";
         ses.lastEventAt = SystemClock.elapsedRealtime();
@@ -5138,7 +5174,7 @@ final class ChatHub {
                 return; // Lite has no separate answer turn.
             }
             boolean timeUp = !held && !writingPrices && w.wrapUpDue(now, from -> WaitTimes.CARDS.working(ses.id, from, now));
-            boolean silent = SearchWatch.shouldSilenceWrap(held || writingPrices, onPhone, w, now, ses.lastEventAt,
+            boolean silent = !Relay.waiting(ses.id) && SearchWatch.shouldSilenceWrap(held || writingPrices, onPhone, w, now, ses.lastEventAt,
                     from -> WaitTimes.CARDS.working(ses.id, from, now));
             if (silent) w.markAiSilent();
             if (timeUp || silent) haltForAnswer(ses);
@@ -5280,23 +5316,26 @@ final class ChatHub {
      * end isn't the task's, so what was allowed without asking stays, and nothing says it ended.
      */
     private void runEnded(Sessions.Session ses, boolean handed) {
+        String relayFailure = Relay.failure(ses.id);
+        Relay.end(ses.id);
+        List<Work> stillOpen = new ArrayList<>(ses.open);
         dropLiveReply(ses);
         ruleRuns.remove(ses.id);
         Prefs.setBusy(app, ses.id, false);
         stepsOver(ses, "stopped".equals(ses.outcome) || "failed".equals(ses.outcome));
-        boolean hasStep = false;
+        Sessions.Msg lastStep = null;
         // its last step says how long the run took and how it ended, for the card its steps fold into
         for (int i = ses.messages.size() - 1; i >= 0; i--) {
             Sessions.Msg m = ses.messages.get(i);
             if (m.madeAt < ses.runFrom) break;
             if (m.kind != Bubble.Kind.STEP) continue;
-            hasStep = true;
+            lastStep = m;
             m.ranMs = Math.max(1, WaitTimes.CARDS.working(ses.id, ses.runFrom, SystemClock.elapsedRealtime()));
             m.ranEnd = handed || ses.outcome == null ? "" : ses.outcome;
             sessions.save(ses);
             break;
         }
-        if (!hasStep && "stopped".equals(ses.outcome)) add(ses, Bubble.Kind.NOTE, app.getString(R.string.hub_stopped));
+        if (lastStep == null && "stopped".equals(ses.outcome)) add(ses, Bubble.Kind.NOTE, app.getString(R.string.hub_stopped));
         SpeechPause.runEnded();
         StepLog.runEnded(app, ses);
         Team.releaseApps(ses.id);
@@ -5334,7 +5373,12 @@ final class ChatHub {
                 for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, cm);
             }
         }
-        if (!handed) CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
+        boolean narrated = !handed && narrateEndedRun(ses, relayFailure, stillOpen);
+        if (narrated && lastStep != null && !"failed".equals(lastStep.ranEnd)) {
+            lastStep.ranEnd = "failed";
+            sessions.save(ses);
+        }
+        if (!handed) CodexLive.agentDone(ses, narrated ? null : ses.outcome, narrated || !ses.lastReply.isEmpty());
         if (!handed) switchSoon(ses);
         // a repeating quiet scheduled run that found nothing new ends without a notification (a failed one, or a
         // one-time check, always says so)
@@ -5475,6 +5519,10 @@ final class ChatHub {
         }
         String raw = text == null ? "" : text;
         if (recordRunError(ses, raw)) return null; // (held back while Auto tries: see add)
+        if (cut) {
+            runEndCause.putIfAbsent(ses.id, app.getString(errorMessage(PlainError.kind(raw))));
+            return null;
+        }
         return showPlainError(ses, raw, cut);
     }
 
@@ -5482,8 +5530,84 @@ final class ChatHub {
     private String addOwnError(Sessions.Session ses, String shown, String rawForErrors, boolean cut) {
         if (recordRunError(ses, rawForErrors)) return null;
         String text = shown == null ? app.getString(R.string.hub_something_wrong) : shown;
+        if (cut) {
+            runEndCause.putIfAbsent(ses.id, text);
+            return null;
+        }
         showErrorText(ses, text, cut);
         return text;
+    }
+
+    private static final String ENDED_RUN = "[Previous Maya run] ";
+    private final java.util.Map<String, String> runEndCause = new java.util.HashMap<>();
+
+    private static String endedRunPrompt(FreeModels.ContinuationRecord earlier, boolean resume, String request) {
+        return earlier.doneSummary + "\n\nThe unfinished request was:\n" + earlier.originalPrompt
+                + "\n\nIf the user asks why it stopped, answer that question. If asked to continue, check the steps "
+                + "already taken and finish the remaining work without repeating actions.\n\n"
+                + (resume ? "The user asked you to go on." : request);
+    }
+
+    private void rememberEndedRun(Sessions.Session ses, String reason) {
+        if (ses.hasPendingContinuation() || !ses.parent.isEmpty()) return;
+        FreeModels.RunState run = FreeModels.runState(ses.id);
+        String prompt = run != null && !run.prompt.trim().isEmpty() ? run.prompt : lastUserPrompt(ses);
+        if (prompt.isEmpty()) return;
+        ses.pendingContModel = Models.effective(ses);
+        ses.pendingContPrompt = prompt;
+        String steps = clipStart(stepText(ses), STEPS_MAX);
+        ses.pendingContDone = ENDED_RUN + reason
+                + (steps.isEmpty() ? "\nNo steps were recorded." : "\nCheck this activity before continuing:\n" + steps);
+        sessions.save(ses);
+    }
+
+    private boolean narrateEndedRun(Sessions.Session ses, String relayFailure, List<Work> stillOpen) {
+        String cause = runEndCause.remove(ses.id);
+        if ("stopped".equals(ses.outcome)) return false;
+        if (ses.outcome == null && (ses.gotText || !ses.lastReply.isEmpty() || ses.quietSaid)) return false;
+        if (ses.outcome != null && !"failed".equals(ses.outcome)) return false;
+        int completed = 0;
+        String latest = "";
+        for (int i = ses.messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg msg = ses.messages.get(i);
+            if (msg.madeAt < ses.runFrom) break;
+            if (msg.modelTrouble || msg.freeLimit) return false; // the limit or provider card already spoke for this run
+            Work w = msg.work;
+            if (w == null || w.running || w.failed || w.draft || stillOpen.contains(w)) continue;
+            completed++;
+            if (latest.isEmpty()) {
+                LiveProgress.Step step = LiveProgress.describe(w.id, w.kind, w.tool, w.past, w.now, w.sub,
+                        w.detail("url"), w.detail("out"), false, false);
+                if (step != null) latest = step.past.toLowerCase(java.util.Locale.ROOT);
+                else if ("read_screen".equals(w.tool)) latest = "read the screen";
+                else if ("screenshot".equals(w.tool)) latest = "took a screenshot";
+            }
+        }
+        ses.outcome = "failed";
+        String reason = relayFailure != null ? relayFailure : ses.gaveUp != null ? ses.gaveUp : cause;
+        if (reason == null) reason = "The agent ended without an answer.";
+        rememberEndedRun(ses, reason);
+        String done = completed == 0 ? "I couldn’t finish any steps" : !latest.isEmpty() && completed == 1
+                ? "I " + latest : "I finished " + completed + (completed == 1 ? " step" : " steps");
+        String why = RelayStep.NO_START.equals(relayFailure) ? "the AI service sent nothing after three tries"
+                : relayFailure != null || ses.gaveUp != null ? "the AI service went quiet"
+                : failureClause(cause);
+        String line = done + ", and " + why + " before I could finish your request, so say “go on” to continue.";
+        showErrorText(ses, line, true);
+        CodexLive.agentSaid(ses, line);
+        return true;
+    }
+
+    private String failureClause(String cause) {
+        if (cause == null) return "the run ended early";
+        if (cause.equals(app.getString(R.string.maya_error_no_internet))) return "the internet connection failed";
+        if (cause.equals(app.getString(R.string.maya_error_sign_in))) return "the AI service asked you to sign in again";
+        if (cause.equals(app.getString(R.string.maya_error_limit))) return "the AI service reached a limit";
+        if (cause.equals(app.getString(R.string.maya_error_tool_refused))) return "a tool was refused";
+        if (cause.startsWith(app.getString(R.string.hub_helper_gone))) return "the process running the AI stopped";
+        if (cause.equals(app.getString(R.string.maya_error_generic))) return "the run ended early";
+        String first = cause.split("[.!?](?:\\s|$)", 2)[0].trim();
+        return first.isEmpty() ? "the run ended early" : first.replaceFirst("^The ", "the ").replaceFirst("^This ", "this ");
     }
 
     /** Keeps the raw engine error for Auto and FreeModels (limits and the like), unchanged. True when held back. */
