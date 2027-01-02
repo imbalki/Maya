@@ -4529,6 +4529,7 @@ final class Bubble implements ChatHub.Listener {
                 && (origin == CardAnswer.Origin.TYPED || origin == CardAnswer.Origin.SPOKEN);
         runThenWake(() -> {
             card.heard = null;
+            if (cardChat != null) hub.cardAnswered(cardChat);
             pendingConfirm = null;
             endCountdown();
             endChange();
@@ -5326,6 +5327,7 @@ final class Bubble implements ChatHub.Listener {
         final CardAnswer.Answer ans = new CardAnswer.Answer(true, option, origin);
         runThenWake(() -> {
             card.heard = null;
+            if (cardChat != null) hub.cardAnswered(cardChat);
             pendingConfirm = null;
             endCountdown();
             if (changing) endChange();
@@ -5385,6 +5387,7 @@ final class Bubble implements ChatHub.Listener {
         final CardAnswer.Answer ans = new CardAnswer.Answer(approved, null, origin);
         runThenWake(() -> {
             card.heard = null;
+            if (cardChat != null) hub.cardAnswered(cardChat);
             pendingConfirm = null;
             endCountdown();
             if (changing) endChange();

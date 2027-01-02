@@ -5179,6 +5179,12 @@ final class ChatHub {
         return runLive(ses, chat, token) ? ses.returnToChat : null;
     }
 
+    /** A touch on Maya's own card is an answer to Maya, not the owner using the phone: the job may still return. */
+    void cardAnswered(Sessions.Session ses) {
+        ReturnToChat.Run run = ses.returnToChat;
+        if (run != null) run.actionAt = SystemClock.uptimeMillis();
+    }
+
     private void returnAfterRun(Sessions.Session ses) {
         ReturnToChat.Run run = ses.returnToChat;
         ses.returnToChat = null;
