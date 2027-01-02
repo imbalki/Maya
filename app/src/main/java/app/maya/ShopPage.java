@@ -1781,16 +1781,25 @@ final class ShopPage {
         return looksLikeNodeLine(t) && t.split("\\s+", 2)[0].endsWith("WebView");
     }
 
+    private static final Pattern DUMP_BROWSER_CHROME = Pattern.compile(
+            "(?iu)^(?:open the home ?page|connection is secure|new tab|switch or close tabs|update available.*|more options|"
+                    + "navigate up|close tab|search or type web address|skip to content|view site information|ask gemini|"
+                    + "customise and control.*|see \\d+ tabs|hamburger menu|logo|edge panels|edge|recents|back|home|"
+                    + "maya assistant|accessibility button|off, .*|notifications|quick settings)$");
+
     /** Only the page's own visible words from an accessibility dump (no ids, coords, types, system windows). */
     private static void collectNodeText(String node, List<String> out) {
         if (node == null || node.isEmpty()) return;
+        String first = node.split("\\s+", 2)[0];
+        if (first.endsWith("EditText") || first.endsWith("AutoCompleteTextView")) return; // page/browser search boxes
+        if (node.contains("hint=\"Search Google or type URL\"") || node.contains("tooltip=\"View site information\"")) return;
         Matcher main = NODE_MAIN_TEXT.matcher(node);
         String text = main.find() ? unescapeDump(main.group(1)) : "";
         Matcher desc = NODE_DESC_TEXT.matcher(node);
         String d = desc.find() ? unescapeDump(desc.group(1)) : "";
         String t = cleanLine(text), dd = cleanLine(d);
-        if (!t.isEmpty()) out.add(t);
-        if (!dd.isEmpty() && !dd.equals(t)) out.add(dd);
+        if (!t.isEmpty() && !DUMP_BROWSER_CHROME.matcher(t).matches()) out.add(t);
+        if (!dd.isEmpty() && !dd.equals(t) && !DUMP_BROWSER_CHROME.matcher(dd).matches()) out.add(dd);
     }
 
     private static String unescapeDump(String s) {
@@ -1808,25 +1817,42 @@ final class ShopPage {
         }
         List<String> texts = new ArrayList<>();
         if (hasWebView) {
+            // Either a nested tree (children indented deeper than their WebView) or a flat dump (all lines at one level).
+            boolean flat = true;
+            boolean inWeb = false;
+            for (String line : raw) {
+                String trimmed = line.trim();
+                if (trimmed.startsWith("## ")) { inWeb = false; continue; }
+                if (isWebViewNode(removeNodeId(trimmed))) { inWeb = true; flat = true; continue; }
+                if (inWeb && !trimmed.isEmpty()) {
+                    int spaces = 0;
+                    while (spaces < line.length() && line.charAt(spaces) == ' ') spaces++;
+                    if (spaces > 0) flat = false;
+                }
+            }
             int depth = -1;
+            boolean webBlock = false;
             for (String line : raw) {
                 String trimmed = line.trim();
                 if (trimmed.isEmpty()) continue;
-                if (trimmed.startsWith("## ") || trimmed.startsWith("Screen ")) { depth = -1; continue; }
+                if (trimmed.startsWith("## ") || trimmed.startsWith("Screen ")) { depth = -1; webBlock = false; continue; }
                 int spaces = 0;
                 while (spaces < line.length() && line.charAt(spaces) == ' ') spaces++;
                 String noId = removeNodeId(trimmed);
-                if (depth < 0) {
-                    if (isWebViewNode(noId)) {
-                        depth = spaces;
-                        collectNodeText(noId, texts);
-                    }
+                if (isWebViewNode(noId)) {
+                    depth = spaces;
+                    webBlock = true;
+                    collectNodeText(noId, texts);
+                    continue;
+                }
+                if (!webBlock) continue;
+                if (flat) {
+                    collectNodeText(noId, texts);
+                } else if (depth < 0) {
+                    continue;
                 } else if (spaces <= depth) {
                     depth = -1;
-                    if (isWebViewNode(noId)) {
-                        depth = spaces;
-                        collectNodeText(noId, texts);
-                    }
+                    webBlock = false;
                 } else {
                     collectNodeText(noId, texts);
                 }
@@ -1851,15 +1877,18 @@ final class ShopPage {
 
     /** Collect page text from a phone browser once, scrolling from top to bottom up to maxScreens / maxItems. */
     static final int PHONE_MAX_SCREENS = 6;
+    static final int PHONE_MAX_ITEMS = 20;
 
     static int countPhoneItems(List<String> lines) {
         int n = 0;
         if (lines == null) return 0;
         Pattern skip = Pattern.compile("(?iu)\\b(?:m\\.?r\\.?p\\.?|list\\s+price|was|bank\\s+offer|offers?|exchange|emi|"
                 + "save|coupon|discount|delivery|shipping|cashback)\\b");
+        boolean prevPrice = false;
         for (String line : lines) {
-            if (line == null || skip.matcher(line).find()) continue;
-            if (CURRENCY_AMOUNT.matcher(line).find()) n++;
+            boolean price = line != null && !skip.matcher(line).find() && CURRENCY_AMOUNT.matcher(line).find();
+            if (price && !prevPrice) n++;
+            prevPrice = price;
         }
         return n;
     }

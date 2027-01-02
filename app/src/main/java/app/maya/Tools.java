@@ -7505,7 +7505,7 @@ final class Tools {
                             if (ShopPage.phoneScreenReady(screen)) {
                                 String fp = ShopPage.phoneScreenFingerprint(screen);
                                 if (!fp.isEmpty() && fp.equals(prevReadyFp)) {
-                                    String full = collectCurrentPhonePages(browserPkg, run, screen, 0);
+                                    String full = collectCurrentPhonePages(browserPkg, run, screen, ShopPage.PHONE_MAX_ITEMS);
                                     return ShopPage.PhoneReply.success(bestUrl,
                                             full.trim().isEmpty() ? bestScreen : full);
                                 }
