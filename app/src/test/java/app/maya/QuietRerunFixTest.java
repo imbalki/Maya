@@ -230,9 +230,9 @@ public class QuietRerunFixTest {
                 w.openUrlScreenBlock("https://www.othershop.example/search?q=tshirt", req, false, false, false));
 
         // 3. open_app for tried shop (by site stem) -> refused; untried shop / unrelated app -> allowed.
-        assertNotNull("open_app Flipkart refused by site stem",
+        assertNotNull("open_app Flipkart refused by site stem when the web read gave its price",
                 w.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false, req, false, false, null));
-        assertNotNull("open_app Myntra refused by site stem",
+        assertNull("open_app Myntra opens by itself when the web read gave no price",
                 w.openAppScreenBlock("Myntra", "com.myntra.android", "Myntra", false, req, false, false, null));
         assertNull("open_app for untried shop stays allowed",
                 w.openAppScreenBlock("OtherShop", "com.othershop.android", "OtherShop", false, req, false, false, null));

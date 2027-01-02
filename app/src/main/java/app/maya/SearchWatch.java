@@ -609,6 +609,10 @@ final class SearchWatch {
         if (matchedSite != null) {
             if (shopOnceSite != null && shopOnceSite.equals(matchedSite)) return null;
             if (!req.isEmpty() && ShopPage.userAsksPhoneScreen(req)) return null;
+            // The web read gave no price for this shop: open its app by itself unless the owner asked to stay in background.
+            if (!req.isEmpty() && !triedShopHadPrice(matchedSite)
+                    && !ShopPage.backgroundOnly(backgroundRequest, ShopPage.shopDisplayName("", matchedSite))
+                    && !ShopPage.backgroundOnly(req, ShopPage.shopDisplayName("", matchedSite))) return null;
             String who = label != null && !label.trim().isEmpty() ? label : ShopPage.shopDisplayName("", matchedSite);
             return ShopPage.priceLookUpScreenRefusal(who);
         }
@@ -618,6 +622,19 @@ final class SearchWatch {
             return ShopPage.priceLookUpScreenRefusal(who);
         }
         return null;
+    }
+
+    /** True when a page read for this shop already showed a price. */
+    private boolean triedShopHadPrice(String shopSite) {
+        if (shopSite == null || shopSite.isEmpty()) return false;
+        for (ShopPage.Result p : shopPages) {
+            if (p == null || !p.ok) continue;
+            String ps = !p.site.isEmpty() ? p.site : site(p.url);
+            String pf = site(p.finalUrl);
+            if (!shopSite.equals(ps) && !shopSite.equals(pf)) continue;
+            if (p.markedPrice > 0 || ShopPage.hasPageAmount(p.plainText)) return true;
+        }
+        return false;
     }
 
     /**

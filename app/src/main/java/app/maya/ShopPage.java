@@ -39,6 +39,7 @@ final class ShopPage {
     static final int HTTP_TIMEOUT_MS = 10_000, PHONE_TIMEOUT_MS = 8_000, TOTAL_READ_BUDGET_MS = 7_500, PHONE_POLL_MS = 500, MAX_REDIRECTS = 5;
     static final int PRODUCT_CHECK_TIMEOUT_MS = 8_000;
     static final int MAX_HTML_BYTES = 2 * 1024 * 1024, MAX_CHARS = 6_000, MAX_PRICE_ITEMS = 3, MAX_PRICE_CANDIDATES = 5, MAX_FALLBACK_ITEMS = 5;
+    static final int MAX_CLOSEST_ITEMS = 3;
     static final String PAGE_NOT_CONFIRMED_NOTE = "price not confirmed, open to check";
     private static volatile java.util.function.Consumer<String> timingLogger;
 
@@ -73,7 +74,8 @@ final class ShopPage {
     static final class PhoneRun {
         final long deadlineMs;
         final java.util.concurrent.atomic.AtomicBoolean callerGone = new java.util.concurrent.atomic.AtomicBoolean(false);
-        volatile boolean returning;
+        volatile boolean returning, onShopPage, sawScreen;
+        volatile String foundUrl = "", foundScreen = "";
         final java.util.function.BooleanSupplier stopped;
         private final StringBuilder marks = new StringBuilder();
         PhoneRun(long deadlineMs, java.util.function.BooleanSupplier stopped) {
@@ -325,6 +327,12 @@ final class ShopPage {
     static String shopDisplayName(String url, String site) {
         String name = LiveProgress.siteName(url != null && !url.isEmpty() ? url : site);
         return !name.isEmpty() ? name : (site != null && !site.isEmpty() ? site : "This shop");
+    }
+
+    /** Honest reason when the phone browser finished without a live price; only a real budget overrun is a timeout. */
+    static String phoneReadFailureReason(boolean stayedOnShopPage, boolean screenRead) {
+        if (!stayedOnShopPage) return "could not be read";
+        return screenRead ? "page opened but no price was shown" : "page opened but screen could not be read";
     }
 
     private static String shortFailureReason(String reason) {
@@ -949,17 +957,28 @@ final class ShopPage {
             phoneRun.callerGone.set(true);
             if (!phoneRun.returning) worker.interrupt();
             String extra = phoneRun.timingSummary();
-            logTiming("shop_read outcome=timeout total=" + (System.currentTimeMillis() - readStart)
-                    + "ms http=" + httpMs + "ms lock=" + lockMs + "ms" + (extra.isEmpty() ? "" : " " + extra));
-            return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
-                    httpFailure.isEmpty() ? "page could not be read in 8 s" : httpFailure + "; page could not be read in 8 s",
-                    FailureKind.BROWSER_FAILED, directBlocked);
+            if (phoneRun.onShopPage && !phoneRun.foundScreen.trim().isEmpty()) {
+                logTiming("shop_read outcome=phone_price_at_deadline total=" + (System.currentTimeMillis() - readStart)
+                        + "ms http=" + httpMs + "ms lock=" + lockMs + "ms" + (extra.isEmpty() ? "" : " " + extra));
+                pr = PhoneReply.success(phoneRun.foundUrl, phoneRun.foundScreen);
+            } else {
+                logTiming("shop_read outcome=timeout total=" + (System.currentTimeMillis() - readStart)
+                        + "ms http=" + httpMs + "ms lock=" + lockMs + "ms" + (extra.isEmpty() ? "" : " " + extra));
+                if (phoneRun.onShopPage) {
+                    return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                            phoneReadFailureReason(true, phoneRun.sawScreen), FailureKind.BROWSER_FAILED, directBlocked);
+                }
+                return Result.fail(askedUrl, siteOf(currentUrl, activeSite),
+                        httpFailure.isEmpty() ? "page could not be read in 8 s" : httpFailure + "; page could not be read in 8 s",
+                        FailureKind.BROWSER_FAILED, directBlocked);
+            }
+        } else {
+            pr = replyRef.get();
+            String extra = phoneRun.timingSummary();
+            logTiming("shop_read outcome=" + (pr != null && pr.ok ? "phone_ok" : "phone_fail")
+                    + " total=" + (System.currentTimeMillis() - readStart) + "ms http=" + httpMs + "ms lock=" + lockMs + "ms"
+                    + (extra.isEmpty() ? "" : " " + extra));
         }
-        pr = replyRef.get();
-        String extra = phoneRun.timingSummary();
-        logTiming("shop_read outcome=" + (pr != null && pr.ok ? "phone_ok" : "phone_fail")
-                + " total=" + (System.currentTimeMillis() - readStart) + "ms http=" + httpMs + "ms lock=" + lockMs + "ms"
-                + (extra.isEmpty() ? "" : " " + extra));
         if (pr == null || !pr.ok) {
             String why = pr != null && !pr.reason.isEmpty() ? pr.reason : "phone browser could not read it";
             return Result.fail(askedUrl, siteOf(currentUrl, activeSite), httpFailure.isEmpty() ? why : httpFailure + "; " + why,
@@ -2719,6 +2738,12 @@ final class ShopPage {
         FallbackCand(Offer offer, boolean preferred) { this.offer = offer; this.preferred = preferred; }
     }
 
+    private static final class ClosestCand {
+        final Offer offer;
+        final int score;
+        ClosestCand(Offer offer, int score) { this.offer = offer; this.score = score; }
+    }
+
     /**
      * App-built fallback price list when search time runs out or the AI stops answering: builds up to 5 fitting
      * in-stock offers directly from read shop pages (both shops if possible, lowest first, exact item links where
@@ -2787,6 +2812,7 @@ final class ShopPage {
         Set<String> reqAccessories = extractAccessoryWords(req);
 
         Map<String, FallbackCand> byKey = new LinkedHashMap<>();
+        Map<String, ClosestCand> closestByKey = new LinkedHashMap<>();
         for (Result page : okPages) {
             String pageUrl = !canonicalShopUrl(page.finalUrl).isEmpty() ? canonicalShopUrl(page.finalUrl) : canonicalShopUrl(page.url);
             if (pageUrl.isEmpty()) continue;
@@ -2808,11 +2834,14 @@ final class ShopPage {
                 if (price <= 0) continue;
                 String title = cleanLabel(!page.title.isEmpty() ? page.title : firstCleanLine(page.plainText), 120);
                 if (!hasCleanProductName(title)) continue;
-                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) continue;
-                boolean pref = matchesProposedItem(proposedItems, pageUrl, site, price, title);
                 Offer o = new Offer(pageUrl, site, shop, title, "", price, formatPriceLabel(price, priceLabel),
                         0, "", "", "", 0, "", false,
                         !isKnownProductUrl(pageUrl) || !statesRequestedOptions(title, reqUnits, reqSizes));
+                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) {
+                    addClosestCandidate(closestByKey, productCardKey(pageUrl), o, title, reqTokens, reqUnits, reqAccessories);
+                    continue;
+                }
+                boolean pref = matchesProposedItem(proposedItems, pageUrl, site, price, title);
                 mergeFallbackCand(byKey, productCardKey(pageUrl), new FallbackCand(o, pref));
                 continue;
             }
@@ -2851,11 +2880,14 @@ final class ShopPage {
                     price = bestCardPrice;
                     priceLabel = idx.amountLabels.get(price);
                 }
-                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) continue;
-                boolean pref = matchesProposedItem(proposedItems, offerUrl, cardSite, price, title);
                 Offer o = new Offer(offerUrl, cardSite, cardShop, title, "", price, formatPriceLabel(price, priceLabel),
                         0, "", "", "", 0, "", false, unchecked);
                 String key = !card.url.isEmpty() ? productCardKey(offerUrl) : cardSite + "|" + title.toLowerCase(Locale.ROOT) + "|" + price;
+                if (!fallbackCardFits(title, reqTokens, reqUnits, reqAudience, reqSizes, reqEditions, reqAccessories)) {
+                    addClosestCandidate(closestByKey, key, o, title, reqTokens, reqUnits, reqAccessories);
+                    continue;
+                }
+                boolean pref = matchesProposedItem(proposedItems, offerUrl, cardSite, price, title);
                 mergeFallbackCand(byKey, key, new FallbackCand(o, pref));
             }
         }
@@ -2900,6 +2932,29 @@ final class ShopPage {
                 sb.append("L").append(i + 1).append("  ").append(o.priceText)
                         .append("  [").append(o.shop).append("](").append(o.url).append(")");
                 if (!o.name.isEmpty()) sb.append(", ").append(o.name);
+                if (o.uncheckedSearchPage) sb.append(", ").append(uncheckedNote);
+            }
+            appendUnreadableShops(sb, unreadable);
+            return sb.toString();
+        }
+
+        // Pages were read, but no exact model fit: say so and list up to three closest matches, clearly marked.
+        if (!closestByKey.isEmpty()) {
+            List<ClosestCand> closest = new ArrayList<>(closestByKey.values());
+            Collections.sort(closest, (a, b) -> {
+                int c = Integer.compare(b.score, a.score);
+                if (c != 0) return c;
+                c = Long.compare(a.offer.price, b.offer.price);
+                if (c != 0) return c;
+                return Boolean.compare(a.offer.uncheckedSearchPage, b.offer.uncheckedSearchPage);
+            });
+            StringBuilder sb = new StringBuilder("No exact model was found on the pages read. Closest matches (not the exact model):");
+            for (int i = 0; i < closest.size() && i < MAX_CLOSEST_ITEMS; i++) {
+                Offer o = closest.get(i).offer;
+                sb.append("\nL").append(i + 1).append("  ").append(o.priceText)
+                        .append("  [").append(o.shop).append("](").append(o.url).append(")");
+                if (!o.name.isEmpty()) sb.append(", ").append(o.name);
+                sb.append(" - not the exact model");
                 if (o.uncheckedSearchPage) sb.append(", ").append(uncheckedNote);
             }
             appendUnreadableShops(sb, unreadable);
@@ -3200,6 +3255,71 @@ final class ShopPage {
             if (FOR_COMPATIBLE_PREFIX.matcher(normSpaced.substring(0, firstProductPos)).find()) return false;
         }
         return true;
+    }
+
+    /** Keeps a price-bearing candidate that resembles the request (not the exact model) for the closest-matches list. */
+    private static void addClosestCandidate(Map<String, ClosestCand> out, String key, Offer o, String title,
+                                           List<String> reqTokens, Map<String, Set<String>> reqUnits,
+                                           Set<String> reqAccessories) {
+        if (o == null || o.price <= 0 || !hasCleanProductName(title)) return;
+        if (OUT_OF_STOCK_TEXT.matcher(title).find()) return;
+        if (reqTokens == null || reqTokens.isEmpty()) return;
+        for (String acc : extractAccessoryWords(title)) {
+            if (reqAccessories == null || !reqAccessories.contains(acc)) return;
+        }
+        int score = fallbackMatchScore(title, reqTokens, reqUnits, reqAccessories.isEmpty());
+        if (score <= 0) return;
+        ClosestCand next = new ClosestCand(o, score);
+        ClosestCand prev = out.get(key);
+        if (prev == null || (next.score == prev.score && (next.offer.price < prev.offer.price
+                || (next.offer.price == prev.offer.price && !next.offer.uncheckedSearchPage && prev.offer.uncheckedSearchPage)))) {
+            out.put(key, next);
+        } else if (next.score > prev.score) {
+            out.put(key, next);
+        }
+    }
+
+    private static int fallbackMatchScore(String title, List<String> reqTokens, Map<String, Set<String>> reqUnits,
+                                          boolean rejectCompatiblePrefix) {
+        String low = title.toLowerCase(Locale.ROOT);
+        String normSpaced = low.replaceAll("['\u2019]s\\b", "s");
+        String normHyphen = normSpaced.replaceAll("([\\p{L}])-([\\p{L}])", "$1$2");
+        int tokenHits = 0, firstProductPos = Integer.MAX_VALUE;
+        for (String tok : reqTokens) {
+            int at = fallbackTokenPosition(normSpaced, normHyphen, tok);
+            if (at < 0) continue;
+            tokenHits++;
+            if (at < firstProductPos) firstProductPos = at;
+        }
+        // Units alone (e.g. "256 GB") are not a close match; at least one product word or model must match.
+        if (tokenHits == 0) return 0;
+        // Same accessory pattern as exact fits: "Ring for Samsung Galaxy..." is an accessory, not a closest model.
+        if (rejectCompatiblePrefix && firstProductPos > 0 && firstProductPos < normSpaced.length()
+                && FOR_COMPATIBLE_PREFIX.matcher(normSpaced.substring(0, firstProductPos)).find()) return 0;
+        int score = tokenHits;
+        if (reqUnits != null && !reqUnits.isEmpty()) {
+            Map<String, Set<String>> cardUnits = extractNormalizedUnits(title);
+            for (Map.Entry<String, Set<String>> e : reqUnits.entrySet()) {
+                Set<String> onCard = cardUnits.get(e.getKey());
+                if (onCard == null || onCard.isEmpty()) continue;
+                for (String want : e.getValue()) {
+                    if (onCard.contains(want)) { score++; break; }
+                }
+            }
+        }
+        return score;
+    }
+
+    private static int fallbackTokenPosition(String normSpaced, String normHyphen, String tok) {
+        int at = findWholeWord(normSpaced, tok);
+        if (at < 0) at = findWholeWord(normHyphen, tok);
+        if (at < 0 && tok.endsWith("s") && tok.length() > 3) {
+            String stem = tok.substring(0, tok.length() - 1);
+            at = findWholeWord(normSpaced, stem);
+            if (at < 0) at = findWholeWord(normHyphen, stem);
+        }
+        if (at < 0 && "tshirt".equals(tok)) at = findWholeWord(normSpaced, "t shirt");
+        return at;
     }
 
     private static boolean matchesProposedItem(JSONArray proposed, String url, String site, long price, String title) {

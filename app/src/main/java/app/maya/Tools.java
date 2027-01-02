@@ -7309,7 +7309,7 @@ final class Tools {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         String bestScreen = "";
         String bestUrl = "";
-        boolean opened = false;
+        boolean opened = false, sawScreen = false;
         if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
         try {
             ReturnToChat.Run destination = hub.returnRun(caller, McpServer.CALLER_RUN.get());
@@ -7358,6 +7358,7 @@ final class Tools {
                         bestScreen = "";
                         prevReadyFp = "";
                     } else if (!run.deadlinePassed()) {
+                        run.onShopPage = true;
                         String confirmedUrl = barTrack.confirmedUrl();
                         String screen = readScreen();
                         readIdx++;
@@ -7365,11 +7366,15 @@ final class Tools {
                         if (run.deadlinePassed()) break;
                         HandBack.look();
                         if (screen != null && !screen.trim().isEmpty()) {
+                            sawScreen = true;
+                            run.sawScreen = true;
                             String blocked = ShopPage.detectScreenBlock(screen);
                             if (blocked != null) return ShopPage.PhoneReply.success(confirmedUrl, screen);
                             if (ShopPage.hasLivePhonePrice(screen)) {
                                 bestUrl = confirmedUrl;
                                 bestScreen = screen;
+                                run.foundUrl = confirmedUrl;
+                                run.foundScreen = screen;
                             }
                             if (ShopPage.phoneScreenReady(screen)) {
                                 String fp = ShopPage.phoneScreenFingerprint(screen);
@@ -7388,12 +7393,13 @@ final class Tools {
                 Thread.sleep(Math.min(ShopPage.PHONE_POLL_MS, left));
             }
             if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
-            if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
             HandBack.look();
-            if (barTrack.mayRead() && !bestScreen.trim().isEmpty() && ShopPage.hasLivePhonePrice(bestScreen)) {
+            boolean onShopPage = barTrack.mayRead();
+            if (onShopPage && !bestScreen.trim().isEmpty() && ShopPage.hasLivePhonePrice(bestScreen)) {
                 return ShopPage.PhoneReply.success(bestUrl, bestScreen);
             }
-            return ShopPage.PhoneReply.fail(barTrack.mayRead() ? "page could not be read in 8 s" : "could not be read");
+            if (run.deadlinePassed() && !onShopPage) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
+            return ShopPage.PhoneReply.fail(ShopPage.phoneReadFailureReason(onShopPage, sawScreen));
         } catch (HandBack.Taken t) {
             return ShopPage.PhoneReply.skipped(opened
                     ? "skipped because you took over or a card opened"
