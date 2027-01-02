@@ -11,8 +11,15 @@ final class ReturnToChat {
     static Run automatic(Run run, boolean otherApp, boolean hidden, boolean ownerStopped,
                          boolean ownerHasControl, boolean ownerUsedPhone, boolean inCall,
                          boolean locked, boolean anotherJobUsesPhone, boolean ownerStepInApp) {
-        return otherApp && !hidden && !ownerStopped && !ownerHasControl && !ownerUsedPhone
+        boolean wantsReturn = run != null && (run.surface == Surface.PANEL || otherApp);
+        return wantsReturn && !hidden && !ownerStopped && !ownerHasControl && !ownerUsedPhone
                 && !inCall && !locked && !anotherJobUsesPhone && !ownerStepInApp ? run : null;
+    }
+
+    /** The surface a user send starts from. A panel send folds that panel; Home starts a chat screen job. */
+    static Surface surface(boolean panelShowing, boolean chatViewing, boolean homeShowing) {
+        if (panelShowing) return Surface.PANEL;
+        return chatViewing || homeShowing ? Surface.APP : null;
     }
 
     private static final Pattern OPEN = Pattern.compile("(?iu)^(?:please\\s+)?(?:just\\s+|only\\s+)?"

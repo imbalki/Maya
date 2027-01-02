@@ -5170,8 +5170,8 @@ final class ChatHub {
         if (replayingFromGate && replayingReturnSurface != null) return replayingReturnSurface;
         MayaService svc = MayaService.get();
         Bubble bubble = svc == null ? null : svc.bubble();
-        if (bubble != null && bubble.showingChat(ses)) return ReturnToChat.Surface.PANEL;
-        return viewing(ses) ? ReturnToChat.Surface.APP : null;
+        return ReturnToChat.surface(bubble != null && bubble.showingChat(ses), viewing(ses),
+                Screen.current() instanceof MayaHomeActivity);
     }
 
     ReturnToChat.Run returnRun(String chat, String token) {

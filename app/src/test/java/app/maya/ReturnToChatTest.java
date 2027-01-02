@@ -31,9 +31,20 @@ public class ReturnToChatTest {
         String[] exceptions = {"no other app", "hidden screen", "owner stopped", "owner has control",
                 "owner used the phone", "phone call", "locked", "another job uses the phone", "owner step in app"};
         for (int i = 0; i < exceptions.length; i++) {
-            assertNull(exceptions[i], ReturnToChat.automatic(panel, i != 0, i == 1, i == 2, i == 3, i == 4,
+            ReturnToChat.Run subject = i == 0 ? app : panel;
+            assertNull(exceptions[i], ReturnToChat.automatic(subject, i != 0, i == 1, i == 2, i == 3, i == 4,
                     i == 5, i == 6, i == 7, i == 8));
         }
+    }
+
+    @Test
+    public void panelComesBackWithoutAnotherAppAndHomeKeepsItsChat() {
+        assertEquals(ReturnToChat.Surface.APP, ReturnToChat.surface(false, false, true));
+        assertEquals(ReturnToChat.Surface.APP, ReturnToChat.surface(false, true, false));
+        assertEquals(ReturnToChat.Surface.PANEL, ReturnToChat.surface(true, false, true));
+        assertNull(ReturnToChat.surface(false, false, false));
+        assertSame(panel, ReturnToChat.automatic(panel, false, false, false, false, false, false, false, false, false));
+        assertNull(ReturnToChat.automatic(app, false, false, false, false, false, false, false, false, false));
     }
 
     @Test
