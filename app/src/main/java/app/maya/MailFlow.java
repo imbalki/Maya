@@ -893,6 +893,7 @@ final class MailFlow {
     /** Does the compose screen still hold exactly the mail the user approved? */
     static boolean matches(Mailto mail, Draft d) {
         if (mail == null || d == null) return false;
+        if (!d.ccBccSeen || d.receiversHidden) return false;
         return emails(mail.addresses).equals(emailsOf(d.to))
                 && emails(mail.cc).equals(emailsOf(d.cc))
                 && emails(mail.bcc).equals(emailsOf(d.bcc))
@@ -904,13 +905,15 @@ final class MailFlow {
      * A Send tap in a readable compose window: allowed once, without a second card, only when the window still
      * shows the exact approved mail. A changed mail drops the approval so Maya asks again on a Send card.
      */
-    static synchronized boolean takeApprovedSendTap(String chat, String run, String pkg, Draft screen, long now) {
+    static synchronized boolean takeApprovedSendTap(String chat, String run, String pkg, int windowId,
+                                                    Draft screen, long now) {
         cleanup(now);
         String k = key(chat, run);
         Approved p = PENDING.get(k);
         if (p == null || p.used || p.openedAt <= 0) return false;
         if (now - p.openedAt > SEND_WINDOW_MS || now < p.openedAt - 5000) return false;
         if (!pkgMatches(p, pkg)) return false;
+        if (p.windowId < 0 || windowId != p.windowId) return false;
         if (screen == null || !matches(p.mail, screen)) {
             PENDING.remove(k); // (the text changed after approval: ask again)
             return false;

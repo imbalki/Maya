@@ -4382,7 +4382,7 @@ final class Tools {
             for (int i = 0; i < 60 && top != null && top.getParent() != null; i++) top = top.getParent();
             MailFlow.Draft md = top == null ? null : readMail(top);
             if (MailFlow.takeApprovedSendTap(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get(), pkg,
-                    md, System.currentTimeMillis())) {
+                    target.getWindowId(), md, System.currentTimeMillis())) {
                 if (note != null) note.took = true;
                 Guard.log("mail_send_approved", "go");
                 MAIL_SEND_TAP.set(pkg);

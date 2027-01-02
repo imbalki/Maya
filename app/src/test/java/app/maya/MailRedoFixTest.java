@@ -16,7 +16,7 @@ import static org.junit.Assert.assertTrue;
 public class MailRedoFixTest {
     private static MailFlow.Draft draft(String to, String subject, String body) {
         return new MailFlow.Draft(Arrays.asList(to), Collections.<String>emptyList(),
-                Collections.<String>emptyList(), false, false, subject, body, Boolean.FALSE,
+                Collections.<String>emptyList(), false, true, subject, body, Boolean.FALSE,
                 Collections.<String>emptyList());
     }
 
@@ -63,23 +63,23 @@ public class MailRedoFixTest {
         // Readable compose window: the exact approved mail goes once; a changed mail asks again
         MailFlow.approved("c-r", "r-r", "com.google.android.gm", m, t);
         MailFlow.opened("c-r", "r-r", 10, t + 100);
-        assertFalse("wrong app", MailFlow.takeApprovedSendTap("c-r", "r-r", "com.other.mail",
+        assertFalse("wrong app", MailFlow.takeApprovedSendTap("c-r", "r-r", "com.other.mail", 10,
                 draft("alice@example.com", "Hi", "Hello there"), t + 200));
         assertFalse("body changed after approval asks again", MailFlow.takeApprovedSendTap("c-r", "r-r",
-                "com.google.android.gm", draft("alice@example.com", "Hi", "Hello changed"), t + 200));
+                "com.google.android.gm", 10, draft("alice@example.com", "Hi", "Hello changed"), t + 200));
         assertFalse("the dropped approval cannot be reused", MailFlow.hasPendingMail("c-r", "r-r"));
 
         MailFlow.approved("c-ok", "r-ok", "com.google.android.gm", m, t);
         MailFlow.opened("c-ok", "r-ok", 11, t + 100);
         assertFalse("subject changed after approval asks again", MailFlow.takeApprovedSendTap("c-ok", "r-ok",
-                "com.google.android.gm", draft("alice@example.com", "Other", "Hello there"), t + 200));
+                "com.google.android.gm", 11, draft("alice@example.com", "Other", "Hello there"), t + 200));
 
         MailFlow.approved("c-yes", "r-yes", "com.google.android.gm", m, t);
         MailFlow.opened("c-yes", "r-yes", 12, t + 100);
         assertTrue("exact approved mail goes once", MailFlow.takeApprovedSendTap("c-yes", "r-yes",
-                "com.google.android.gm", draft("alice@example.com", "Hi", "Hello there"), t + 200));
+                "com.google.android.gm", 12, draft("alice@example.com", "Hi", "Hello there"), t + 200));
         assertFalse("only once", MailFlow.takeApprovedSendTap("c-yes", "r-yes",
-                "com.google.android.gm", draft("alice@example.com", "Hi", "Hello there"), t + 300));
+                "com.google.android.gm", 12, draft("alice@example.com", "Hi", "Hello there"), t + 300));
     }
 
     @Test
@@ -139,3 +139,4 @@ public class MailRedoFixTest {
         assertTrue(told, told.contains("never open a mail website when a mail app is installed"));
     }
 }
+
