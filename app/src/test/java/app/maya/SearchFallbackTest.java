@@ -10,13 +10,11 @@ public class SearchFallbackTest {
     private static final long NOW = 100_000L;
 
     @Test
-    public void webLookUpCapGivesTheModelTimeToAnswerThenOneRetryableTurn() {
+    public void webLookUpCapHaltsAndTheAnswerTurnCanBeRetriedAfterBusy() {
         SearchWatch w = new SearchWatch("Find the opening hours of the city museum", NOW);
         for (int i = 0; i < 7; i++) w.noteWebLookUp("lookup " + i);
         w.sawSearch();
-        assertFalse("not halted the instant the seventh look-up is refused", w.wrapUpDue(NOW, from -> 0));
-        assertFalse("still inside the answer grace", w.wrapUpDue(NOW + 10_000, from -> NOW + 10_000 - from));
-        assertTrue("halt after the grace period", w.wrapUpDue(NOW + 16_000, from -> NOW + 16_000 - from));
+        assertTrue("the seventh look-up ends the searching run", w.wrapUpDue(NOW, from -> 0));
 
         w.halt();
         assertTrue(w.takeAnswerTurn());

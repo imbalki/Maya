@@ -1193,13 +1193,16 @@ final class ShopPage {
         boolean hasLinkOrClick = screen.contains("{click") || screen.contains("/dp/") || screen.contains("/p/")
                 || screen.contains("https://");
         boolean hasMarkedData = screen.contains("JSON-LD:") || PHONE_PRODUCT_MARK.matcher(screen).find();
-        int contentLines = 0;
+        int contentLines = 0, textLines = 0;
         for (String line : screenToLines(screen)) {
             String clean = AT_COORDS.matcher(line).replaceAll("").trim();
             if (clean.isEmpty() || PHONE_CHROME_OR_LOADING.matcher(clean).matches()) continue;
+            textLines++;
             if (countLettersDigits(clean) >= 8) contentLines++;
         }
-        return hasMarkedData ? contentLines >= 1 : (hasLinkOrClick ? contentLines >= 2 : contentLines >= 3);
+        // hasLivePhonePrice already found a price line; with a clickable title one real text line beside it is enough.
+        return hasMarkedData ? contentLines >= 1
+                : (hasLinkOrClick ? contentLines >= 1 && textLines >= 2 : contentLines >= 3);
     }
 
     /** Stable fingerprint of visible product/price text so two unchanged phone-view polls return immediately. */

@@ -294,7 +294,6 @@ final class SearchWatch {
     private String lastShortAnswer = "";
     // Fault 5 limits: web look-ups, repeated searches, and per-shop steps/failures.
     private int webLookUps;
-    private long webLimitAt;
     private final List<String> factsFound = new ArrayList<>();
     private final List<String> searchQueries = new ArrayList<>();
     private final Map<String, Integer> shopSteps = new LinkedHashMap<>();
@@ -527,10 +526,7 @@ final class SearchWatch {
      */
     synchronized boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
         if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
-        if (!shop && webLookUps > MAX_WEB_LOOKUPS) {
-            if (webLimitAt == 0) webLimitAt = now;
-            return worked.applyAsLong(webLimitAt) >= 15_000L;
-        }
+        if (!shop && webLookUps > MAX_WEB_LOOKUPS) return true;
         if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
         if (dueAt == 0) {
             if (sites() >= LIMIT_SITES) dueAt = now;

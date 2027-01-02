@@ -19,7 +19,7 @@ import static org.junit.Assert.assertTrue;
 /** Fault 3: same product id is one page; missing facts are read once in Chrome; extra URL parts still match. */
 public class ProductReuseOnceTest {
     private static final String URL_A = "https://www.shopkart.example/prestige-pic-20/p/itmReuse01?pid=SKU1&lid=LST111&utm_source=ads";
-    private static final String URL_B = "https://www.shopkart.example/prestige-pic-20-wiz/p/itmReuse01?pid=SKU1&lid=LST999&q=cooktop";
+    private static final String URL_B = "https://www.shopkart.example/prestige-pic-20-wiz/p/itmReuse01?pid=SKU1&lid=LST999&smid=S1";
     private static final String URL_OTHER = "https://www.shopkart.example/other/p/itmOther02?pid=SKU2";
     private static final long NOW = 100_000L;
 
