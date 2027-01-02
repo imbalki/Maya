@@ -8,4 +8,9 @@ final class ReminderPlace {
         if ("clock".equals(place) || "calendar".equals(place)) return place;
         return "maya";
     }
+
+    /** The Clock or Calendar offer is made once, on the first successful Maya reminder, even if never answered. */
+    static boolean shouldOffer(boolean remind, boolean alreadyOffered) {
+        return remind && !alreadyOffered;
+    }
 }

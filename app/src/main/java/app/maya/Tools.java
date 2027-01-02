@@ -500,6 +500,7 @@ final class Tools {
                         + "the user about Chat options > Schedule instead. Never schedule another check by yourself "
                         + "without the user saying yes to \"Shall I check again?\". For reminders, call schedule_message with remind=true; it routes to the saved place. "
                         + "Save in Maya immediately by default. The first successful Maya reminder says it was saved and offers once in the same answer to also use Clock or Calendar. "
+                        + "If the user does not answer that offer, keep saving reminders in Maya and do not ask about Clock or Calendar again. The user can still change the place later by asking. "
                         + "After a choice or an explicit always request, save the choice with reminder_preference. Later use that place without asking; an explicit place applies only to that request unless always was said. "
                         + "If the selected app fails, save in Maya and say so. Say where and when it was saved and that the place can be changed by saying so. "
                         + "An unsaved Calendar editor still needs Save; never claim a save without confirmation.",

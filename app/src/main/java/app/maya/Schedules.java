@@ -744,7 +744,9 @@ public final class Schedules extends BroadcastReceiver {
         String preference = a.optString("reminder_preference").trim().toLowerCase(java.util.Locale.ROOT);
         if (!preference.isEmpty()) {
             if ("get".equals(preference)) return "Reminder default: " + prefs.getString("place", "maya")
-                    + (prefs.getBoolean("offered", false) ? ". The offer was already made." : ". No offer made yet.");
+                    + (prefs.getBoolean("offered", false)
+                    ? ". The offer was already made; do not offer Clock or Calendar again unless the user asks."
+                    : ". No offer made yet.");
             if (!"maya".equals(preference) && !"clock".equals(preference) && !"calendar".equals(preference))
                 return "Unknown reminder place. Use maya, clock, calendar, or get.";
             if (!prefs.edit().putString("place", preference).putBoolean("offered", true).commit())
@@ -780,10 +782,11 @@ public final class Schedules extends BroadcastReceiver {
         ChatHub.get(c).sessions.save(s);
         setLater(c, s, l);
         ChatHub.get(c).changed();
-        boolean offer = l.remind && !prefs.getBoolean("offered", false);
+        boolean offer = ReminderPlace.shouldOffer(l.remind, prefs.getBoolean("offered", false));
         if (offer) prefs.edit().putBoolean("offered", true).commit();
         return "Scheduled " + l.id + " for " + english(at) + (l.remind ? ". Saved in Maya. "
-                + (offer ? "In the same answer offer once to also save it in Clock or Calendar; do not wait to save this one. " : "")
+                + (offer ? "In the same answer offer once to also save it in Clock or Calendar; do not wait to save this one. "
+                : "Do not offer Clock or Calendar or ask about the reminder place again: the one-time offer was already made. Keep saving reminders in Maya unless the user asks to change the place. ")
                 + "It's a reminder: Maya shows it to the user "
                 + "then as a notification, without running you." : ". Maya sends it into this chat then, as a new message "
                 + "to you, also with the phone locked; the user sees it above the chat and can cancel it.")
