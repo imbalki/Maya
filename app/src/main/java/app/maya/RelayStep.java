@@ -57,6 +57,11 @@ final class RelayStep {
         return requestBytes < 256 * 1024 ? 12_000 : requestBytes < 1024 * 1024 ? 14_000 : 16_000;
     }
 
+    /** The model produced events after a relay failure: it is still answering, not quiet. */
+    static boolean producedAfterFailure(long failedAt, long lastEventAt) {
+        return failedAt > 0 && lastEventAt > failedAt;
+    }
+
     private static long elapsed(long since) {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - since);
     }

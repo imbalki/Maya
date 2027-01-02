@@ -1353,10 +1353,16 @@ final class ChatHub {
 
     void relayFailed(String chat, String token, String why) {
         // Give the agent its terminal error and time to exit itself. Some clients instead keep trying.
+        final long failedAt = SystemClock.elapsedRealtime();
         main.postDelayed(() -> {
             Sessions.Session ses = sessions.find(chat);
-            if (ses != null && ses.running && !"stopped".equals(ses.outcome)
-                    && McpServer.takesEvent(chat, token) && why.equals(Relay.failure(chat))) giveUp(ses, why);
+            if (ses == null || !ses.running || "stopped".equals(ses.outcome)
+                    || !McpServer.takesEvent(chat, token) || !why.equals(Relay.failure(chat))) return;
+            if (RelayStep.producedAfterFailure(failedAt, ses.lastEventAt)) {
+                Relay.clearFailure(chat, token, why); // the model was still answering: never mark it failed as quiet
+                return;
+            }
+            giveUp(ses, why);
         }, 3_000);
     }
 

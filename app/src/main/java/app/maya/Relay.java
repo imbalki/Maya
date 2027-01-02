@@ -54,6 +54,14 @@ final class Relay {
         return run == null ? null : run.failure;
     }
 
+    /** The model is still answering after a stream failure: let it finish instead of marking the run failed. */
+    static void clearFailure(String chat, String token, String why) {
+        Run run = runs.get(chat);
+        if (run != null && (token == null || token.equals(run.token)) && why != null && why.equals(run.failure)) {
+            run.failure = null;
+        }
+    }
+
     static boolean stop(String chat) {
         Run run = runs.get(chat);
         if (run == null) return false;
