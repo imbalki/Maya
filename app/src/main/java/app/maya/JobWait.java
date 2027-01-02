@@ -55,11 +55,11 @@ import java.util.regex.Pattern;
 final class JobWait {
     enum Kind { CHANGE, NEW, UNCLEAR }
 
-    /** Where words said or typed while a job runs go (KEEP: back in the message box). */
-    enum Route { QUESTION, KEEP, CHANGE, LIST }
+    /** Where words said or typed while a job runs go (KEEP: back in the message box; IGNORE: a short background scrap). */
+    enum Route { QUESTION, KEEP, CHANGE, LIST, IGNORE }
 
     /** Where words handed to ChatHub.addNote actually went (keeps the box/card up and picks the matching message). */
-    enum NotePlace { SENT, QUESTION, CHANGE, WAITING, UNCLEAR, KEPT }
+    enum NotePlace { SENT, QUESTION, CHANGE, WAITING, UNCLEAR, KEPT, IGNORED }
 
     enum State {
         UNCLEAR("unclear"),
@@ -122,7 +122,7 @@ final class JobWait {
 
     /** Few, exact phrases that clearly mean a change to the currently running job. */
     private static final Pattern CLEAR_CHANGE = Pattern.compile(
-            "(?i)(?:^(?:stop|cancel|abort|never\\s*mind|skip\\s+this|change\\s+this)(?:$|\\b)"
+            "(?i)(?:^(?:stop|cancel|abort|pause|resume|continue|never\\s*mind|skip\\s+this|change\\s+this)(?:$|\\b)"
                     + "|(?<![\\p{L}-])(?:instead|actually|change\\s+this\\s+job|change\\s+this\\s+task"
                     + "|cancel\\s+this|stop\\s+this|skip\\s+this|not\\s+that\\s+one)(?!\\p{L})"
                     + "|(?<![\\p{L}])(?:correction|i\\s+meant|i\\s+mean)(?![\\p{L}])"
@@ -173,13 +173,35 @@ final class JobWait {
     }
 
     /**
+     * One or two words that are not a control word: background chatter while a job runs. Ignored, never a job.
+     * A short answer ("yes", "no"), stop/pause/continue, or anything while a question card is open is not a scrap.
+     */
+    static boolean isScrap(String raw) {
+        String t = VoiceAnswers.clean(ownerWordsOnly(raw));
+        if (t.isEmpty()) return false;
+        int words = t.split(" ").length;
+        return words <= 2 && !isControlWords(t);
+    }
+
+    /** Stop, pause, continue, resume, yes or no (and their short spoken forms). */
+    static boolean isControlWords(String raw) {
+        String t = VoiceAnswers.clean(ownerWordsOnly(raw));
+        if (t.isEmpty()) return false;
+        if (t.matches("(?:stop|pause|continue|resume)(?:\\s+(?:it|now|please))?")) return true;
+        VoiceAnswers.Heard h = VoiceAnswers.parse(t);
+        return h == VoiceAnswers.Heard.YES || h == VoiceAnswers.Heard.NO || VoiceAnswers.refuses(t);
+    }
+
+    /**
      * Words said or typed while a job runs: an open question card of the chat takes them first (never the list); while
-     * an approval card is open a plain answer stays in the message box; then a clear change goes to the job, and the
-     * rest to the list (when the chat has one).
+     * an approval card is open a plain answer stays in the message box; a one- or two-word background scrap that is
+     * not stop/pause/continue/yes/no is ignored; then a clear change goes to the job, and the rest to the list
+     * (when the chat has one).
      */
     static Route route(String raw, boolean questionOpen, boolean approvalOpen, boolean listOn) {
         if (questionOpen) return Route.QUESTION;
         if (approvalOpen && listOn && plainAnswer(raw)) return Route.KEEP;
+        if (isScrap(raw)) return Route.IGNORE;
         if (approvalOpen && listOn) return Route.LIST; // (as UNCLEAR, see kindFor: the owner says which it is)
         if (!listOn || classify(raw) == Kind.CHANGE) return Route.CHANGE;
         return Route.LIST;
@@ -196,6 +218,8 @@ final class JobWait {
     static NotePlace notePlace(Route route, String raw, boolean approvalOpen, boolean questionAnswered) {
         if (route == null) return NotePlace.KEPT;
         switch (route) {
+            case IGNORE:
+                return NotePlace.IGNORED;
             case QUESTION:
                 return questionAnswered ? NotePlace.QUESTION : NotePlace.KEPT;
             case KEEP:

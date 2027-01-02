@@ -1192,8 +1192,8 @@ public class ApproveOneCardTest {
         assertNotNull(waiting);
         assertEquals(JobWait.State.WAITING, waiting.state);
 
-        assertEquals(JobWait.Route.LIST, JobWait.route("buy milk", false, false, true));
-        JobWait.Item unclear = JobWait.add(ses.jobQueue, "buy milk", 1250L, false, JobWait.kindFor("buy milk", false));
+        assertEquals(JobWait.Route.LIST, JobWait.route("buy some milk", false, false, true));
+        JobWait.Item unclear = JobWait.add(ses.jobQueue, "buy some milk", 1250L, false, JobWait.kindFor("buy some milk", false));
         assertNotNull(unclear);
         assertEquals(JobWait.State.UNCLEAR, unclear.state);
 

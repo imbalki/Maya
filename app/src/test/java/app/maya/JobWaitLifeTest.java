@@ -184,11 +184,13 @@ public class JobWaitLifeTest {
         assertEquals(JobWait.Route.QUESTION, JobWait.route("after that buy milk", true, false, true));
         assertEquals(JobWait.Route.QUESTION, JobWait.route("the second" + SPOKEN_ROOM, true, false, true));
         // no question: as before
-        assertEquals(JobWait.Route.LIST, JobWait.route("buy milk", false, false, true));
+        assertEquals(JobWait.Route.IGNORE, JobWait.route("buy milk", false, false, true));
+        assertEquals(JobWait.Route.LIST, JobWait.route("buy some milk", false, false, true));
         assertEquals(JobWait.Route.LIST, JobWait.route("after that buy milk", false, false, true));
         assertEquals(JobWait.Route.CHANGE, JobWait.route("get the blue one instead", false, false, true));
+        assertEquals(JobWait.Route.IGNORE, JobWait.route("buy milk", false, false, false));
         assertEquals("a chat without a list keeps notes as before", JobWait.Route.CHANGE,
-                JobWait.route("buy milk", false, false, false));
+                JobWait.route("buy some milk", false, false, false));
     }
 
     @Test

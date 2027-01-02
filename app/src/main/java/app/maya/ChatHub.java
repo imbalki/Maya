@@ -3454,6 +3454,9 @@ final class ChatHub {
         boolean approval = list && approvalOpen(ses);
         JobWait.Route route = JobWait.route(text, list && questionOpen(ses), approval, list);
         switch (route) {
+            case IGNORE: // one- or two-word background chatter while the job runs: never a job or a change
+                lastNotePlace = JobWait.NotePlace.IGNORED;
+                return null;
             case QUESTION: // the agent's question waits: the words are its answer, never a request for the list
                 boolean answered = answerQuestion(ses, text, spoken);
                 lastNotePlace = JobWait.notePlace(route, text, approval, answered);
@@ -3504,6 +3507,7 @@ final class ChatHub {
     /** Earlier words that didn't fit a question go to the job as a note, outside the card-answer path. */
     void liveJobNote(Sessions.Session ses, String text, boolean mayStart) {
         if (sessions.find(ses.id) != ses) return;
+        if (ses.running && !questionOpen(ses) && JobWait.isScrap(text)) return; // background scraps are ignored
         if (approvalOpen(ses)) {
             ChatActivity.keepUnsent(ses, text);
             changed();
@@ -3556,6 +3560,8 @@ final class ChatHub {
         }
         boolean approval = approvalOpen(ses);
         switch (JobWait.route(text, questionOpen(ses), approval, true)) {
+            case IGNORE: // (a one- or two-word background scrap: ignored)
+                return;
             case QUESTION: // (live voice found these words began before the question: no answer, and no request)
             case KEEP: // (a plain "yes" or "no" while an approval card waits: never a request)
                 ChatActivity.keepUnsent(ses, text);

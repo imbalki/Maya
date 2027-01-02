@@ -29,10 +29,13 @@ public class CorrectionRouteTest {
 
     @Test
     public void trulyUnclearWordsStillWaitOnTheCard() {
-        for (String vague : new String[]{"buy milk", "also buy milk", "check the weather", "book a non-stop flight",
-                "tap next", "maar", "video kukar"}) {
+        for (String vague : new String[]{"check the weather", "book a non-stop flight", "buy some milk"}) {
             assertEquals(vague, JobWait.Kind.UNCLEAR, JobWait.classify(vague + SPOKEN_ROOM));
             assertEquals(vague, JobWait.Route.LIST, JobWait.route(vague + SPOKEN_ROOM, false, false, true));
+        }
+        for (String scrap : new String[]{"buy milk", "also buy milk", "tap next", "maar", "video kukar"}) {
+            assertEquals(scrap, JobWait.Kind.UNCLEAR, JobWait.classify(scrap + SPOKEN_ROOM));
+            assertEquals(scrap, JobWait.Route.IGNORE, JobWait.route(scrap + SPOKEN_ROOM, false, false, true));
         }
     }
 }
