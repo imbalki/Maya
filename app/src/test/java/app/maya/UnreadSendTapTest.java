@@ -69,7 +69,8 @@ public class UnreadSendTapTest {
         assertTrue(tools.contains("MailFlow.takeUnreadSendTap(mailChat, mailRun, winPkg, winId,"));
         assertTrue(tools.contains("pt == null ? -1 : pt[0], pt == null ? -1 : pt[1], dm.widthPixels, dm.heightPixels"));
         assertTrue(tools.contains("return MailFlow.SEND_CANT_TAP;"));
-        assertTrue(tools.contains("MailFlow.noteScreenshot(asking, McpServer.CALLER_RUN.get(), System.currentTimeMillis())"));
+        assertTrue(tools.contains("MailFlow.readyLine(app)"));
+        assertTrue(!tools.contains("take a screenshot to find Send"));
         assertTrue(TestFiles.read("src/main/java/app/maya/MailFlow.java").contains("UNREAD_SEND_MS = 60_000L"));
     }
 }

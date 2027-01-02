@@ -681,6 +681,12 @@ final class MailFlow {
     static final String SEND_CANT_TAP = "Can't tap Send here: the finished mail is open in the mail app. Tell the user "
             + "in one line to tap Send themselves; don't open another draft.";
 
+    /** The exact final line after the mail card is approved and the mail app is left open for the user to send. */
+    static String readyLine(String appName) {
+        String app = Guard.cleanText(appName);
+        return "Your mail is ready in " + (app == null ? "the mail app" : app) + ". Tap Send.";
+    }
+
     private static final Pattern LINK = Pattern.compile("(?i)https?://[^\\s<>\"')]+|www\\.[^\\s<>\"')]+");
     private static final Pattern FULL_ADDRESS = Pattern.compile("[^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+");
 

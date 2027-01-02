@@ -204,10 +204,10 @@ final class Tools {
                         + "in the phone browser in one step. For a new email, open a mailto: link with the whole mail "
                         + "written (full address, subject, body, links): Maya first shows it on its own card and a "
                         + "correction changes that same mailto: text; only after the user approves does Maya open the "
-                        + "mail app once with the final text. Then tap Send once (use a screenshot's coordinates if "
-                        + "read_screen can't see the compose window; that one Send tap is allowed) and check it went. "
-                        + "If Send can't be tapped, say so in one line and leave the finished mail open for the user; "
-                        + "never open a second draft or a mail website when a mail app is installed. Nothing "
+                        + "mail app once with the final text and leave it open for the user. Never tap Send, never "
+                        + "take a screenshot, and never say the mail was sent: reply exactly \"Your mail is ready in "
+                        + "Gmail. Tap Send.\" (with the mail app's name) and stop. Never open a second draft or a mail "
+                        + "website when a mail app is installed. Nothing "
                         + "is sent or called by opening a link. For public web pages you only need to read, the browser_* "
                         + "tools work without taking over the screen. Returns \"Opened\"." + FreshScreen.NOTE,
                 props().put("url", strProp("The URL, deep link, or path to an .html file Maya made in this chat")), "url"));
@@ -712,9 +712,6 @@ final class Tools {
                 calls(caller0, -1);
             }
             failed = notDone(r);
-            if ("screenshot".equals(name) && !failed) {
-                MailFlow.noteScreenshot(asking, McpServer.CALLER_RUN.get(), System.currentTimeMillis());
-            }
             if ("read_screen".equals(name) || "screenshot".equals(name) || "wait_for".equals(name)) {
                 synchronized (SHOP_PROOF_LOCK) {
                     if (pendingShopTap != null && (!Boolean.TRUE.equals(WENT.get()) || Boolean.TRUE.equals(USER_SCREEN.get())
@@ -7925,21 +7922,22 @@ final class Tools {
             ChatHub.get(svc).noteMayaOpenedApp(callerChat, to.activityInfo.packageName);
         }
         long approvedAt = System.currentTimeMillis();
-        MailFlow.approved(chat, run, pkg, m, approvedAt);
+        ReturnToChat.Run destination = ChatHub.get(svc).returnRun(chat, run);
+        if (destination != null) {
+            ReturnToChat.movedToScreen(destination);
+            destination.ownerStepApp = pkg;
+        }
         HandBack.act();
         try {
             if (background()) Background.startOnUserScreen(svc, i);
             else svc.startActivity(i);
         } catch (Exception e) {
-            MailFlow.clear(chat, run);
             return "Could not open a new mail.";
         }
-        Thread.sleep(1500);
-        MailFlow.opened(chat, run, mailWindowId(pkg), System.currentTimeMillis());
-        return "Approved. Opened " + (app == null ? "the mail app" : app) + " once with the final mail. Tap Send now: "
-                + "if read_screen can't see the compose window, take a screenshot to find Send and tap its coordinates "
-                + "(Maya allows that one Send tap). Then check the result. If Send can't be tapped, say so in one line "
-                + "and leave the finished mail open for the user to tap Send; never open another draft or a mail website.";
+        String line = MailFlow.readyLine(app);
+        return "Opened " + (app == null ? "the mail app" : app) + " once with the final mail. Do not tap Send, "
+                + "do not take a screenshot, and do not call any more tools. Reply exactly: \"" + line + "\" "
+                + "Never say the mail was sent. Never open a second draft or a mail website.";
     }
 
     /** Read one phone browser page from top to bottom in this same read (no ids, coords or system windows). */
