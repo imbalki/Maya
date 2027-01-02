@@ -507,7 +507,8 @@ public class ShopChoiceAndListTest {
 
         String svc = TestFiles.read("src/main/java/app/maya/MayaService.java");
         assertTrue("onToolActivity gates control.onActivity on usesPhoneScreen",
-                svc.contains("if (usesPhoneScreen(tool, background))"));
+                svc.contains("boolean realPhone = usesPhoneScreen(tool, background);")
+                        && svc.contains("if (realPhone) control.onActivity();"));
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         assertTrue("readShopPageInBrowser skips when Background mode is on and only activates control before opening Chrome",
                 tools.contains("Background.onFor(svc, caller)")

@@ -87,7 +87,9 @@ public class JobListHubTest {
 
         assertTrue("error, give-up, helper gone", method(hub, "private void failRun(Sessions.Session ses, String why) {")
                 .contains("jobEnded(ses, handed)"));
-        assertTrue("Stop's give-up", method(hub, "void stop(Sessions.Session ses) {").contains("jobEnded(ses, handed)"));
+        assertTrue("Stop and a limit use one way to stop", method(hub, "    void stop(Sessions.Session ses) {").contains("stopRun(ses);")
+                && method(hub, "void stopAtLimit(Sessions.Session ses) {").contains("stopRun(ses);"));
+        assertTrue("Stop's give-up", method(hub, "private void stopRun(Sessions.Session ses) {").contains("jobEnded(ses, handed)"));
         int done = hub.indexOf("case \"maya_done\":");
         assertTrue("done", hub.substring(done, hub.indexOf("default:", done)).contains("jobEnded(ses, handed)"));
         assertTrue("wrap-up", method(hub, "private void wrapUpFinds(Sessions.Session ses) {").contains("jobEnded(ses, false)"));
