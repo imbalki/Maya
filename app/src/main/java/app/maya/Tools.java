@@ -7548,13 +7548,9 @@ final class Tools {
                     // Caller timeout interrupts sleeping loops, not clean return: clear interrupt unless user stopped.
                     run.returning = true;
                     if (run.callerGone.get() && !run.userStopped()) Thread.interrupted();
-                    long retT0 = android.os.SystemClock.elapsedRealtime();
-                    returnAfterShopBrowser(caller, browserPkg, prevPkg, prevClass, openedSite, SearchWatch.site(bestUrl),
-                            touchBefore, takeoversBefore);
-                    run.mark("return", android.os.SystemClock.elapsedRealtime() - retT0);
+                    // Stay in the browser between page reads: the chat returns to Maya once, when the job ends
+                    // (ChatHub.returnAfterRun). Returning here swapped apps after every read.
                 }
-            } catch (HandBack.Taken ignored) {
-                // owner took control meanwhile: leave the screen alone
             } finally {
                 HandBack.end();
                 if (ap != null) svc.runOnMain(() -> ap.questionWaits(false));
