@@ -674,4 +674,297 @@ final class MailFlow {
         }
         return b.toString();
     }
+
+    // ------------------------------------------------------------------ write the whole mail first, then send once
+
+    /** Said when Send cannot be tapped in the compose window Maya opened after the mail was approved. */
+    static final String SEND_CANT_TAP = "Can't tap Send here: the finished mail is open in the mail app. Tell the user "
+            + "in one line to tap Send themselves; don't open another draft.";
+
+    private static final Pattern LINK = Pattern.compile("(?i)https?://[^\\s<>\"')]+|www\\.[^\\s<>\"')]+");
+    private static final Pattern FULL_ADDRESS = Pattern.compile("[^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+");
+
+    /** Links found in a mail body, in order, without trailing punctuation. */
+    static List<String> linksIn(String body) {
+        List<String> out = new ArrayList<>();
+        if (body == null) return out;
+        java.util.regex.Matcher m = LINK.matcher(body);
+        while (m.find()) {
+            String u = m.group();
+            while (u.endsWith(".") || u.endsWith(",") || u.endsWith(";") || u.endsWith(":") || u.endsWith("!")) {
+                u = u.substring(0, u.length() - 1);
+            }
+            if (!u.isEmpty() && !out.contains(u)) out.add(u);
+        }
+        return out;
+    }
+
+    /** True when s carries a full email address (name@example.com, or a display name with one in &lt;&gt;). */
+    static boolean hasFullAddress(String s) {
+        return s != null && FULL_ADDRESS.matcher(s.trim()).find();
+    }
+
+    /** Why this mail can't go on the card yet, or null when it has at least one full recipient address. */
+    static String problem(Mailto m) {
+        if (m == null || m.addresses.length == 0) {
+            return "No recipient address. Ask the user for the full email address.";
+        }
+        for (String a : m.addresses) {
+            if (!hasFullAddress(a)) {
+                return "Not a full email address: \"" + a + "\". Ask the user for the full email address.";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Maya's own card for the whole mail before any mail app opens: full address(s), Cc/Bcc, subject, body and
+     * links. A correction rewrites this same mail (never a second draft).
+     */
+    static String composeCard(String app, Mailto m) {
+        StringBuilder b = new StringBuilder();
+        String a = Guard.cleanText(app);
+        if (a != null) b.append(a).append('\n');
+        b.append("To: ").append(joinCsv(Arrays.asList(m.addresses)));
+        if (m.cc.length > 0) b.append('\n').append("Cc: ").append(joinCsv(Arrays.asList(m.cc)));
+        if (m.bcc.length > 0) b.append('\n').append("Bcc: ").append(joinCsv(Arrays.asList(m.bcc)));
+        String subj = Guard.cleanText(m.subject);
+        b.append('\n').append("Subject: ").append(subj == null ? "(none)" : subj);
+        String body = m.body == null ? "" : m.body.trim();
+        b.append('\n').append("Body:").append(body.isEmpty() ? " (empty)" : "\n" + body);
+        List<String> links = linksIn(m.body);
+        b.append('\n').append("Links: ").append(links.isEmpty() ? "none" : joinCsv(links));
+        return b.toString();
+    }
+
+    private static final String[] WEBMAIL_HOSTS = {
+            "mail.google.com", "gmail.com", "googlemail.com", "outlook.live.com", "outlook.office.com",
+            "outlook.office365.com", "mail.yahoo.com", "mail.aol.com", "mail.proton.me", "mail.zoho.com",
+            "mail.com", "fastmail.com", "app.fastmail.com", "tutanota.com", "mail.tutanota.com"};
+
+    /** A web mail site's address (never to be opened when a mail app is installed). */
+    static boolean isWebmailUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim().toLowerCase(Locale.ROOT);
+        if (!(u.startsWith("http://") || u.startsWith("https://"))) return false;
+        String host = u.substring(u.indexOf("://") + 3);
+        int cut = host.length();
+        for (char c : new char[]{'/', '?', '#'}) {
+            int i = host.indexOf(c);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        host = host.substring(0, cut);
+        int at = host.lastIndexOf('@');
+        if (at >= 0) host = host.substring(at + 1);
+        int colon = host.indexOf(':');
+        if (colon >= 0) host = host.substring(0, colon);
+        for (String h : WEBMAIL_HOSTS) {
+            if (host.equals(h) || host.endsWith("." + h)) return true;
+        }
+        return host.equals("proton.me") && u.contains("/mail");
+    }
+
+    /** The mail app to open among installed packages, in Maya's preference order, or null. */
+    static String mailAppFor(List<String> installed) {
+        if (installed == null || installed.isEmpty()) return null;
+        for (String wanted : SendRules.mailApps()) {
+            for (String pkg : installed) {
+                if (pkg != null && wanted.equals(pkg.trim().toLowerCase(Locale.ROOT))) return wanted;
+            }
+        }
+        for (String pkg : installed) {
+            if (pkg != null && SendRules.mailApp(pkg)) return pkg.trim().toLowerCase(Locale.ROOT);
+        }
+        return null;
+    }
+
+    static boolean anyMailApp(List<String> installed) {
+        return mailAppFor(installed) != null;
+    }
+
+    /** The one approved mail send of a run, opened once in the mail app. */
+    private static final class Approved {
+        final String chat, run, pkg;
+        final Mailto mail;
+        final long approvedAt;
+        long openedAt;
+        int windowId = -1;
+        boolean used, sent;
+
+        Approved(String chat, String run, String pkg, Mailto mail, long approvedAt) {
+            this.chat = chat;
+            this.run = run;
+            this.pkg = pkg;
+            this.mail = mail;
+            this.approvedAt = approvedAt;
+        }
+    }
+
+    private static final long SEND_WINDOW_MS = 2 * 60_000L;
+    private static final long KEEP_MS = 15 * 60_000L;
+    private static final java.util.Map<String, Approved> PENDING = new java.util.HashMap<>();
+
+    private static String key(String chat, String run) {
+        return String.valueOf(chat) + "\u0000" + String.valueOf(run);
+    }
+
+    private static void cleanup(long now) {
+        PENDING.entrySet().removeIf(e -> {
+            Approved p = e.getValue();
+            long at = p.openedAt > 0 ? p.openedAt : p.approvedAt;
+            return now - at > KEEP_MS || now < at - 60_000L;
+        });
+    }
+
+    /** The user approved this exact mail on Maya's card. */
+    static synchronized void approved(String chat, String run, String pkg, Mailto mail, long now) {
+        cleanup(now);
+        PENDING.put(key(chat, run), new Approved(chat, run, pkg, mail, now));
+    }
+
+    /** The mail app was opened once with the approved text (the compose window Maya itself opened). */
+    static synchronized void opened(String chat, String run, int windowId, long now) {
+        Approved p = PENDING.get(key(chat, run));
+        if (p != null && p.openedAt == 0) {
+            p.openedAt = now;
+            p.windowId = windowId;
+        }
+    }
+
+    static synchronized boolean hasPendingMail(String chat, String run) {
+        cleanup(System.currentTimeMillis());
+        return PENDING.containsKey(key(chat, run));
+    }
+
+    /** Is this the exact compose window Maya opened for the approved mail? */
+    static synchronized boolean hasMailWindow(String chat, String run, int windowId) {
+        cleanup(System.currentTimeMillis());
+        Approved p = PENDING.get(key(chat, run));
+        return p != null && p.openedAt > 0 && p.windowId >= 0 && p.windowId == windowId;
+    }
+
+    /** The mail app package of the approved mail of this run, or null. */
+    static synchronized String pendingPackage(String chat, String run) {
+        Approved p = PENDING.get(key(chat, run));
+        return p == null ? null : p.pkg;
+    }
+
+    /** A draft from an approved mail is still open and not confirmed sent: never open a second one. */
+    static synchronized boolean hasOpenUnsentMail(String chat, String run, long now) {
+        cleanup(now);
+        Approved p = PENDING.get(key(chat, run));
+        return p != null && p.openedAt > 0 && !p.sent;
+    }
+
+    private static boolean pkgMatches(Approved p, String pkg) {
+        if (pkg == null) return false;
+        String got = pkg.trim().toLowerCase(Locale.ROOT);
+        if (p.pkg != null) return p.pkg.equalsIgnoreCase(got);
+        return SendRules.mailApp(got);
+    }
+
+    static String normText(String s) {
+        if (s == null) return "";
+        return s.replace("\r\n", "\n").replace('\r', '\n').trim();
+    }
+
+    private static List<String> emails(String[] raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String r : raw) {
+            if (r == null) continue;
+            java.util.regex.Matcher m = FULL_ADDRESS.matcher(r);
+            if (m.find()) {
+                String e = m.group().toLowerCase(Locale.ROOT);
+                if (!out.contains(e)) out.add(e);
+            } else if (!r.trim().isEmpty()) {
+                String e = r.trim().toLowerCase(Locale.ROOT);
+                if (!out.contains(e)) out.add(e);
+            }
+        }
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    private static List<String> emailsOf(List<String> raw) {
+        return emails(raw == null ? null : raw.toArray(new String[0]));
+    }
+
+    /** Does the compose screen still hold exactly the mail the user approved? */
+    static boolean matches(Mailto mail, Draft d) {
+        if (mail == null || d == null) return false;
+        return emails(mail.addresses).equals(emailsOf(d.to))
+                && emails(mail.cc).equals(emailsOf(d.cc))
+                && emails(mail.bcc).equals(emailsOf(d.bcc))
+                && normText(mail.subject).equals(normText(d.subject))
+                && normText(mail.body).equals(normText(d.body));
+    }
+
+    /**
+     * A Send tap in a readable compose window: allowed once, without a second card, only when the window still
+     * shows the exact approved mail. A changed mail drops the approval so Maya asks again on a Send card.
+     */
+    static synchronized boolean takeApprovedSendTap(String chat, String run, String pkg, Draft screen, long now) {
+        cleanup(now);
+        String k = key(chat, run);
+        Approved p = PENDING.get(k);
+        if (p == null || p.used || p.openedAt <= 0) return false;
+        if (now - p.openedAt > SEND_WINDOW_MS || now < p.openedAt - 5000) return false;
+        if (!pkgMatches(p, pkg)) return false;
+        if (screen == null || !matches(p.mail, screen)) {
+            PENDING.remove(k); // (the text changed after approval: ask again)
+            return false;
+        }
+        p.used = true;
+        return true;
+    }
+
+    /**
+     * A tap in a compose window Maya cannot read is allowed only for Send: only in the exact compose window Maya
+     * itself just opened with the exact approved mail, and only once. Every other unreadable tap stays refused.
+     */
+    static synchronized boolean takeUnreadSendTap(String chat, String run, int windowId, long now) {
+        cleanup(now);
+        Approved p = PENDING.get(key(chat, run));
+        if (p == null || p.used || p.openedAt <= 0) return false;
+        if (now - p.openedAt > SEND_WINDOW_MS || now < p.openedAt - 5000) return false;
+        if (p.windowId < 0 || windowId != p.windowId) return false;
+        p.used = true;
+        return true;
+    }
+
+    enum Sent { SENT, NOT_SENT, UNKNOWN }
+
+    /** After the one Send tap: did the mail go? (compose closed or a sent notice shown = sent). */
+    static Sent afterSend(List<String> texts, boolean composeVisible, boolean mailAppInFront) {
+        StringBuilder b = new StringBuilder();
+        if (texts != null) {
+            for (String t : texts) if (t != null) b.append(t.toLowerCase(Locale.ROOT)).append('\n');
+        }
+        String all = b.toString();
+        if (all.contains("message sent") || all.contains("email sent") || all.contains("mail sent")
+                || all.contains("message has been sent") || all.contains("sent successfully")) return Sent.SENT;
+        if (composeVisible) return Sent.NOT_SENT;
+        if (mailAppInFront) return Sent.SENT;
+        return Sent.UNKNOWN;
+    }
+
+    static synchronized void sendChecked(String chat, String run, Sent state) {
+        Approved p = PENDING.get(key(chat, run));
+        if (p == null) return;
+        if (state == Sent.SENT) p.sent = true;
+    }
+
+    static synchronized void clear(String chat, String run) {
+        PENDING.remove(key(chat, run));
+    }
+
+    /** One-line result Maya tells the model after the Send tap was checked. */
+    static String afterSendLine(Sent state) {
+        if (state == Sent.SENT) return "Maya checked: the mail was sent.";
+        if (state == Sent.NOT_SENT) return "Maya checked: the compose window is still open, so the mail was not sent. "
+                + "Leave it open for the user to tap Send; don't open another draft.";
+        return "Maya couldn't tell whether the mail went: check the screen once (the compose window or Sent) and tell "
+                + "the user plainly; leave the finished mail open if it is still there.";
+    }
 }

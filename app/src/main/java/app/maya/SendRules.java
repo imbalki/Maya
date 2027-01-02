@@ -32,10 +32,15 @@ final class SendRules {
 
     // ------------------------------------------------------------------ apps
 
-    private static final java.util.Set<String> MAIL_APPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "com.google.android.gm", "com.microsoft.office.outlook", "com.yahoo.mobile.client.android.mail",
-            "ch.protonmail.android", "com.samsung.android.email.provider", "com.android.email", "com.google.android.gm.lite",
-            "me.proton.android.mail", "com.fsck.k9", "com.zoho.mail"));
+    private static final java.util.List<String> MAIL_APPS = java.util.Collections.unmodifiableList(java.util.Arrays.asList(
+            "com.google.android.gm", "com.microsoft.office.outlook", "com.samsung.android.email.provider",
+            "com.yahoo.mobile.client.android.mail", "ch.protonmail.android", "me.proton.android.mail",
+            "com.android.email", "com.google.android.gm.lite", "com.fsck.k9", "com.zoho.mail"));
+
+    /** Installed mail apps in the order Maya prefers to open a new mail. */
+    static java.util.List<String> mailApps() {
+        return MAIL_APPS;
+    }
 
     /** A mail app: Maya presses Send only after a Send card at the press (no Always). */
     static boolean mailApp(String pkg) {

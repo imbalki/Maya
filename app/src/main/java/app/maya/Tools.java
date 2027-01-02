@@ -79,6 +79,10 @@ final class Tools {
     private static final ThreadLocal<Boolean> USER_SCREEN = new ThreadLocal<>();
     /** What this call's last tap or typing went to: how Maya notes the step for a routine (see noteStep). */
     private static final ThreadLocal<AccessibilityNodeInfo> REC_NODE = new ThreadLocal<>();
+    /** The mail app package when this tap was the one Send tap for the just-approved mail. */
+    private static final ThreadLocal<String> MAIL_SEND_TAP = new ThreadLocal<>();
+    /** The accessibility window id under a bare point tap (for the one unreadable Send tap). */
+    private static final ThreadLocal<Integer> TAP_WINDOW_ID = new ThreadLocal<>();
     private final BrowserTools browser;
     private final PhoneTools phone;
 
@@ -196,10 +200,13 @@ final class Tools {
                         + "(mailto: a new email with address, cc, bcc, subject and body filled in, tel: the dialer with the "
                         + "number, geo: or a maps link a map, market:// the Play Store). You can also pass an .html file "
                         + "path Maya made in your work folder or saved to Download/Maya in this chat to open it directly "
-                        + "in the phone browser in one step. For a mail, open a mailto: "
-                        + "link: Android was asked to open a new mail with everything filled in; if several mail apps "
-                        + "fit, the user picks one first. Call read_screen if you need to check it or tap Send (Maya "
-                        + "asks on a card before sending). Nothing "
+                        + "in the phone browser in one step. For a new email, open a mailto: link with the whole mail "
+                        + "written (full address, subject, body, links): Maya first shows it on its own card and a "
+                        + "correction changes that same mailto: text; only after the user approves does Maya open the "
+                        + "mail app once with the final text. Then tap Send once (use a screenshot's coordinates if "
+                        + "read_screen can't see the compose window; that one Send tap is allowed) and check it went. "
+                        + "If Send can't be tapped, say so in one line and leave the finished mail open for the user; "
+                        + "never open a second draft or a mail website when a mail app is installed. Nothing "
                         + "is sent or called by opening a link. For public web pages you only need to read, the browser_* "
                         + "tools work without taking over the screen. Returns \"Opened\"." + FreshScreen.NOTE,
                 props().put("url", strProp("The URL, deep link, or path to an .html file Maya made in this chat")), "url"));
@@ -2846,6 +2853,10 @@ final class Tools {
             return openLocalHtml(url);
         }
         boolean mail = MailFlow.isMailto(url);
+        if (!mail && webmailBlocked(svc, url)) {
+            return "BLOCKED: a mail app is installed on this phone. Don't open a mail website; for a new email use "
+                    + "open_url with a mailto: link (Maya shows the whole mail on a card first).";
+        }
         if (!mail && !SearchWatch.site(url).isEmpty()) {
             String priceBlocked = ChatHub.get(svc).priceLookUpUrlBlock(
                     McpServer.CALLER_CHAT.get(), url, background(),
@@ -3617,14 +3628,49 @@ final class Tools {
                                 && java.util.Objects.equals(candidate.screen, screenKey())) pendingShopTap = candidate;
                     }
                 }
-                return result;
+                return mailTapResult(result);
             }
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
-            return tapPoint(a.getInt("x"), a.getInt("y"), longPress);
+            return mailTapResult(tapPoint(a.getInt("x"), a.getInt("y"), longPress));
         } finally {
             releasePressHold();
             passThrough(false);
         }
+    }
+
+    /** After the one approved Send tap, check whether the mail went and append the result. */
+    private String mailTapResult(String result) throws InterruptedException {
+        String pkg = MAIL_SEND_TAP.get();
+        MAIL_SEND_TAP.remove();
+        if (pkg == null || result == null || !(result.startsWith("Tapped") || result.startsWith("Clicked"))) return result;
+        return result + "\n" + checkMailSendAfterTap(pkg);
+    }
+
+    private String checkMailSendAfterTap(String pkg) throws InterruptedException {
+        Thread.sleep(1800);
+        String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
+        AccessibilityNodeInfo root = null;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo r = FreshTree.root(w);
+            if (r != null && pkg.equals(str(r.getPackageName()))) {
+                root = r;
+                if (w.isActive()) break;
+            }
+        }
+        if (root == null) {
+            MailFlow.Sent st = MailFlow.afterSend(null, false, false);
+            MailFlow.sendChecked(chat, run, st);
+            return MailFlow.afterSendLine(st);
+        }
+        MailFlow.Draft d = readMail(root);
+        boolean compose = !d.to.isEmpty() || d.subject != null || d.body != null;
+        List<String> found = new ArrayList<>();
+        texts(root, found, new int[]{300});
+        MailFlow.Sent st = MailFlow.afterSend(found, compose, pkg.equals(frontPkg()));
+        MailFlow.sendChecked(chat, run, st);
+        if (st == MailFlow.Sent.SENT) MailFlow.clear(chat, run);
+        return MailFlow.afterSendLine(st);
     }
 
     /** Each chat's taps that weren't what it wanted (see TapMemory), by screenKey. */
@@ -3675,8 +3721,14 @@ final class Tools {
         }
         final String press = button(hit); // (read before anyone is asked)
         if (OtpCopy.held() && OtpCopy.pasteMenu(press)) return OtpCopy.LEAVE_IT;
-        String blocked = guard(null, hit, owner);
-        if (blocked != null) return blocked;
+        AccessibilityWindowInfo tapWindow = Guard.windowAt(ws, x, y);
+        TAP_WINDOW_ID.set(tapWindow == null ? -1 : tapWindow.getId());
+        try {
+            String blocked = guard(null, hit, owner);
+            if (blocked != null) return blocked;
+        } finally {
+            TAP_WINDOW_ID.remove();
+        }
         if (WAITED.get()) { // what was approved must still be what's under the finger
             was = readyAgain();
             if (!TapPlan.same(press, button(Guard.nodeAt(windows(), x, y)), true)) return TAP_CHANGED;
@@ -4219,8 +4271,21 @@ final class Tools {
         final AccessibilityNodeInfo target = picked;
         final AccessibilityNodeInfo named = reach != null ? reach : target;
         if (target == null) {
+            String mailChat = McpServer.CALLER_CHAT.get(), mailRun = McpServer.CALLER_RUN.get();
+            Integer tapWin = TAP_WINDOW_ID.get();
+            int winId = tapWin == null ? -1 : tapWin;
+            if (MailFlow.takeUnreadSendTap(mailChat, mailRun, winId, System.currentTimeMillis())) {
+                Guard.log("mail_send_tap_go", "go");
+                String pendingPkg = MailFlow.pendingPackage(mailChat, mailRun);
+                MAIL_SEND_TAP.set(pendingPkg != null ? pendingPkg : "");
+                return null;
+            }
             String unread = Guard.unreadRefuse(windowPkg);
             if (unread != null) {
+                if (MailFlow.hasMailWindow(mailChat, mailRun, winId)) {
+                    Guard.log("mail_send_once", "refuse");
+                    return MailFlow.SEND_CANT_TAP;
+                }
                 Guard.log("unreadRefuse", "unread");
                 return unread;
             }
@@ -4300,6 +4365,19 @@ final class Tools {
                 request, runKey,
                 () -> SignInGuard.phoneTapPress(svc, runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, true));
         if (signIn != null) return signIn.isEmpty() ? null : signIn;
+        if (isMailSend && must == Guard.Must.SEND
+                && MailFlow.hasPendingMail(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get())) {
+            AccessibilityNodeInfo top = target;
+            for (int i = 0; i < 60 && top != null && top.getParent() != null; i++) top = top.getParent();
+            MailFlow.Draft md = top == null ? null : readMail(top);
+            if (MailFlow.takeApprovedSendTap(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get(), pkg,
+                    md, System.currentTimeMillis())) {
+                if (note != null) note.took = true;
+                Guard.log("mail_send_approved", "go");
+                MAIL_SEND_TAP.set(pkg);
+                return null;
+            }
+        }
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
             return null;
@@ -7668,32 +7746,48 @@ final class Tools {
         return url != null && (url.regionMatches(true, 0, "http://", 0, 7) || url.regionMatches(true, 0, "https://", 0, 8));
     }
 
+    /** Installed mail apps (listed ones first, then any other app that handles mailto), for webmail blocking and Send. */
+    static List<String> installedMailApps(android.content.Context c) {
+        List<String> out = new ArrayList<>();
+        if (c == null) return out;
+        android.content.pm.PackageManager pm = c.getPackageManager();
+        for (String p : SendRules.mailApps()) {
+            try {
+                pm.getPackageInfo(p, 0);
+                if (!out.contains(p)) out.add(p);
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            Intent probe = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
+            for (ResolveInfo ri : pm.queryIntentActivities(probe, 0)) {
+                String p = ri.activityInfo == null ? null : ri.activityInfo.packageName;
+                if (p != null && !p.equals(c.getPackageName()) && !out.contains(p)) out.add(p);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    /** A web mail address is refused while a mail app is installed: never a mail website instead of the app. */
+    static boolean webmailBlocked(android.content.Context c, String url) {
+        return MailFlow.isWebmailUrl(url) && MailFlow.anyMailApp(installedMailApps(c));
+    }
+
     private String openUrl(String url) throws InterruptedException {
         boolean mail = MailFlow.isMailto(url);
         boolean web = !mail && webUrl(url);
-        Intent i;
-        if (mail) {
-            MailFlow.Mailto m = MailFlow.parseMailto(url);
-            i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
-            if (m != null) {
-                if (m.addresses.length > 0) i.putExtra(Intent.EXTRA_EMAIL, m.addresses);
-                if (m.cc.length > 0) i.putExtra(Intent.EXTRA_CC, m.cc);
-                if (m.bcc.length > 0) i.putExtra(Intent.EXTRA_BCC, m.bcc);
-                if (!m.subject.isEmpty()) i.putExtra(Intent.EXTRA_SUBJECT, m.subject);
-                if (!m.body.isEmpty()) i.putExtra(Intent.EXTRA_TEXT, m.body);
-            }
-        } else {
-            i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            if (web) i.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, svc.getPackageName());
-        }
+        if (mail) return openMail(url);
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        if (web) i.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, svc.getPackageName());
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ResolveInfo to = svc.getPackageManager().resolveActivity(i, 0);
         if (to != null && to.activityInfo != null && svc.getPackageName().equals(to.activityInfo.packageName)
                 && !Prefs.agentsTapMaya(svc))
             return "BLOCKED: that link opens Maya itself. Only the user uses Maya's screens.";
-        String label = mail ? "a new mail" : url;
+        String label = url;
         final long opened = android.os.SystemClock.elapsedRealtime();
-        if (background() && !mail) {
+        if (background()) {
             if (url.indexOf('\t') >= 0 || url.indexOf('\n') >= 0) return "That's not a link.";
             String before = beforeAction();
             try {
@@ -7717,13 +7811,93 @@ final class Tools {
             if (background()) Background.startOnUserScreen(svc, i);
             else svc.startActivity(i);
         } catch (Exception e) {
-            return mail ? "Could not open a new mail." : "Could not open " + url + ".";
+            return "Could not open " + url + ".";
         }
-        if (mail) Thread.sleep(1500); // (a mail's screen is the user's: not looked at)
-        else settle(before, true, Settle.APPEAR_MS, true);
-        if (mail) return MAIL_OPENED;
+        settle(before, true, Settle.APPEAR_MS, true);
         if (web && notOpened(opened)) return notOpened(url);
         return "Opened " + url + ". Call read_screen to see it.";
+    }
+
+    /**
+     * A new email: the whole mail is written on Maya's own card first (To full address, subject, body, links),
+     * corrected on that card, and only after the user approves is the mail app opened once with the final text.
+     * The Send tap is allowed once for exactly that approved mail (even in a compose window Maya can't read).
+     */
+    private String openMail(String url) throws InterruptedException {
+        MailFlow.Mailto m = MailFlow.parseMailto(url);
+        String problem = MailFlow.problem(m);
+        if (problem != null) return "Not opened: " + problem;
+        String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
+        long now = System.currentTimeMillis();
+        if (MailFlow.hasOpenUnsentMail(chat, run, now)) {
+            return "BLOCKED: a finished draft from this job is already open in the mail app and wasn't confirmed sent. "
+                    + "Don't open a second draft; ask the user to tap Send there or close it first.";
+        }
+        String pkg = MailFlow.mailAppFor(installedMailApps(svc));
+        String app = pkg == null ? null : appNameOf(pkg);
+        String card = MailFlow.composeCard(app == null ? "New mail" : app, m);
+        waits();
+        MayaCards.next(MayaCards.Action.MESSAGE);
+        String answer = svc.askConfirm(card, false);
+        if (!answer.startsWith("APPROVED")) {
+            if (answer.startsWith("CHANGES")) {
+                return "Not opened: the mail card was changed. Update the same mail and call open_url with the updated "
+                        + "mailto: link to show it on the card for approval again. No mail app was opened and no draft "
+                        + "was made. " + answer;
+            }
+            return "Not opened: the user did not approve this mail. No mail app was opened and no draft was made. " + answer;
+        }
+        Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
+        if (m != null) {
+            if (m.addresses.length > 0) i.putExtra(Intent.EXTRA_EMAIL, m.addresses);
+            if (m.cc.length > 0) i.putExtra(Intent.EXTRA_CC, m.cc);
+            if (m.bcc.length > 0) i.putExtra(Intent.EXTRA_BCC, m.bcc);
+            if (!m.subject.isEmpty()) i.putExtra(Intent.EXTRA_SUBJECT, m.subject);
+            if (!m.body.isEmpty()) i.putExtra(Intent.EXTRA_TEXT, m.body);
+        }
+        if (pkg != null) i.setPackage(pkg);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ResolveInfo to = svc.getPackageManager().resolveActivity(i, 0);
+        if (to != null && to.activityInfo != null && svc.getPackageName().equals(to.activityInfo.packageName)
+                && !Prefs.agentsTapMaya(svc))
+            return "BLOCKED: that link opens Maya itself. Only the user uses Maya's screens.";
+        String callerChat = McpServer.CALLER_CHAT.get();
+        CodexLive.taskOpens(callerChat);
+        if (to != null && to.activityInfo != null) {
+            ChatHub.get(svc).noteMayaOpenedApp(callerChat, to.activityInfo.packageName);
+        }
+        MailFlow.approved(chat, run, pkg, m, now);
+        HandBack.act();
+        try {
+            if (background()) Background.startOnUserScreen(svc, i);
+            else svc.startActivity(i);
+        } catch (Exception e) {
+            MailFlow.clear(chat, run);
+            return "Could not open a new mail.";
+        }
+        Thread.sleep(1500);
+        MailFlow.opened(chat, run, mailWindowId(pkg), System.currentTimeMillis());
+        return "Approved. Opened " + (app == null ? "the mail app" : app) + " once with the final mail. Tap Send now: "
+                + "if read_screen can't see the compose window, take a screenshot to find Send and tap its coordinates "
+                + "(Maya allows that one Send tap). Then check the result. If Send can't be tapped, say so in one line "
+                + "and leave the finished mail open for the user to tap Send; never open another draft or a mail website.";
+    }
+
+    /** The active app window Maya just opened for the approved mail (matched by package when readable). */
+    private int mailWindowId(String pkg) {
+        int best = -1, bestLayer = Integer.MIN_VALUE;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo r = FreshTree.root(w);
+            String wp = r == null || r.getPackageName() == null ? null : r.getPackageName().toString();
+            if (wp != null && pkg != null && !pkg.equals(wp)) continue;
+            if (w.isActive()) return w.getId();
+            if (w.getLayer() > bestLayer) {
+                bestLayer = w.getLayer();
+                best = w.getId();
+            }
+        }
+        return best;
     }
 
     /** Opens a WhatsApp / WhatsApp Business chat directly by intent with optional text or picture; never sends. */

@@ -170,6 +170,10 @@ final class BrowserTools {
         url = url == null ? "" : url.trim();
         if (!url.matches("(?i)^[a-z][a-z0-9+.-]*:.*")) url = "https://" + url;
         if (!url.matches("(?i)^https?://.+")) return "Only http and https pages open in the background browser.";
+        if (Tools.webmailBlocked(svc, url)) {
+            return "BLOCKED: a mail app is installed on this phone. Don't open a mail website; for a new email use "
+                    + "open_url with a mailto: link (Maya shows the whole mail on a card first).";
+        }
         if (!SearchWatch.site(url).isEmpty()) {
             String askStorage = ChatHub.get(svc).takeStorageHint(McpServer.CALLER_CHAT.get());
             if (askStorage != null) return askStorage;
