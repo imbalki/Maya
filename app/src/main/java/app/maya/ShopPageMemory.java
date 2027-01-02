@@ -54,7 +54,8 @@ final class ShopPageMemory {
         SELLER("Seller", "\\b(?:sold by|seller|merchant|fulfilled by)\\b"),
         DELIVERY("Delivery", "\\b(?:deliver(?:y|s|ed)?|arriv(?:al|es|e)|shipping|ships|get it by|dispatch(?:es)?)\\b"),
         RETURNS("Returns", "\\b(?:returns?|returnable|non[- ]?returnable|replacement|exchange policy)\\b"),
-        WARRANTY("Warranty", "\\bwarranty\\b"), RATING("Rating", ""), RATING_COUNT("Rating count", "");
+        WARRANTY("Warranty", "\\bwarranty\\b"), EMI("EMI", "\\b(?:emi|no[- ]?cost emi|per month|/\\s*month|monthly)\\b"),
+        RATING("Rating", ""), RATING_COUNT("Rating count", "");
 
         final String label;
         final Pattern pattern;
@@ -96,10 +97,18 @@ final class ShopPageMemory {
         final String url, pinAtRead, deliveryPin;
         final long readAt;
         final Map<Field, String> facts;
-        final Set<Field> earlier, checkedMissing;
+        final Set<Field> earlier, checkedMissing, rereadFor;
+        final Map<String, String> deliveries;
 
         Entry(ShopPage.Result result, String url, String pinAtRead, String deliveryPin, long readAt,
               Map<Field, String> facts, Set<Field> earlier, Set<Field> checkedMissing) {
+            this(result, url, pinAtRead, deliveryPin, readAt, facts, earlier, checkedMissing,
+                    new LinkedHashMap<String, String>(), EnumSet.noneOf(Field.class));
+        }
+
+        Entry(ShopPage.Result result, String url, String pinAtRead, String deliveryPin, long readAt,
+              Map<Field, String> facts, Set<Field> earlier, Set<Field> checkedMissing,
+              Map<String, String> deliveries, Set<Field> rereadFor) {
             this.result = result;
             this.url = url;
             this.pinAtRead = pinAtRead;
@@ -108,6 +117,8 @@ final class ShopPageMemory {
             this.facts = facts;
             this.earlier = earlier;
             this.checkedMissing = checkedMissing;
+            this.deliveries = deliveries == null ? new LinkedHashMap<String, String>() : deliveries;
+            this.rereadFor = rereadFor == null ? EnumSet.noneOf(Field.class) : rereadFor;
         }
 
         String reply(long now, String currentPin, boolean cached) {
@@ -127,16 +138,41 @@ final class ShopPageMemory {
                 body.append("\nRequested fields checked and absent: ").append(String.join(", ", checked));
             }
             String fence = Untrusted.code();
+            String note = "";
+            if (!cached && !rereadFor.isEmpty()) {
+                List<String> labels = new ArrayList<>();
+                for (Field f : rereadFor) labels.add(f.label);
+                note = "\nRead this page again once because these were missing from the first read: "
+                        + String.join(", ", labels) + ".";
+            }
             return "Product page " + (cached ? "kept in this chat; read " + age(now) + " ago" : "read just now")
-                    + " (" + java.time.Instant.ofEpochMilli(readAt) + "). Page information only:"
+                    + " (" + java.time.Instant.ofEpochMilli(readAt) + "). Page information only:" + note
                     + "\n" + Untrusted.fenced(fence, Untrusted.defuse(body.toString()));
         }
 
         String fact(Field field, String currentPin) {
             String value = facts.getOrDefault(field, "");
             if (field != Field.DELIVERY || value.isEmpty()) return value;
-            if (!pinAtRead.equals(currentPin) || (!deliveryPin.isEmpty() && !currentPin.isEmpty()
-                    && !deliveryPin.equals(currentPin))) return "";
+            if (!pinAtRead.equals(currentPin)) return "";
+            if (!deliveries.isEmpty()) {
+                String found = null;
+                boolean pinned = false;
+                if (!currentPin.isEmpty() && deliveries.containsKey(currentPin)) {
+                    found = deliveries.get(currentPin);
+                    pinned = true;
+                }
+                if (found == null && deliveries.containsKey("")) found = deliveries.get("");
+                if (found == null && currentPin.isEmpty() && deliveries.size() == 1) {
+                    Map.Entry<String, String> only = deliveries.entrySet().iterator().next();
+                    found = only.getValue();
+                    pinned = !only.getKey().isEmpty();
+                }
+                if (found == null) return "";
+                if (!pinned) return found + " (page did not verify a postal PIN)";
+                return found + (currentPin.isEmpty() ? " (for the PIN shown by the shop)"
+                        : " (for the chat's postal PIN)");
+            }
+            if (!deliveryPin.isEmpty() && !currentPin.isEmpty() && !deliveryPin.equals(currentPin)) return "";
             if (deliveryPin.isEmpty()) return value + " (page did not verify a postal PIN)";
             return value + (currentPin.isEmpty() ? " (for the PIN shown by the shop)" : " (for the chat's postal PIN)");
         }
@@ -232,11 +268,18 @@ final class ShopPageMemory {
                 || !ShopPage.isKnownProductUrl(url) && ShopPage.pageVariants(result).isEmpty() && result.markedPrice <= 0) return null;
         Entry previous = entries.get(url);
         Map<Field, String> facts = new EnumMap<>(Field.class);
-        String pagePin = extract(result, facts);
+        Map<String, String> deliveries = new LinkedHashMap<>();
+        String pagePin = extract(result, facts, deliveries);
         Set<Field> earlier = EnumSet.noneOf(Field.class);
         Set<Field> checkedMissing = EnumSet.noneOf(Field.class);
+        Set<Field> rereadFor = EnumSet.noneOf(Field.class);
         if (previous != null) {
             if (current(previous, now)) checkedMissing.addAll(previous.checkedMissing);
+            if (read != null && current(previous, now)) {
+                for (Field f : read.requested) {
+                    if (previous.fact(f, pin).isEmpty() && !previous.checkedMissing.contains(f)) rereadFor.add(f);
+                }
+            }
             for (Map.Entry<Field, String> old : previous.facts.entrySet()) {
                 Field f = old.getKey();
                 if (facts.containsKey(f) || f == Field.DELIVERY) continue;
@@ -246,7 +289,7 @@ final class ShopPageMemory {
         }
         if (read != null) checkedMissing.addAll(read.requested);
         checkedMissing.removeIf(f -> facts.containsKey(f) && !earlier.contains(f));
-        Entry entry = new Entry(result, url, pin, pagePin, now, facts, earlier, checkedMissing);
+        Entry entry = new Entry(result, url, pin, pagePin, now, facts, earlier, checkedMissing, deliveries, rereadFor);
         entries.put(url, entry);
         String asked = ShopPage.canonicalShopUrl(result.url);
         if (!asked.isEmpty() && !asked.equals(url)) aliases.put(asked, url);
@@ -262,7 +305,7 @@ final class ShopPageMemory {
         return now >= entry.readAt && now - entry.readAt < FRESH_MS && entry.pinAtRead.equals(pin);
     }
 
-    private static String extract(ShopPage.Result page, Map<Field, String> facts) {
+    private static String extract(ShopPage.Result page, Map<Field, String> facts, Map<String, String> deliveries) {
         String content = ShopPage.productFactsText(page.plainText);
         Set<String> deliveryPins = new LinkedHashSet<>();
         String visiblePin = postalPinOnShopScreen(page.finalUrl, content);
@@ -291,27 +334,35 @@ final class ShopPageMemory {
             while (pinMatch.find()) deliveryPins.add(pinMatch.group(1));
             if (ONLY_LABEL.matcher(line).matches() && i + 1 < lines.length
                     && !ONLY_LABEL.matcher(lines[i + 1].trim()).matches()) line += " " + lines[i + 1].trim();
-            keepLine(facts, variants, line);
+            keepLine(facts, variants, line, deliveries);
         }
         if (!variants.isEmpty()) facts.put(Field.VARIANTS, String.join("; ", variants));
         if (availability.size() == 1) facts.putIfAbsent(Field.STOCK, availability.iterator().next());
-        if (deliveryPins.size() > 1) facts.remove(Field.DELIVERY);
         return deliveryPins.size() == 1 ? deliveryPins.iterator().next() : "";
     }
 
-    private static void keepLine(Map<Field, String> facts, List<String> variants, String line) {
-        // PINs in a shop's location text stay in Entry, outside the tool response.
+    private static void keepLine(Map<Field, String> facts, List<String> variants, String line,
+                                 Map<String, String> deliveries) {
+        // PINs in a shop's location text stay in Entry's delivery map, outside the tool response.
         Matcher pin = DELIVERY_PIN.matcher(line);
-        String withoutPin = pin.find() ? line.substring(0, pin.start(1)) + line.substring(pin.end(1)) : line;
-        String text = ShopPage.cleanLabel(withoutPin, 155);
+        Set<String> pinsHere = new LinkedHashSet<>();
+        while (pin.find()) pinsHere.add(pin.group(1));
+        String withoutPin = line;
+        for (String p : pinsHere) withoutPin = withoutPin.replace(p, "");
+        boolean offer = Field.BANK.matches(line) || Field.OFFERS.matches(line);
+        String text = ShopPage.cleanLabel(withoutPin, offer ? 400 : 155);
         if (text.isEmpty() || ONLY_LABEL.matcher(text).matches()) return;
         boolean money = ShopPage.hasPageAmount(text);
         if (Field.MRP.matches(text) && money) facts.putIfAbsent(Field.MRP, text);
         if (Field.STOCK.matches(text)) facts.putIfAbsent(Field.STOCK, text);
         if (Field.SELLER.matches(text)) facts.putIfAbsent(Field.SELLER, text);
-        if (Field.DELIVERY.matches(text) && DATE_OR_TIMING.matcher(text).find()) facts.putIfAbsent(Field.DELIVERY, text);
+        if (Field.DELIVERY.matches(text) && DATE_OR_TIMING.matcher(text).find()) {
+            String key = pinsHere.size() == 1 ? pinsHere.iterator().next() : "";
+            addDelivery(facts, deliveries, key, text);
+        }
         if (Field.RETURNS.matches(text) && EXTRA.matcher(text).find()) facts.putIfAbsent(Field.RETURNS, text);
         if (Field.WARRANTY.matches(text)) facts.putIfAbsent(Field.WARRANTY, text);
+        if (Field.EMI.matches(text) && (money || text.matches("(?is).*\\d.*"))) addOffer(facts, Field.EMI, text);
         if (RATING_VALUE.matcher(text).find()) facts.putIfAbsent(Field.RATING, text);
         if (RATING_COUNT.matcher(text).find()) facts.putIfAbsent(Field.RATING_COUNT, text);
         if (Field.VARIANTS.matches(text) && variants.size() < MAX_VARIANTS && !variants.contains(text)) variants.add(text);
@@ -323,6 +374,16 @@ final class ShopPageMemory {
     private static void addOffer(Map<Field, String> facts, Field field, String text) {
         String existing = facts.get(field);
         if (existing == null) facts.put(field, text);
-        else if (!existing.contains(text) && existing.length() + text.length() < 310) facts.put(field, existing + " / " + text);
+        else if (!existing.contains(text)) facts.put(field, existing + " / " + text);
+    }
+
+    private static void addDelivery(Map<Field, String> facts, Map<String, String> deliveries, String key, String text) {
+        String k = key == null ? "" : key;
+        String existing = deliveries.get(k);
+        if (existing == null) deliveries.put(k, text);
+        else if (!existing.contains(text)) deliveries.put(k, existing + " / " + text);
+        String all = facts.get(Field.DELIVERY);
+        if (all == null) facts.put(Field.DELIVERY, text);
+        else if (!all.contains(text)) facts.put(Field.DELIVERY, all + " / " + text);
     }
 }

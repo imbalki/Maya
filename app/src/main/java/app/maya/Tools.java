@@ -7148,10 +7148,13 @@ final class Tools {
                         + "returns where the user was. Never bypasses robot checks or sign-in; uses no owner cookies or "
                         + "accounts. Product pages return compact facts kept in this chat with their age. Reuse these "
                         + "facts for follow-ups. Specify fields only if a follow-up needs a fact the kept result lacked. "
-                        + "Search pages return visible text. Use the current price of the exact version.",
+                        + "Search pages return visible text. Use the current price of the exact version. "
+                        + "For follow-up questions about a product page already read in this chat, answer from the kept "
+                        + "product facts first and do not search or open the page again; read it again at most once only "
+                        + "when a fact is truly missing, and say that it was read again because that fact was missing.",
                 props().put("url", strProp("Public https address of a shop's search or product page"))
                         .put("fields", strProp("Optional comma-separated fields needed for a follow-up: price, mrp, offers, "
-                                + "bank, exchange, variants, stock, seller, delivery, returns, warranty, rating, rating_count"))
+                                + "bank, exchange, emi, variants, stock, seller, delivery, returns, warranty, rating, rating_count"))
                         .put("cache_only", new JSONObject().put("type", "boolean")
                                 .put("description", "Use a kept product read only, without visiting the page.")),
                 "url");
