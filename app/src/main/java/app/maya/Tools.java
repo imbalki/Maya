@@ -1235,7 +1235,7 @@ final class Tools {
                 if (alreadyAsked != null) return text(alreadyAsked);
                 if (!fallback.isEmpty() && AskRules.mayGoOn(a.getString("question"), options, fallback, handsOn)) {
                     String said = svc.askWithFallback(a.getString("question"), options, fallback, say);
-                    return text(said.startsWith("NO ANSWER") ? said : DirectPhone.heard(svc, said, options));
+                    return text(said.startsWith("NO ANSWER") ? said : LiveHold.reworkAnswer(DirectPhone.heard(svc, said, options)));
                 } // (any other question waits, as without it)
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
                 if (inBrowser != null && inBrowser.length() > 0)
@@ -1262,7 +1262,7 @@ final class Tools {
                         SignInGuard.notePhoneHandoverFinished(accountRunKey(), pwBeforeAsk, windows(), svc.getPackageName());
                     }
                     recordPhoneScreenTap(qa, options);
-                    return text(DirectPhone.heard(svc, qa.text, options));
+                    return text(LiveHold.reworkAnswer(DirectPhone.heard(svc, qa.text, options)));
                 } finally {
                     if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().clear());
                 }
@@ -1367,7 +1367,7 @@ final class Tools {
         }
         Browser.touched(key);
         recordPhoneScreenTap(qa, options);
-        return DirectPhone.heard(svc, qa.text, options)
+        return LiveHold.reworkAnswer(DirectPhone.heard(svc, qa.text, options))
                 .replace("call read_screen before going on", "call browser_read before going on");
     }
 

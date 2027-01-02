@@ -236,17 +236,19 @@ public class VoiceAnswersTest {
         String k1 = VoiceAnswers.chatApprovalKey("c1", "Which size?", sizes, false, MayaCards.Action.QUESTION, "fresh coffee is fine");
         assertNotEquals("ChatActivity redraws when heard words appear", k0, k1);
 
-        // Production wiring holds unmatched spoken words on Bubble, CodexLive, LiveTalk, ChatHub and ChatActivity.
+        // The old option guard still applies. Free words now use the question-only answer path.
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
         assertTrue(bubble.contains("VoiceAnswers.optionAllowed("));
         assertTrue(bubble.contains("holdSpokenAnswer("));
         assertFalse("listenForCard must not pass raw unmatched text to answerOption",
                 bubble.contains("answerOption(card.id, text.trim(), CardAnswer.Origin.SPOKEN)"));
         String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
-        assertTrue(live.contains("VoiceAnswers.questionOption("));
-        assertTrue(live.contains("b.holdSpokenAnswer("));
+        assertTrue(live.contains("b.answerQuestionWords(card, words, CardAnswer.Origin.SPOKEN)"));
+        assertFalse(live.contains("b.holdSpokenAnswer("));
         String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
-        assertTrue(talk.contains("b.pendingHeard() == null"));
+        assertTrue(talk.contains("&& CodexLive.questionOptions(b) != null;"));
+        assertTrue(bubble.contains("if (!LiveHold.question(pendingAction(), pendingOptions())) return false;"));
+        assertTrue(bubble.contains("return submitChange(card, words, words, origin, false);"));
         String chat = TestFiles.read("src/main/java/app/maya/ChatActivity.java");
         assertTrue(chat.contains("R.string.card_heard"));
         assertTrue(chat.contains("R.string.card_use_this"));

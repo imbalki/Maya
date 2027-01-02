@@ -112,6 +112,8 @@ final class CodexLive {
     private static String cardSeen;
     private static long cardShownAt, cardPromptAt;
     private static boolean cardPromptPending;
+    private static LiveHold.KeptWords keptWords = new LiveHold.KeptWords();
+    private static String offeredCard;
     /** When the ChatGPT call was placed (its page opened): only once the chat has the focus. */
     private static long placed;
     /** The user's words not yet sent to the chat; the voice's current line. */
@@ -753,6 +755,7 @@ final class CodexLive {
         opensAt = 0;
         phone = !chatGpt(c);
         Voice.stopListening();
+        Voice.releaseTapAudio();
         stopSpeech(); // starting live voice's microphone: stop any speech now
         app = c.getApplicationContext();
         NotifyPrompt.markPending(app);
@@ -770,6 +773,8 @@ final class CodexLive {
         order.reset();
         speechOpen = lateTranscript = cardPromptPending = false;
         cardSeen = null;
+        offeredCard = null;
+        keptWords = new LiveHold.KeptWords();
         cardShownAt = cardPromptAt = 0;
         Voice.screenHold(); // the screen stays on from live voice's start until it ends
         heard.setLength(0);
@@ -859,6 +864,7 @@ final class CodexLive {
         } catch (Exception e) {
             log("end: phone voice " + e.getClass().getSimpleName());
         }
+        flushJobWords(s, true, false);
         Voice.screenHold(); // live voice ended: the screen may sleep again
         if (!phone) ownCallEnded = SystemClock.elapsedRealtime();
         if (web != null) {
@@ -979,6 +985,12 @@ final class CodexLive {
             }
             if (phone) LiveTalk.tick(app, ses, awaiting);
             if (ses == null) return; // (it couldn't go on)
+            if (!held && !taskPaused) {
+                if (!phone && cardSeen != null && !cardSeen.equals(offeredCard)) offerKeptAnswer(cardSeen);
+                if (!ChatHub.approvalOpen(ses) && (ses.running || cardSeen == null)) {
+                    flushJobWords(ses, !ses.running && !awaiting, true);
+                }
+            }
             maybeProgress(now);
             // (ChatGPT's voice begins a moment after it was told something)
             HandBackEars.tick(app, phone ? LiveTalk.speaking() : audible || now - toldAt < 2_500);
@@ -1449,6 +1461,39 @@ final class CodexLive {
         status();
     }
 
+    static void heardSpeech(long at) {
+        if (ses == null) return;
+        speechBegins();
+        lastActivity = Math.max(lastActivity, at);
+    }
+
+    static void keepDuringJob(String words, long at) {
+        keptWords.add(words, at > 0 ? at : SystemClock.elapsedRealtime());
+    }
+
+    private static void flushJobWords(Sessions.Session s, boolean flush, boolean mayStart) {
+        long now = SystemClock.elapsedRealtime();
+        String note;
+        while ((note = keptWords.takeNote(now, flush)) != null) ChatHub.get(app).liveJobNote(s, note, mayStart);
+    }
+
+    static boolean offerKeptAnswer(String card) {
+        Sessions.Session s = ses;
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        if (s == null || held || taskPaused || Triggers.locked(app) || b == null || b.pendingChat() != s
+                || !card.equals(b.pendingCardId())) return false;
+        offeredCard = card;
+        List<String> options = questionOptions(b);
+        if (options == null) return false;
+        String words = b.pendingHandsOn() ? null : keptWords.takeAnswer(SystemClock.elapsedRealtime(), b.pendingAction(),
+                b.pendingConfirmText(), options);
+        boolean answered = words != null && b.answerQuestionWords(card, words, CardAnswer.Origin.SPOKEN);
+        if (words != null && !answered) ChatHub.get(app).liveJobNote(s, words, false);
+        if (s.running) flushJobWords(s, true, false);
+        return answered;
+    }
+
     /** A short complete answer to the waiting question goes at once, without the hold. */
     private static boolean shortQuestionAnswer(String words) {
         if (ses == null) return false;
@@ -1535,22 +1580,16 @@ final class CodexLive {
             return;
         }
         reading = null; // anything else is a normal message
-        if (phone && LiveTalk.answerable(app, s)) { // the agent's own question: the words are its answer
-            if (!cardAllowed()) {
-                log("voice words began before the question: not an answer");
-                if (s.running) ChatHub.get(app).enqueueSpokenDuringJob(s, words);
-                else keep(s, words);
-                sent = true;
-                heard.setLength(0);
-                line("");
-                status();
-                return;
-            }
+        if (cardUp && (phone ? LiveTalk.answerable(app, s) : ChatHub.questionOpen(s))) {
             lastActivity = SystemClock.elapsedRealtime();
             sent = true;
             heard.setLength(0);
             line("");
-            answerQuestion(s, words);
+            if (order.answersCard(cardShownAt, 0)) answerQuestion(s, words);
+            else {
+                keepDuringJob(words, lastHeard);
+                offerKeptAnswer(cardSeen);
+            }
             status();
             return;
         }
@@ -1558,6 +1597,14 @@ final class CodexLive {
             log("a card waits: the words stay in the box");
             keepHeard();
             sent = true;
+            line("");
+            status();
+            return;
+        }
+        if (!cardUp && (s.running || awaiting)) {
+            keepDuringJob(words, lastHeard);
+            sent = true;
+            heard.setLength(0);
             line("");
             status();
             return;
@@ -1617,26 +1664,19 @@ final class CodexLive {
     /** The answers of the question the agent asked with the ask tool, or null: every other card stays as it is. */
     static List<String> questionOptions(Bubble b) {
         if (b == null) return null;
-        return b.pendingAction() == MayaCards.Action.QUESTION ? b.pendingOptions() : null;
+        List<String> options = b.pendingOptions();
+        return LiveHold.question(b.pendingAction(), options) ? options : null;
     }
 
-    /** Spoken words while such a question waits: one clear option answers at once; anything else waits for Use this / Say it again. */
+    /** Every understandable utterance answers the question, including the user's own words. */
     private static void answerQuestion(Sessions.Session s, String words) {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         String card = b == null || b.pendingChat() != s ? null : b.pendingCardId();
         List<String> options = card == null ? null : questionOptions(b);
-        if (options == null || AskRules.noise(words)) return;
-        String pick = VoiceAnswers.questionOption(options, words);
-        if (pick != null) {
-            log("voice picked a choice");
-            if (b.pickFromLive(card, pick) && !phone) tell(AGENT + "Got it: " + pick + ".");
-        } else if (b.pendingHandsOn()) { // a step to do on the screen first: other words don't end it
-            tell(AGENT + "Say one of the choices, or answer on the screen.");
-        } else if (b.holdSpokenAnswer(card, words)) {
-            log("voice held unmatched question words");
-            tell(AGENT + VoiceAnswers.heardPrompt(words));
-        }
+        if (options == null) return;
+        if (AskRules.noise(words)) tell(AGENT + app.getString(R.string.ask_say_or_tap));
+        else if (!b.answerQuestionWords(card, words, CardAnswer.Origin.SPOKEN)) keep(s, words);
     }
 
     /**

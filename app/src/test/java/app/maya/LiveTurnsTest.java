@@ -81,8 +81,11 @@ public class LiveTurnsTest {
         assertNull("answered card: queued speech is dropped", t.take());
 
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
-        for (String method : new String[]{"private void startChange()", "private boolean answerChange(",
-                "private boolean answerOption(", "private boolean answerConfirm("}) {
+        assertTrue("change and free-answer paths delegate to the method that stops speech",
+                bubble.contains("return submitChange(card, change, change, origin, false);")
+                        && bubble.contains("return submitChange(card, words, words, origin, false);"));
+        for (String method : new String[]{"private void startChange()", "private boolean submitChange(",
+                "private boolean answerOption(", "CardAnswer.Origin origin, Runnable onClose)"}) {
             int at = bubble.indexOf(method);
             assertTrue("missing " + method, at >= 0);
             int bodyEnd = bubble.indexOf("\n    }", at);

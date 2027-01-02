@@ -53,13 +53,14 @@ public class LiveSegmentedTest {
     @Test
     public void liveTalkDoesNotGiveUpSegmentedModeOnQuietOrHealthyEnds() throws Exception {
         String talk = TestFiles.read("src/main/java/app/maya/LiveTalk.java");
-        assertTrue("a quiet segmented error keeps held words via onSilent",
+        assertTrue("a quiet segmented error uses the same pause and transcript rules as a final",
                 talk.contains("boolean silent = TapToTalk.mapError(error).state == TapToTalk.State.NOTHING_HEARD;")
-                        && talk.contains("flow.onSilent(now, Prefs.voicePauseMs(c), quick)"));
-        assertTrue("segmented ends and cancels only fail after quick empty sessions",
-                talk.contains("if (session.segmentedEnded(asked, runHadInput, ranMs)) segmentedFailed = true;")
-                        && talk.contains("if (seg && session.segmentedEnded(asked, runHadInput, now - runAt)) segmentedFailed = true;")
-                        && talk.contains("if (session.segmentedEnded(asked, runHadInput, now - runAt)) segmentedFailed = true;"));
+                        && talk.contains("if (silent) {\n            CodexLive.log(\"run ended: silence\");\n            finishWithFinal(c, s, \"\");")
+                        && talk.contains("flow.onLiveFinal(now, text, pause, quick,"));
+        assertTrue("only the fallback's segmented ends and cancels count as quick empty sessions",
+                talk.contains("if (seg && !fedRun && session.segmentedEnded(asked, runHadInput, ranMs)) segmentedFailed = true;")
+                        && talk.contains("if (seg && !fedRun && session.segmentedEnded(asked, runHadInput, now - runAt)) segmentedFailed = true;")
+                        && talk.contains("if (!fedRun && session.segmentedEnded(asked, runHadInput, now - runAt)) segmentedFailed = true;"));
         assertFalse("the old fallback that always gave up segmented mode is gone",
                 talk.contains("(fallback)") && talk.contains("if (!asked) segmentedFailed = true;"));
     }

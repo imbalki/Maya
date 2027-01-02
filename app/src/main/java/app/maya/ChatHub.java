@@ -742,6 +742,11 @@ final class ChatHub {
         lastNotePlace = JobWait.NotePlace.SENT;
         if (!autoLaunch) CodexLive.stopSpeech(); // the person sent: nothing older may speak
         clearRetryOnNewMessage(ses);
+        if (text != null && !text.trim().isEmpty() && (files == null || files.isEmpty())
+                && (linux == null || linux.isEmpty()) && questionOpen(ses)) {
+            lastNotePlace = answerQuestion(ses, text, false) ? JobWait.NotePlace.QUESTION : JobWait.NotePlace.KEPT;
+            return null;
+        }
         NotifyPrompt.markPending(app);
         Sessions.Session lead = ses.member.isEmpty() ? null : sessions.find(ses.parent);
         Team.Member me = lead == null || lead.team == null ? null : lead.team.byId(ses.member);
@@ -3398,30 +3403,65 @@ final class ChatHub {
     static boolean approvalOpen(Sessions.Session ses) {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
-        return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null && b.pendingOptions() == null;
+        return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null && !questionOpen(ses);
     }
 
     /** The agent's question card of this chat is open now (an approval card is no question). Main thread. */
     static boolean questionOpen(Sessions.Session ses) {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
-        return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null && b.pendingOptions() != null;
+        return b != null && ses != null && b.pendingChat() == ses && b.pendingCardId() != null
+                && LiveHold.question(b.pendingAction(), b.pendingOptions());
     }
 
-    /** Typed or spoken words answer the open question of this chat (a spoken choice picks it; other spoken words wait on the card). */
+    /** Typed or spoken words answer the open question of this chat. */
     private static boolean answerQuestion(Sessions.Session ses, String text, boolean spoken) {
         MayaService svc = MayaService.get();
         Bubble b = svc == null ? null : svc.bubble();
         String card = b == null || b.pendingChat() != ses ? null : b.pendingCardId();
         if (card == null) return false;
-        if (!spoken) return b.changeFromApp(card, text);
-        String pick = VoiceAnswers.questionOption(b.pendingOptions(), text);
-        if (pick != null && b.pickFromLive(card, pick)) return true;
-        if (b.holdSpokenAnswer(card, text)) {
-            CodexLive.sayShort(ses, VoiceAnswers.heardPrompt(text));
-            return true;
+        return b.answerQuestionWords(card, text, spoken ? CardAnswer.Origin.SPOKEN : CardAnswer.Origin.TYPED);
+    }
+
+    /** Earlier words that didn't fit a question go to the job as a note, outside the card-answer path. */
+    void liveJobNote(Sessions.Session ses, String text, boolean mayStart) {
+        if (sessions.find(ses.id) != ses) return;
+        if (approvalOpen(ses)) {
+            ChatActivity.keepUnsent(ses, text);
+            changed();
+        } else if (ses.running) {
+            String prev = spokenNote;
+            spokenNote = SPOKEN_ROOM;
+            try {
+                addChangeNote(ses, text);
+            } finally {
+                spokenNote = prev;
+            }
+        } else if (!mayStart || MayaService.cardWaiting(ses.id) || sendSpokenByVoice(ses, text) != null) {
+            ChatActivity.keepUnsent(ses, text);
+            changed();
         }
-        return b.pendingHeard() != null;
+    }
+
+    private final java.util.Map<Sessions.Session, Runnable> questionReplacements = new java.util.HashMap<>();
+
+    /** Stop this job only for an explicit replacement. Start it once the old run actually ends. */
+    void replaceQuestionJob(Sessions.Session ses, String text, boolean spoken) {
+        Runnable next = () -> {
+            if (sessions.find(ses.id) != ses) return;
+            String error = MayaService.cardWaiting(ses.id) ? "" : spoken ? sendSpokenByVoice(ses, text)
+                    : sendFromUser(ses, text, null, null, null);
+            if (error != null) {
+                ChatActivity.keepUnsent(ses, text);
+                changed();
+            }
+        };
+        if (ses.running) {
+            questionReplacements.put(ses, next);
+            stop(ses);
+        } else {
+            main.post(next);
+        }
     }
 
     /** Spoken words during a live voice job that were not an answer to a card: routed through the saved waiting list. */
@@ -3603,6 +3643,8 @@ final class ChatHub {
     private void jobEnded(Sessions.Session ses, boolean handed) {
         settleNotes(ses, handed);
         if (!handed) listJobEnded(ses, ses.outcome == null);
+        Runnable replacement = !handed ? questionReplacements.remove(ses) : null;
+        if (replacement != null) main.post(replacement);
     }
 
     /** The saved list at a job's end (JobWait.jobEnded); normal: it finished, or its finds were wrapped up. */
