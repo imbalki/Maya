@@ -1052,6 +1052,55 @@ public class SignInGuardTest {
     }
 
     @Test
+    public void searchEnterWorksBesideSensitiveFieldsAndRealSecretBoxesStayBlocked() throws Exception {
+        for (String hint : new String[]{"Password", "Enter UPI PIN", "Card PIN", "Enter OTP",
+                "one-time code", "Verification code", "CVV", "Card number"}) {
+            assertTrue("secret field stays secret: " + hint,
+                    SignInGuard.isPasswordFieldHint(hint, "", ""));
+        }
+        assertFalse("delivery pincode is not a password field",
+                SignInGuard.isPasswordFieldHint("Enter pincode", "Delivery address", ""));
+        assertFalse("search box is not a password field",
+                SignInGuard.isPasswordFieldHint("Search products", "", ""));
+
+        // Croma product pages name Samsung Pass and can carry login/pincode fields. Neither may block Enter in search.
+        List<String> cromaPage = Arrays.asList("Croma", "Samsung Pass", "Saved passwords", "Search", "Sign in");
+        JSONObject searchJson = new JSONObject()
+                .put("label", "Search").put("role", "searchbox").put("hasPasswordInForm", true)
+                .put("passwordFilled", true).put("userTypedPassword", false).put("search", true)
+                .put("fieldValue", "laptop").put("pageText", "Croma\nSamsung Pass\nSaved passwords\nSearch\nSign in");
+        assertEquals("browser search Enter must not be a password form or saved-password tap",
+                SignInGuard.Decision.NONE, SignInGuard.evaluate("run-search", "Find a laptop", false,
+                        SignInGuard.browserPress(true, false, "https://www.croma.com/searchB?q=laptop",
+                                "www.croma.com", searchJson, "laptop"), 1000L).decision);
+        SignInGuard.Press phoneSearch = new SignInGuard.Press(
+                true, false, true, "com.android.chrome", "Chrome", "https://www.croma.com/search?text=laptop",
+                "Search", "", "", "", "laptop", cromaPage, false, false, false, true, true, false, true);
+        assertEquals("phone search Enter must not be a password form or saved-password tap",
+                SignInGuard.Decision.NONE, SignInGuard.evaluate("run-search", "Find a laptop", false, phoneSearch, 1000L).decision);
+
+        // Real password and PIN/code boxes remain blocked even on the same page as a search box.
+        for (String label : new String[]{"Password", "UPI PIN", "Card PIN", "OTP"}) {
+            SignInGuard.Press secret = new SignInGuard.Press(
+                    true, false, true, "com.android.chrome", "Chrome", "https://www.croma.com/account/login",
+                    label, "", "", "", "1234", cromaPage, false, true, false, true, true, false, true);
+            assertEquals(label + " must stay blocked even beside a search box",
+                    SignInGuard.Decision.BLOCK_PASSWORD,
+                    SignInGuard.evaluate("run-search", "Find a laptop", false, secret, 1000L).decision);
+        }
+        String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
+        assertTrue("phone Enter passes search-field state apart from approval mode",
+                tools.contains("final boolean searchField = ordinarySearch || shopSearch;")
+                        && tools.contains("fId, searchField, false, false")
+                        && tools.contains("fId, searchField, false, true"));
+        String js = TestFiles.read("src/main/assets/browser.js");
+        assertTrue("browser search field scopes formInfo and recognizes q/enterkeyhint",
+                js.contains("function searchField(el, form)")
+                        && js.contains("var selfSearch = el && !B.sensitive(el) && searchField(el, form);")
+                        && !js.contains("search|query|^q$|suche"));
+    }
+
+    @Test
     public void aiCardHidesEmailNoUnseenPhoneAccountsAndUnusedCodeRemoved() throws Exception {
         String userCard = "Sign in to shop.example.com with " + ACCT_1 + "?";
         String aiCard = SignInGuard.cardForAi(userCard);

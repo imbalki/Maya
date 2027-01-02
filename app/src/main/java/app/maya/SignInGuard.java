@@ -214,7 +214,10 @@ final class SignInGuard {
             "(?i)(?:touch_to_fill|passwords?_sheet|saved_password|password_suggestion|password_manager|"
                     + "autofill_(?:dataset|save)|credential_picker_password|password_accessory)");
     private static final Pattern PASSWORD_FIELD_HINT = Pattern.compile(
-            "(?iu)\\b(?:password|passcode|passphrase|pin\\s*code|kennwort|mot\\s+de\\s+passe|contrase[nñ]a|пароль)\\b");
+            "(?iu)\\b(?:password|passcode|passphrase|pin\\s+code|"
+                    + "(?:upi|atm|mpin|tpin|card|bank|debit|credit)\\s*pin|"
+                    + "otp|one[-\\s]?time\\s*(?:code|password|pin)|verification\\s*code|sms\\s*code|security\\s*code|"
+                    + "cvv|cvc|card\\s*(?:number|no)|kennwort|mot\\s+de\\s+passe|contrase[nñ]a|пароль)\\b");
 
     private static final Pattern ACCOUNT_MGMT_LABEL = Pattern.compile(
             "(?iu)^[^\\p{L}]*(?:add\\s+another\\s+account|use\\s+another\\s+account|manage\\s+accounts(?:\\s+on\\s+this\\s+device)?|"
@@ -424,8 +427,14 @@ final class SignInGuard {
                 && !AccountGuard.isSignUpLabel(p.controlLabel);
     }
 
+    /** Enter in a search box looks something up; it is never submitting a password, PIN or code box on the page. */
+    private static boolean isSearchSubmit(Press p) {
+        return p != null && p.submit && p.searchField && !p.targetIsPassword && !p.scriptSubmit;
+    }
+
     /** One password check at one place for button taps, position taps, Enter, scripts, and saved-password sheets. */
     private static boolean needsPasswordHandover(Press p, boolean untrustedPwFilled, boolean federated) {
+        if (isSearchSubmit(p)) return false;
         if (isSavedPasswordTap(p.pkg, p.controlLabel, p.controlId, p.rowOrFieldText, p.screenTexts, p.targetIsPassword)) {
             return true;
         }
@@ -1319,9 +1328,13 @@ final class SignInGuard {
         String liveText = readLiveFieldText(target);
         String fieldText = scriptSubmit ? "" : (liveReRead ? liveText : (liveText != null ? liveText : fallbackText));
         String fieldId = target == null ? "" : clean(target.getViewIdResourceName());
+        boolean secretTarget = target != null && (target.isPassword() || isPasswordFieldHint(
+                target.getHintText() == null ? "" : target.getHintText().toString(),
+                target.getContentDescription() == null ? "" : target.getContentDescription().toString(), fieldId));
         return new Press(true, scriptSubmit, true, realPkg, appName, w != null ? w.url : null, "", fieldId, "",
                 w != null ? w.formSig : "", fieldText, w != null ? w.texts : Collections.<String>emptyList(),
-                w != null && w.truncated, false, false, w != null && w.hasPw, w != null && w.pwFilled, false, searchField);
+                w != null && w.truncated, secretTarget, false, w != null && w.hasPw, w != null && w.pwFilled, false,
+                searchField && !secretTarget);
     }
 
     static void afterPhonePress(String runKey, List<AccessibilityWindowInfo> windows, String mayaPkg) {

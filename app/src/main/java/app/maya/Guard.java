@@ -888,6 +888,8 @@ final class Guard {
         String id = raw.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(java.util.Locale.ROOT); // searchBar: search_bar
         if (id.contains("url") || id.contains("address")) return false; // an address bar, whatever else it says
         CharSequence hint = n.getHintText(), desc = n.getContentDescription();
+        if (SignInGuard.isPasswordFieldHint(hint == null ? "" : hint.toString(),
+                desc == null ? "" : desc.toString(), raw)) return false;
         boolean word = !n.isMultiLine() && (SEARCH_WORD.matcher(hint == null ? "" : hint.toString().trim()).find()
                 || SEARCH_WORD.matcher(desc == null ? "" : desc.toString().trim()).find());
         boolean search = cls.contains("Search") || SEARCH_ID.matcher(id).find() || word || (!n.isMultiLine() && searchInside(n));
@@ -904,6 +906,9 @@ final class Guard {
     static boolean pageSearch(android.view.accessibility.AccessibilityNodeInfo n) {
         if (searchField(n)) return true;
         if (n == null || n.isPassword()) return false;
+        String hint = n.getHintText() == null ? "" : n.getHintText().toString();
+        String desc = n.getContentDescription() == null ? "" : n.getContentDescription().toString();
+        if (SignInGuard.isPasswordFieldHint(hint, desc, n.getViewIdResourceName())) return false;
         for (CharSequence s : new CharSequence[]{n.getHintText(), n.getContentDescription()}) {
             if (s != null && SEARCH_WORD.matcher(s.toString().trim()).find()) return true;
         }

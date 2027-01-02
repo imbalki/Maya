@@ -306,9 +306,24 @@
     return false;
   }
 
+  function searchField(el, form) {
+    var attrs = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title')]
+      .join(' ')
+      .replace(/([a-z])([A-Z])/g, '$1 $2');
+    return role(el) === 'searchbox' || el.getAttribute('role') === 'searchbox'
+      || /search|query|suche|recherche|buscar/i.test(attrs)
+      || /(^|[\s_-])q(?=$|[\s_-])/i.test(attrs)
+      || /^(search)$/i.test(el.getAttribute('enterkeyhint') || '')
+      || /^(search)$/i.test(el.getAttribute('inputmode') || '')
+      || !!(form && (/search/i.test((form.getAttribute('role') || '') + ' ' + (form.getAttribute('action') || ''))
+        || (form.closest && form.closest('search'))));
+  }
+
   function formInfo(el) {
     var form = el && (el.form || (el.closest && el.closest('form')));
-    var searchForm = !!(form && /search/i.test((form.getAttribute('role') || '') + ' ' + (form.getAttribute('action') || '')));
+    var selfSearch = el && !B.sensitive(el) && searchField(el, form);
+    var searchForm = selfSearch || !!(form && (/search/i.test((form.getAttribute('role') || '') + ' ' + (form.getAttribute('action') || ''))
+      || (form.closest && form.closest('search'))));
     var hasPw = false, pwFilled = false, untrustedPw = false, accountEmail = '', accountField = '', fields = [];
     var emailRe = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,15}/i;
     function scan(root, inForm) {
@@ -537,8 +552,7 @@
         break;
       }
     }
-    var search = r === 'searchbox' || el.getAttribute('role') === 'searchbox' || /search|query|^q$|suche|recherche|buscar/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('placeholder') || ''))
-      || !!(form && /search/i.test(form.getAttribute('role') || form.getAttribute('action') || ''));
+    var search = searchField(el, form);
     return {
       ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
       search: search, submitLabel: btn, formSig: fi.formSig,

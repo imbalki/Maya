@@ -6173,10 +6173,11 @@ final class Tools {
                 final String fId = target.getViewIdResourceName();
                 final String runKey = accountRunKey();
                 final AccessibilityNodeInfo submitNode = target;
+                final boolean searchField = ordinarySearch || shopSearch;
                 String signInSubmit = signInGate(
-                        SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), value, fId, search, false, false),
+                        SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), value, fId, searchField, false, false),
                         ChatHub.get(svc).currentRequest(), runKey,
-                        () -> SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), null, fId, search, false, true));
+                        () -> SignInGuard.phoneSubmitPress(runKey, submitNode, windows(), svc.getPackageName(), pkg, frontName(), null, fId, searchField, false, true));
                 boolean proofOnly = ShopSearchProof.proofOnly(search, ordinarySearch, shopSearch, signInSubmit != null);
                 String blocked = signInSubmit != null ? (signInSubmit.isEmpty() ? null : signInSubmit)
                         : search ? null
