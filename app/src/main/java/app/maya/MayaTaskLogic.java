@@ -45,10 +45,13 @@ final class MayaTaskLogic {
         final boolean showContinue;
         final boolean showSeeWhy;
         final boolean showSeeConversation;
+        /** A planned reminder or scheduled message can be cancelled right here. */
+        final boolean showCancelPlanned;
 
         TaskButtons(Badge badge, PauseAction pauseAction, boolean showStop, boolean showWatch,
                     boolean showAddInstruction, boolean showDetails, boolean showOpenWaitingCard,
-                    boolean showContinue, boolean showSeeWhy, boolean showSeeConversation) {
+                    boolean showContinue, boolean showSeeWhy, boolean showSeeConversation,
+                    boolean showCancelPlanned) {
             this.badge = badge;
             this.pauseAction = pauseAction;
             this.showStop = showStop;
@@ -59,6 +62,7 @@ final class MayaTaskLogic {
             this.showContinue = showContinue;
             this.showSeeWhy = showSeeWhy;
             this.showSeeConversation = showSeeConversation;
+            this.showCancelPlanned = showCancelPlanned;
         }
     }
 
@@ -136,7 +140,7 @@ final class MayaTaskLogic {
     static TaskButtons buttonsFor(MayaChats.TaskInfo info) {
         if (info == null) {
             return new TaskButtons(Badge.UNKNOWN, PauseAction.NONE, false, false, false, false,
-                    false, false, false, false);
+                    false, false, false, false, false);
         }
         boolean hasCard = info.waitingCardCount > 0;
         Badge badge = badgeFor(info.state, info.pauseKind, hasCard, info.paused, info.running);
@@ -156,6 +160,7 @@ final class MayaTaskLogic {
         boolean showSeeWhy = badge == Badge.FAILED || badge == Badge.STOPPED;
         boolean showContinue = badge == Badge.INTERRUPTED;
         boolean showSeeConversation = badge == Badge.DONE;
+        boolean showCancelPlanned = badge == Badge.PLANNED;
         return new TaskButtons(
                 badge,
                 pauseAction,
@@ -166,7 +171,8 @@ final class MayaTaskLogic {
                 hasCard,
                 showContinue,
                 showSeeWhy,
-                showSeeConversation
+                showSeeConversation,
+                showCancelPlanned
         );
     }
 

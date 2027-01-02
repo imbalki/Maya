@@ -251,6 +251,12 @@ public class MayaTaskActivity extends Activity {
                     v -> startActivity(new Intent(this, ChatActivity.class).putExtra("id", chatId))));
             pair.addView(MayaLook.secondaryButton(this, s, getString(R.string.maya_task_tile_details),
                     v -> openScreen(MayaDetailsActivity.class)));
+        } else if (btns.showCancelPlanned) {
+            Sessions.Session taskChat = chatId.isEmpty() ? null : ChatHub.get(this).sessions.find(chatId);
+            if (taskChat != null && !taskChat.later.isEmpty()) {
+                pair.addView(MayaLook.dangerButton(this, s, getString(R.string.maya_task_cancel_reminder),
+                        v -> performCancelPlanned()));
+            }
         }
 
         if (pair.getChildCount() > 0) {
@@ -327,6 +333,19 @@ public class MayaTaskActivity extends Activity {
                 setFeedback(MayaTaskLogic.refusalMessage(res.error,
                         getString(R.string.maya_task_continue_refused)), true);
             }
+        } finally {
+            guard.release();
+        }
+        render();
+    }
+
+    private void performCancelPlanned() {
+        if (!guard.tryAcquire()) return;
+        try {
+            Sessions.Session ses = chatId.isEmpty() ? null : ChatHub.get(this).sessions.find(chatId);
+            int n = ses == null ? 0 : Schedules.cancelAllLater(this, ses);
+            setFeedback(getString(n > 0 ? R.string.maya_task_reminder_cancelled
+                    : R.string.maya_task_reminder_cancel_none), n <= 0);
         } finally {
             guard.release();
         }

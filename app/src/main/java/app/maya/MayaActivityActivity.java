@@ -726,6 +726,8 @@ public class MayaActivityActivity extends Activity {
                 texts.addView(h.sub, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 card.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                h.cancel = MayaLook.quietButton(c, style, getString(android.R.string.cancel), null);
+                card.addView(h.cancel);
                 card.addView(MayaLook.iconView(c, "next", 22, style.p.sub));
 
                 h.card.setTag(h);
@@ -753,6 +755,22 @@ public class MayaActivityActivity extends Activity {
             h.tileIcon.setImageResource(row.iconRes);
             h.tileIcon.setImageTintList(ColorStateList.valueOf(fg));
             h.card.setContentDescription(MayaActivityLogic.joinLabel(titleText, subText, ", "));
+            final String laterId = item == null ? "" : item.laterId;
+            h.cancel.setVisibility(laterId.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!laterId.isEmpty()) {
+                h.cancel.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        boolean ok = Schedules.cancelLaterById(MayaActivityActivity.this,
+                                item == null ? "" : item.chatId, laterId);
+                        feedback = ok ? getString(R.string.maya_task_reminder_cancelled)
+                                : getString(R.string.maya_task_reminder_cancel_none);
+                        refresh();
+                    }
+                });
+            } else {
+                h.cancel.setOnClickListener(null);
+            }
             return convertView;
         }
 
@@ -775,6 +793,7 @@ public class MayaActivityActivity extends Activity {
             ImageView tileIcon;
             TextView title;
             TextView sub;
+            Button cancel;
         }
     }
 }

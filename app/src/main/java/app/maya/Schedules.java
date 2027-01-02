@@ -378,6 +378,110 @@ public final class Schedules extends BroadcastReceiver {
         }
     }
 
+    /** Cancels one scheduled message or reminder in any chat by id (main thread). */
+    static boolean cancelLaterById(Context c, String chat, String id) {
+        if (chat == null || id == null) return false;
+        ChatHub hub = ChatHub.get(c);
+        if (hub == null) return false;
+        Sessions.Session s = hub.sessions.find(chat);
+        if (s == null) return false;
+        for (Later l : new ArrayList<>(s.later)) {
+            if (!l.id.equals(id)) continue;
+            cancelLater(c, s, l);
+            s.later.remove(l);
+            hub.sessions.save(s);
+            hub.changed();
+            return true;
+        }
+        return false;
+    }
+
+    /** Cancels all of a chat's agent-scheduled messages and reminders (main thread). */
+    static int cancelAllLater(Context c, Sessions.Session s) {
+        if (c == null || s == null) return 0;
+        int n = 0;
+        for (Later l : new ArrayList<>(s.later)) {
+            cancelLater(c, s, l);
+            s.later.remove(l);
+            n++;
+        }
+        if (n > 0) {
+            ChatHub hub = ChatHub.get(c);
+            if (hub != null) {
+                hub.sessions.save(s);
+                hub.changed();
+            }
+        }
+        return n;
+    }
+
+    /** One scheduled message or reminder, with the chat it sits in. */
+    static final class Scheduled {
+        final Sessions.Session chat;
+        final Later later;
+
+        Scheduled(Sessions.Session chat, Later later) {
+            this.chat = chat;
+            this.later = later;
+        }
+    }
+
+    /** Every message and reminder scheduled with schedule_message, in every chat. */
+    static List<Scheduled> allLater(List<Sessions.Session> chats) {
+        List<Scheduled> out = new ArrayList<>();
+        if (chats == null) return out;
+        for (Sessions.Session s : chats) {
+            if (s == null) continue;
+            for (Later l : s.later) if (l != null) out.add(new Scheduled(s, l));
+        }
+        return out;
+    }
+
+    /** Finds a scheduled message or reminder by id in any chat. */
+    static Scheduled findLater(List<Sessions.Session> chats, String id) {
+        if (id == null || id.trim().isEmpty()) return null;
+        String want = id.trim();
+        for (Scheduled s : allLater(chats)) if (want.equals(s.later.id)) return s;
+        return null;
+    }
+
+    /** list_scheduled across every chat. */
+    static String listAll(List<Sessions.Session> chats) {
+        List<Scheduled> all = allLater(chats);
+        if (all.isEmpty()) return "No scheduled messages or reminders in any chat.";
+        StringBuilder b = new StringBuilder("Scheduled in all chats:");
+        for (Scheduled s : all) {
+            b.append("\n").append(s.later.id).append(": ").append(s.chat.label()).append(": ")
+                    .append(english(s.later.at)).append(": ")
+                    .append(s.later.remind ? "[reminder] " : "[message] ").append(s.later.text);
+        }
+        return b.toString();
+    }
+
+    /**
+     * Why cancel_scheduled must not cancel (null when it may): only an explicit user request cancels, and a missing
+     * id makes Maya say so and ask rather than guess. Clock and Calendar are never touched here.
+     */
+    static String cancelRefusal(String id, boolean userAsked, boolean found) {
+        if (!userAsked) {
+            return "Only cancel a reminder or scheduled message when the user explicitly asks you to. "
+                    + "Nothing was cancelled. Do not touch Clock or Calendar unless the user says the reminder is there.";
+        }
+        if (!found) {
+            return "No scheduled message or reminder with id \"" + (id == null ? "" : id.trim())
+                    + "\" in any chat. Say you couldn't find it and ask the user which reminder they mean; "
+                    + "do not cancel anything and do not touch Clock or Calendar.";
+        }
+        return null;
+    }
+
+    /** What the agent is told after a requested cancel, naming exactly what was cancelled. */
+    static String cancelledLine(Scheduled s) {
+        return "Cancelled " + s.later.id + " (" + (s.later.remind ? "reminder" : "scheduled message")
+                + ") in chat \"" + s.chat.label() + "\" at " + english(s.later.at) + ": " + s.later.text
+                + ". Tell the user this was cancelled. Clock and Calendar were not touched.";
+    }
+
     private static PendingIntent alarm(Context c, String id, long at) {
         // one alarm per chat: told apart by its data, which the extras don't do
         Intent i = new Intent(c, Schedules.class).setAction(ACTION_FIRE).setData(Uri.parse("maya-schedule:" + id))
@@ -721,18 +825,22 @@ public final class Schedules extends BroadcastReceiver {
         if (chat == null) return "Only in Maya's own chats.";
         if (Triggers.ruleRun(chat)) return "Not available in a notification rule's run.";
         java.util.concurrent.FutureTask<String> t = new java.util.concurrent.FutureTask<>(() -> {
-            Sessions.Session s = ChatHub.get(c).sessions.find(chat);
+            ChatHub hub = ChatHub.get(c);
+            Sessions.Session s = hub.sessions.find(chat);
             if (s == null) return "This chat is gone.";
             listen(c);
             switch (name) {
                 case "schedule_message": return scheduleMessage(c, s, a);
                 case "cancel_scheduled": {
-                    Later l = later(s, a.optString("id"));
-                    if (l == null) return "No scheduled message " + a.optString("id") + " in this chat. " + list(s);
-                    cancelLater(c, s, l.id);
-                    return "Cancelled " + l.id + ".";
+                    String id = a.optString("id").trim();
+                    boolean asked = a.optBoolean("user_requested", false);
+                    Scheduled found = findLater(hub.sessions.all, id);
+                    String refusal = cancelRefusal(id, asked, found != null);
+                    if (refusal != null) return refusal;
+                    if (cancelLaterById(c, found.chat.id, found.later.id)) return cancelledLine(found);
+                    return listAll(hub.sessions.all);
                 }
-                default: return list(s);
+                default: return listAll(hub.sessions.all);
             }
         });
         main.post(t);

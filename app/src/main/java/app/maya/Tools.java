@@ -538,9 +538,17 @@ final class Tools {
                         .put("from", strProp("Optional: only from these senders or chats, comma-separated"))
                         .put("words", strProp("Optional: only notifications with one of these words, comma-separated")),
                 "app", "instruction"));
-        t.put(tool("list_scheduled", "List the messages scheduled in this chat with schedule_message.", props()));
-        t.put(tool("cancel_scheduled", "Cancel a message scheduled with schedule_message.",
-                props().put("id", strProp("Its id, from schedule_message or list_scheduled")), "id"));
+        t.put(tool("list_scheduled", "List every message and reminder scheduled with schedule_message in all chats "
+                + "(not only this chat), with its id, chat, time and words.", props()));
+        t.put(tool("cancel_scheduled", "Cancel one message or reminder scheduled with schedule_message, in any chat. "
+                + "Only call this when the user explicitly asks to cancel a reminder, and pass the id from "
+                + "list_scheduled. Never cancel on your own, while changing a reminder, or to tidy up; if no id "
+                + "matches, tell the user and ask which reminder they mean. This only removes Maya's saved "
+                + "reminder; never touch Clock alarms or Calendar events unless the user explicitly says the "
+                + "reminder is there.",
+                props().put("id", strProp("Its id, from schedule_message or list_scheduled"))
+                        .put("user_requested", boolProp("True only when the user explicitly asked to cancel this reminder or message")),
+                "id", "user_requested"));
         t.put(tool("phone_shell",
                 "(Needs Linux tools in this chat, and the user's switch Settings > Background mode > Phone commands) Run a "
                         + "command line on the phone itself, as Android's shell user (what `adb shell` gives): pm, am, "

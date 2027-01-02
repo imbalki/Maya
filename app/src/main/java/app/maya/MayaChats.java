@@ -419,10 +419,18 @@ final class MayaChats {
         final boolean paused;
         final boolean waiting;
         final WaitingCard card;
+        /** For a planned reminder or scheduled message: its id in the chat's later list, else "". */
+        final String laterId;
 
         ActivityItem(ActivityKind kind, String chatId, String title, String subtitle,
                      TaskState state, long timestamp, boolean paused, boolean waiting,
                      WaitingCard card) {
+            this(kind, chatId, title, subtitle, state, timestamp, paused, waiting, card, "");
+        }
+
+        ActivityItem(ActivityKind kind, String chatId, String title, String subtitle,
+                     TaskState state, long timestamp, boolean paused, boolean waiting,
+                     WaitingCard card, String laterId) {
             this.kind = kind == null ? ActivityKind.DONE : kind;
             this.chatId = chatId;
             this.title = safe(title);
@@ -432,6 +440,7 @@ final class MayaChats {
             this.paused = paused;
             this.waiting = waiting;
             this.card = card;
+            this.laterId = safe(laterId);
         }
     }
 
@@ -1996,7 +2005,7 @@ final class MayaChats {
             for (Schedules.Later later : s.later) {
                 if (later == null) continue;
                 planned.add(new ActivityItem(ActivityKind.PLANNED, s.id, s.label(), safe(later.text),
-                        TaskState.PLANNED, later.at, false, false, null));
+                        TaskState.PLANNED, later.at, false, false, null, later.id));
             }
         }
 
