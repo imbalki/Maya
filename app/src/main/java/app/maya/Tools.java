@@ -365,7 +365,10 @@ final class Tools {
                         + "For a price look-up or buying a phone, tablet or laptop whose storage was not named, ask once with real storage options; "
                         + "if the user skips or says any, carry on and say which size each price is for. "
                         + "When a name sounds misheard, offer the 2 or 3 likely meanings. Before a long shopping or "
-                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm.",
+                        + "booking job, confirm an odd shop or product word; a plain word like milk or Amazon needs no confirm. "
+                        + "If the user refers to a link, file, address or amount they did not give, ask one short question here; "
+                        + "if you found a likely one, put it in the question with where it came from and its date, and let the "
+                        + "user say yes. Never use it quietly.",
                 props().put("question", strProp("The question, short and clear"))
                         .put("say", strProp("Optional: one short line for live voice saying what matters (15 words or less); "
                                 + "how to answer is added."))
@@ -815,7 +818,12 @@ final class Tools {
             for (int k = 0; k < cut.length; k++) safe.append(k > 0 ? mark : "").append(Untrusted.defuse(cut[k]));
             if (!safe.toString().equals(t)) part.put("text", safe.toString());
         }
-        if ("ask".equals(name)) ChatHub.get(svc).askAnswered(McpServer.CALLER_CHAT.get(), firstText(r));
+        if ("ask".equals(name)) {
+            String asked = firstText(r);
+            ChatHub.get(svc).askAnswered(McpServer.CALLER_CHAT.get(), asked);
+            References.noteAnswer(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get(),
+                    a == null ? "" : a.optString("question"), asked);
+        }
         if ("confirm".equals(name) || "ask".equals(name) || "request_linux_tools".equals(name)) return r;
         // (the agent gave up on this call: nobody reads its result, so what the user added waits for the next one)
         // (asked only where there is something to hand over: the look at the caller's connection takes a moment)
@@ -7828,6 +7836,14 @@ final class Tools {
         String problem = MailFlow.problem(m);
         if (problem != null) return "Not opened: " + problem;
         String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
+        String own = ChatHub.get(svc).currentRequest();
+        String[] ow = ChatHub.get(svc).ownWords(chat);
+        if (ow != null && ow.length > 0 && ow[0] != null) own = own + "\n" + ow[0];
+        String usedText = (m.subject == null ? "" : m.subject) + "\n" + (m.body == null ? "" : m.body);
+        String notGiven = References.firstNotGiven(References.given(chat, run, own), usedText);
+        if (notGiven != null) {
+            return "Not opened: this mail uses a " + notGiven + " that the user did not give. " + References.ASK_FIRST;
+        }
         long now = System.currentTimeMillis();
         if (MailFlow.hasOpenUnsentMail(chat, run, now)) {
             return "BLOCKED: a finished draft from this job is already open in the mail app and wasn't confirmed sent. "
