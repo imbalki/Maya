@@ -284,6 +284,7 @@ final class Sessions {
         volatile long otherToolAt;
         /** When its agent last started a phone tool in this run (elapsedRealtime; not saved). */
         volatile long phoneToolAt;
+        volatile long realPhoneAt;
         /**
          * The shell command its agent started last in this run, while that is its latest step (null otherwise), and
          * when (elapsedRealtime): the chat's "what is it doing" sheet (issue #81). Not saved.
@@ -311,6 +312,7 @@ final class Sessions {
         volatile long runFrom;
         /** Package of the app in front when this request started (null if unknown). Not saved. */
         transient volatile String runStartApp;
+        transient volatile ReturnToChat.Run returnToChat;
         /** Packages of apps Maya itself opened in this job (do not count as the user's app). Not saved. */
         final java.util.Set<String> mayaOpenedApps = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
         /** When a piece of the reply last came in (0: none this run); this run only answers, with no tools. */

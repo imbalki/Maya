@@ -802,6 +802,7 @@ final class Bubble implements ChatHub.Listener {
             if (b - t != ob - ot || r - l != or - ol) updateThumb();
         });
         pill.setOnClickListener(v -> { // paused, the pill is the Resume button
+            if (pendingConfirm == null && hub.openPendingRunChat(svc, true)) return;
             if (svc.paused() && pendingConfirm == null) {
                 svc.resume();
                 CodexLive.resumedByTap();
@@ -1954,13 +1955,33 @@ final class Bubble implements ChatHub.Listener {
     }
 
     void expand() {
+        expand(false);
+    }
+
+    boolean showingChat(Sessions.Session ses) {
+        return expanded && !showingList && viewingSes == ses;
+    }
+
+    boolean showRunChat(Sessions.Session ses) {
+        if (locked || root == null || cardOnly || noteListening || talkListening) return false;
+        flushCurrentDraft();
+        boolean wasList = showingList;
+        showingList = false;
+        if (sessions.current != ses) hub.select(ses);
+        if (renderedFor != ses || wasList || picking || pickingModel) renderCurrent();
+        expand(true);
+        scrollToEnd();
+        return showingChat(ses);
+    }
+
+    private void expand(boolean runResult) {
         if (locked) { // never over the lock screen, whatever asked for it (a tap on the pill, a card): once unlocked
             openUnlocked = true;
             return;
         }
         if (expanded) return;
         Sessions.Session call = CodexLive.session(); // during a live call the bubble opens its chat (unless a chat
-        if (call != null && call != sessions.current && pendingConfirm == null) hub.select(call); // asks for an OK)
+        if (!runResult && call != null && call != sessions.current && pendingConfirm == null) hub.select(call); // asks for an OK)
         expanded = true;
         cardFold.expanded = true;
         svc.marks().setPanelOpen(true);
@@ -1979,7 +2000,7 @@ final class Bubble implements ChatHub.Listener {
         placePanel();
         // with Back/Home/Recents buttons the keyboard would cover them (it's layered above Maya's overlay, so
         // above the navigation bar): open it only when the text field is tapped
-        boolean keyboard = pendingConfirm == null && !sessions.current.running && !showingList && !navButtons();
+        boolean keyboard = !runResult && pendingConfirm == null && !sessions.current.running && !showingList && !navButtons();
         int room = keyboard ? lastKeyboard[keyboardSlot()] : 0;
         if (room > 0) {
             // room for the keyboard before it slides in, as much as it took last time: it can be slow to say where it
@@ -7012,6 +7033,7 @@ final class Bubble implements ChatHub.Listener {
                         });
                     } else {
                         maybeTip();
+                        if (!cardOnly && hub.openPendingRunChat(svc, false)) return true;
                         // the user's choice: talk (listen with the chat closed, waves under the bubble, then send),
                         // the chat in the app, or the panel; a waiting card always opens the panel
                         String action = Prefs.tapAction(svc);

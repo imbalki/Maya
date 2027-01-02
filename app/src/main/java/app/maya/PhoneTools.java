@@ -277,12 +277,25 @@ final class PhoneTools {
     }
 
     private boolean start(Intent i) {
+        return start(i, false);
+    }
+
+    private boolean start(Intent i, boolean ownerFinishes) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (i.resolveActivity(svc.getPackageManager()) == null) return false;
+        android.content.ComponentName target = i.resolveActivity(svc.getPackageManager());
+        if (target == null) return false;
         HandBack.act();
-        CodexLive.taskOpens(McpServer.CALLER_CHAT.get());
+        String chat = McpServer.CALLER_CHAT.get();
+        CodexLive.taskOpens(chat);
+        ReturnToChat.Run run = ownerFinishes ? ChatHub.get(svc).returnRun(chat, McpServer.CALLER_RUN.get()) : null;
         svc.runOnMain(() -> {
-            if (!HandBack.taken()) svc.startActivity(i);
+            if (HandBack.taken()) return;
+            HandBack.act();
+            svc.startActivity(i);
+            if (run != null) {
+                run.appUsed = run.ownerStepApp = target.getPackageName();
+                ChatHub.get(svc).noteMayaOpenedApp(chat, run.appUsed);
+            }
         });
         return true;
     }
@@ -1079,7 +1092,7 @@ final class PhoneTools {
                 .putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY, allDay);
         if (!a.optString("location").isEmpty()) i.putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, a.optString("location"));
         if (!a.optString("notes").isEmpty()) i.putExtra(android.provider.CalendarContract.Events.DESCRIPTION, a.optString("notes"));
-        if (!start(i)) return "There's no calendar app on the phone that takes new events.";
+        if (!start(i, true)) return "There's no calendar app on the phone that takes new events.";
         return "The Calendar app is open with the event filled in: the user checks it and taps Save. Call read_screen to "
                 + "see it; don't tap Save for them unless they asked you to add it.";
     }

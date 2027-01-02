@@ -707,6 +707,10 @@ final class Tools {
             if (failed) reason = firstText(r);
             if ("tap".equals(name)) { // what was tapped, by its text: the agent's step has only its number
                 if (!failed) seen.touched = touched(REC_NODE.get());
+                if ("Save".equalsIgnoreCase(seen.touched) || "Save event".equalsIgnoreCase(seen.touched)) {
+                    ReturnToChat.Run run = ChatHub.get(svc).returnRun(caller0, McpServer.CALLER_RUN.get());
+                    if (run != null && run.ownerStepApp != null && run.ownerStepApp.equals(frontPkg())) run.ownerStepApp = null;
+                }
             }
             if (NOTED.contains(name)) {
                 JSONArray content = r.optJSONArray("content");
@@ -1069,10 +1073,17 @@ final class Tools {
                 if (stAfterWait != null) return text(stAfterWait);
             }
             boolean acted;
+            ReturnToChat.Run run = ChatHub.get(svc).returnRun(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get());
             try {
                 HandBack.begin();
+                if (run != null) HandBack.onAction(() -> noteReturnAction(run));
                 JSONObject r = go(name, a);
                 if (LOOKS.contains(name)) HandBack.look(); // (what it saw may be from their use of the phone)
+                if (run != null && (HandBack.acted() || LOOKS.contains(name) && !notDone(r))) {
+                    String pkg = frontPkg();
+                    if (pkg != null && !svc.getPackageName().equals(pkg) && !svc.isLauncher(pkg)) run.appUsed = pkg;
+                    if (MAIL_OPENED.equals(firstText(r))) run.ownerStepApp = run.appUsed;
+                }
                 return r;
             } catch (HandBack.Taken t) { // they took control in the middle of it
                 acted = HandBack.acted();
@@ -1091,6 +1102,10 @@ final class Tools {
             return held != null ? text(held) : handedBack(name, false);
         }
         try {
+            if (background() && SCREEN.contains(name)) {
+                ReturnToChat.Run run = ChatHub.get(svc).returnRun(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get());
+                if (run != null) run.hidden = true;
+            }
             return go(name, a);
         } finally {
             releasePressHold();
@@ -1100,6 +1115,12 @@ final class Tools {
     /** The tools whose answer is what the screen shows. */
     private static final java.util.Set<String> LOOKS = new java.util.HashSet<>(java.util.Arrays.asList(
             "read_screen", "screenshot", "find", "collect", "wait_for"));
+
+    private void noteReturnAction(ReturnToChat.Run run) {
+        run.ownerSwitch = svc.lastOtherAppElapsed();
+        run.takeovers = HandBack.takeovers();
+        run.actionAt = android.os.SystemClock.uptimeMillis();
+    }
 
     /**
      * What a call on the real screen answers after the person handed the phone back: instead of doing what it was asked,
@@ -1260,6 +1281,9 @@ final class Tools {
                         && Background.displayOf(screenKey()) != Display.DEFAULT_DISPLAY)
                     return text(toScreen("the user has to do this step on the app themselves"));
                 List<Marks.Mark> marks = marks(hl);
+                ReturnToChat.Run destination = !background() && !marks.isEmpty()
+                        ? ChatHub.get(svc).returnRun(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get()) : null;
+                if (destination != null) destination.ownerStepApp = frontPkg();
                 // when every mark is a tap or a switch, seeing them all done answers the question; typing has no clear
                 // end, so a question with a field waits for the user's answer
                 boolean closes = !marks.isEmpty();
@@ -1273,6 +1297,7 @@ final class Tools {
                         ? SignInGuard.capturePhonePasswordBeforeHandover(accountRunKey(), windows(), svc.getPackageName()) : null;
                 try {
                     MayaService.QuestionAnswer qa = svc.askQuestionWithOrigin(a.getString("question"), options, !marks.isEmpty(), stepDone::get, say);
+                    if (destination != null && stepDone.get() != null) destination.ownerStepApp = null;
                     if (!background() && Guard.ownerTap(qa == null ? null : qa.origin)) {
                         SignInGuard.notePhoneHandoverFinished(accountRunKey(), pwBeforeAsk, windows(), svc.getPackageName());
                     }
@@ -1373,8 +1398,12 @@ final class Tools {
                 return "There's no item [" + m.getJSONObject(i).getInt("ref") + "] on the page now. Call browser_read again.";
             }
         }
-        svc.runOnMain(() -> svc.startActivity(new Intent(svc, BrowserActivity.class).putExtra("key", key)
-                .putExtra("guided", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        long takeovers = HandBack.takeovers();
+        svc.runOnMain(() -> {
+            if (HandBack.taken() || HandBack.takeovers() != takeovers) return;
+            svc.startActivity(new Intent(svc, BrowserActivity.class).putExtra("key", key)
+                    .putExtra("guided", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        });
         MayaService.QuestionAnswer qa;
         try {
             qa = svc.askQuestionWithOrigin(question, options, true, null, say);
@@ -1823,16 +1852,17 @@ final class Tools {
                 + "old messages only. Maya starts a new run for everything together; stop here and say so in one line.";
     }
 
-    /** A line in the run's chat (main thread). */
-    /** Ends a Maya chat's run, as its Stop button does. */
+    /** Ends a run stopped by the loop limit. */
     private void endRun(String chat) {
+        String token = McpServer.CALLER_RUN.get();
         svc.runOnMain(() -> {
             ChatHub hub = ChatHub.get(svc);
             Sessions.Session s = chat == null ? null : hub.sessions.find(chat);
-            if (s != null && s.running) hub.stop(s);
+            if (ChatHub.runLive(s, chat, token)) hub.stopAtLimit(s);
         });
     }
 
+    /** A line in the run's chat (main thread). */
     private void noteInChat(String chat, String text) {
         svc.runOnMain(() -> {
             ChatHub hub = ChatHub.get(svc);
@@ -7281,7 +7311,9 @@ final class Tools {
         boolean opened = false;
         if (ap != null) svc.runOnMain(() -> ap.questionWaits(true));
         try {
+            ReturnToChat.Run destination = hub.returnRun(caller, McpServer.CALLER_RUN.get());
             HandBack.begin();
+            if (destination != null) HandBack.onAction(() -> noteReturnAction(destination));
             if (run.userStopped() || shopBrowserStopped(caller)) return ShopPage.PhoneReply.fail("stopped");
             if (run.deadlinePassed()) return ShopPage.PhoneReply.fail("page could not be read in 8 s");
             long openT0 = android.os.SystemClock.elapsedRealtime();
