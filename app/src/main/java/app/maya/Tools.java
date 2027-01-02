@@ -7505,7 +7505,9 @@ final class Tools {
                             if (ShopPage.phoneScreenReady(screen)) {
                                 String fp = ShopPage.phoneScreenFingerprint(screen);
                                 if (!fp.isEmpty() && fp.equals(prevReadyFp)) {
-                                    return ShopPage.PhoneReply.success(bestUrl, bestScreen);
+                                    String full = collectCurrentPhonePages(browserPkg, run, screen, 0);
+                                    return ShopPage.PhoneReply.success(bestUrl,
+                                            full.trim().isEmpty() ? bestScreen : full);
                                 }
                                 prevReadyFp = fp;
                             } else {
@@ -7936,6 +7938,37 @@ final class Tools {
                 + "if read_screen can't see the compose window, take a screenshot to find Send and tap its coordinates "
                 + "(Maya allows that one Send tap). Then check the result. If Send can't be tapped, say so in one line "
                 + "and leave the finished mail open for the user to tap Send; never open another draft or a mail website.";
+    }
+
+    /** Read one phone browser page from top to bottom in this same read (no ids, coords or system windows). */
+    private String collectCurrentPhonePages(String browserPkg, ShopPage.PhoneRun run, String firstScreen, int maxItems) {
+        final String[] first = {firstScreen};
+        return ShopPage.collectPhoneScreens(ShopPage.PHONE_MAX_SCREENS, maxItems,
+                () -> {
+                    if (first[0] != null) {
+                        String s = first[0];
+                        first[0] = null;
+                        return s;
+                    }
+                    if (run.deadlinePassed() || shopBrowserStopped(McpServer.CALLER_CHAT.get())) return "";
+                    return readScreen();
+                },
+                () -> {
+                    if (run.deadlinePassed() || shopBrowserStopped(McpServer.CALLER_CHAT.get())) return false;
+                    try {
+                        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                        Stroke p = at(dm.widthPixels / 2, (int) (dm.heightPixels * 0.75));
+                        p.lineTo(dm.widthPixels / 2, (int) (dm.heightPixels * 0.25));
+                        boolean ok = gesture(p, 320);
+                        if (ok) Thread.sleep(650);
+                        return ok;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    } catch (Exception e) {
+                        return false;
+                    }
+                });
     }
 
     /** The active app window Maya just opened for the approved mail (matched by package when readable). */

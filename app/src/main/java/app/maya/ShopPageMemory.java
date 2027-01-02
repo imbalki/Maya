@@ -321,6 +321,7 @@ final class ShopPageMemory {
                     + (variant.price.isEmpty() ? "" : " " + variant.price) + (stock.isEmpty() ? "" : " (" + stock + ")"));
         }
         String price = ShopPage.productFactPrice(page, content);
+        if (price.isEmpty() && "phone".equals(page.source)) price = ShopPage.phonePlainPrice(content);
         if (!price.isEmpty()) facts.put(Field.PRICE, price);
         else if (prices.size() == 1) facts.put(Field.PRICE, prices.iterator().next());
         String exchange = ShopPage.productFactExchange(content);

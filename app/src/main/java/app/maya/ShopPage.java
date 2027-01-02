@@ -1763,9 +1763,138 @@ final class ShopPage {
     private static void appendLine(StringBuilder sb, String line) { if (line != null && !line.isEmpty()) { if (sb.length() > 0) sb.append('\n'); sb.append(line); } }
     private static String clipLine(String s, int maxLen) { return s == null ? "" : (s.length() <= maxLen ? s : s.substring(0, maxLen - 3) + "..."); }
 
+    private static final Pattern NODE_MAIN_TEXT = Pattern.compile("^\\S+\\s+\"((?:\\\\.|[^\"])*)\"");
+    private static final Pattern NODE_DESC_TEXT = Pattern.compile("\\bdesc=\"((?:\\\\.|[^\"])*)\"");
+
+    private static String removeNodeId(String t) {
+        return t.replaceFirst("^\\[\\d+\\]\\s*", "");
+    }
+
+    private static boolean looksLikeNodeLine(String t) {
+        if (t.isEmpty()) return false;
+        String first = t.split("\\s+", 2)[0];
+        if (!first.matches("[A-Za-z_$][A-Za-z0-9_$.]*")) return false;
+        return t.contains(" @") || t.contains("{") || t.contains("\"") || first.contains(".");
+    }
+
+    private static boolean isWebViewNode(String t) {
+        return looksLikeNodeLine(t) && t.split("\\s+", 2)[0].endsWith("WebView");
+    }
+
+    /** Only the page's own visible words from an accessibility dump (no ids, coords, types, system windows). */
+    private static void collectNodeText(String node, List<String> out) {
+        if (node == null || node.isEmpty()) return;
+        Matcher main = NODE_MAIN_TEXT.matcher(node);
+        String text = main.find() ? unescapeDump(main.group(1)) : "";
+        Matcher desc = NODE_DESC_TEXT.matcher(node);
+        String d = desc.find() ? unescapeDump(desc.group(1)) : "";
+        String t = cleanLine(text), dd = cleanLine(d);
+        if (!t.isEmpty()) out.add(t);
+        if (!dd.isEmpty() && !dd.equals(t)) out.add(dd);
+    }
+
+    private static String unescapeDump(String s) {
+        return s.replace("\\\"", "\"").replace("\\n", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    /** Parse a raw read_screen dump (or a WebView subtree) to the browser page's own clean lines. */
     static List<String> screenToLines(String screen) {
-        return screen == null ? Collections.emptyList()
-                : finalizeLines(screen.replaceAll("(?m)^\\s*\\[\\d+\\]\\s*", "").replaceAll("\\s*\\(\\d+,\\s*\\d+\\)(?=\\s*$)", ""), true);
+        if (screen == null || screen.isEmpty()) return Collections.emptyList();
+        String[] raw = screen.split("\\r?\\n", -1);
+        boolean hasWebView = false;
+        for (String line : raw) {
+            String t = removeNodeId(line.trim());
+            if (isWebViewNode(t)) { hasWebView = true; break; }
+        }
+        List<String> texts = new ArrayList<>();
+        if (hasWebView) {
+            int depth = -1;
+            for (String line : raw) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) continue;
+                if (trimmed.startsWith("## ") || trimmed.startsWith("Screen ")) { depth = -1; continue; }
+                int spaces = 0;
+                while (spaces < line.length() && line.charAt(spaces) == ' ') spaces++;
+                String noId = removeNodeId(trimmed);
+                if (depth < 0) {
+                    if (isWebViewNode(noId)) {
+                        depth = spaces;
+                        collectNodeText(noId, texts);
+                    }
+                } else if (spaces <= depth) {
+                    depth = -1;
+                    if (isWebViewNode(noId)) {
+                        depth = spaces;
+                        collectNodeText(noId, texts);
+                    }
+                } else {
+                    collectNodeText(noId, texts);
+                }
+            }
+        } else {
+            for (String line : raw) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) continue;
+                if (trimmed.startsWith("## ") || trimmed.startsWith("Screen ")
+                        || trimmed.startsWith("(The on-screen keyboard") || trimmed.startsWith("(Truncated at ")) continue;
+                String noId = removeNodeId(trimmed);
+                if (looksLikeNodeLine(noId)) collectNodeText(noId, texts);
+                else {
+                    String plain = trimmed.replaceAll("\\s*@\\d+,\\d+\\s*(?:\\{[^}]*\\})?$", "")
+                            .replaceAll("\\s*\\(\\d+,\\s*\\d+\\)$", "").trim();
+                    if (!plain.isEmpty()) texts.add(plain);
+                }
+            }
+        }
+        return finalizeLines(String.join("\n", texts), true);
+    }
+
+    /** Collect page text from a phone browser once, scrolling from top to bottom up to maxScreens / maxItems. */
+    static final int PHONE_MAX_SCREENS = 6;
+
+    static int countPhoneItems(List<String> lines) {
+        int n = 0;
+        if (lines == null) return 0;
+        Pattern skip = Pattern.compile("(?iu)\\b(?:m\\.?r\\.?p\\.?|list\\s+price|was|bank\\s+offer|offers?|exchange|emi|"
+                + "save|coupon|discount|delivery|shipping|cashback)\\b");
+        for (String line : lines) {
+            if (line == null || skip.matcher(line).find()) continue;
+            if (CURRENCY_AMOUNT.matcher(line).find()) n++;
+        }
+        return n;
+    }
+
+    static String collectPhoneScreens(int maxScreens, int maxItems,
+                                      java.util.function.Supplier<String> read,
+                                      java.util.function.BooleanSupplier scroll) {
+        if (read == null) return "";
+        List<String> all = new ArrayList<>();
+        String lastFp = "";
+        int limit = Math.max(1, maxScreens);
+        for (int i = 0; i < limit; i++) {
+            String screen = read.get();
+            if (screen == null || screen.trim().isEmpty()) break;
+            String fp = phoneScreenFingerprint(screen);
+            if (i > 0 && !fp.isEmpty() && fp.equals(lastFp)) break;
+            lastFp = fp;
+            List<String> lines = screenToLines(screen);
+            if (all.isEmpty()) all.addAll(lines);
+            else {
+                int overlap = 0, max = Math.min(lines.size(), all.size());
+                for (int k = max; k > 0 && overlap == 0; k--) {
+                    boolean same = true;
+                    for (int j = 0; j < k; j++) {
+                        if (!all.get(all.size() - k + j).equals(lines.get(j))) { same = false; break; }
+                    }
+                    if (same) overlap = k;
+                }
+                for (int j = overlap; j < lines.size(); j++) all.add(lines.get(j));
+            }
+            if (maxItems > 0 && countPhoneItems(all) >= maxItems) break;
+            if (i + 1 >= limit) break;
+            if (scroll == null || !scroll.getAsBoolean()) break;
+        }
+        return String.join("\n", all);
     }
 
     private static List<String> finalizeLines(String text, boolean dropChrome) {
@@ -2551,6 +2680,30 @@ final class ShopPage {
         PageIndex idx = scanPageText(text);
         long amount = maxPositive(idx.upToAmounts);
         return amount > 0 ? amountLabel(amount, "", idx) : "";
+    }
+
+    /** Price from a phone page's own plain lines (ignores MRP, bank offers, exchange, EMI and delivery figures). */
+    static String phonePlainPrice(String text) {
+        if (text == null || text.isEmpty()) return "";
+        Pattern skip = Pattern.compile("(?iu)\\b(?:m\\.?r\\.?p\\.?|list\\s+price|was|bank\\s+offers?|offers?|exchange|emi|"
+                + "save|coupon|discount|delivery|shipping|cashback|free)\\b");
+        Set<Long> seen = new LinkedHashSet<>();
+        String label = "";
+        for (String line : text.split("\\R")) {
+            String t = line.trim();
+            if (t.isEmpty() || skip.matcher(t).find()) continue;
+            Matcher m = CURRENCY_AMOUNT.matcher(t);
+            while (m.find()) {
+                long v = parseMoney(m.group(1));
+                if (v > 0) {
+                    if (seen.isEmpty()) label = m.group();
+                    seen.add(v);
+                }
+            }
+        }
+        if (seen.isEmpty()) return "";
+        long best = Collections.min(seen);
+        return formatPriceLabel(best, label);
     }
 
     private static long matchingExchangeX(long cand, PageIndex idx, Set<Long> extraUpTo, Set<Long> approved, long tol) {
