@@ -59,7 +59,7 @@ final class JobWait {
     enum Route { QUESTION, KEEP, CHANGE, LIST, IGNORE }
 
     /** Where words handed to ChatHub.addNote actually went (keeps the box/card up and picks the matching message). */
-    enum NotePlace { SENT, QUESTION, CHANGE, WAITING, UNCLEAR, KEPT, IGNORED }
+    enum NotePlace { SENT, QUESTION, CHANGE, WAITING, UNCLEAR, KEPT, IGNORED, CARD_CHANGED }
 
     enum State {
         UNCLEAR("unclear"),
@@ -183,8 +183,19 @@ final class JobWait {
     static boolean isScrap(String raw) {
         String t = VoiceAnswers.clean(ownerWordsOnly(raw));
         if (t.isEmpty()) return false;
+        if (clearCorrection(raw)) return false; // "correction" alone is a correction, never a scrap
         int words = t.split(" ").length;
         return words <= 2 && !isControlWords(t);
+    }
+
+    /** Words that clearly correct the running job (even while a card waits). */
+    static boolean clearCorrection(String raw) {
+        return CORRECTION_CLEAR.matcher(ownerWordsOnly(raw)).find() && classify(raw) == Kind.CHANGE;
+    }
+
+    /** An approval/answer card is open and these words clearly correct what it is about: close it as CHANGES. */
+    static boolean cardCorrection(String raw, boolean approvalOpen) {
+        return approvalOpen && clearCorrection(raw);
     }
 
     /** Stop, pause, continue, resume, yes or no (and their short spoken forms). */
@@ -206,10 +217,7 @@ final class JobWait {
     static Route route(String raw, boolean questionOpen, boolean approvalOpen, boolean listOn) {
         if (questionOpen) return Route.QUESTION;
         if (approvalOpen && listOn && plainAnswer(raw)) return Route.KEEP;
-        if (approvalOpen && listOn && CORRECTION_CLEAR.matcher(ownerWordsOnly(raw)).find()
-                && classify(raw) == Kind.CHANGE) {
-            return Route.CHANGE; // a clear correction reaches the running job before any send waits on the card
-        }
+        if (clearCorrection(raw)) return Route.CHANGE; // before isScrap, even for lone "correction" and a waiting card
         if (approvalOpen && listOn) return Route.LIST; // approval card words stay off the scrap filter
         if (isScrap(raw)) return Route.IGNORE;
         if (!listOn || classify(raw) == Kind.CHANGE) return Route.CHANGE;

@@ -3475,9 +3475,25 @@ final class ChatHub {
                 enqueueJobWait(ses, text, spoken, JobWait.kindFor(text, approval));
                 return null;
             default:
+                if (JobWait.cardCorrection(text, approval)) {
+                    boolean changedCard = answerApprovalChange(ses, text, spoken);
+                    lastNotePlace = changedCard ? JobWait.NotePlace.CARD_CHANGED : JobWait.NotePlace.KEPT;
+                    if (!changedCard) ChatActivity.keepUnsent(ses, text);
+                    changed();
+                    return null;
+                }
                 lastNotePlace = JobWait.notePlace(route, text, approval, false);
                 return addChangeNote(ses, text);
         }
+    }
+
+    /** A correction while an approval/answer card waits closes that card with CHANGES (never leaves it open). */
+    private static boolean answerApprovalChange(Sessions.Session ses, String text, boolean spoken) {
+        MayaService svc = MayaService.get();
+        Bubble b = svc == null ? null : svc.bubble();
+        String card = b == null || b.pendingChat() != ses ? null : b.pendingCardId();
+        if (card == null) return false;
+        return spoken ? b.changeFromLive(card, text) : b.changeFromApp(card, text);
     }
 
     /** An approval card (not a question) of this chat is open now. Main thread. */
@@ -3508,6 +3524,7 @@ final class ChatHub {
     void liveJobNote(Sessions.Session ses, String text, boolean mayStart) {
         if (sessions.find(ses.id) != ses) return;
         if (approvalOpen(ses)) { // an open approval card takes its answers before the background-scrap filter
+            if (JobWait.cardCorrection(text, true) && answerApprovalChange(ses, text, true)) return;
             ChatActivity.keepUnsent(ses, text);
             changed();
             return;
