@@ -294,6 +294,8 @@ final class SearchWatch {
     private String lastShortAnswer = "";
     // Fault 5 limits: web look-ups, repeated searches, and per-shop steps/failures.
     private int webLookUps;
+    private long webLimitAt;
+    private final List<String> factsFound = new ArrayList<>();
     private final List<String> searchQueries = new ArrayList<>();
     private final Map<String, Integer> shopSteps = new LinkedHashMap<>();
     private final Map<String, Integer> shopFails = new LinkedHashMap<>();
@@ -480,6 +482,40 @@ final class SearchWatch {
                 + notes.trim();
     }
 
+    /** Re-arms the one answer turn after the previous helper was still exiting (BUSY). */
+    synchronized void retryAnswerTurn() {
+        if (!answered && !userStopped && !keepLooking) halting = true;
+    }
+
+    /** Keep useful lines from web results so the final fallback can show what was found in plain words. */
+    synchronized void noteFactText(String tool, String text) {
+        if (!watch || shop || text == null || text.trim().isEmpty()) return;
+        String t = tool == null ? "" : tool.toLowerCase(Locale.ROOT);
+        if (!(t.contains("search") || t.contains("fetch") || t.contains("browse") || t.contains("open_url"))) return;
+        String plain = text.replaceAll("(?s)```.*?```", " ").replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1")
+                .replaceAll("(?m)^#{1,6}\\s*", "").replaceAll("[*_`>]", "");
+        for (String raw : plain.split("\\R")) {
+            String line = raw.replaceAll("\\s+", " ").trim();
+            if (line.length() < 20 || line.length() > 180) continue;
+            if (line.startsWith("http") || line.matches("(?i)^(?:searching|reading|opened|searched).*")) continue;
+            if (factsFound.contains(line)) continue;
+            factsFound.add(line);
+            if (factsFound.size() >= 6) break;
+        }
+        while (factsFound.size() > 6) factsFound.remove(factsFound.size() - 1);
+    }
+
+    /** Never the bare "time is up" line: show the best facts found, plainly, and say what may be unsure. */
+    synchronized String plainFallback() {
+        if (factsFound.isEmpty()) {
+            return "I couldn't finish checking this before time ran out, and I don't have a clear fact to give you yet. "
+                    + "Say go on and I'll check once more, or tell me which part matters most.";
+        }
+        StringBuilder b = new StringBuilder("Here is what I found before time ran out (a few details may be unsure):");
+        for (int i = 0; i < factsFound.size() && i < 5; i++) b.append("\n- ").append(factsFound.get(i));
+        return b.toString();
+    }
+
     /** The reminder reached the agent. */
     synchronized void handed(long now) {
         if (handedAt == 0) handedAt = now;
@@ -491,7 +527,10 @@ final class SearchWatch {
      */
     synchronized boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
         if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
-        if (!shop && webLookUps > MAX_WEB_LOOKUPS) return true;
+        if (!shop && webLookUps > MAX_WEB_LOOKUPS) {
+            if (webLimitAt == 0) webLimitAt = now;
+            return worked.applyAsLong(webLimitAt) >= 15_000L;
+        }
         if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
         if (dueAt == 0) {
             if (sites() >= LIMIT_SITES) dueAt = now;

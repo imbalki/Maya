@@ -1397,6 +1397,21 @@ final class ChatHub {
         // and until then Stop must still reach it. An answer helper that hits BUSY still owes the wrap-up.
         if (code == Helper.BUSY) {
             SearchWatch w = ses.search;
+            if (ses.answerTurn && w != null) {
+                // the previous helper was still exiting when the answer turn started: retry once it is gone
+                main.postDelayed(() -> {
+                    if (!ses.running || ses.runId != runId) return;
+                    ses.running = false;
+                    ses.status = "";
+                    w.retryAnswerTurn();
+                    if (!answerTurn(ses)) {
+                        if (w.needsWrap()) wrapUpFinds(ses);
+                        else { runEnded(ses); jobEnded(ses, false); }
+                    }
+                    changed();
+                }, 1500);
+                return;
+            }
             if (w != null && w.needsWrap()) failRun(ses, app.getString(R.string.hub_helper_gone));
             return;
         }
@@ -5486,7 +5501,8 @@ final class ChatHub {
         ses.outcome = null;
         ses.running = false;
         ses.status = "";
-        if (!pricesPosted) add(ses, Bubble.Kind.MAYA, appReply != null ? appReply : SearchWatch.WRAP_UP);
+        if (!pricesPosted) add(ses, Bubble.Kind.MAYA, appReply != null ? appReply
+                : w != null ? w.plainFallback() : SearchWatch.WRAP_UP);
         runEnded(ses);
         jobEnded(ses, false); // (an end like any: the saved list goes on from here too)
         if (!ses.member.isEmpty()) Team.reported(this, ses);
@@ -5913,6 +5929,9 @@ final class ChatHub {
                     String low = w.tool == null ? "" : w.tool.toLowerCase(java.util.Locale.ROOT);
                     if ("websearch".equals(low) || "web_search".equals(low) || "web-search".equals(low)) {
                         sw.recordSearchUrls(text);
+                    }
+                    if (low.contains("search") || low.contains("fetch") || low.contains("browse") || low.contains("open_url")) {
+                        sw.noteFactText(low, text);
                     }
                     break;
                 }
