@@ -27,6 +27,16 @@ final class SearchWatch {
     static final int LIMIT_SITES = 5;
     /** The page reads (not on the phone) a watched look-up gets in a run; see linux/maya-opencode-notes.js. */
     static final int PAGE_READS = 5;
+    /** Fault 5: a question answered from the web gets at most 6 look-ups, then answer with what is known. */
+    static final int MAX_WEB_LOOKUPS = 6;
+    /** A shop gets at most 15 steps; the same failure twice or a sign-in/location wall stops trying that shop. */
+    static final int MAX_SHOP_STEPS = 15;
+    static final int MAX_SAME_SHOP_FAILS = 2;
+    static final String WEB_LOOKUPS_DONE = "At most 6 look-ups for a web question. Answer now with what you know and "
+            + "say what is not certain; do not search or open another page.";
+    static final String REPEAT_SEARCH = "You already searched for almost the same thing. Don't repeat a search that "
+            + "only changes a word or two; use what you already have or change the question.";
+    static final String WALL_MESSAGE = "sign-in or location wall";
     /** The one reminder Maya gives in a request (exact wording). */
     static final String REMINDER = "You have been searching for a while. Stop here for now: give what you have found "
             + "in a short answer, say what you could not check, and ask whether to keep looking.";
@@ -282,6 +292,12 @@ final class SearchWatch {
     private boolean priceListAttached;
     private boolean speakListOnLastReply;
     private String lastShortAnswer = "";
+    // Fault 5 limits: web look-ups, repeated searches, and per-shop steps/failures.
+    private int webLookUps;
+    private final List<String> searchQueries = new ArrayList<>();
+    private final Map<String, Integer> shopSteps = new LinkedHashMap<>();
+    private final Map<String, Integer> shopFails = new LinkedHashMap<>();
+    private final Map<String, String> parkedShops = new LinkedHashMap<>();
 
     SearchWatch(String request, long startMs) {
         this(request, startMs, false);
@@ -475,6 +491,7 @@ final class SearchWatch {
      */
     synchronized boolean wrapUpDue(long now, java.util.function.LongUnaryOperator worked) {
         if (!watch || basket || !searching || answered || keepLooking || userStopped || wrapped) return false;
+        if (!shop && webLookUps > MAX_WEB_LOOKUPS) return true;
         if (handedAt > 0) return worked.applyAsLong(handedAt) >= AFTER_HANDED_MS;
         if (dueAt == 0) {
             if (sites() >= LIMIT_SITES) dueAt = now;
@@ -772,6 +789,219 @@ final class SearchWatch {
     /** A web search or a page was opened: this request is really searching (not only acting in apps). */
     synchronized void sawSearch() {
         if (watch) searching = true;
+    }
+
+    // ------------------------------------------------------------------ fault 5: stop wandering and repeating
+
+    private static String[] searchTokens(String s) {
+        if (s == null) return new String[0];
+        String c = s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        if (c.isEmpty()) return new String[0];
+        return c.split("\\s+");
+    }
+
+    /** A search that only changes a word or two from an earlier one: nearly the same query. */
+    static boolean similarSearch(String a, String b) {
+        String[] x = searchTokens(a), y = searchTokens(b);
+        if (x.length == 0 || y.length == 0) return false;
+        if (x.length == y.length) {
+            boolean same = true;
+            for (int i = 0; i < x.length && same; i++) same = x[i].equals(y[i]);
+            if (same) return true;
+        }
+        int shared = 0;
+        for (String t : x) for (String u : y) if (t.equals(u)) { shared++; break; }
+        if (shared == 0) return false;
+        int[] prev = new int[y.length + 1], cur = new int[y.length + 1];
+        for (int j = 0; j <= y.length; j++) prev[j] = j;
+        for (int i = 1; i <= x.length; i++) {
+            cur[0] = i;
+            for (int j = 1; j <= y.length; j++) {
+                int cost = x[i - 1].equals(y[j - 1]) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] swap = prev; prev = cur; cur = swap;
+        }
+        int dist = prev[y.length];
+        int maxLen = Math.max(x.length, y.length);
+        return dist <= 2 && (shared >= 2 || maxLen <= 2 && shared >= 1);
+    }
+
+    /** The search words in a search-engine address, else the address's own words. */
+    static String searchQueryFromUrl(String url) {
+        if (url == null) return "";
+        String u = url.trim();
+        if (u.isEmpty()) return "";
+        String low = u.toLowerCase(Locale.ROOT);
+        if (!isSearchEngineUrl(u)) return "";
+        int q = low.indexOf('?');
+        if (q >= 0) {
+            for (String pair : u.substring(q + 1).split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                String k = pair.substring(0, eq).toLowerCase(Locale.ROOT);
+                if (!(k.equals("q") || k.equals("query") || k.equals("search_query") || k.equals("p") || k.equals("text"))) continue;
+                try {
+                    return java.net.URLDecoder.decode(pair.substring(eq + 1).replace("+", "%2B"), "UTF-8");
+                } catch (Exception e) {
+                    return pair.substring(eq + 1);
+                }
+            }
+        }
+        return "";
+    }
+
+    /** Refusal when this query nearly repeats one already searched in this job, else null. */
+    synchronized String repeatSearchRefusal(String query) {
+        if (query == null || query.trim().isEmpty()) return null;
+        for (String old : searchQueries) if (similarSearch(old, query)) return REPEAT_SEARCH;
+        return null;
+    }
+
+    synchronized void rememberSearch(String query) {
+        if (query == null || query.trim().isEmpty()) return;
+        searchQueries.add(query.trim());
+    }
+
+    /** One look-up of a web question. Null while allowed; the answer-now message after 6 look-ups. */
+    synchronized String noteWebLookUp(String queryOrUrl) {
+        if (!watch) return null;
+        String q = queryOrUrl != null && !queryOrUrl.trim().isEmpty()
+                ? queryOrUrl : "";
+        String query = searchQueryFromUrl(q);
+        if (!query.isEmpty()) {
+            String rep = repeatSearchRefusal(query);
+            if (rep != null) return rep;
+            rememberSearch(query);
+        }
+        webLookUps++;
+        searching = true;
+        return webLookUps > MAX_WEB_LOOKUPS ? WEB_LOOKUPS_DONE : null;
+    }
+
+    synchronized int lookUpCount() {
+        return webLookUps;
+    }
+
+    /** One tool step spent on a shop. Null while under 15; after that the shop is parked for good. */
+    synchronized String shopStep(String siteOrUrl) {
+        String s = site(siteOrUrl);
+        if (s.isEmpty()) return null;
+        String parked = parkedShops.get(s);
+        if (parked != null) return stopShopLine(s, parked);
+        int n = shopSteps.merge(s, 1, Integer::sum);
+        if (n > MAX_SHOP_STEPS) {
+            parkedShops.put(s, "it took more than 15 steps");
+            return stopShopLine(s, "it took more than 15 steps");
+        }
+        return null;
+    }
+
+    synchronized int stepsForShop(String siteOrUrl) {
+        Integer n = shopSteps.get(site(siteOrUrl));
+        return n == null ? 0 : n;
+    }
+
+    private static String stopShopLine(String site, String why) {
+        return "Stop trying " + site + ": " + why + ". Tell the user in one line what happened and go to the next "
+                + "shop; do not spend more steps on this shop.";
+    }
+
+    /** Sign-in, robot-check or location wall on a shop page, else null. */
+    static String wallKind(ShopPage.Result r) {
+        if (r == null) return null;
+        String all = ((r.reason == null ? "" : r.reason) + " " + (r.plainText == null ? "" : r.plainText)
+                + " " + (r.text == null ? "" : r.text)).toLowerCase(Locale.ROOT);
+        if (all.matches("(?s).*\\b(?:sign[ -]?in|log[ -]?in|login|robot|captcha|verification)\\b.*")) {
+            return "sign-in or robot check";
+        }
+        if (all.matches("(?s).*\\b(?:set|select|choose|enter|add|change)\\s+(?:your\\s+)?(?:delivery\\s+)?"
+                + "(?:location|pincode|pin\\s*code|postal\\s+code)\\b.*")
+                || all.matches("(?s).*\\b(?:delivery\\s+location|location\\s+wall|choose\\s+location)\\b.*")) {
+            return "location wall";
+        }
+        return null;
+    }
+
+    /**
+     * Records a shop page result. A sign-in/location wall, or the same failure twice on one shop, parks that shop
+     * and returns the one-line stop message to give the agent; otherwise null.
+     */
+    synchronized String noteShopResult(ShopPage.Result r, String url) {
+        if (r == null) return null;
+        String s = site(!r.site.isEmpty() ? r.site : !r.finalUrl.isEmpty() ? r.finalUrl : !r.url.isEmpty() ? r.url : url);
+        if (s.isEmpty()) s = site(url);
+        if (s.isEmpty()) return null;
+        if (r.ok) return null;
+        String wall = wallKind(r);
+        String why = wall != null ? wall : (r.reason == null || r.reason.trim().isEmpty() ? "it could not be read" : r.reason.trim());
+        String sig = wall != null ? "wall:" + wall : why.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        String key = s + "|" + sig;
+        int n = shopFails.merge(key, 1, Integer::sum);
+        if (wall != null || n >= MAX_SAME_SHOP_FAILS) {
+            parkedShops.put(s, why);
+            return stopShopLine(s, why);
+        }
+        return null;
+    }
+
+    /** If this shop was parked (wall or same failure twice or 15 steps), the one-line stop message; else null. */
+    synchronized String parkedShopReply(String urlOrSite) {
+        String s = site(urlOrSite);
+        if (s.isEmpty()) return null;
+        String why = parkedShops.get(s);
+        return why == null ? null : stopShopLine(s, why);
+    }
+
+    synchronized boolean shopParked(String urlOrSite) {
+        return parkedShops.containsKey(site(urlOrSite));
+    }
+
+    /**
+     * Before a phone or browser tool call: refuses further steps on a parked shop, stops a shop after 15 steps, and
+     * for a web question caps look-ups at 6 and refuses a search that only changes a word or two.
+     */
+    synchronized String beforeTool(String tool, JSONObject in) {
+        if (tool == null) return null;
+        String t = tool.trim().toLowerCase(Locale.ROOT);
+        if (t.startsWith("mcp__phone__")) t = t.substring("mcp__phone__".length());
+        if (t.startsWith("phone_")) t = t.substring("phone_".length());
+        boolean lookTool = t.equals("open_url") || t.equals("browser_open") || t.equals("browser_read")
+                || t.equals("webfetch") || t.equals("web_fetch") || t.equals("websearch") || t.equals("web_search")
+                || t.equals("read_shop_page");
+        boolean step = lookTool || t.equals("browser_click") || t.equals("browser_type") || t.equals("browser_scroll")
+                || t.equals("browser_back") || t.equals("tap") || t.equals("long_press") || t.equals("type_text")
+                || t.equals("scroll") || t.equals("swipe") || t.equals("press") || t.equals("find")
+                || t.equals("collect") || t.equals("open_app") || t.equals("read_screen") || t.equals("screenshot");
+        if (!step) return null;
+        String url = in == null ? "" : in.optString("url", in.optString("uri", ""));
+        String query = in == null ? "" : in.optString("query", in.optString("q", in.optString("search", "")));
+        if (shop || usedShopTools) {
+            String s = site(url);
+            if (s.isEmpty()) s = lastOpened;
+            if (!s.isEmpty()) {
+                String parked = parkedShops.get(s);
+                if (parked != null) return stopShopLine(s, parked);
+                if (step) {
+                    String stop = shopStep(s);
+                    if (stop != null) return stop;
+                }
+            }
+            return null;
+        }
+        if (!watch) return null;
+        if (lookTool) {
+            String q = !query.trim().isEmpty() ? query : searchQueryFromUrl(url);
+            if (!q.trim().isEmpty()) {
+                String rep = repeatSearchRefusal(q);
+                if (rep != null) return rep;
+                rememberSearch(q);
+            }
+            searching = true;
+            webLookUps++;
+            if (webLookUps > MAX_WEB_LOOKUPS) return WEB_LOOKUPS_DONE;
+        }
+        return null;
     }
 
     /** A page read (not on the phone) started. */

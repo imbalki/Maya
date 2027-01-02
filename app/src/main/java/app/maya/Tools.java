@@ -702,8 +702,11 @@ final class Tools {
         final ChatHub.Seen seen = new ChatHub.Seen(name); // (what the chat's step of this call gets: a name, a picture)
         try {
             calls(caller0, 1);
+            String limitBlock = null;
+            SearchWatch limitWatch = shopPageWatch();
+            if (limitWatch != null) limitBlock = limitWatch.beforeTool(name, a);
             try {
-                r = call0(name, a);
+                r = limitBlock != null ? text(limitBlock) : call0(name, a);
             } finally {
                 calls(caller0, -1);
             }
@@ -7181,6 +7184,10 @@ final class Tools {
     private String readShopPage(String url, String fields, boolean cacheOnly) {
         if (ruleRun()) return "Could not be read: a notification rule's run does not read web pages.";
         SearchWatch watch = shopPageWatch();
+        if (watch != null) {
+            String parked = watch.parkedShopReply(url);
+            if (parked != null) return parked;
+        }
         ShopPageMemory.Read read = watch == null ? null : watch.beginProductRead(url, fields);
         if (read != null && !read.fetch) return watch.productReadReply(read, null);
         try {
@@ -7233,7 +7240,9 @@ final class Tools {
         };
         ShopPage.Result res = ShopPage.read(url, fallback, () -> shopBrowserStopped(caller));
         if (watch != null && shopPageWatch() != watch) return "Stopped.";
+        String shopStop = watch == null ? null : watch.noteShopResult(res, url);
         String result = watch == null ? res.text : watch.productReadReply(read, res);
+        if (shopStop != null) result = result + "\n\n" + shopStop;
         if (watch == null) hub.noteShopPage(caller, res);
         if (res.ok) {
             String first = hub.takeFirstShopPage(caller, res);

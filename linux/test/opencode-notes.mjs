@@ -179,6 +179,57 @@ const freshRun = async (tag) => {
   for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 }
 
+{
+  const env = ["MAYA_PAGE_READS", "MAYA_SHOPPING", "MAYA_NOTES_URL", "MAYA_NOTES_TOKEN"].map((k) => [k, process.env[k]]);
+  process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";
+  process.env.MAYA_NOTES_TOKEN = "run-token";
+  delete process.env.MAYA_SHOPPING;
+  process.env.MAYA_PAGE_READS = "5";
+  globalThis.fetch = async () => { throw new Error("network"); };
+  let run = await freshRun("limit6");
+  const queries = ["museum entry fee", "city art gallery cost", "parking hours downtown",
+    "bus route map", "weather tomorrow rain", "train timetable station"];
+  let ok = true;
+  for (const q of queries) if ((await run("websearch", "main", { query: q })) !== "") ok = false;
+  check("six different look-ups go through", ok);
+  const seventh = await run("websearch", "main", { query: "airport shuttle fare" });
+  check("the 7th web question look-up stops with uncertainty",
+    seventh.includes("6 look-ups") && seventh.includes("not certain"));
+
+  run = await freshRun("repeatsearch");
+  check("first search ok", (await run("websearch", "main", { query: "museum ticket price" })) === "");
+  const repeat = await run("websearch", "main", { query: "museum ticket price delhi" });
+  check("a search changing a word or two is refused", repeat.includes("only changes a word or two"));
+  check("a different search still goes", (await run("websearch", "main", { query: "airport shuttle fare" })) === "");
+
+  process.env.MAYA_PAGE_READS = "20";
+  process.env.MAYA_SHOPPING = "1";
+  run = await freshRun("shopsteps");
+  for (let i = 0; i < 15; i++) await run("phone_tap", "main", {});
+  const shopStop = await run("phone_tap", "main", {});
+  check("a shop stops after 15 steps with one line", shopStop.includes("15 steps") && shopStop.includes("next shop"));
+
+  process.env.MAYA_PAGE_READS = "5";
+  process.env.MAYA_SHOPPING = "1";
+  let before, after;
+  const p = (await import("data:text/javascript;base64," + Buffer.from(src + "\n//shopwall").toString("base64"))).default;
+  await p.setup({ tool: { async hook(name, f) { if (name === "execute.before") before = f; else after = f; } }, session: ctx.session });
+  const ev = { tool: "phone_read_shop_page", sessionID: "main", status: "completed",
+    input: { url: "https://www.shopone.example/p/1" },
+    result: { content: "Could not be read (shopone.example): sign-in required." } };
+  await after(ev);
+  check("a sign-in wall adds the one-line next-shop hint",
+    ev.result.content.includes("Stop trying") && ev.result.content.includes("next shop"));
+  let blocked = "";
+  try {
+    await before({ tool: "phone_read_shop_page", sessionID: "main", input: { url: "https://www.shopone.example/p/2" } });
+  } catch (e) {
+    blocked = e.message;
+  }
+  check("later steps on that shop are refused", blocked.includes("next shop"));
+  for (const [k, v] of env) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+}
+
 const origFetch = globalThis.fetch;
 const origUrl = process.env.MAYA_NOTES_URL, origToken = process.env.MAYA_NOTES_TOKEN;
 process.env.MAYA_NOTES_URL = "http://127.0.0.1:1/notes";

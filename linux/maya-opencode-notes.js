@@ -229,6 +229,126 @@ function redirectShopWebfetch(event) {
   return true;
 }
 
+// Fault 5: a web question gets at most 6 look-ups, repeated near-identical searches are refused, and a shop
+// stops after 15 steps, a sign-in/location wall, or the same failure twice.
+const MAX_LOOKUPS = 6;
+const NO_MORE_LOOKUPS = "At most 6 look-ups for a web question. Answer now with what you know and say what is not certain; do not search or open another page.";
+const REPEAT_SEARCH = "You already searched for almost the same thing. Don't repeat a search that only changes a word or two; use what you already have or change the question.";
+const SHOP_STEP_LIMIT = 15;
+let webLookUps = 0;
+let searchQueries = [];
+let lastShopHost = "";
+const shopSteps = {};
+const shopFails = {};
+const parkedShops = {};
+
+function searchTokens(s) {
+  return String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean);
+}
+
+function similarSearch(a, b) {
+  const x = searchTokens(a), y = searchTokens(b);
+  if (!x.length || !y.length) return false;
+  if (x.length === y.length && x.every((t, i) => t === y[i])) return true;
+  let shared = 0;
+  for (const t of x) if (y.includes(t)) shared++;
+  if (!shared) return false;
+  const prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= y.length; j++) {
+      const up = prev[j];
+      const cost = x[i - 1] === y[j - 1] ? 0 : 1;
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + cost);
+      diag = up;
+    }
+  }
+  const dist = prev[y.length], maxLen = Math.max(x.length, y.length);
+  return dist <= 2 && (shared >= 2 || (maxLen <= 2 && shared >= 1));
+}
+
+function queryOf(event) {
+  if (!event) return "";
+  const inp = event.input || {};
+  if (isWebSearch(event.tool)) {
+    return String(inp.query || inp.q || inp.search || inp.text || inp.prompt || "").trim();
+  }
+  if (isWebFetch(event.tool)) {
+    const url = String(inp.url || inp.uri || "");
+    if (!SEARCH_HOST.test(hostOf(url))) return "";
+    const m = url.match(/[?&](?:q|query|search_query|p|text)=([^&#]+)/i);
+    if (!m) return "";
+    try { return decodeURIComponent(m[1].replace(/\+/g, " ")).trim(); } catch (e) { return m[1].trim(); }
+  }
+  return "";
+}
+
+function checkLookUps(event) {
+  if (!event || !watchedLookUp()) return;
+  if (!isWebSearch(event.tool) && !isWebFetch(event.tool)) return;
+  const q = queryOf(event);
+  if (q) {
+    for (const old of searchQueries) if (similarSearch(old, q)) throw new Error(REPEAT_SEARCH);
+    searchQueries.push(q);
+  }
+  webLookUps++;
+  if (webLookUps > MAX_LOOKUPS) throw new Error(NO_MORE_LOOKUPS);
+}
+
+function shopKeyOf(event) {
+  const inp = (event && event.input) || {};
+  const url = String(inp.url || inp.uri || "");
+  const h = hostOf(url);
+  if (h && !SEARCH_HOST.test(h)) lastShopHost = h;
+  return h && !SEARCH_HOST.test(h) ? h : (lastShopHost || "shop");
+}
+
+function shopStopLine(host, why) {
+  return "Stop trying " + host + ": " + why + ". Tell the user in one line what happened and go to the next shop; do not spend more steps on this shop.";
+}
+
+function checkShopSteps(event) {
+  if (!event || !shoppingLookUp()) return;
+  const tool = String(event.tool || "");
+  if (!tool.startsWith("phone_") && !isWebFetch(tool) && !isShopPageTool(tool) && !isWebSearch(tool)) return;
+  const host = shopKeyOf(event);
+  if (parkedShops[host]) throw new Error(shopStopLine(host, parkedShops[host]));
+  shopSteps[host] = (shopSteps[host] || 0) + 1;
+  if (shopSteps[host] > SHOP_STEP_LIMIT) {
+    parkedShops[host] = "it took more than 15 steps";
+    throw new Error(shopStopLine(host, parkedShops[host]));
+  }
+}
+
+function wallKind(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b(?:sign[ -]?in|log[ -]?in|login|robot|captcha|verification)\b/.test(t)) return "sign-in or robot check";
+  if (/\b(?:set|select|choose|enter|add|change)\s+(?:your\s+)?(?:delivery\s+)?(?:location|pincode|pin\s*code|postal\s+code)\b/.test(t)
+      || /\b(?:delivery\s+location|location\s+wall|choose\s+location)\b/.test(t)) return "location wall";
+  return "";
+}
+
+function shopStopAfter(event) {
+  if (!event || !shoppingLookUp() || event.status === "completed" && !event.result) return;
+  if (!isShopPageTool(event.tool) && !isWebFetch(event.tool)) return;
+  const text = resultText(event.result || {});
+  const failed = event.status === "error" || /^Could not be read/i.test(text.trim());
+  if (!failed) return;
+  const host = shopKeyOf(event);
+  const wall = wallKind(text + " " + String((event.error && event.error.message) || ""));
+  const why = wall || "it could not be read";
+  const sig = wall || why.toLowerCase().replace(/\s+/g, " ");
+  const key = host + "|" + sig;
+  shopFails[key] = (shopFails[key] || 0) + 1;
+  if (wall || shopFails[key] >= 2) {
+    parkedShops[host] = why;
+    const line = "\n\n" + shopStopLine(host, why);
+    if (event.result && typeof event.result === "object") append(event.result, line.slice(2));
+    else if (typeof event.result === "string") event.result += line;
+  }
+}
+
 async function refuseUnlessLifted(event) {
   const ep = endpoint();
   if (ep) {
@@ -344,6 +464,8 @@ export default {
           // the read goes on with its own limit
         }
         if (overPageReads(event)) return refuseUnlessLifted(event);
+        checkLookUps(event);
+        checkShopSteps(event);
       });
     } catch (e) {
       // an OpenCode without this hook: the notes below still work
@@ -353,6 +475,11 @@ export default {
         await after(ctx, event, cache);
       } catch (e) {
         // never break a tool step: Maya's phone tools and run end are still there as a fallback
+      }
+      try {
+        shopStopAfter(event);
+      } catch (e) {
+        // the stop hint must never break a tool result
       }
     });
   },

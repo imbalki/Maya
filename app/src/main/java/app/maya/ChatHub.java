@@ -4630,6 +4630,11 @@ final class ChatHub {
                 || "browser_open".equals(lower) || "browser_read".equals(lower) || "open_url".equals(lower);
         if (!search) return;
         w.sawSearch();
+        if ("websearch".equals(lower) || "web_search".equals(lower) || "webfetch".equals(lower) || "web_fetch".equals(lower)) {
+            String url = in == null ? "" : in.optString("url", in.optString("uri", ""));
+            String q = in == null ? "" : in.optString("query", in.optString("q", in.optString("search", url)));
+            w.noteWebLookUp(q);
+        }
         if ("webfetch".equals(lower) || "web_fetch".equals(lower) || ShopPage.TOOL.equals(lower)) {
             String url = in == null ? "" : in.optString("url", in.optString("uri", ""));
             w.pageReading(id, url); // (counted when it has brought something: see result)
