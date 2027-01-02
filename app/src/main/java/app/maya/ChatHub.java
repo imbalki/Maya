@@ -81,12 +81,29 @@ final class ChatHub {
         sessions = new Sessions(app);
         // a chat still marked working when Maya starts was cut off: Android closed Maya (an update, low memory), and
         // its agent with it
+        boolean permissionRevoked = RestartAutoResume.previousExitWasOneTime(app);
+        long nowMs = System.currentTimeMillis();
+        List<Sessions.Session> carryOn = new ArrayList<>();
         for (String id : Prefs.busyChats(app)) {
             Sessions.Session s = sessions.find(id);
             Prefs.setBusy(app, id, false);
             if (s == null) continue;
             s.interrupted = true;
-            sessions.add(s, Bubble.Kind.STEP, app.getString(R.string.hub_interrupted), null);
+            String line = permissionRevoked && RestartAutoResume.canAutoResume(true,
+                    Prefs.restartAutoResumeAt(app, id), nowMs)
+                    ? RestartAutoResume.carriedOnLine() : app.getString(R.string.hub_interrupted);
+            sessions.add(s, Bubble.Kind.STEP, line, null);
+            if (permissionRevoked && RestartAutoResume.canAutoResume(true, Prefs.restartAutoResumeAt(app, id), nowMs)) {
+                Prefs.setRestartAutoResumeAt(app, id, nowMs);
+                carryOn.add(s);
+            }
+        }
+        if (!carryOn.isEmpty()) {
+            main.post(() -> {
+                for (Sessions.Session s : carryOn) {
+                    if (sessions.find(s.id) == s && s.interrupted && !s.running) resume(s);
+                }
+            });
         }
     }
 

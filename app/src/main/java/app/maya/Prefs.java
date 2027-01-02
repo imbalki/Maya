@@ -947,6 +947,15 @@ final class Prefs {
         if (busy ? s.add(chat) : s.remove(chat)) sp(c).edit().putStringSet("busy_chats", s).commit();
     }
 
+    /** When this chat last carried on by itself after a one-time-permission restart (0: never). */
+    static long restartAutoResumeAt(Context c, String chat) {
+        return sp(c).getLong("restart_auto_" + chat, 0L);
+    }
+
+    static void setRestartAutoResumeAt(Context c, String chat, long at) {
+        sp(c).edit().putLong("restart_auto_" + chat, at).apply();
+    }
+
     /** The services saved in Maya (see Providers), as JSON, without their keys. */
     static String providers(Context c) {
         return sp(c).getString("providers", "[]");
