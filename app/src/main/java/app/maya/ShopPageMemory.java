@@ -81,14 +81,19 @@ final class ShopPageMemory {
         final String key, pin;
         final Set<Field> requested;
         final Entry cached;
-        final boolean fetch;
+        final boolean fetch, phoneOnly;
 
         Read(String key, String pin, Set<Field> requested, Entry cached, boolean fetch) {
+            this(key, pin, requested, cached, fetch, false);
+        }
+
+        Read(String key, String pin, Set<Field> requested, Entry cached, boolean fetch, boolean phoneOnly) {
             this.key = key;
             this.pin = pin;
             this.requested = requested;
             this.cached = cached;
             this.fetch = fetch;
+            this.phoneOnly = phoneOnly;
         }
     }
 
@@ -99,6 +104,7 @@ final class ShopPageMemory {
         final Map<Field, String> facts;
         final Set<Field> earlier, checkedMissing, rereadFor;
         final Map<String, String> deliveries;
+        final boolean phoneRead;
 
         Entry(ShopPage.Result result, String url, String pinAtRead, String deliveryPin, long readAt,
               Map<Field, String> facts, Set<Field> earlier, Set<Field> checkedMissing) {
@@ -119,6 +125,7 @@ final class ShopPageMemory {
             this.checkedMissing = checkedMissing;
             this.deliveries = deliveries == null ? new LinkedHashMap<String, String>() : deliveries;
             this.rereadFor = rereadFor == null ? EnumSet.noneOf(Field.class) : rereadFor;
+            this.phoneRead = result != null && result.source != null && result.source.startsWith("phone");
         }
 
         String reply(long now, String currentPin, boolean cached) {
@@ -250,10 +257,28 @@ final class ShopPageMemory {
         String key = key(url);
         Entry existing = entries.get(key);
         Set<Field> requested = requested(fields);
-        boolean refresh = existing == null || !current(existing, now)
-                || requested.stream().anyMatch(f -> (existing.fact(f, pin).isEmpty() || existing.earlier.contains(f))
-                        && !existing.checkedMissing.contains(f));
-        return new Read(key, pin, requested, existing, refresh && (key.isEmpty() || reading.add(key)));
+        boolean refresh = false, phoneOnly = false;
+        if (existing == null || !current(existing, now)) {
+            refresh = key.isEmpty() || reading.add(key);
+        } else {
+            Set<Field> missing = EnumSet.noneOf(Field.class);
+            for (Field f : requested) {
+                if ((existing.fact(f, pin).isEmpty() || existing.earlier.contains(f))
+                        && !existing.checkedMissing.contains(f)) missing.add(f);
+            }
+            if (!missing.isEmpty()) {
+                if (!existing.phoneRead) {
+                    // the plain web copy lacked the asked facts: read this product once in Chrome, then answer
+                    if (key.isEmpty() || reading.add(key)) {
+                        refresh = true;
+                        phoneOnly = true;
+                    }
+                } else {
+                    existing.checkedMissing.addAll(missing); // already read once in Chrome: no second read
+                }
+            }
+        }
+        return new Read(key, pin, requested, existing, refresh, phoneOnly);
     }
 
     synchronized void end(Read read) {
@@ -266,7 +291,8 @@ final class ShopPageMemory {
         if (url.isEmpty() || ShopPage.isSearchListingUrl(url)
                 || ShopPage.isSignInUrl(url) || ShopPage.isActionUrl(url)
                 || !ShopPage.isKnownProductUrl(url) && ShopPage.pageVariants(result).isEmpty() && result.markedPrice <= 0) return null;
-        Entry previous = entries.get(url);
+        String entryKey = key(url);
+        Entry previous = entries.get(entryKey);
         Map<Field, String> facts = new EnumMap<>(Field.class);
         Map<String, String> deliveries = new LinkedHashMap<>();
         String pagePin = extract(result, facts, deliveries);
@@ -290,15 +316,18 @@ final class ShopPageMemory {
         if (read != null) checkedMissing.addAll(read.requested);
         checkedMissing.removeIf(f -> facts.containsKey(f) && !earlier.contains(f));
         Entry entry = new Entry(result, url, pin, pagePin, now, facts, earlier, checkedMissing, deliveries, rereadFor);
-        entries.put(url, entry);
+        entries.put(entryKey, entry);
         String asked = ShopPage.canonicalShopUrl(result.url);
-        if (!asked.isEmpty() && !asked.equals(url)) aliases.put(asked, url);
+        if (!asked.isEmpty() && !asked.equals(url)) aliases.put(asked, entryKey);
         return entry;
     }
 
     private String key(String url) {
+        String product = ShopPage.productPageKey(url);
+        if (!product.isEmpty()) return product;
         String canonical = ShopPage.canonicalShopUrl(url);
-        return aliases.getOrDefault(canonical, canonical);
+        String alias = aliases.get(canonical);
+        return alias != null ? alias : canonical;
     }
 
     private boolean current(Entry entry, long now) {

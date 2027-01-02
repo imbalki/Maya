@@ -7264,7 +7264,9 @@ final class Tools {
                 }
             }
         };
-        ShopPage.Result res = ShopPage.read(url, fallback, () -> shopBrowserStopped(caller));
+        boolean phoneOnly = read != null && read.phoneOnly;
+        ShopPage.Result res = phoneOnly ? ShopPage.readPhone(url, fallback, () -> shopBrowserStopped(caller))
+                : ShopPage.read(url, fallback, () -> shopBrowserStopped(caller));
         if (watch != null && shopPageWatch() != watch) return "Stopped.";
         String shopStop = watch == null ? null : watch.noteShopResult(res, url);
         String result = watch == null ? res.text : watch.productReadReply(read, res);

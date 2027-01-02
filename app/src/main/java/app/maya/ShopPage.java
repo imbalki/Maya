@@ -710,6 +710,17 @@ final class ShopPage {
         return read(url, InetAddress::getAllByName, ShopPage::defaultHttpGet, phoneFallback, stopped);
     }
 
+    /** Read once in the phone's browser only (the plain web copy lacked facts the user asked for). */
+    static Result readPhone(String url, PhoneFallback phoneFallback, java.util.function.BooleanSupplier stopped) {
+        return readPhone(url, InetAddress::getAllByName, ShopPage::defaultHttpGet, phoneFallback, stopped);
+    }
+
+    static Result readPhone(String url, Resolver resolver, HttpClient http, PhoneFallback phoneFallback,
+                            java.util.function.BooleanSupplier stopped) {
+        return read(url, resolver,
+                (u, ms) -> { throw new IOException("phone read requested"); }, phoneFallback, stopped);
+    }
+
     static Result read(String url, Resolver resolver, HttpClient http, PhoneFallback phoneFallback) {
         return read(url, resolver, http, phoneFallback, null);
     }
@@ -3605,7 +3616,7 @@ final class ShopPage {
             String rawPrice = obj.optString("price", "").trim(), name = cleanLabel(obj.optString("name", ""), 120);
             String variant = cleanLabel(obj.optString("variant", ""), 60);
             long price = parseMoney(rawPrice);
-            Result page = readPages != null ? readPages.get(canonical) : null;
+            Result page = readPages != null ? readPage(readPages, canonical) : null;
             if (page != null && page.ok) {
                 if (price <= 0) { refusals.add(canonical + " (missing price)"); continue; }
                 PageIndex idx = cache.computeIfAbsent(canonical, k -> scanPageText(page.plainText));
@@ -3835,7 +3846,7 @@ final class ShopPage {
             String canonical = canonicalShopUrl(obj.optString("url", "").trim());
             if (canonical.isEmpty()) continue;
             long price = parseMoney(obj.optString("price", "").trim());
-            Result page = readPages.get(canonical);
+            Result page = readPage(readPages, canonical);
             if (page == null || !page.ok || price <= 0) continue;
             considered++;
             if (!isSearchListingUrl(canonical)) continue;
@@ -4322,7 +4333,7 @@ final class ShopPage {
                 if (p > 0) { if ((ip > 0 && p != ip) || (firstOther > 0 && p != firstOther)) listCond = true; firstOther = p; }
             }
             String key = canonicalShopUrl(obj.optString("url", "").trim());
-            Result page = readPages == null || key.isEmpty() ? null : readPages.get(key);
+            Result page = readPages == null || key.isEmpty() ? null : readPage(readPages, key);
             List<PageVariant> pv = page != null && page.ok ? pageVariants(page) : Collections.emptyList();
             all.addAll(pv);
             Set<String> ls = new LinkedHashSet<>(); Set<Long> ps = new LinkedHashSet<>();
@@ -4565,6 +4576,43 @@ final class ShopPage {
         String cleanQuery = keepParams(uri.getRawQuery(), CARD_KEEP_PARAM);
         String out = "https://" + uri.getHost().toLowerCase(Locale.ROOT) + path + (cleanQuery.isEmpty() ? "" : "?" + cleanQuery);
         return isSearchListingUrl(out) || isSignInUrl(out) || isActionUrl(out) ? null : out;
+    }
+
+    /** Stable identity for a product page: same shop item id is the same page (pid, lid and tracking parts ignored). */
+    static String productPageKey(String url) {
+        if (url == null || url.trim().isEmpty()) return "";
+        String site = SearchWatch.site(url);
+        if (site.isEmpty()) return "";
+        String asin = extractRegexGroup(ASIN_PATH, url);
+        if (!asin.isEmpty()) return site + "|dp:" + asin.toUpperCase(Locale.ROOT);
+        String itm = extractRegexGroup(ITM_PATH, url);
+        if (!itm.isEmpty()) return site + "|itm:" + itm.toLowerCase(Locale.ROOT);
+        if ("myntra.com".equals(site)) {
+            String mid = myntraProductId(url);
+            if (!mid.isEmpty()) return site + "|myntra:" + mid;
+        }
+        String num = extractRegexGroup(NUMERIC_P_PATH, url);
+        if (!num.isEmpty()) return site + "|num:" + num;
+        String pid = extractRegexGroup(PID_QUERY, url);
+        if (!pid.isEmpty()) return site + "|pid:" + pid.toUpperCase(Locale.ROOT);
+        String canon = canonicalShopUrl(url);
+        return canon.isEmpty() ? "" : "url:" + stripTrailingSlash(canon);
+    }
+
+    /** Look up a kept read by exact URL or by same product identity (newest matching page wins). */
+    static Result readPage(Map<String, Result> pages, String url) {
+        if (pages == null || url == null) return null;
+        String canonical = canonicalShopUrl(url);
+        Result found = canonical.isEmpty() ? null : pages.get(canonical);
+        String wantedKey = productPageKey(url);
+        for (Map.Entry<String, Result> e : pages.entrySet()) {
+            Result p = e.getValue();
+            if (p == null || !p.ok) continue;
+            if (!canonical.isEmpty() && canonical.equals(e.getKey())) found = p;
+            else if ((!wantedKey.isEmpty() && wantedKey.equals(productPageKey(e.getKey())))
+                    || sameProductItem(url, p.url) || sameProductItem(url, p.finalUrl)) found = p;
+        }
+        return found;
     }
 
     /** Stable card grouping key matching {@link #sameProductItem(String, String)}. */
