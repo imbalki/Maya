@@ -24,7 +24,11 @@ public class CorrectionRouteTest {
                 "I meant the Friday session"}) {
             assertEquals(spoken, JobWait.Kind.CHANGE, JobWait.classify(spoken + SPOKEN_ROOM));
             assertEquals(spoken, JobWait.Route.CHANGE, JobWait.route(spoken + SPOKEN_ROOM, false, false, true));
+            assertEquals("even while a send card waits: " + spoken, JobWait.Route.CHANGE,
+                    JobWait.route(spoken + SPOKEN_ROOM, false, true, true));
         }
+        assertEquals("a vague mention of 'instead' while a send card waits still waits on the card",
+                JobWait.Route.LIST, JobWait.route("send it to my other address instead", false, true, true));
     }
 
     @Test

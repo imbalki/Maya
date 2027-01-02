@@ -120,19 +120,23 @@ final class JobWait {
         }
     }
 
+    /** Phrases that clearly correct the running job (even while a send/approval card waits). */
+    private static final String CORRECTION_RE = "(?<![\\p{L}])(?:correction|i\\s+meant|i\\s+mean)(?![\\p{L}])"
+            + "|(?<![\\p{L}])change\\s+(?:it|this|that\\s+one|to\\b|(?:the\\s+)?(?:subject|body|message|text|mail|"
+            + "e-?mail|recipient|address|time|date|name|title|word)\\s+(?:to|as|into))(?![\\p{L}])"
+            + "|(?<![\\p{L}])put\\s+(?:the\\s+)?(?:subject|body|message|text|time|date)\\s+(?:as|to)(?![\\p{L}])"
+            + "|(?<![\\p{L}])(?:the\\s+)?(?:subject|body|message|text)\\s+(?:should\\s+be|must\\s+be|should\\s+say|"
+            + "needs\\s+to\\s+be)(?![\\p{L}])"
+            + "|(?<![\\p{L}])not\\s+(?:a\\s+|an\\s+|the\\s+)?[^.,;!?\\n]{1,48}\\s+but\\s+(?:a\\s+|an\\s+|the\\s+)?"
+            + "[^.,;!?\\n]{1,48}";
+    private static final Pattern CORRECTION_CLEAR = Pattern.compile("(?i)(?:" + CORRECTION_RE + ")");
+
     /** Few, exact phrases that clearly mean a change to the currently running job. */
     private static final Pattern CLEAR_CHANGE = Pattern.compile(
             "(?i)(?:^(?:stop|cancel|abort|pause|resume|continue|never\\s*mind|skip\\s+this|change\\s+this)(?:$|\\b)"
                     + "|(?<![\\p{L}-])(?:instead|actually|change\\s+this\\s+job|change\\s+this\\s+task"
                     + "|cancel\\s+this|stop\\s+this|skip\\s+this|not\\s+that\\s+one)(?!\\p{L})"
-                    + "|(?<![\\p{L}])(?:correction|i\\s+meant|i\\s+mean)(?![\\p{L}])"
-                    + "|(?<![\\p{L}])change\\s+(?:it|this|that\\s+one|to\\b|(?:the\\s+)?(?:subject|body|message|text|mail|"
-                    + "e-?mail|recipient|address|time|date|name|title|word)\\s+(?:to|as|into))(?![\\p{L}])"
-                    + "|(?<![\\p{L}])put\\s+(?:the\\s+)?(?:subject|body|message|text|time|date)\\s+(?:as|to)(?![\\p{L}])"
-                    + "|(?<![\\p{L}])(?:the\\s+)?(?:subject|body|message|text)\\s+(?:should\\s+be|must\\s+be|should\\s+say|"
-                    + "needs\\s+to\\s+be)(?![\\p{L}])"
-                    + "|(?<![\\p{L}])not\\s+(?:a\\s+|an\\s+|the\\s+)?[^.,;!?\\n]{1,48}\\s+but\\s+(?:a\\s+|an\\s+|the\\s+)?"
-                    + "[^.,;!?\\n]{1,48})");
+                    + "|" + CORRECTION_RE + ")");
 
     /** Few, exact phrases that clearly mean a separate new job to wait until this one ends. */
     private static final Pattern CLEAR_NEW = Pattern.compile(
@@ -202,6 +206,9 @@ final class JobWait {
         if (questionOpen) return Route.QUESTION;
         if (approvalOpen && listOn && plainAnswer(raw)) return Route.KEEP;
         if (isScrap(raw)) return Route.IGNORE;
+        if (approvalOpen && CORRECTION_CLEAR.matcher(ownerWordsOnly(raw)).find() && classify(raw) == Kind.CHANGE) {
+            return Route.CHANGE; // a clear correction reaches the running job before any send waits on the card
+        }
         if (approvalOpen && listOn) return Route.LIST; // (as UNCLEAR, see kindFor: the owner says which it is)
         if (!listOn || classify(raw) == Kind.CHANGE) return Route.CHANGE;
         return Route.LIST;
