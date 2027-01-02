@@ -59,7 +59,7 @@ public class LiveQuestionWordsTest {
         assertEquals("check both shops", kept.takeNote(16_000, true));
         assertNull(kept.takeNote(16_000, true));
         kept.add("512", 18_000);
-        assertEquals("512", kept.takeAnswer(33_000, QUESTION, "Which size?", OPTIONS));
-        assertNull(kept.takeNote(33_000, true));
+        assertEquals("512", kept.takeAnswer(24_000, QUESTION, "Which size?", OPTIONS));
+        assertNull(kept.takeNote(24_000, true));
     }
 }

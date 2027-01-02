@@ -3464,6 +3464,8 @@ final class ChatHub {
         if (approvalOpen(ses)) {
             ChatActivity.keepUnsent(ses, text);
             changed();
+        } else if (ses.running && canJobQueue(ses) && !questionOpen(ses)) {
+            enqueueSpokenDuringJob(ses, text); // (a change to this job, or a new one for the waiting list)
         } else if (ses.running) {
             String prev = spokenNote;
             spokenNote = SPOKEN_ROOM;

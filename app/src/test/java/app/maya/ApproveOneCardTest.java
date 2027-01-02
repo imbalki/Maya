@@ -969,7 +969,7 @@ public class ApproveOneCardTest {
     @Test
     public void answerConfirmFoldsBeforeWakingWaitingThreadAndFindFocusedInputStaysForTyping() throws Exception {
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
-        int acStart = bubble.indexOf("private boolean answerConfirm(");
+        int acStart = bubble.indexOf("private boolean answerConfirm(String cardId, boolean approved, CardAnswer.Origin origin, Runnable onClose)");
         int acEnd = bubble.indexOf("\n    }", acStart);
         String ac = bubble.substring(acStart, acEnd);
         int collapseAt = ac.indexOf("collapse()");
@@ -1221,8 +1221,8 @@ public class ApproveOneCardTest {
 
         // Wiring check: approvalOpen/questionOpen require a shown card (pendingCardId != null), while held cards remain tracked in queued.
         String hub = TestFiles.read("src/main/java/app/maya/ChatHub.java");
-        assertTrue(hub.contains("b.pendingCardId() != null && b.pendingOptions() == null"));
-        assertTrue(hub.contains("b.pendingCardId() != null && b.pendingOptions() != null"));
+        assertTrue(hub.contains("b.pendingCardId() != null && !questionOpen(ses)"));
+        assertTrue(hub.contains("b.pendingCardId() != null\n                && LiveHold.question(b.pendingAction(), b.pendingOptions())"));
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");
         assertTrue(bubble.contains("if (pendingConfirm == null && queued.isEmpty()) return out;"));
         assertTrue(bubble.contains("return (pendingConfirm == null ? 0 : 1) + queued.size();"));

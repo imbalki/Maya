@@ -249,9 +249,12 @@ public class JobWaitTest {
 
         // Blocker 10: CodexLive routes pre-card spoken words while running into enqueueSpokenDuringJob
         String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
-        int q = live.indexOf("voice words began before the question: not an answer");
+        int q = live.indexOf("if (order.answersCard(cardShownAt, 0)) answerQuestion(s, words);");
         assertTrue(q >= 0);
-        assertTrue(live.substring(q, q + 250).contains("enqueueSpokenDuringJob("));
+        assertTrue(live.substring(q, q + 250).contains("keepDuringJob("));
+        int jn = hub.indexOf("void liveJobNote(");
+        assertTrue("words over a job still reach the waiting list",
+                hub.substring(jn, jn + 600).contains("enqueueSpokenDuringJob("));
 
         // Live block UI in ChatCards
         String cards = TestFiles.read("src/main/java/app/maya/ChatCards.java");

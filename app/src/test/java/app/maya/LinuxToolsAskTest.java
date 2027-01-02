@@ -56,7 +56,7 @@ public class LinuxToolsAskTest {
                 tools.contains("}, null, null, MayaCards.Action.LINUX_TOOLS, null);"));
         String live = TestFiles.read("src/main/java/app/maya/CodexLive.java");
         assertTrue("question options only for ordinary QUESTION cards",
-                live.contains("return b.pendingAction() == MayaCards.Action.QUESTION ? b.pendingOptions() : null;"));
+                live.contains("return LiveHold.question(b.pendingAction(), options) ? options : null;"));
         assertTrue("live voice says the one short Linux tools line",
                 live.contains("R.string.linux_tools_tap_only"));
         String bubble = TestFiles.read("src/main/java/app/maya/Bubble.java");

@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  */
 final class LiveHold {
     static final long MIN_QUIET_MS = 2_500;
-    static final long KEPT_ANSWER_MS = 15_000;
+    static final long KEPT_ANSWER_MS = 6_000; // (longer would hold back a correction to the running job)
 
     /** The action and the card shape must both identify an ask. Other and unknown cards use approval rules. */
     static boolean question(MayaCards.Action action, List<String> options) {
