@@ -88,7 +88,7 @@ public class ProductReuseOnceTest {
     }
 
     @Test
-    public void showPricesAcceptsTheSameProductLinkWithExtraParts() {
+    public void showPricesAcceptsTheSameProductLinkWithExtraParts() throws Exception {
         String clean = "https://www.shopkart.example/prestige-pic-20/p/itmReuse01?pid=SKU1";
         ShopPage.Result page = html(clean, "<h1>Prestige Cooktop</h1><div>Price: ₹3,399</div><div>In stock</div>");
         assertTrue(page.ok);
