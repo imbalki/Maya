@@ -3827,7 +3827,10 @@ final class ShopPage {
                 String offerUrl = canonical;
                 long offerPrice = price;
                 String offerPriceText = formatPriceLabel(price, idx.amountLabels.containsKey(price) ? idx.amountLabels.get(price) : rawPrice);
-                boolean uncheckedSearchPage = false;
+                Result mapExact = readPages == null ? null : readPages.get(canonical);
+                boolean exactPage = mapExact == page || canonical.equals(canonicalShopUrl(page.url))
+                        || canonical.equals(canonicalShopUrl(page.finalUrl));
+                boolean uncheckedSearchPage = !exactPage;
 
                 if (isSearchListingUrl(canonical)) {
                     SearchCard card = findUniqueSearchCard(page, price, name);
@@ -3864,7 +3867,7 @@ final class ShopPage {
                 } else {
                     String loaded = canonicalShopUrl(page.finalUrl);
                     if (isKnownProductUrl(loaded)) offerUrl = loaded;
-                    uncheckedSearchPage = !isKnownProductUrl(offerUrl)
+                    uncheckedSearchPage = !exactPage || !isKnownProductUrl(offerUrl)
                             || enforced && !directVersionConfirmed(page, price, submittedVariant, variant, rule);
                     if (uncheckedSearchPage && enforced && isKnownProductUrl(loaded)
                             && variant.equals(submittedVariant) && !clearlyStatesVariant(page.title, variant, extractUnitValues(variant))) {
@@ -4757,59 +4760,111 @@ final class ShopPage {
         return isSearchListingUrl(out) || isSignInUrl(out) || isActionUrl(out) ? null : out;
     }
 
-    /** Stable identity for a product page: same shop item id is the same page (pid, lid and tracking parts ignored). */
+    private static final Pattern NON_VARIANT_PARAM = Pattern.compile(
+            "(?i)^(?:utm_.*|gclid|fbclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|lid|smid|q|text|ref|refid|otracker|iid|ppt|ppn|fm|marketplace|source|context|pageid|icid|srno|af_pid|af_pl)$");
+    private static final Pattern VARIANT_COLOR = Pattern.compile(
+            "(?i)^(?:black|white|blue|red|green|yellow|pink|purple|silver|grey|gray|gold|bronze|navy|maroon|orange|"
+                    + "brown|beige|teal|cyan|magenta|violet|lavender|indigo|turquoise|cream|olive|peach|rose|coffee|"
+                    + "charcoal|multicolou?r|transparent|clear)$");
+    private static final Pattern VARIANT_SIZE = Pattern.compile(
+            "(?i)^(?:xxs|xs|s|m|l|xl|xxl|xxxl|[2-6]xl|(?:uk|us|eu)\\d{1,2}|\\d{1,4}(?:gb|tb|mb|ml|l|inch|cm|mm|w|kg|g))$");
+
+    private static String variantSuffix(String url) {
+        try {
+            URI uri = new URI(escapeUriQueryPath(url.trim()));
+            Set<String> parts = new LinkedHashSet<>();
+            String query = uri.getRawQuery();
+            if (query != null && !query.isEmpty()) {
+                for (String pair : query.split("&")) {
+                    if (pair.isEmpty()) continue;
+                    int eq = pair.indexOf('=');
+                    String key = eq >= 0 ? pair.substring(0, eq) : pair;
+                    String val = eq >= 0 ? pair.substring(eq + 1) : "";
+                    String k = key.trim().toLowerCase(Locale.ROOT);
+                    if (k.isEmpty() || TRACKING_PARAM.matcher(k).matches() || NON_VARIANT_PARAM.matcher(k).matches()) continue;
+                    parts.add("q:" + k + "=" + val.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+            String path = uri.getRawPath();
+            if (path != null && !path.isEmpty()) {
+                for (String seg : path.split("/")) {
+                    String s = seg.trim().toLowerCase(Locale.ROOT);
+                    if (s.isEmpty()) continue;
+                    for (String tok : s.split("[^a-z0-9]+")) {
+                        if (tok.isEmpty()) continue;
+                        if (VARIANT_COLOR.matcher(tok).matches() || VARIANT_SIZE.matcher(tok).matches()) parts.add("p:" + tok);
+                    }
+                }
+            }
+            if (parts.isEmpty()) return "";
+            List<String> sorted = new ArrayList<>(parts);
+            Collections.sort(sorted);
+            return String.join(",", sorted);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Stable identity for one product variant: child id (ASIN/pid/Myntra or numeric id) first, then itm, plus variant
+     * parts of the address (size/colour/storage query or path tokens); only tracking/listing parts are dropped.
+     */
     static String productPageKey(String url) {
         if (url == null || url.trim().isEmpty()) return "";
         String site = SearchWatch.site(url);
         if (site.isEmpty()) return "";
+        String base = "";
         String asin = extractRegexGroup(ASIN_PATH, url);
-        if (!asin.isEmpty()) return site + "|dp:" + asin.toUpperCase(Locale.ROOT);
-        String itm = extractRegexGroup(ITM_PATH, url);
-        if (!itm.isEmpty()) return site + "|itm:" + itm.toLowerCase(Locale.ROOT);
-        if ("myntra.com".equals(site)) {
-            String mid = myntraProductId(url);
-            if (!mid.isEmpty()) return site + "|myntra:" + mid;
+        if (!asin.isEmpty()) base = site + "|dp:" + asin.toUpperCase(Locale.ROOT);
+        if (base.isEmpty()) {
+            String pid = extractRegexGroup(PID_QUERY, url);
+            if (!pid.isEmpty()) base = site + "|pid:" + pid.toUpperCase(Locale.ROOT);
         }
-        String num = extractRegexGroup(NUMERIC_P_PATH, url);
-        if (!num.isEmpty()) return site + "|num:" + num;
-        String pid = extractRegexGroup(PID_QUERY, url);
-        if (!pid.isEmpty()) return site + "|pid:" + pid.toUpperCase(Locale.ROOT);
-        String canon = canonicalShopUrl(url);
-        return canon.isEmpty() ? "" : "url:" + stripTrailingSlash(canon);
+        if (base.isEmpty() && "myntra.com".equals(site)) {
+            String mid = myntraProductId(url);
+            if (!mid.isEmpty()) base = site + "|myntra:" + mid;
+        }
+        if (base.isEmpty()) {
+            String num = extractRegexGroup(NUMERIC_P_PATH, url);
+            if (!num.isEmpty()) base = site + "|num:" + num;
+        }
+        if (base.isEmpty()) {
+            String itm = extractRegexGroup(ITM_PATH, url);
+            if (!itm.isEmpty()) base = site + "|itm:" + itm.toLowerCase(Locale.ROOT);
+        }
+        if (base.isEmpty()) {
+            String canon = canonicalShopUrl(url);
+            if (canon.isEmpty()) return "";
+            base = "url:" + stripTrailingSlash(canon);
+        }
+        String variant = variantSuffix(url);
+        return variant.isEmpty() ? base : base + "|" + variant;
     }
 
-    /** Look up a kept read by exact URL or by same product identity (newest matching page wins). */
+    /** Look up a kept read: an exact URL match returns at once; otherwise one matching product variant. */
     static Result readPage(Map<String, Result> pages, String url) {
         if (pages == null || url == null) return null;
         String canonical = canonicalShopUrl(url);
-        Result found = canonical.isEmpty() ? null : pages.get(canonical);
+        if (!canonical.isEmpty()) {
+            Result exact = pages.get(canonical);
+            if (exact != null && exact.ok) return exact;
+        }
+        Result rawExact = pages.get(url);
+        if (rawExact != null && rawExact.ok) return rawExact;
         String wantedKey = productPageKey(url);
         for (Map.Entry<String, Result> e : pages.entrySet()) {
             Result p = e.getValue();
             if (p == null || !p.ok) continue;
-            if (!canonical.isEmpty() && canonical.equals(e.getKey())) found = p;
-            else if ((!wantedKey.isEmpty() && wantedKey.equals(productPageKey(e.getKey())))
-                    || sameProductItem(url, p.url) || sameProductItem(url, p.finalUrl)) found = p;
+            if (!wantedKey.isEmpty() && wantedKey.equals(productPageKey(e.getKey()))) return p;
+            if (sameProductItem(url, p.url) || sameProductItem(url, p.finalUrl)) return p;
         }
-        return found;
+        return null;
     }
 
     /** Stable card grouping key matching {@link #sameProductItem(String, String)}. */
     private static String productCardKey(String url) {
-        String site = SearchWatch.site(url);
-        String asin = extractRegexGroup(ASIN_PATH, url);
-        if (!asin.isEmpty()) return site + "|dp:" + asin.toUpperCase(Locale.ROOT);
-        String pid = extractRegexGroup(PID_QUERY, url);
-        if (!pid.isEmpty()) return site + "|pid:" + pid.toUpperCase(Locale.ROOT);
-        String itm = extractRegexGroup(ITM_PATH, url);
-        if (!itm.isEmpty()) return site + "|itm:" + itm.toLowerCase(Locale.ROOT);
-        if ("myntra.com".equals(site)) {
-            String mid = myntraProductId(url);
-            if (!mid.isEmpty()) return site + "|myntra:" + mid;
-        }
-        String numId = extractRegexGroup(NUMERIC_P_PATH, url);
-        if (!numId.isEmpty()) return site + "|num:" + numId;
-        return stripTrailingSlash(url);
+        String key = productPageKey(url);
+        return key.isEmpty() ? stripTrailingSlash(nn(url)) : key;
     }
 
     private static String myntraProductId(String url) {
@@ -4823,27 +4878,13 @@ final class ShopPage {
         }
     }
 
-    /** True only when two URLs refer to the exact same shop item id (never matches another item on the same shop). */
+    /** True only when two URLs refer to the exact same shop product variant (never another pid/size/colour). */
     static boolean sameProductItem(String urlA, String urlB) {
         if (urlA == null || urlB == null || urlA.isEmpty() || urlB.isEmpty()) return false;
         String siteA = SearchWatch.site(urlA), siteB = SearchWatch.site(urlB);
         if (siteA.isEmpty() || !sameShopSite(siteA, siteB)) return false;
-        String asinA = extractRegexGroup(ASIN_PATH, urlA), asinB = extractRegexGroup(ASIN_PATH, urlB);
-        if (!asinA.isEmpty() && !asinB.isEmpty()) return asinA.equalsIgnoreCase(asinB);
-        String pidA = extractRegexGroup(PID_QUERY, urlA), pidB = extractRegexGroup(PID_QUERY, urlB);
-        if (!pidA.isEmpty() && !pidB.isEmpty()) return pidA.equalsIgnoreCase(pidB);
-        String itmA = extractRegexGroup(ITM_PATH, urlA), itmB = extractRegexGroup(ITM_PATH, urlB);
-        if (!itmA.isEmpty() && !itmB.isEmpty()) return itmA.equalsIgnoreCase(itmB);
-        if ("myntra.com".equals(siteA)) {
-            String mA = myntraProductId(urlA), mB = myntraProductId(urlB);
-            if (!mA.isEmpty() && !mB.isEmpty()) return mA.equals(mB);
-        }
-        String numA = extractRegexGroup(NUMERIC_P_PATH, urlA), numB = extractRegexGroup(NUMERIC_P_PATH, urlB);
-        if (!numA.isEmpty() && !numB.isEmpty()) return numA.equals(numB);
-        if (!asinA.isEmpty() || !asinB.isEmpty() || !itmA.isEmpty() || !itmB.isEmpty() || !numA.isEmpty() || !numB.isEmpty()) return false;
-        String ca = cleanProductCardUrl(urlA, urlA, siteA), cb = cleanProductCardUrl(urlB, urlB, siteB);
-        if (ca == null || cb == null) return false;
-        return stripTrailingSlash(ca).equals(stripTrailingSlash(cb));
+        String keyA = productPageKey(urlA), keyB = productPageKey(urlB);
+        return !keyA.isEmpty() && keyA.equals(keyB);
     }
 
     private static String extractRegexGroup(Pattern p, String s) {
