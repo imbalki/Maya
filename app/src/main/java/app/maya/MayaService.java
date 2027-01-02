@@ -779,6 +779,7 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
         if (handBackBar != null) handBackBar.hide();
         HandBack.set(false);
         if (autoPause != null) {
+            autoPause.watchReturn(false);
             autoPause.countTouches(false);
             autoPause.stop();
         }
@@ -1192,11 +1193,11 @@ public class MayaService extends AccessibilityService implements McpServer.Handl
 
     /** background: the call works on a background chat's own display, not on the phone's screen. */
     void onToolActivity(final String tool, final boolean background) {
+        boolean realPhone = usesPhoneScreen(tool, background);
+        if (realPhone) ChatHub.get(this).noteRealPhoneUse(McpServer.CALLER_CHAT.get());
         main.post(() -> {
             if (bubble != null) bubble.onToolActivity(tool);
-            if (usesPhoneScreen(tool, background)) {
-                control.onActivity();
-            }
+            if (realPhone) control.onActivity();
         });
     }
 

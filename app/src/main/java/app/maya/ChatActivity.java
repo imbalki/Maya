@@ -1361,6 +1361,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         notifyWait.clear();
         waitingSpoken = null;
         if (ses == null || isFinishing()) return;
+        SCREENS.put(ses.id, this);
         hub.addListener(this);
         Account.addListener(agentsChanged);
         Account.of(ses.backend).refreshIfStale(this); // (its version, for the dot: cheap when it was looked at lately)

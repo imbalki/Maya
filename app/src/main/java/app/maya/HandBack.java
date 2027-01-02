@@ -17,6 +17,7 @@ final class HandBack {
     private static final ThreadLocal<long[]> CALL = new ThreadLocal<>();
     /** The same of this thread's call that just ended. */
     private static final ThreadLocal<long[]> DONE = new ThreadLocal<>();
+    private static final ThreadLocal<Runnable> ON_ACTION = new ThreadLocal<>();
     /** How often the person took control, and whether they have it now. */
     private static volatile long takeovers;
     private static volatile boolean taken;
@@ -42,10 +43,15 @@ final class HandBack {
         if (taken) throw new Taken();
     }
 
+    static void onAction(Runnable onAction) {
+        ON_ACTION.set(onAction);
+    }
+
     static void end() {
         long[] c = CALL.get();
         if (c != null) DONE.set(c);
         CALL.remove();
+        ON_ACTION.remove();
     }
 
     /** The call that just ended goes on for its last look (the fresh screen in its answer): not after a takeover. */
@@ -78,6 +84,8 @@ final class HandBack {
         look();
         long[] c = CALL.get();
         if (c != null) c[1] = 1;
+        Runnable onAction = ON_ACTION.get();
+        if (onAction != null) onAction.run();
     }
 
     static final String KEEP = "The user used the phone themselves and may have changed things. Keep what they changed, do not undo "

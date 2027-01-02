@@ -243,8 +243,11 @@ final class ChatHub {
     private Sessions.Session onScreen;
 
     void setOnScreen(Sessions.Session ses, boolean on) {
-        if (on) onScreen = ses;
-        else if (onScreen == ses) onScreen = null;
+        if (on) {
+            onScreen = ses;
+            if (pendingReturn != null && pendingReturn.chat.equals(ses.id)
+                    && pendingReturn.surface == ReturnToChat.Surface.APP) pendingReturn = null;
+        } else if (onScreen == ses) onScreen = null;
     }
 
     /**
@@ -583,6 +586,7 @@ final class ChatHub {
     private String sendingShopBrowserSite;
     private boolean replayingFromGate;
     private boolean replayingBubbleShown;
+    private ReturnToChat.Surface replayingReturnSurface;
     private FreeModels.SendGate.SenderKind replayingKind;
     private boolean replayingShopLookUp;
     private String replayingShopBrowserSite;
@@ -1165,6 +1169,7 @@ final class ChatHub {
         final List<String> finalFiles = files == null ? null : new ArrayList<>(files);
         final List<String> finalSendingLinux = sendingLinux == null ? null : new ArrayList<>(sendingLinux);
         final boolean finalSendingOwn = sendingOwn;
+        final ReturnToChat.Surface returnSurface = isUserReq ? returnSurface(ses) : null;
         final boolean finalResuming = resuming;
         final boolean finalShopLookUp = shopLookUpNow;
         final String finalSendingTo = sendingTo;
@@ -1255,6 +1260,11 @@ final class ChatHub {
                 }
             }
             ses.shopLookUpRun = finalShopLookUp;
+            if (isUserReq) {
+                MayaService svc = MayaService.get();
+                ses.returnToChat = returnSurface == null || svc == null ? null : new ReturnToChat.Run(ses.id,
+                        returnSurface, rawRequest, SystemClock.uptimeMillis(), svc.lastOtherAppElapsed(), HandBack.takeovers());
+            }
             startRun(ses);
             if (rule) ruleRuns.add(ses.id);
             else ruleRuns.remove(ses.id);
@@ -2734,6 +2744,11 @@ final class ChatHub {
         return null;
     }
 
+    void noteRealPhoneUse(String chat) {
+        Sessions.Session s = byId(chat);
+        if (runLive(s, chat, McpServer.CALLER_RUN.get())) s.realPhoneAt = SystemClock.elapsedRealtime();
+    }
+
     /** The calling chat's agent acted in this app (any thread): kept with the chat (see Session.apps), saved when new. */
     void appUsed(String chat, String pkg) {
         final Sessions.Session s = byId(chat);
@@ -2803,13 +2818,24 @@ final class ChatHub {
         stop(ses);
     }
 
-    /** Also the loop guard's and a time limit's stop: a stop by the person silences speech where it is tapped. */
+    /** A stop by the person silences speech where it is tapped. */
     void stop(Sessions.Session ses) {
         Guard.screenTaken();
-        ses.shopBrowserOnceSite = null;
-        ses.shopLookUpRun = false;
+        if (ses.returnToChat != null) ses.returnToChat.ownerStopped = true;
         SearchWatch sw = ses.search;
         if (sw != null) sw.userStopped(); // (no answer turn after the person's Stop)
+        stopRun(ses);
+    }
+
+    void stopAtLimit(Sessions.Session ses) {
+        Guard.screenTaken();
+        if (ses.search != null) ses.search.userStopped();
+        stopRun(ses);
+    }
+
+    private void stopRun(Sessions.Session ses) {
+        ses.shopBrowserOnceSite = null;
+        ses.shopLookUpRun = false;
         synchronized (ses.jobQueue) { // Stop always pauses the waiting list, even if a run just ended
             if (JobWait.hasActive(ses.jobQueue)) ses.jobQueuePaused = true;
         }
@@ -3962,6 +3988,7 @@ final class ChatHub {
                     if (s == null) return FreeModels.SendGate.PreparedSend.refused("Chat not found.");
                     boolean prevReplay = replayingFromGate;
                     boolean prevShown = replayingBubbleShown;
+                    ReturnToChat.Surface prevReturnSurface = replayingReturnSurface;
                     FreeModels.SendGate.SenderKind prevKind = replayingKind;
                     boolean prevUserSend = userSend;
                     boolean prevResuming = resuming;
@@ -3978,6 +4005,7 @@ final class ChatHub {
                     FreeModels.SendGate.PreparedSend[] out = {null};
                     replayingFromGate = true;
                     replayingBubbleShown = item.bubbleAlreadyShown;
+                    replayingReturnSurface = item.returnSurface;
                     replayingKind = item.kind;
                     userSend = item.isUserSend();
                     resuming = item.resuming;
@@ -4009,6 +4037,7 @@ final class ChatHub {
                     } finally {
                         replayingFromGate = prevReplay;
                         replayingBubbleShown = prevShown;
+                        replayingReturnSurface = prevReturnSurface;
                         replayingKind = prevKind;
                         userSend = prevUserSend;
                         resuming = prevResuming;
@@ -4145,10 +4174,12 @@ final class ChatHub {
             else if (resuming) kind = FreeModels.SendGate.SenderKind.CONTINUE;
             else kind = FreeModels.SendGate.SenderKind.USER;
         }
-        return new FreeModels.SendGate.QueuedSend(FreeModels.newSendId(), kind, text, prompt, files, sendingLinux,
+        FreeModels.SendGate.QueuedSend queued = new FreeModels.SendGate.QueuedSend(FreeModels.newSendId(), kind, text, prompt, files, sendingLinux,
                 scheduled, rule, sendingOwn, resuming, sendingQuiet,
                 sendingTo, sendingAlso, sendingToLeader, false, sendingContinuation,
                 sendingShopLookUp, sendingShopBrowserSite);
+        if (queued.isPersonSend()) queued.returnSurface = returnSurface(ses);
+        return queued;
     }
 
     /**
@@ -4862,7 +4893,10 @@ final class ChatHub {
     void noteMayaOpenedApp(String chat, String pkg) {
         if (pkg == null || pkg.isEmpty() || app.getPackageName().equals(pkg)) return;
         Sessions.Session s = byId(chat);
-        if (s != null && s.running) s.mayaOpenedApps.add(pkg);
+        if (s != null && s.running) {
+            s.mayaOpenedApps.add(pkg);
+            if (s.returnToChat != null) s.returnToChat.appUsed = pkg;
+        }
     }
 
     /** Marks {@code pkg} on running real-screen chats when Maya's own leave brings another app to front. */
@@ -5086,6 +5120,76 @@ final class ChatHub {
     /** After its run a background chat's screen stays this long (for a follow-up, or Show on my screen), then closes. */
     private static final long BACKGROUND_RELEASE_MS = 60_000;
 
+    private ReturnToChat.Run pendingReturn;
+
+    private ReturnToChat.Surface returnSurface(Sessions.Session ses) {
+        if (replayingFromGate && replayingReturnSurface != null) return replayingReturnSurface;
+        MayaService svc = MayaService.get();
+        Bubble bubble = svc == null ? null : svc.bubble();
+        if (bubble != null && bubble.showingChat(ses)) return ReturnToChat.Surface.PANEL;
+        return viewing(ses) ? ReturnToChat.Surface.APP : null;
+    }
+
+    ReturnToChat.Run returnRun(String chat, String token) {
+        Sessions.Session ses = byId(chat);
+        return runLive(ses, chat, token) ? ses.returnToChat : null;
+    }
+
+    private void returnAfterRun(Sessions.Session ses) {
+        ReturnToChat.Run run = ses.returnToChat;
+        ses.returnToChat = null;
+        MayaService svc = MayaService.get();
+        if (run == null || svc == null) return;
+        AutoPause pause = svc.autoPauser();
+        if (sessions.find(run.chat) != ses) return;
+        Bubble bubble = svc.bubble();
+        if (run.surface == ReturnToChat.Surface.PANEL ? bubble != null && bubble.showingChat(ses) : onScreen(ses)) return;
+        pendingReturn = run;
+        String front = svc.frontAppPkg();
+        boolean otherApp = run.appUsed != null && front != null && !LeaveSpeech.systemBox(front)
+                && (front.equals(run.appUsed) || front.equals(ses.runStartApp) || ses.mayaOpenedApps.contains(front));
+        boolean otherJob = Background.outsideWorkingOnRealScreen() || sessions.all.stream().anyMatch(s ->
+                s != ses && s.running && !Background.on(app, s.id)
+                        && s.realPhoneAt > 0 && s.realPhoneAt >= s.otherToolAt);
+        ReturnToChat.Run destination = ReturnToChat.automatic(run, otherApp, run.hidden || ses.background, run.ownerStopped,
+                HandBack.taken() || svc.paused() || svc.controlRevoked() != null || run.takeovers != HandBack.takeovers(),
+                pause.lastReturnTouch() >= run.actionAt || svc.lastOtherAppElapsed() > run.ownerSwitch,
+                pause.personOnCall(), Triggers.locked(app), otherJob,
+                run.openOnly || (front != null && front.equals(run.ownerStepApp)));
+        if (destination != null) openRunChat(svc, destination, false);
+    }
+
+    boolean openPendingRunChat(MayaService svc, boolean fromPill) {
+        ReturnToChat.Run run = pendingReturn;
+        if (run == null) return false;
+        Sessions.Session target = sessions.find(run.chat);
+        if (fromPill && (target == null || pillChat() != target)) return false;
+        if (target == null) pendingReturn = null;
+        else openRunChat(svc, run, true);
+        return true;
+    }
+
+    private void openRunChat(MayaService svc, ReturnToChat.Run run, boolean ownerTap) {
+        Sessions.Session ses = sessions.find(run.chat);
+        if (ses == null || Triggers.locked(app) || !ownerTap && HandBack.taken()) return;
+        Bubble bubble = svc.bubble();
+        if (!ownerTap && bubble != null && bubble.confirming()) return;
+        if (run.surface == ReturnToChat.Surface.PANEL) {
+            if (bubble != null && bubble.showRunChat(ses) && pendingReturn == run) pendingReturn = null;
+            return;
+        }
+        // Give Back the app in front now, including when another Maya chat was already open in its own task.
+        android.content.Intent intent = new android.content.Intent(svc, ChatActivity.class).putExtra("id", run.chat).addFlags(
+                android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+        try {
+            HandBack.act();
+            if (ownerTap || !HandBack.taken()) svc.startActivity(intent);
+        } catch (RuntimeException ignored) {
+            // Keep the one-tap destination if Android refused to bring the chat forward.
+        }
+    }
+
     private void startRun(Sessions.Session ses) {
         startRun(ses, null);
     }
@@ -5098,6 +5202,7 @@ final class ChatHub {
         ses.stepsShown.clear();
         ses.stepsReported.clear();
         ses.phoneToolAt = 0; // (what its earlier run did says nothing about this one)
+        ses.realPhoneAt = 0;
         ses.cmd = null;
         ses.streamAt = ses.runFrom = SystemClock.elapsedRealtime();
         if (keepSearch == null) {
@@ -5356,10 +5461,6 @@ final class ChatHub {
         if (ses.schedule == null && !handed) ses.allowed.clear(); // a scheduled chat keeps them for its next scheduled run
         if (!handed) ses.shopBrowserOnceSite = null;
         if (!handed) ses.shopLookUpRun = false;
-        if (!handed) {
-            ses.runStartApp = null;
-            ses.mayaOpenedApps.clear();
-        }
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
         if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
         SearchWatch w = ses.search;
@@ -5377,6 +5478,11 @@ final class ChatHub {
         if (narrated && lastStep != null && !"failed".equals(lastStep.ranEnd)) {
             lastStep.ranEnd = "failed";
             sessions.save(ses);
+        }
+        if (!handed) {
+            returnAfterRun(ses);
+            ses.runStartApp = null;
+            ses.mayaOpenedApps.clear();
         }
         if (!handed) CodexLive.agentDone(ses, narrated ? null : ses.outcome, narrated || !ses.lastReply.isEmpty());
         if (!handed) switchSoon(ses);
@@ -6163,7 +6269,10 @@ final class ChatHub {
         }
         wasRunning = now;
         MayaService svc = MayaService.get();
-        if (svc != null) svc.keepAwake().update(); // a long-task chat started, ended or changed its switch
+        if (svc != null) {
+            svc.autoPauser().watchReturn(sessions.all.stream().anyMatch(s -> s.running && s.returnToChat != null));
+            svc.keepAwake().update(); // a long-task chat started, ended or changed its switch
+        }
         for (Listener l : new ArrayList<>(listeners)) l.onChatsChanged();
     }
 

@@ -2336,6 +2336,7 @@ final class FreeModels {
             final boolean shopLookUp;
             /** One-shop browser allow site carried across SendGate for "Check <shop> in the browser". */
             final String shopBrowserSite;
+            ReturnToChat.Surface returnSurface;
 
             QueuedSend(SenderKind kind, String text, String prompt,
                        List<String> files, List<String> linux,
@@ -2406,9 +2407,11 @@ final class FreeModels {
 
             /** The same send, its bubble already in the chat: the replay never shows it a second time. */
             QueuedSend shown() {
-                return new QueuedSend(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn,
+                QueuedSend shown = new QueuedSend(id, kind, text, prompt, files, linux, scheduled, rule, sendingOwn,
                         resuming, quiet, sendingTo, sendingAlso, sendingToLeader, true, continuation,
                         shopLookUp, shopBrowserSite);
+                shown.returnSurface = returnSurface;
+                return shown;
             }
         }
 

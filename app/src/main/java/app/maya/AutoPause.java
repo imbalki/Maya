@@ -36,10 +36,11 @@ final class AutoPause {
     private View watcher;
     private boolean watching, inCall, pausedForCall;
     /** Touches are counted also while no agent operates the phone: the person has control, or a question may go on. */
-    private boolean control;
+    private boolean control, watchingReturn;
     private int questions;
     /** When the screen was last touched, anywhere (uptime ms; never where). */
     private volatile long lastTouch;
+    private long lastReturnTouch;
     /** Until then (uptime ms) Maya's own gesture may be touching the screen. */
     private volatile long ownUntil;
     private final Runnable poll = this::check;
@@ -83,8 +84,19 @@ final class AutoPause {
         return lastTouch;
     }
 
+    long lastReturnTouch() {
+        return lastReturnTouch;
+    }
+
+    void watchReturn(boolean on) {
+        if (watchingReturn == on) return;
+        watchingReturn = on;
+        if (on) addWatcher();
+        else dropWatcher();
+    }
+
     private void dropWatcher() {
-        if (watcher == null || watching || control || questions > 0) return;
+        if (watcher == null || watching || control || watchingReturn || questions > 0) return;
         try {
             svc.getSystemService(WindowManager.class).removeView(watcher);
         } catch (Exception ignored) {
@@ -137,7 +149,10 @@ final class AutoPause {
 
     private void onOutside(MotionEvent e) {
         // Maya's own taps come here too: Android 12+ marks them, and they come while one runs
-        if ((e.getFlags() & FLAG_FROM_ACCESSIBILITY) != 0 || e.getEventTime() <= ownUntil) return;
+        if ((e.getFlags() & FLAG_FROM_ACCESSIBILITY) != 0) return;
+        // An unmarked tap during Maya's gesture may still belong to the owner.
+        lastReturnTouch = Math.max(lastReturnTouch, e.getEventTime());
+        if (e.getEventTime() <= ownUntil) return;
         lastTouch = e.getEventTime(); // (Maya's own windows and the keyboard included: only when, not where)
         if (!watching) return;
         // Android only says where a touch landed when it's on one of Maya's own windows (the bubble, a card): that's
