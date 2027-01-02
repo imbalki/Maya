@@ -793,7 +793,7 @@ final class OtpCopy {
         String card = OtpRules.fillCardText(svc.getString(R.string.card_otp_fill), hit.service, target.destLabel(),
                 svc.getString(R.string.card_otp_fill_warning));
         String yes = svc.getString(R.string.card_just_this_time);
-        MayaCards.next(MayaCards.Action.QUESTION);
+        MayaCards.next(MayaCards.Action.UNCLEAR); // an approval, not a question: only a tap uses a code
         String t = svc.askQuestion(card, java.util.Arrays.asList(yes, svc.getString(R.string.card_no)), false, null);
         return quoted(t).equals(yes) ? driver.fillDirect(target, hit.code, toType, hit.service, hit.body) : NOT_FILLED;
     }
@@ -817,7 +817,7 @@ final class OtpCopy {
         String yes = svc.getString(R.string.card_just_this_time);
         boolean bankOrPay = OtpRules.isBankOrPaymentCopy(hit == null ? null : hit.service,
                 hit == null ? null : hit.body, hit == null ? null : hit.payment, rawReason);
-        MayaCards.next(MayaCards.Action.QUESTION);
+        MayaCards.next(MayaCards.Action.UNCLEAR); // an approval, not a question: only a tap uses a code
         String t = svc.askQuestion(cardText(hit, copyOnlyReason, svc.getString(R.string.card_otp_bank_copy_warning), bankOrPay),
                 java.util.Arrays.asList(yes, svc.getString(R.string.card_no)), false, null);
         if (!quoted(t).equals(yes)) return NOT_COPIED;

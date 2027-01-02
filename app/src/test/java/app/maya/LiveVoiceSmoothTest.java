@@ -16,7 +16,7 @@ public class LiveVoiceSmoothTest {
         File f = new File(path);
         if (!f.isFile() && path.startsWith("app/")) f = new File(path.substring(4));
         if (!f.isFile()) f = new File("../" + path);
-        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     @Test

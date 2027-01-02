@@ -5,12 +5,104 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.ArrayDeque;
+import java.util.Iterator;
+import java.util.regex.Pattern;
 
 /**
  * Live voice holds words back before sending: about 3.5 s without new words, and about 7 s when the sentence is
  * clearly unfinished. Plain Java rules with no Android.
  */
 final class LiveHold {
+    static final long MIN_QUIET_MS = 2_500;
+    static final long KEPT_ANSWER_MS = 15_000;
+
+    /** The action and the card shape must both identify an ask. Other and unknown cards use approval rules. */
+    static boolean question(MayaCards.Action action, List<String> options) {
+        return action == MayaCards.Action.QUESTION && options != null && !options.isEmpty();
+    }
+
+    enum Reply { UNUSED, REPEAT, CHOICE, WORDS, REPLACE }
+
+    private static final Pattern REPLACES = Pattern.compile(
+            "^(?:please )?(?:(?:cancel|stop|drop|forget|skip) (?:this|that|the current|the previous)(?: (?:job|task|request))?"
+                    + " (?:and |then |instead )?(?:(?:please )?(?:open|find|look|search|show|tell|check|make|set|start|read|write|call|send) .+)"
+                    + "|(?:new task|new job|new request) (?:open|find|look|search|show|tell|check|make|set|start|read|write) .+)$");
+
+    static Reply cardReply(MayaCards.Action action, List<String> options, String words, boolean spoken) {
+        if (!question(action, options)) return Reply.UNUSED;
+        // Only a whole answer can select a choice. Extra words belong to the agent's answer too.
+        if (choice(options, words, spoken) != null) return Reply.CHOICE;
+        if (AskRules.noise(words)) return Reply.REPEAT;
+        return REPLACES.matcher(VoiceAnswers.clean(words)).matches() ? Reply.REPLACE : Reply.WORDS;
+    }
+
+    static String choice(List<String> options, String words, boolean spoken) {
+        if (words == null) return null;
+        if (spoken) return VoiceAnswers.matchingOption(options, words);
+        for (String option : options) if (option.equalsIgnoreCase(words.trim())) return option;
+        return null;
+    }
+
+    static String reworkAnswer(String reply) {
+        return reply.startsWith("ANSWER (typed by the user):")
+                ? reply + " These are the user's own words and may add to or change the current job."
+                : reply;
+    }
+
+    private static final Pattern ASKS_NUMBER = Pattern.compile(
+            "\\b(?:how many|how much|what(?:'s| is) (?:the |your )?(?:number|quantity|amount|price|budget)|"
+                    + "(?:enter|give|say|tell me|which) (?:the |a |your )?(?:number|quantity|amount|price|budget))\\b");
+    private static final Pattern NUMBER = Pattern.compile(
+            "\\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+                    + "sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+                    + "hundred|thousand|million|[0-9]+(?:[.,][0-9]+)*)\\b");
+    private static final Pattern NUMERIC_MODIFIERS = Pattern.compile(
+            "\\b(?:point|and|rupees?|dollars?|pounds?|euros?|percent|minutes?|hours?|items?)\\b");
+
+    static boolean fitsKeptAnswer(MayaCards.Action action, String prompt, List<String> options, String words) {
+        if (!question(action, options) || AskRules.noise(words)) return false;
+        if (choice(options, words, true) != null) return true;
+        String text = normalize(words);
+        return ASKS_NUMBER.matcher(normalize(prompt)).find() && NUMBER.matcher(text).find() && !clearlyUnfinished(text)
+                && NUMERIC_MODIFIERS.matcher(NUMBER.matcher(text).replaceAll("")).replaceAll("").matches("[ -]*");
+    }
+
+    /** Finished words spoken over a job. A new question can take one recent fit; the rest become notes. */
+    static final class KeptWords {
+        private static final class Entry {
+            final String words;
+            final long at;
+
+            Entry(String words, long at) {
+                this.words = words;
+                this.at = at;
+            }
+        }
+
+        private final ArrayDeque<Entry> entries = new ArrayDeque<>();
+
+        void add(String words, long at) {
+            if (words != null && !words.trim().isEmpty()) entries.addLast(new Entry(words, at));
+        }
+
+        String takeAnswer(long now, MayaCards.Action action, String prompt, List<String> options) {
+            Iterator<Entry> newestFirst = entries.descendingIterator();
+            while (newestFirst.hasNext()) {
+                Entry entry = newestFirst.next();
+                if (now - entry.at <= KEPT_ANSWER_MS && fitsKeptAnswer(action, prompt, options, entry.words)) {
+                    newestFirst.remove();
+                    return entry.words;
+                }
+            }
+            return null;
+        }
+
+        String takeNote(long now, boolean flush) {
+            Entry first = entries.peekFirst();
+            return first != null && (flush || now - first.at > KEPT_ANSWER_MS) ? entries.removeFirst().words : null;
+        }
+    }
     /** The longer wait when the last words clearly want more. */
     static final long UNFINISHED_MS = 7_000;
 
@@ -77,6 +169,11 @@ final class LiveHold {
 
     static boolean due(String words, long sinceWordsMs, long settingMs) {
         return sinceWordsMs >= pauseMs(words, settingMs);
+    }
+
+    /** The phone's live recogniser needs actual quiet as well as stable words. */
+    static long quietMs(String words, long settingMs) {
+        return pauseMs(words, Math.max(MIN_QUIET_MS, settingMs));
     }
 
     /**

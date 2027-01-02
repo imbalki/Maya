@@ -154,8 +154,9 @@ public class LiveSessionTest {
         assertTrue(talk.contains("LiveSession.freshRecogniser(error)"));
         assertTrue(talk.contains("session.segmentedEnded("));
         assertTrue(talk.contains("session.busyTooLong("));
-        assertTrue("a segmented session never hits the 60 s rollover", talk.contains("if (!segmentedRun)"));
-        assertTrue("single max asks the recogniser to stop", talk.contains("finishRun();"));
+        assertTrue("only a quiet system-microphone run can hit the 60 s rollover",
+                talk.contains("if (!segmentedRun && flow.mayRollOver(now))"));
+        assertTrue("single max asks the recogniser to stop", talk.contains("stopAtLimit();"));
         assertTrue(talk.contains("Voice.dropLiveRecognizer();"));
         assertTrue(talk.contains("scheduleOpen(c, s"));
     }

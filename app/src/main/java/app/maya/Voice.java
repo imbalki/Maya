@@ -627,7 +627,8 @@ final class Voice {
      * pause (a short yes needn't wait). Ended with {@link #finishTapToTalk} or {@link #cancelTapToTalk}.
      */
     static StartResult listenLive(Context c, TapListener tap) {
-        return listenLive(c, tap, false);
+        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))),
+                tap, true, false, null, false, false, true);
     }
 
     /** onDevice: with the recogniser that works on the phone itself (only where {@link #onDevice} says there is one). */
@@ -638,6 +639,19 @@ final class Voice {
     /** Live voice on Android 13+: one long segmented session that stays open over pauses (falls back if unsupported). */
     static StartResult listenLiveSegmented(Context c, TapListener tap) {
         return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))), tap, true, false, null, true);
+    }
+
+    static boolean liveFedSessionFor(Context c) {
+        return fedSessionFor(c, Prefs.voiceLang(c), java.util.Arrays.asList(Prefs.voiceLangs(c).split(",")));
+    }
+
+    static boolean livePipeFor(Context c) {
+        return ownAudio(c);
+    }
+
+    static StartResult listenLiveFed(Context c, TapListener tap) {
+        return startRun(c, Prefs.voiceLang(c), new ArrayList<>(java.util.Arrays.asList(Prefs.voiceLangs(c).split(","))),
+                tap, true, true, null, true, true);
     }
 
     static boolean onDevice(Context c) {
@@ -652,6 +666,12 @@ final class Voice {
     private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live,
                                         boolean onDevice, SpeechRecognizer existing, final boolean segmented,
                                         final boolean fed) {
+        return startRun(c, lang, langs, tap, live, onDevice, existing, segmented, fed, false);
+    }
+
+    private static StartResult startRun(Context c, String lang, ArrayList<String> langs, final TapListener tap, boolean live,
+                                        boolean onDevice, SpeechRecognizer existing, final boolean segmented,
+                                        final boolean fed, boolean bridgeLive) {
         if (c == null || tap == null) {
             destroyExisting(existing);
             return new StartResult(null, StartStatus.ERROR, "no context");
@@ -668,11 +688,13 @@ final class Voice {
             destroyExisting(existing);
             return new StartResult(null, StartStatus.NO_SERVICE, "not available");
         }
+        boolean own = fed || !segmented && (!live || bridgeLive) && ownAudio(c);
+        if (live && !own) releaseLiveAudio();
         boolean reuse = live && existing == null && liveIdle && recognizer != null;
         if (reuse) {
             liveIdle = false; // same SpeechRecognizer, new run/listener below
         } else {
-            stopListening();
+            stopListening(live && own);
         }
         silenceOutputs();
         final Context app = c.getApplicationContext();
@@ -716,15 +738,15 @@ final class Voice {
             @Override
             public void onReadyForSpeech(Bundle b) {
                 if (!tapGate.acceptsListeningCallback(run)) return;
-                if (!live) tapReadyAt = android.os.SystemClock.uptimeMillis();
+                if (own) tapReadyAt = android.os.SystemClock.uptimeMillis();
                 tap.onReady();
             }
 
             @Override
             public void onPartialResults(Bundle b) {
-                if (!tapGate.acceptsListeningCallback(run)) return;
+                if (live ? !tapGate.acceptsTerminalCallback(run) : !tapGate.acceptsListeningCallback(run)) return;
                 String t = best(b);
-                if (t != null && !live && !t.trim().isEmpty()) tapWords = true;
+                if (own && t != null && !t.trim().isEmpty()) tapWords = true;
                 if (t != null) tap.onPartial(t);
             }
 
@@ -741,7 +763,7 @@ final class Voice {
             @Override
             public void onError(int error) {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
-                if (fed && !tapWords && (tapReadyAt == 0
+                if (fed && !live && !tapWords && (tapReadyAt == 0
                         || android.os.SystemClock.uptimeMillis() - startedAt < SpeechDoubt.SESSION_QUICK_MS)) {
                     fedTapFailed(tap);
                     return;
@@ -754,20 +776,20 @@ final class Voice {
 
             @Override
             public void onRmsChanged(float rms) {
-                if (!tapGate.acceptsListeningCallback(run)) return;
-                if (!live && tapCap != null) return; // (Maya's own recording gives the loudness)
+                if (live ? !tapGate.acceptsTerminalCallback(run) : !tapGate.acceptsListeningCallback(run)) return;
+                if (own && tapCap != null) return; // (Maya's own recording gives the loudness)
                 tap.onLevel(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
                 if (!live) tap.onRms(rms);
             }
 
             @Override
             public void onBeginningOfSpeech() {
-                if (tapGate.acceptsTerminalCallback(run)) tap.onSpeech(true);
+                if ((!live || tapCap == null) && tapGate.acceptsTerminalCallback(run)) tap.onSpeech(true);
             }
             @Override public void onBufferReceived(byte[] buf) {}
             @Override
             public void onEndOfSpeech() {
-                if (tapGate.acceptsTerminalCallback(run)) tap.onSpeech(false);
+                if ((!live || tapCap == null) && tapGate.acceptsTerminalCallback(run)) tap.onSpeech(false);
                 if (segmented) return; // the session stays open over pauses
                 if (!tapGate.onEndOfSpeech(run)) return;
                 if (!live) markTapAudio(true);
@@ -786,7 +808,7 @@ final class Voice {
             @Override
             public void onEndOfSegmentedSession() {
                 if (!tapGate.acceptsTerminalCallback(run)) return;
-                if (fed) markTapAudio(false); // (a next session goes on from here in the recording)
+                if (fed) markTapAudio(false);
                 finish(live);
                 screenHold();
                 tap.onEndSegmented();
@@ -795,7 +817,7 @@ final class Voice {
         });
         try {
             android.content.Intent intent = SpeechHints.withHints(buildSpeechIntent(lang, langs, !live && !segmented), c);
-            if (live && segmented && android.os.Build.VERSION.SDK_INT >= 33) {
+            if (live && segmented && !fed && android.os.Build.VERSION.SDK_INT >= 33) {
                 intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,
                         RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS);
                 intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_000);
@@ -803,7 +825,7 @@ final class Voice {
             boolean session = !live && segmented && android.os.Build.VERSION.SDK_INT >= 33;
             if (session && !fed) askOneSession(intent);
             if (fed) {
-                feedTap(app, intent, run, tap, true);
+                feedTap(app, intent, run, tap, true, live);
                 if (tapCap == null || tapIn == null) { // (no recording: the default service instead)
                     finish();
                     screenHold();
@@ -812,13 +834,13 @@ final class Voice {
                 askFedSession(intent);
             }
             // Maya's own recording, as for the mic by hand: the next run starts with no beep and no gap
-            if (!live && !segmented && ownAudio(c)) feedTap(app, intent, run, tap, false);
+            if (!segmented && own) feedTap(app, intent, run, tap, false, live);
             recognizer.startListening(intent);
             tapSessionRun = fed ? run : null;
             StartResult started = new StartResult(run, StartStatus.STARTED, "");
             if (fed) started.way = SpeechDoubt.FED_SESSION;
             else if (session) started.way = SpeechDoubt.SESSION;
-            else if (!live && tapCap != null && tapIn != null) started.way = SpeechDoubt.FED;
+            else if (tapCap != null && tapIn != null) started.way = SpeechDoubt.FED;
             return started;
         } catch (Exception e) {
             finish();
@@ -841,24 +863,46 @@ final class Voice {
     private static int tapFrom;
     private static long tapReadyAt;
     private static boolean tapWords, tapMarked;
+    private static boolean liveCapture;
+    private static boolean liveCaptureCut;
+    private static int tapCaptureId;
+    private static LiveSession.FeedCursor feedCursor;
+    private static FedPipe fedPipe;
+    private static boolean liveTailDelivered;
+    private static java.util.concurrent.atomic.AtomicLong liveSpeechAt;
 
     /** What Maya's own recording heard in the fed session now running: speech or not. */
     private static EndOfSpeech fedEars;
 
     private static void feedTap(final Context app, Intent intent, final Object run, final TapListener tap,
-                                final boolean session) {
-        fedEars = new EndOfSpeech(0, android.os.SystemClock.uptimeMillis());
+                                final boolean session, final boolean live) {
         closeTapIn();
         tapEars = tap;
         tapWords = tapMarked = false;
         tapReadyAt = 0;
-        if (tapCap == null || !tapCap.recording) {
+        if (tapCap == null || !tapCap.recording && !(live && liveCaptureCut)) {
             if (tapCap != null) tapCap.end();
             tapFrom = 0;
-            tapCap = MicServer.capture(app, v -> ends.post(() -> {
-                if (fedEars != null) fedEars.hears(v, android.os.SystemClock.uptimeMillis());
-                if (tapEars != null && tapGate.acceptsListeningCallback(phoneRun)) tapEars.onLevel(v);
-            }));
+            liveCapture = live;
+            feedCursor = new LiveSession.FeedCursor();
+            fedEars = new EndOfSpeech(0, android.os.SystemClock.elapsedRealtime());
+            EndOfSpeech activity = fedEars;
+            java.util.concurrent.atomic.AtomicLong speechAt = new java.util.concurrent.atomic.AtomicLong();
+            liveSpeechAt = live ? speechAt : null;
+            final int captureId = ++tapCaptureId;
+            // VOICE_RECOGNITION is the same source as tap-to-talk. LiveTalk closes it before TTS and waits
+            // for the echo gap before reopening; there is no simultaneous speaker output to cancel.
+            tapCap = MicServer.capture(app, v -> {
+                long at = android.os.SystemClock.elapsedRealtime();
+                boolean speech = live && activity.hears(v, at);
+                if (speech) speechAt.set(at);
+                ends.post(() -> {
+                    if (captureId != tapCaptureId) return;
+                    if (speech) LiveTalk.capturedSpeech(at);
+                    if (!live) activity.hears(v, at);
+                    if (tapEars != null && tapGate.acceptsListeningCallback(phoneRun)) tapEars.onLevel(v);
+                });
+            });
         }
         final MicServer.Capture k = tapCap;
         if (k == null) return; // (the recognizer opens the microphone itself)
@@ -869,29 +913,122 @@ final class Voice {
                 android.system.Os.fcntlInt(p[1].getFileDescriptor(), 1031 /* F_SETPIPE_SZ */, 4096);
             } catch (Exception ignored) {
             }
-            final java.io.OutputStream out = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(p[1]);
-            final int from = tapFrom;
-            new Thread(() -> MicServer.pump(k, out, from, !session), "tap-pump").start();
-        } catch (java.io.IOException e) {
-            releaseTapAudio();
+            if (live || session) {
+                try {
+                    android.system.Os.fcntlInt(p[1].getFileDescriptor(), android.system.OsConstants.F_SETFL,
+                            android.system.OsConstants.O_NONBLOCK);
+                } catch (android.system.ErrnoException e) {
+                    p[1].close();
+                    throw e;
+                }
+                FedPipe pump = new FedPipe(k, feedCursor, p[1]);
+                fedPipe = pump;
+                new Thread(pump, "tap-pump").start();
+            } else {
+                final java.io.OutputStream out = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(p[1]);
+                final int from = tapFrom;
+                new Thread(() -> MicServer.pump(k, out, from, true), "tap-pump").start();
+            }
+        } catch (java.io.IOException | android.system.ErrnoException e) {
+            clearTapAudio();
             return;
         }
         intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, tapIn)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
-        if (session) watchFedTap(run, tap, k);
+        if (session) watchFedTap(run, tap, k, live);
         else watchTapPipe(app, run, tap, k);
     }
 
+    /** One writer at a time. The read end stays open in Maya so any unread PCM can be recovered on close. */
+    private static final class FedPipe implements Runnable {
+        private final MicServer.Capture capture;
+        private final LiveSession.FeedCursor cursor;
+        private final android.os.ParcelFileDescriptor writer;
+        private boolean closed;
+        private int endChunk = Integer.MAX_VALUE;
+
+        FedPipe(MicServer.Capture capture, LiveSession.FeedCursor cursor, android.os.ParcelFileDescriptor writer) {
+            this.capture = capture;
+            this.cursor = cursor;
+            this.writer = writer;
+        }
+
+        @Override public void run() {
+            synchronized (capture.chunks) {
+                try {
+                    while (!closed && capture.on) {
+                        if (cursor.chunk >= endChunk) break;
+                        if (cursor.chunk >= capture.chunks.size()) {
+                            if (!capture.recording) break;
+                            capture.chunks.wait(100);
+                            continue;
+                        }
+                        byte[] chunk = capture.chunks.get(cursor.chunk);
+                        try {
+                            int n = android.system.Os.write(writer.getFileDescriptor(), chunk,
+                                    cursor.offset, chunk.length - cursor.offset);
+                            cursor.written(capture.chunks, n);
+                            capture.writing = 0;
+                        } catch (android.system.ErrnoException e) {
+                            if (e.errno != android.system.OsConstants.EAGAIN) break;
+                            if (capture.writing == 0) capture.writing = android.os.SystemClock.uptimeMillis();
+                            capture.chunks.wait(20);
+                        }
+                    }
+                } catch (java.io.IOException | InterruptedException ignored) {
+                } finally {
+                    close();
+                }
+            }
+        }
+
+        /** Send EOF at the current boundary without closing the microphone. */
+        void seal() {
+            synchronized (capture.chunks) {
+                endChunk = capture.chunks.size();
+                capture.chunks.notifyAll();
+            }
+        }
+
+        private void close() {
+            if (closed) return;
+            closed = true;
+            capture.writing = 0;
+            try {
+                writer.close();
+            } catch (java.io.IOException ignored) {
+            }
+            capture.chunks.notifyAll();
+        }
+
+        boolean detach(android.os.ParcelFileDescriptor reader, boolean keep) {
+            synchronized (capture.chunks) {
+                close();
+                // With the only writer closed, draining cannot wait for new audio.
+                try (java.io.InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(reader)) {
+                    if (!keep) return false;
+                    byte[] tail = new byte[4096];
+                    int bytes;
+                    while ((bytes = in.read(tail)) > 0) cursor.unread(capture.chunks, bytes);
+                    return cursor.chunk >= endChunk;
+                } catch (java.io.IOException ignored) {
+                    return false;
+                }
+            }
+        }
+    }
+
     /** The on-device session that never gets ready, or doesn't read the pipe: over to the default service. */
-    private static void watchFedTap(final Object run, final TapListener tap, final MicServer.Capture k) {
+    private static void watchFedTap(final Object run, final TapListener tap, final MicServer.Capture k, boolean live) {
         final long startedAt = android.os.SystemClock.uptimeMillis();
         ends.postDelayed(new Runnable() {
             @Override
             public void run() {
                 if (phoneRun != run || tapCap != k || !k.recording || tapWords) return;
-                if (unread(k, tapReadyAt, startedAt)) {
+                long sinceWrite = k.writing == 0 ? 0 : android.os.SystemClock.uptimeMillis() - k.writing;
+                if (live ? sinceWrite > 2_500 : unread(k, tapReadyAt, startedAt)) {
                     fedTapFailed(tap);
                     return;
                 }
@@ -909,8 +1046,8 @@ final class Voice {
     private static void fedTapFailed(TapListener tap) {
         fedFailures++;
         boolean spoke = fedEars != null && fedEars.spoke();
-        releaseTapAudio(); // (before another recogniser opens the microphone)
-        finish();
+        if (!liveCapture) releaseTapAudio();
+        finish(); // live voice can attach the default service to the same recording if it reads the pipe
         screenHold();
         tap.onFedFailed(spoke);
     }
@@ -928,7 +1065,7 @@ final class Voice {
                 long w = k.writing, now = android.os.SystemClock.uptimeMillis();
                 if (w != 0 && tapReadyAt != 0 && now - Math.max(w, tapReadyAt) > 1000) {
                     ownPrefs(app).edit().putInt(recognizerId(app), 2).apply();
-                    releaseTapAudio();
+                    clearTapAudio();
                     finish();
                     screenHold();
                     tap.onError(SpeechRecognizer.ERROR_CLIENT);
@@ -942,7 +1079,7 @@ final class Voice {
     /** Where the next run starts in the recording: after what this one has heard, so nothing is lost or heard twice. */
     private static void markTapAudio(boolean endOfSpeech) {
         MicServer.Capture k = tapCap;
-        if (k == null || tapMarked) return;
+        if (k == null || tapMarked || fedPipe != null) return;
         tapMarked = endOfSpeech;
         int size;
         synchronized (k.chunks) {
@@ -954,25 +1091,73 @@ final class Voice {
 
     private static void closeTapIn() {
         if (tapIn == null) return;
-        try {
-            tapIn.close();
-        } catch (java.io.IOException ignored) {
+        if (fedPipe != null) {
+            liveTailDelivered = fedPipe.detach(tapIn, tapCap != null && tapCap.on);
+            fedPipe = null;
+        } else {
+            try {
+                tapIn.close();
+            } catch (java.io.IOException ignored) {
+            }
         }
         tapIn = null;
     }
 
     /** The tap-to-talk session is over: the microphone is let go. */
     static void releaseTapAudio() {
+        if (!liveCapture) clearTapAudio();
+    }
+
+    private static void clearTapAudio() {
         if (tapCap != null) tapCap.end();
         tapCap = null;
         tapEars = null;
         tapFrom = 0;
+        liveCapture = false;
+        liveCaptureCut = false;
+        liveSpeechAt = null;
+        liveTailDelivered = false;
+        tapCaptureId++;
         closeTapIn();
+    }
+
+    static void releaseLiveAudio() {
+        if (liveCapture) clearTapAudio();
+    }
+
+    static boolean liveRecording() {
+        return liveCapture && tapCap != null && tapCap.recording;
+    }
+
+    static boolean liveAudioWaiting() {
+        return liveCapture && tapCap != null && tapCap.on;
+    }
+
+    static boolean liveTailDelivered() {
+        return liveTailDelivered;
+    }
+
+    static long liveSpeechAt() {
+        return liveSpeechAt == null ? 0 : liveSpeechAt.get();
+    }
+
+    static void stopLiveCapture() {
+        if (liveAudioWaiting()) {
+            liveCaptureCut = true;
+            tapCap.stop();
+        }
     }
 
     /** Stops the specified tap-to-talk recognizer run gracefully so it can deliver its final result. Main thread. */
     static void finishTapToTalk(Object run) {
         if (run != null && phoneRun == run && recognizer != null && tapGate.onFinishRequested(run)) {
+            if (liveRun && fedPipe != null) {
+                fedPipe.seal();
+                if (tapSessionRun != run) ends.postDelayed(() -> {
+                    if (phoneRun == run && recognizer != null) recognizer.stopListening();
+                }, 750);
+                return;
+            }
             if (tapCap != null && tapCap.recording) { // its stream ends once all of it is in; then the result comes
                 tapCap.stop();
                 if (tapSessionRun == run) return; // (the pipe closes after its last bytes, and the session ends)
@@ -1655,6 +1840,11 @@ final class Voice {
     }
 
     static void stopListening() {
+        stopListening(false);
+    }
+
+    private static void stopListening(boolean keepLiveAudio) {
+        if (!keepLiveAudio) releaseLiveAudio();
         if (ClaudeDictation.active()) {
             ClaudeDictation.cancel();
             return;
@@ -1685,6 +1875,7 @@ final class Voice {
     /** Keep a live recognizer bound for the next run at once; every other finish destroys it. */
     private static void finish(boolean keepForLive) {
         boolean keep = keepForLive && liveRun && recognizer != null;
+        if (fedPipe != null) closeTapIn();
         tapGate.closeAll();
         phoneRun = null;
         closePhoneSessionWait();
@@ -1942,7 +2133,7 @@ final class Voice {
         @Override
         public void onStop(String id, boolean interrupted) { // (something else stopped it)
             ends.post(() -> queuedSaid.remove(id));
-            on(id, () -> spokenEnded(true));
+            on(id, () -> spokenEnded(false));
         }
 
         @Override

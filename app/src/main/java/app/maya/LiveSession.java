@@ -1,11 +1,35 @@
 package app.maya;
 
+import java.util.List;
+
 /**
  * Plain-Java rules for live voice's recogniser sessions (task 6): when a new opened session needs a fresh
  * recogniser after a short delay, when a segmented session has failed twice quickly, and how long busy errors are
  * tolerated after our own close. No Android so a scripted one-session recogniser can test it.
  */
 final class LiveSession {
+    /** Position in a recording shared by successive audio pipes. Only writes that succeed move it forward. */
+    static final class FeedCursor {
+        int chunk, offset;
+
+        void written(List<byte[]> audio, int bytes) {
+            offset += bytes;
+            if (offset == audio.get(chunk).length) {
+                chunk++;
+                offset = 0;
+            }
+        }
+
+        /** After closing a pipe's writer, put back exactly the bytes still unread in that pipe. */
+        void unread(List<byte[]> audio, int bytes) {
+            while (bytes > offset) {
+                bytes -= offset;
+                offset = audio.get(--chunk).length;
+            }
+            offset -= bytes;
+        }
+    }
+
     static final long REOPEN_MS = 300;
     static final long BUSY_LIMIT_MS = 15_000;
     static final long BUSY_RETRY_MS = 1_000;

@@ -82,6 +82,7 @@ final class LiveTurns {
     /** It's audible. */
     void voiceStarted(long now) {
         if (voiceBegan == 0) voiceBegan = now;
+        wasSpeaking = true;
     }
 
     /** It didn't begin, or didn't end, in time. */

@@ -2563,8 +2563,13 @@ final class Bubble implements ChatHub.Listener {
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
         if ((changing || asking) && pendingConfirm != null && cardShownHere()) { // typing while a question waits answers it
-            putInput("");
-            answerChange(shownCard == null ? null : shownCard.id, text, CardAnswer.Origin.TYPED);
+            String card = pendingCardId();
+            if (LiveHold.question(pendingAction(), pendingOptions())) {
+                if (answerQuestionWords(card, text, CardAnswer.Origin.TYPED)) putInput("");
+            } else {
+                putInput("");
+                answerChange(card, text, CardAnswer.Origin.TYPED);
+            }
             return;
         }
         sentAt = SystemClock.uptimeMillis(); // (its message shows, wherever the user was reading)
@@ -4463,10 +4468,44 @@ final class Bubble implements ChatHub.Listener {
     private boolean answerChange(String cardId, String change, CardAnswer.Origin origin) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
+        if (LiveHold.question(card.action, card.options)) return answerQuestionWords(card, change, origin);
         if (card.action == MayaCards.Action.QUESTION && origin == CardAnswer.Origin.SPOKEN) return false;
+        return submitChange(card, change, change, origin, false);
+    }
+
+    /** Composer and microphone words answer only the question currently showing. */
+    boolean answerQuestionWords(String cardId, String words, CardAnswer.Origin origin) {
+        if (!LiveHold.question(pendingAction(), pendingOptions())) return false;
+        if (origin == CardAnswer.Origin.SPOKEN && (changing || Triggers.locked(svc) || !MayaService.screenOn(svc))) return false;
+        Card card = answerable(cardId, origin);
+        return card != null && answerQuestionWords(card, words, origin);
+    }
+
+    private boolean answerQuestionWords(Card card, String words, CardAnswer.Origin origin) {
+        boolean spoken = origin == CardAnswer.Origin.SPOKEN;
+        LiveHold.Reply reply = LiveHold.cardReply(card.action, card.options, words, spoken);
+        switch (reply) {
+            case CHOICE:
+                return submitChange(card, words, LiveHold.choice(card.options, words, spoken), origin, true);
+            case WORDS:
+                return submitChange(card, words, words, origin, false);
+            case REPLACE:
+                if (origin != CardAnswer.Origin.TYPED && !spoken || cardChat == null) {
+                    return submitChange(card, words, words, origin, false);
+                }
+                Sessions.Session chat = cardChat;
+                return answerConfirm(card.id, false, origin, () -> hub.replaceQuestionJob(chat, words, spoken));
+            default:
+                return false;
+        }
+    }
+
+    private boolean submitChange(Card card, String words, String change, CardAnswer.Origin origin, boolean choice) {
         CodexLive.stopSpeech();
         ConfirmCallback cb = card.cb;
-        final CardAnswer.Answer ans = new CardAnswer.Answer(false, change, origin);
+        final CardAnswer.Answer ans = new CardAnswer.Answer(choice, change, origin);
+        boolean questionWords = LiveHold.question(card.action, card.options)
+                && (origin == CardAnswer.Origin.TYPED || origin == CardAnswer.Origin.SPOKEN);
         runThenWake(() -> {
             card.heard = null;
             pendingConfirm = null;
@@ -4477,7 +4516,8 @@ final class Bubble implements ChatHub.Listener {
             cardOnly(false);
             // OpenCode chats show the answer on the approval step itself (it arrives after the answer)
             if (cardChat != null && !"opencode".equals(cardChat.backend)) {
-                hub.note(cardChat, Kind.STEP, svc.getString(asking ? R.string.card_note_answered : R.string.card_note_change_requested,
+                if (questionWords) hub.note(cardChat, Kind.USER, words);
+                else hub.note(cardChat, Kind.STEP, svc.getString(asking ? R.string.card_note_answered : R.string.card_note_change_requested,
                         clip(DirectRules.noted(card.action, null, change), 80)));
             }
             refreshStatus();
@@ -4992,17 +5032,9 @@ final class Bubble implements ChatHub.Listener {
             public void onFinal(String text) {
                 // cut off (the panel closed, the chat left) and half heard: no answer, the card waits for one by hand
                 if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc) || Hush.stale(hush)) return;
-                if (card.action == MayaCards.Action.QUESTION && card.options != null) {
-                    if (AskRules.noise(text)) return;
-                    String pick = VoiceAnswers.questionOption(card.options, text);
-                    if (pick != null) {
-                        answerOption(card.id, pick, CardAnswer.Origin.SPOKEN);
-                        return;
-                    }
-                    String heard = text == null ? "" : text.replaceAll("\\s+", " ").trim();
-                    if (!heard.isEmpty() && holdSpokenAnswer(card.id, heard)) {
-                        Voice.speak(svc, VoiceAnswers.heardPrompt(heard));
-                    }
+                if (LiveHold.question(card.action, card.options)) {
+                    if (AskRules.noise(text)) Voice.speak(svc, svc.getString(R.string.ask_say_or_tap));
+                    else answerQuestionWords(card.id, text, CardAnswer.Origin.SPOKEN);
                     return;
                 }
                 VoiceAnswers.Result r = VoiceAnswers.decide(card.action, card.options, text);
@@ -5320,6 +5352,10 @@ final class Bubble implements ChatHub.Listener {
     }
 
     private boolean answerConfirm(String cardId, boolean approved, CardAnswer.Origin origin) {
+        return answerConfirm(cardId, approved, origin, null);
+    }
+
+    private boolean answerConfirm(String cardId, boolean approved, CardAnswer.Origin origin, Runnable onClose) {
         Card card = answerable(cardId, origin);
         if (card == null) return false;
         if (!VoiceAnswers.originMayApprove(card.action, origin, approved)) return false;
@@ -5334,7 +5370,7 @@ final class Bubble implements ChatHub.Listener {
             paintHeard();
             confirmCard.setVisibility(View.GONE);
             cardOnly(false);
-            if (cardChat != null && !"opencode".equals(cardChat.backend)) {
+            if (onClose == null && cardChat != null && !"opencode".equals(cardChat.backend)) {
                 hub.note(cardChat, Kind.STEP, asking ? svc.getString(R.string.card_note_skipped)
                         : approved ? svc.getString(R.string.card_note_approved, confirmText.getText().toString().trim())
                         : svc.getString(R.string.card_note_denied));
@@ -5345,6 +5381,7 @@ final class Bubble implements ChatHub.Listener {
             if (!holdForPress) showNext();
             if (cardFold.shouldFoldOnAnswer(approved, holdForPress, pendingConfirm != null, hasTypedText())) collapse();
             hub.changed();
+            if (onClose != null) onClose.run();
         }, () -> cb.onAnswer(ans));
         return true;
     }

@@ -1682,14 +1682,15 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         waitingSpoken = null;
         String text = input.getText().toString().trim();
         if (text.isEmpty() && pending.isEmpty() && pendingLinux.isEmpty()) return;
+        boolean answeringQuestion = !text.isEmpty() && pending.isEmpty() && pendingLinux.isEmpty() && ChatHub.questionOpen(ses);
         // Ask BEFORE handing the message to ChatHub so the agent cannot open another app or tap
         // while Android's notification dialog is on screen. Leave the draft untouched in the composer.
-        if (NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
+        if (!answeringQuestion && NotifyPrompt.wouldAsk(this, NotifyPrompt.Trigger.FIRST_TASK)) {
             if (!notifyWait.begin(ses)) return;
             if (NotifyPrompt.askIfNeeded(this, NotifyPrompt.Trigger.FIRST_TASK)) return;
             notifyWait.clear();
         }
-        text = quoting.around(text); // (under the quote, if there is one)
+        if (!answeringQuestion) text = quoting.around(text);
         sentAt = android.os.SystemClock.uptimeMillis(); // (its message shows, wherever the user was reading)
         // (files in Linux tools stay chips on the message; the agent gets their paths with it)
         // (a member's own chat: as a message ticked for it in the team's chat; a team's chat: to the ones ticked)
