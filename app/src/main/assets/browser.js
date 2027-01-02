@@ -152,7 +152,7 @@
   };
 
   // Fields Maya never types into: passwords, one-time codes, payment details (the user does those)
-  var SENSITIVE = /passw|passcode|kennwort|contrase|senha|пароль|mot de passe|one.?time|\botp\b|2fa|two.?factor|verification code|security code|confirmation code|sms code|login code|cvv|cvc|csc|card.?number|cardnum|cc.?num|credit.?card|expir|iban|routing number|sort code|kartennummer|numéro de carte|número de tarjeta|\bpin\b/i;
+  var SENSITIVE = /passw|passcode|kennwort|contrase|senha|пароль|mot de passe|one.?time|(?<![a-z])(?:otp|mpin|tpin)(?![a-z])|2fa|two.?factor|verification code|security code|confirmation code|sms code|login code|cvv2?|cvc|csc|card.?number|cardnum|card[_ -]no|cc.?num|credit.?card|expir|iban|routing number|sort code|kartennummer|numéro de carte|número de tarjeta|(?<![a-z])pin(?![a-z])/i;
   B.sensitive = function (el) {
     if (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password') return 'password';
     var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
@@ -162,7 +162,7 @@
     var words = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.labels && el.labels.length ? el.labels[0].innerText : '', labelled(el)].join(' ');
     var m = SENSITIVE.exec(words);
     if (!m) return null;
-    return /passw|passcode|kennwort|contrase|senha|пароль|mot de passe|\bpin\b/i.test(m[0]) ? 'password'
+    return /passw|passcode|kennwort|contrase|senha|пароль|mot de passe|\b(?:mpin|tpin|pin)\b/i.test(m[0]) ? 'password'
       : /cvv|cvc|csc|card|cc.?num|expir|iban|routing|sort code|carte|tarjeta/i.test(m[0]) ? 'payment' : 'one-time code';
   };
 
@@ -306,7 +306,7 @@
     return false;
   }
 
-  function searchField(el, form) {
+  function searchField(el) {
     var attrs = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title')]
       .join(' ')
       .replace(/([a-z])([A-Z])/g, '$1 $2');
@@ -314,16 +314,13 @@
       || /search|query|suche|recherche|buscar/i.test(attrs)
       || /(^|[\s_-])q(?=$|[\s_-])/i.test(attrs)
       || /^(search)$/i.test(el.getAttribute('enterkeyhint') || '')
-      || /^(search)$/i.test(el.getAttribute('inputmode') || '')
-      || !!(form && (/search/i.test((form.getAttribute('role') || '') + ' ' + (form.getAttribute('action') || ''))
-        || (form.closest && form.closest('search'))));
+      || /^(search)$/i.test(el.getAttribute('inputmode') || '');
   }
 
   function formInfo(el) {
     var form = el && (el.form || (el.closest && el.closest('form')));
-    var selfSearch = el && !B.sensitive(el) && searchField(el, form);
-    var searchForm = selfSearch || !!(form && (/search/i.test((form.getAttribute('role') || '') + ' ' + (form.getAttribute('action') || ''))
-      || (form.closest && form.closest('search'))));
+    var selfSearch = el && !B.sensitive(el) && searchField(el);
+    var searchForm = selfSearch;
     var hasPw = false, pwFilled = false, untrustedPw = false, accountEmail = '', accountField = '', fields = [];
     var emailRe = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,15}/i;
     function scan(root, inForm) {
@@ -552,7 +549,7 @@
         break;
       }
     }
-    var search = searchField(el, form);
+    var search = searchField(el);
     return {
       ok: true, label: label(el), multiline: el.tagName === 'TEXTAREA' || el.isContentEditable,
       search: search, submitLabel: btn, formSig: fi.formSig,

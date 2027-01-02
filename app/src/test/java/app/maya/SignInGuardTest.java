@@ -268,21 +268,32 @@ public class SignInGuardTest {
         assertEquals(SignInGuard.Decision.BLOCK_PASSWORD, SignInGuard.evaluate("run-pw-ways", "Check orders", false,
                 SignInGuard.browserPress(false, false, "https://shop.example.com/login", "shop.example.com", fakeCancel, "Cancel"), 1000L).decision);
 
-        // 4. Enter in a search box is never a password submit, even if a login box is filled elsewhere
+        // 4. Enter in a search box works when no password is filled, but never submits a filled login form
         SignInGuard.Press enterWithFilledPw = SignInGuard.Press.submit(
                 "browser", "shop.example.com", "https://shop.example.com/login",
                 "q", "Go", ACCT_1, page, true, true, true);
-        assertEquals("search box Enter must not hand over as a password submit",
-                SignInGuard.Decision.NONE,
+        assertEquals("search box Enter in a filled login form must be blocked as a password submit",
+                SignInGuard.Decision.BLOCK_PASSWORD,
                 SignInGuard.evaluate("run-pw-ways", "Check orders", false, enterWithFilledPw, 1000L).decision);
+        SignInGuard.Press enterWithEmptyPw = SignInGuard.Press.submit(
+                "browser", "shop.example.com", "https://shop.example.com/login",
+                "q", "Go", ACCT_1, page, true, false, true);
+        assertEquals("search box Enter with an empty login box still searches",
+                SignInGuard.Decision.NONE,
+                SignInGuard.evaluate("run-pw-ways", "Check orders", false, enterWithEmptyPw, 1000L).decision);
         JSONObject searchJson = new JSONObject()
                 .put("label", "Search").put("role", "searchbox").put("hasPasswordInForm", true)
                 .put("passwordFilled", true).put("userTypedPassword", false).put("search", true)
                 .put("fieldValue", "running shoes").put("pageText", "ShopZone\nSign in");
-        assertEquals("browser search Enter must not hand over as a password submit",
-                SignInGuard.Decision.NONE, SignInGuard.evaluate("run-pw-ways", "Check orders", false,
+        assertEquals("browser search Enter in a filled login form must be blocked",
+                SignInGuard.Decision.BLOCK_PASSWORD, SignInGuard.evaluate("run-pw-ways", "Check orders", false,
                         SignInGuard.browserPress(true, false, "https://shop.example.com/search", "shop.example.com",
                                 searchJson, "running shoes"), 1000L).decision);
+        JSONObject searchEmptyJson = new JSONObject(searchJson.toString()).put("passwordFilled", false);
+        assertEquals("browser search Enter when the login box is empty still searches",
+                SignInGuard.Decision.NONE, SignInGuard.evaluate("run-pw-ways", "Check orders", false,
+                        SignInGuard.browserPress(true, false, "https://shop.example.com/search", "shop.example.com",
+                                searchEmptyJson, "running shoes"), 1000L).decision);
 
         // 5. Script submit (<select> change / javascript: URL) when password is filled
         JSONObject selectJson = new JSONObject()
@@ -1054,20 +1065,23 @@ public class SignInGuardTest {
     @Test
     public void searchEnterWorksBesideSensitiveFieldsAndRealSecretBoxesStayBlocked() throws Exception {
         for (String hint : new String[]{"Password", "Enter UPI PIN", "Card PIN", "Enter OTP",
-                "one-time code", "Verification code", "CVV", "Card number"}) {
+                "one-time code", "Verification code", "CVV", "Card number", "search_otp", "search_pin",
+                "MPIN", "TPIN", "PIN", "pin_code", "card_no", "cvv2"}) {
             assertTrue("secret field stays secret: " + hint,
                     SignInGuard.isPasswordFieldHint(hint, "", ""));
         }
+        assertTrue("underscore field ids stay secret through view id",
+                SignInGuard.isPasswordFieldHint("", "", "com.shop:id/search_otp"));
         assertFalse("delivery pincode is not a password field",
                 SignInGuard.isPasswordFieldHint("Enter pincode", "Delivery address", ""));
         assertFalse("search box is not a password field",
                 SignInGuard.isPasswordFieldHint("Search products", "", ""));
 
-        // Croma product pages name Samsung Pass and can carry login/pincode fields. Neither may block Enter in search.
+        // Croma product pages name Samsung Pass and can carry login/pincode fields. Search works while no password is filled.
         List<String> cromaPage = Arrays.asList("Croma", "Samsung Pass", "Saved passwords", "Search", "Sign in");
         JSONObject searchJson = new JSONObject()
                 .put("label", "Search").put("role", "searchbox").put("hasPasswordInForm", true)
-                .put("passwordFilled", true).put("userTypedPassword", false).put("search", true)
+                .put("passwordFilled", false).put("userTypedPassword", false).put("search", true)
                 .put("fieldValue", "laptop").put("pageText", "Croma\nSamsung Pass\nSaved passwords\nSearch\nSign in");
         assertEquals("browser search Enter must not be a password form or saved-password tap",
                 SignInGuard.Decision.NONE, SignInGuard.evaluate("run-search", "Find a laptop", false,
@@ -1075,9 +1089,14 @@ public class SignInGuardTest {
                                 "www.croma.com", searchJson, "laptop"), 1000L).decision);
         SignInGuard.Press phoneSearch = new SignInGuard.Press(
                 true, false, true, "com.android.chrome", "Chrome", "https://www.croma.com/search?text=laptop",
-                "Search", "", "", "", "laptop", cromaPage, false, false, false, true, true, false, true);
+                "Search", "", "", "", "laptop", cromaPage, false, false, false, true, false, false, true);
         assertEquals("phone search Enter must not be a password form or saved-password tap",
                 SignInGuard.Decision.NONE, SignInGuard.evaluate("run-search", "Find a laptop", false, phoneSearch, 1000L).decision);
+        JSONObject filledSearchJson = new JSONObject(searchJson.toString()).put("passwordFilled", true);
+        assertEquals("search Enter must not submit a filled login or payment form",
+                SignInGuard.Decision.BLOCK_PASSWORD, SignInGuard.evaluate("run-search", "Find a laptop", false,
+                        SignInGuard.browserPress(true, false, "https://www.croma.com/searchB?q=laptop",
+                                "www.croma.com", filledSearchJson, "laptop"), 1000L).decision);
 
         // Real password and PIN/code boxes remain blocked even on the same page as a search box.
         for (String label : new String[]{"Password", "UPI PIN", "Card PIN", "OTP"}) {
@@ -1094,10 +1113,19 @@ public class SignInGuardTest {
                         && tools.contains("fId, searchField, false, false")
                         && tools.contains("fId, searchField, false, true"));
         String js = TestFiles.read("src/main/assets/browser.js");
-        assertTrue("browser search field scopes formInfo and recognizes q/enterkeyhint",
-                js.contains("function searchField(el, form)")
-                        && js.contains("var selfSearch = el && !B.sensitive(el) && searchField(el, form);")
-                        && !js.contains("search|query|^q$|suche"));
+        assertTrue("browser search field uses the element's own role/type/name, not its form action",
+                js.contains("function searchField(el)")
+                        && !js.contains("function searchField(el, form)")
+                        && !js.contains("form.closest('search')")
+                        && js.contains("(?<![a-z])(?:otp|mpin|tpin)(?![a-z])")
+                        && js.contains("(?<![a-z])pin(?![a-z])")
+                        && js.contains("card[_ -]no") && js.contains("cvv2"));
+        SignInGuard.Press unfilledSearch = new SignInGuard.Press(
+                true, false, true, "browser", "www.croma.com", "https://www.croma.com/login?next=/search",
+                "Search", "", "", "", "laptop", cromaPage, false, false, false, true, false, false, true);
+        assertEquals("Enter from a real search field beside an empty login form works",
+                SignInGuard.Decision.NONE,
+                SignInGuard.evaluate("run-search", "Find a laptop", false, unfilledSearch, 1000L).decision);
     }
 
     @Test
