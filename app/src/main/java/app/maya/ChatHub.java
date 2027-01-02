@@ -3523,7 +3523,7 @@ final class ChatHub {
     /** Earlier words that didn't fit a question go to the job as a note, outside the card-answer path. */
     void liveJobNote(Sessions.Session ses, String text, boolean mayStart) {
         if (sessions.find(ses.id) != ses) return;
-        if (approvalOpen(ses)) { // an open approval card takes its answers before the background-scrap filter
+        if (approvalOpen(ses)) {
             if (JobWait.cardCorrection(text, true) && answerApprovalChange(ses, text, true)) return;
             ChatActivity.keepUnsent(ses, text);
             changed();
