@@ -1942,6 +1942,7 @@ final class Tools {
     private String toScreen(String why) {
         String bgBlocked = backgroundScreenBlockMessage(false, null);
         if (bgBlocked != null) return bgBlocked;
+        ReturnToChat.movedToScreen(ChatHub.get(svc).returnRun(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get()));
         if (Background.outside(screenKey())) {
             String app = Background.bringOutsideToScreen(svc, screenKey());
             DISPLAY.remove();

@@ -48,6 +48,18 @@ public class ReturnToChatTest {
     }
 
     @Test
+    public void movingABackgroundJobToTheUsersScreenStopsPanelReturn() throws Exception {
+        ReturnToChat.Run behind = run("second-chat", ReturnToChat.Surface.PANEL);
+        assertFalse(behind.hidden);
+        ReturnToChat.movedToScreen(behind);
+        assertTrue("a job moved to the real screen is marked hidden for return purposes", behind.hidden);
+        assertNull("panel must not pop over the app the user must tap",
+                ReturnToChat.automatic(behind, false, behind.hidden, false, false, false, false, false, false, false));
+        String toScreen = method(source("Tools"), "private String toScreen(");
+        assertTrue("toScreen uses the return marker", toScreen.contains("ReturnToChat.movedToScreen("));
+    }
+
+    @Test
     public void navigationOnlyLeavesTheTargetOpen() {
         for (String request : new String[]{"Open the shop app.", "Please just open https://example.com/cart?item=demo",
                 "Only launch Settings", "Show me the cart", "Show me the product page"}) {

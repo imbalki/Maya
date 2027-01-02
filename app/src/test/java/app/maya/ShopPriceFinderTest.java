@@ -212,6 +212,36 @@ public class ShopPriceFinderTest {
                 priced.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false, req, false, false, null));
     }
 
+    @Test
+    public void galaxyA14IsNotListedAsExactWhenGalaxyA15WasAsked() {
+        String html = "<html><body><div><a href='/samsung-galaxy-a14/p/itm1'>Samsung Galaxy A14 5G (Black, 128 GB)</a>"
+                + "<div>\u20b918,999</div></div></body></html>";
+        ShopPage.Result page = readHtml("https://www.flipkart.com/search?q=samsung+galaxy+a15", html);
+        assertTrue(page.ok);
+        String out = ShopPage.buildAppFallbackPrices(java.util.Collections.singletonList(page),
+                java.util.Collections.emptyMap(), "price of Samsung Galaxy A15 on Flipkart", null, null);
+        assertTrue("says no exact model: " + out, out.toLowerCase().contains("no exact model"));
+        assertTrue("A14 is shown as closest and marked not exact: " + out,
+                out.contains("Samsung Galaxy A14") && out.contains("not the exact model"));
+    }
+
+    @Test
+    public void negatedShopAppRequestStaysBackgroundOnlyAndBlocksOpenApp() {
+        for (String req : new String[]{
+                "price of a mixer on Flipkart, don't open Flipkart",
+                "check mixer prices on Flipkart without opening the Flipkart app"}) {
+            assertTrue("background only: " + req, ShopPage.backgroundOnly(req));
+            assertTrue("screen blocked: " + req, ShopPage.backgroundScreenBlocked(req, false, false, false));
+            String fkUrl = "https://www.flipkart.com/search?q=mixer";
+            SearchWatch w = new SearchWatch(req, T0);
+            w.recordShopPage(readTimedOutBrowser(fkUrl));
+            assertNotNull("open_app is refused for background-only words: " + req,
+                    w.openAppScreenBlock("Flipkart", "com.flipkart.android", "Flipkart", false,
+                            req, false, false, null));
+        }
+        assertFalse(ShopPage.backgroundOnly("price of a mixer on Flipkart"));
+    }
+
     private static int countOf(String s, String needle) {
         int n = 0, p = 0;
         while ((p = s.indexOf(needle, p)) >= 0) { n++; p += needle.length(); }

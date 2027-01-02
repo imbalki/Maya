@@ -16,6 +16,11 @@ final class ReturnToChat {
                 && !inCall && !locked && !anotherJobUsesPhone && !ownerStepInApp ? run : null;
     }
 
+    /** A job moved to the user's real screen (or left an app there) must not be popped over that app. */
+    static void movedToScreen(Run run) {
+        if (run != null) run.hidden = true;
+    }
+
     /** The surface a user send starts from. A panel send folds that panel; Home starts a chat screen job. */
     static Surface surface(boolean panelShowing, boolean chatViewing, boolean homeShowing) {
         if (panelShowing) return Surface.PANEL;

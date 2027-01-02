@@ -379,9 +379,11 @@ final class ShopPage {
     private static final Pattern BACKGROUND_ONLY = Pattern.compile(
             "(?iu)(?:\\b(?:in\\s+(?:the\\s+)?background|from\\s+(?:the\\s+)?background|background\\s+(?:only|mode)|"
                     + "just\\s+tell\\s+me|without\\s+(?:opening\\s+)?(?:any\\s+)?apps?|no\\s+apps?|"
-                    + "(?:do\\s+not|don['\u2019]?t|never)\\s+open\\s+(?:any\\s+)?(?:apps?|pages?|shops?|sites?|websites?|links?|anything|the\\s+(?:app|phone|browser|screen|shop|site)|it\\s+on\\s+(?:the\\s+)?phone)|"
+                    + "(?:do\\s+not|don['\u2019]?t|never)\\s+open\\s+(?:any\\s+|the\\s+|my\\s+)?(?:[\\p{L}\\d][\\p{L}\\d'\u2019-]*\\s+){0,4}?(?:apps?|pages?|shops?|sites?|websites?|links?|anything|phone|browser|screen|it)\\b|"
+                    + "(?:do\\s+not|don['\u2019]?t|never)\\s+open\\s+[\\p{L}\\d][\\p{L}\\d'\u2019-]*(?=\\s*(?:[.,;!?]|$|please\\b|at\\s+all\\b|again\\b|now\\b))|"
                     + "(?:stay|keep)\\s+off\\s+(?:the\\s+|my\\s+)?screen|"
-                    + "without\\s+(?:using|touching|opening)\\s+(?:the\\s+|my\\s+)?(?:phone(?:'s)?\\s+)?screen)\\b"
+                    + "without\\s+(?:using|touching|opening)\\s+(?:the\\s+|my\\s+|any\\s+)?(?:[\\p{L}\\d][\\p{L}\\d'\u2019-]*\\s+){0,4}?(?:apps?|phone(?:'s)?\\s+screen|screen|browser)\\b|"
+                    + "without\\s+(?:using|touching|opening)\\s+[\\p{L}\\d][\\p{L}\\d'\u2019-]*(?=\\s*(?:[.,;!?]|$|please\\b|at\\s+all\\b|again\\b)))\\b"
                     + "|^\\s*background\\b"
                     + "|\\b(?:check(?:ing)?|work(?:ing)?|run(?:ning)?|search(?:ing)?|look(?:ing)?(?:\\s+it)?\\s+up|browse|browsing|find(?:ing)?(?:\\s+it)?|stay(?:ing)?|do(?:ing)?\\s+(?:it|this))\\s+(?:in\\s+)?(?:the\\s+)?background\\b)");
 
@@ -3151,7 +3153,6 @@ final class ShopPage {
             String w = m.group().toLowerCase(Locale.ROOT);
             if (w.length() < 2) continue;
             if (QUERY_STOPWORDS.contains(w)) continue;
-            if (w.matches("a\\d{2}")) continue; // test tag like "a05"
             if (seen.add(w)) out.add(w);
         }
         return out;
