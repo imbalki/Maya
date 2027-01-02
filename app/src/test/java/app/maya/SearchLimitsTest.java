@@ -61,10 +61,31 @@ public class SearchLimitsTest {
         assertTrue(w.shopParked(SHOP_A));
         assertEquals(15, w.stepsForShop(SHOP_A));
         assertNull("the next shop is not blocked", w.beforeTool("read_shop_page", new JSONObject().put("url", SHOP_B)));
-        w.sawUrl(SHOP_A);
-        String tapStop = w.beforeTool("tap", new JSONObject());
-        assertNotNull("phone taps on the stopped shop are refused too", tapStop);
+        assertNull("a URL-less tap in another app is never blocked by a parked shop",
+                w.beforeTool("tap", new JSONObject()));
+        assertNull("asking the user is never blocked, even with the shop in front",
+                w.beforeTool("phone_ask", new JSONObject(), "shopone.example"));
+        String tapStop = w.beforeTool("tap", new JSONObject(), "shopone.example");
+        assertNotNull("taps in the stopped shop app in front are refused", tapStop);
         assertTrue(tapStop, tapStop.contains("next shop"));
+        assertNull("taps in WhatsApp are not blocked by the parked shop",
+                w.beforeTool("tap", new JSONObject(), ""));
+    }
+
+    @Test
+    public void shopStepsAreNotChargedOrBlockedForOtherPhoneCalls() throws Exception {
+        SearchWatch w = new SearchWatch("Find the price of Atlas Phone", NOW, true);
+        JSONObject a = new JSONObject().put("url", SHOP_A);
+        for (int i = 0; i < 15; i++) w.beforeTool("read_shop_page", a);
+        assertNotNull(w.beforeTool("read_shop_page", a));
+        for (int i = 0; i < 5; i++) {
+            assertNull("WhatsApp tap " + i, w.beforeTool("tap", new JSONObject()));
+            assertNull("message typing " + i, w.beforeTool("type_text", new JSONObject()));
+            assertNull("screen read " + i, w.beforeTool("read_screen", new JSONObject()));
+            assertNull("ask " + i, w.beforeTool("phone_ask", new JSONObject(), "shopone.example"));
+        }
+        assertNull("another shop's URL still goes",
+                w.beforeTool("read_shop_page", new JSONObject().put("url", SHOP_B)));
     }
 
     @Test

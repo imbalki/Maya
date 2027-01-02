@@ -237,7 +237,6 @@ const REPEAT_SEARCH = "You already searched for almost the same thing. Don't rep
 const SHOP_STEP_LIMIT = 15;
 let webLookUps = 0;
 let searchQueries = [];
-let lastShopHost = "";
 const shopSteps = {};
 const shopFails = {};
 const parkedShops = {};
@@ -296,12 +295,11 @@ function checkLookUps(event) {
   if (webLookUps > MAX_LOOKUPS) throw new Error(NO_MORE_LOOKUPS);
 }
 
-function shopKeyOf(event) {
+function shopHostOf(event) {
   const inp = (event && event.input) || {};
   const url = String(inp.url || inp.uri || "");
   const h = hostOf(url);
-  if (h && !SEARCH_HOST.test(h)) lastShopHost = h;
-  return h && !SEARCH_HOST.test(h) ? h : (lastShopHost || "shop");
+  return h && !SEARCH_HOST.test(h) ? h : "";
 }
 
 function shopStopLine(host, why) {
@@ -310,15 +308,17 @@ function shopStopLine(host, why) {
 
 function checkShopSteps(event) {
   if (!event || !shoppingLookUp()) return;
-  const tool = String(event.tool || "");
-  if (!tool.startsWith("phone_") && !isWebFetch(tool) && !isShopPageTool(tool) && !isWebSearch(tool)) return;
-  const host = shopKeyOf(event);
+  const tool = String(event.tool || "").toLowerCase();
+  if (tool === "phone_ask" || tool === "ask") return; // never block a question to the user
+  const host = shopHostOf(event);
+  if (!host) return; // only calls targeting a shop URL; URL-less calls in other apps are never blocked here
   if (parkedShops[host]) throw new Error(shopStopLine(host, parkedShops[host]));
-  shopSteps[host] = (shopSteps[host] || 0) + 1;
-  if (shopSteps[host] > SHOP_STEP_LIMIT) {
+  const n = shopSteps[host] || 0;
+  if (n >= SHOP_STEP_LIMIT) {
     parkedShops[host] = "it took more than 15 steps";
     throw new Error(shopStopLine(host, parkedShops[host]));
   }
+  shopSteps[host] = n + 1;
 }
 
 function wallKind(text) {
@@ -335,7 +335,8 @@ function shopStopAfter(event) {
   const text = resultText(event.result || {});
   const failed = event.status === "error" || /^Could not be read/i.test(text.trim());
   if (!failed) return;
-  const host = shopKeyOf(event);
+  const host = shopHostOf(event);
+  if (!host) return;
   const wall = wallKind(text + " " + String((event.error && event.error.message) || ""));
   const why = wall || "it could not be read";
   const sig = wall || why.toLowerCase().replace(/\s+/g, " ");

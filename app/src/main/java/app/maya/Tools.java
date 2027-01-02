@@ -705,7 +705,7 @@ final class Tools {
             calls(caller0, 1);
             String limitBlock = null;
             SearchWatch limitWatch = shopPageWatch();
-            if (limitWatch != null) limitBlock = limitWatch.beforeTool(name, a);
+            if (limitWatch != null) limitBlock = limitWatch.beforeTool(name, a, frontShopSite(limitWatch));
             try {
                 r = limitBlock != null ? text(limitBlock) : call0(name, a);
             } finally {
@@ -7184,6 +7184,19 @@ final class Tools {
     private SearchWatch shopPageWatch() {
         String chat = McpServer.CALLER_CHAT.get();
         return chat == null ? null : ChatHub.activeSearch(ChatHub.get(svc).sessions.find(chat), chat, McpServer.CALLER_RUN.get());
+    }
+
+    /** The shop site really in front (that shop's app, or the browser on its page), else "", for shop step limits. */
+    private String frontShopSite(SearchWatch watch) {
+        if (watch == null || !watch.shopping()) return "";
+        String front = frontPkg();
+        if (front == null || front.isEmpty()) return "";
+        if (Guard.browser(svc, front)) {
+            String bar = browserUrlBar(front);
+            return bar == null || bar.trim().isEmpty() ? "" : SearchWatch.site(bar);
+        }
+        String matched = ShopPage.matchedTriedShopSite("", front, frontName(), watch.triedShopSites());
+        return matched == null ? "" : matched;
     }
 
     private String shopScreenAfterHandBack(String screen) {

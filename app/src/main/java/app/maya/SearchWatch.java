@@ -963,10 +963,19 @@ final class SearchWatch {
      * for a web question caps look-ups at 6 and refuses a search that only changes a word or two.
      */
     synchronized String beforeTool(String tool, JSONObject in) {
+        return beforeTool(tool, in, "");
+    }
+
+    /**
+     * frontSite: the shop site open in front now (that shop's app or the browser on its page), or "". URL-less
+     * calls in another app (WhatsApp, messages) are never counted as or blocked for a shop, and ask is never blocked.
+     */
+    synchronized String beforeTool(String tool, JSONObject in, String frontSite) {
         if (tool == null) return null;
         String t = tool.trim().toLowerCase(Locale.ROOT);
         if (t.startsWith("mcp__phone__")) t = t.substring("mcp__phone__".length());
         if (t.startsWith("phone_")) t = t.substring("phone_".length());
+        if (t.equals("ask")) return null; // never block a question to the user
         boolean lookTool = t.equals("open_url") || t.equals("browser_open") || t.equals("browser_read")
                 || t.equals("webfetch") || t.equals("web_fetch") || t.equals("websearch") || t.equals("web_search")
                 || t.equals("read_shop_page");
@@ -979,15 +988,12 @@ final class SearchWatch {
         String query = in == null ? "" : in.optString("query", in.optString("q", in.optString("search", "")));
         if (shop || usedShopTools) {
             String s = site(url);
-            if (s.isEmpty()) s = lastOpened;
-            if (!s.isEmpty()) {
-                String parked = parkedShops.get(s);
-                if (parked != null) return stopShopLine(s, parked);
-                if (step) {
-                    String stop = shopStep(s);
-                    if (stop != null) return stop;
-                }
-            }
+            if (s.isEmpty() && frontSite != null && !frontSite.trim().isEmpty()) s = site(frontSite.trim());
+            if (s.isEmpty()) return null; // a URL-less call in another app is not this shop
+            String parked = parkedShops.get(s);
+            if (parked != null) return stopShopLine(s, parked);
+            String stop = shopStep(s);
+            if (stop != null) return stop;
             return null;
         }
         if (!watch) return null;

@@ -205,9 +205,16 @@ const freshRun = async (tag) => {
   process.env.MAYA_PAGE_READS = "20";
   process.env.MAYA_SHOPPING = "1";
   run = await freshRun("shopsteps");
-  for (let i = 0; i < 15; i++) await run("phone_tap", "main", {});
-  const shopStop = await run("phone_tap", "main", {});
+  for (let i = 0; i < 15; i++) {
+    await run("phone_read_shop_page", "main", { url: "https://www.shopone.example/p/" + i });
+  }
+  const shopStop = await run("phone_read_shop_page", "main", { url: "https://www.shopone.example/p/16" });
   check("a shop stops after 15 steps with one line", shopStop.includes("15 steps") && shopStop.includes("next shop"));
+  check("URL-less calls in other apps are not blocked", (await run("phone_tap", "main", {})) === ""
+    && (await run("phone_type", "main", {})) === "" && (await run("phone_read_screen", "main", {})) === "");
+  check("phone_ask is never blocked", (await run("phone_ask", "main", {})) === "");
+  check("another shop URL still goes",
+    (await run("phone_read_shop_page", "main", { url: "https://www.shoptwo.example/p/1" })) === "");
 
   process.env.MAYA_PAGE_READS = "5";
   process.env.MAYA_SHOPPING = "1";
