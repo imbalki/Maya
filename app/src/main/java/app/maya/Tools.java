@@ -538,17 +538,17 @@ final class Tools {
                         .put("from", strProp("Optional: only from these senders or chats, comma-separated"))
                         .put("words", strProp("Optional: only notifications with one of these words, comma-separated")),
                 "app", "instruction"));
-        t.put(tool("list_scheduled", "List every message and reminder scheduled with schedule_message in all chats "
-                + "(not only this chat), with its id, chat, time and words.", props()));
-        t.put(tool("cancel_scheduled", "Cancel one message or reminder scheduled with schedule_message, in any chat. "
-                + "Only call this when the user explicitly asks to cancel a reminder, and pass the id from "
-                + "list_scheduled. Never cancel on your own, while changing a reminder, or to tidy up; if no id "
-                + "matches, tell the user and ask which reminder they mean. This only removes Maya's saved "
-                + "reminder; never touch Clock alarms or Calendar events unless the user explicitly says the "
-                + "reminder is there.",
-                props().put("id", strProp("Its id, from schedule_message or list_scheduled"))
-                        .put("user_requested", boolProp("True only when the user explicitly asked to cancel this reminder or message")),
-                "id", "user_requested"));
+        t.put(tool("list_scheduled", "List every message and reminder scheduled with schedule_message in the chats "
+                + "you may see (all chats for the user's chat; only this chat in a scheduled, rule or helper run), "
+                + "with its id, chat, time and words.", props()));
+        t.put(tool("cancel_scheduled", "Cancel one message or reminder scheduled with schedule_message. Pass its id "
+                + "from list_scheduled, or a few words from the reminder. Maya checks the user's own typed or spoken "
+                + "request in this run asks to cancel, delete or remove a reminder; if not, Maya shows an approval "
+                + "card instead of cancelling. If no id matches, say so and ask; if more than one matches, tell the "
+                + "user and ask which one (nothing is cancelled). This only removes Maya's saved reminder; never "
+                + "touch Clock alarms or Calendar events unless the user explicitly says the reminder is there.",
+                props().put("id", strProp("Its id from list_scheduled, or a few words from the reminder")),
+                "id"));
         t.put(tool("phone_shell",
                 "(Needs Linux tools in this chat, and the user's switch Settings > Background mode > Phone commands) Run a "
                         + "command line on the phone itself, as Android's shell user (what `adb shell` gives): pm, am, "
@@ -1350,8 +1350,26 @@ final class Tools {
             case "add_notification_rule": return text(addRule(a));
             case "schedule_message":
             case "list_scheduled":
-            case "cancel_scheduled":
                 return text(Schedules.agentTool(svc, McpServer.CALLER_CHAT.get(), name, a));
+            case "cancel_scheduled": {
+                String chat = McpServer.CALLER_CHAT.get();
+                String r = Schedules.agentTool(svc, chat, name, a);
+                if (r.startsWith(Schedules.CONFIRM_PREFIX)) {
+                    String[] parts = r.substring(Schedules.CONFIRM_PREFIX.length()).split("\u0000", 3);
+                    String targetChat = parts.length > 0 ? parts[0] : "";
+                    String targetId = parts.length > 1 ? parts[1] : "";
+                    String summary = parts.length > 2 ? parts[2] : "Cancel this reminder?";
+                    waits();
+                    MayaCards.next(MayaCards.Action.DELETE);
+                    String answer = ask(summary, false, "cancel reminder");
+                    if (answer.startsWith("APPROVED")) {
+                        r = Schedules.confirmedCancel(svc, chat, targetChat, targetId);
+                    } else {
+                        r = "Not cancelled: the user did not approve the cancel card. " + answer;
+                    }
+                }
+                return text(r);
+            }
             case "notify": {
                 svc.showStatus(a.getString("text"));
                 return text("Shown.");

@@ -20,7 +20,9 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -437,12 +439,47 @@ public final class Schedules extends BroadcastReceiver {
         return out;
     }
 
-    /** Finds a scheduled message or reminder by id in any chat. */
+    /** Finds one scheduled message or reminder by exact id in any chat. */
     static Scheduled findLater(List<Sessions.Session> chats, String id) {
         if (id == null || id.trim().isEmpty()) return null;
         String want = id.trim();
         for (Scheduled s : allLater(chats)) if (want.equals(s.later.id)) return s;
         return null;
+    }
+
+    private static final java.util.regex.Pattern CANCEL_WORD = java.util.regex.Pattern.compile("(?iu)\\b(?:cancel|delete|remove)\\b");
+    private static final java.util.regex.Pattern CANCEL_TARGET = java.util.regex.Pattern.compile(
+            "(?iu)\\b(?:reminders?|scheduled|messages?|notes?|alerts?|it|this|that|these|those|them|one|ones)\\b");
+
+    /** True only when the user's own typed or spoken request asks to cancel, delete or remove a reminder. */
+    static boolean explicitCancelRequest(String userRequest) {
+        if (userRequest == null || userRequest.trim().isEmpty()) return false;
+        return CANCEL_WORD.matcher(userRequest).find() && CANCEL_TARGET.matcher(userRequest).find();
+    }
+
+    /** Scheduled jobs, notification-rule runs and helper chats may only list or cancel their own chat's reminders. */
+    static boolean restrictedReminderRun(Sessions.Session session, boolean ruleRun) {
+        if (session == null) return true;
+        return ruleRun || session.scheduledRun || session.oneTimeCheck || !session.parent.isEmpty();
+    }
+
+    static List<Sessions.Session> visibleChats(List<Sessions.Session> all, Sessions.Session current, boolean restricted) {
+        if (restricted) return current == null ? Collections.<Sessions.Session>emptyList() : Collections.singletonList(current);
+        return all == null ? Collections.<Sessions.Session>emptyList() : all;
+    }
+
+    /** list_scheduled: all chats for a user chat, only this chat for a scheduled/helper/rule run. */
+    static String listFor(Sessions.Session current, List<Sessions.Session> all, boolean restricted) {
+        if (restricted) {
+            if (current == null || current.later.isEmpty()) return "No scheduled messages or reminders in this chat.";
+            StringBuilder b = new StringBuilder("Scheduled in this chat:");
+            for (Later l : current.later) {
+                b.append("\n").append(l.id).append(": ").append(english(l.at)).append(": ")
+                        .append(l.remind ? "[reminder] " : "[message] ").append(l.text);
+            }
+            return b.toString();
+        }
+        return listAll(all);
     }
 
     /** list_scheduled across every chat. */
@@ -458,21 +495,63 @@ public final class Schedules extends BroadcastReceiver {
         return b.toString();
     }
 
-    /**
-     * Why cancel_scheduled must not cancel (null when it may): only an explicit user request cancels, and a missing
-     * id makes Maya say so and ask rather than guess. Clock and Calendar are never touched here.
-     */
-    static String cancelRefusal(String id, boolean userAsked, boolean found) {
-        if (!userAsked) {
-            return "Only cancel a reminder or scheduled message when the user explicitly asks you to. "
-                    + "Nothing was cancelled. Do not touch Clock or Calendar unless the user says the reminder is there.";
+    /** All reminders/messages matching an id, or (if no id matches) words from the reminder or its chat. */
+    static List<Scheduled> matches(List<Sessions.Session> chats, String query) {
+        List<Scheduled> out = new ArrayList<>();
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) return out;
+        List<Scheduled> all = allLater(chats);
+        for (Scheduled s : all) if (q.equals(s.later.id)) out.add(s);
+        if (!out.isEmpty()) return out;
+        String low = q.toLowerCase(java.util.Locale.ROOT);
+        String[] words = low.split("[^a-z0-9]+");
+        Set<String> wanted = new LinkedHashSet<>();
+        for (String w : words) {
+            if (w.length() < 2) continue;
+            if ("reminder".equals(w) || "reminders".equals(w) || "the".equals(w) || "my".equals(w)
+                    || "a".equals(w) || "an".equals(w) || "of".equals(w) || "for".equals(w) || "at".equals(w)
+                    || "to".equals(w) || "cancel".equals(w) || "delete".equals(w) || "remove".equals(w)
+                    || "please".equals(w) || "scheduled".equals(w) || "message".equals(w)) continue;
+            wanted.add(w);
         }
-        if (!found) {
-            return "No scheduled message or reminder with id \"" + (id == null ? "" : id.trim())
-                    + "\" in any chat. Say you couldn't find it and ask the user which reminder they mean; "
-                    + "do not cancel anything and do not touch Clock or Calendar.";
+        if (wanted.isEmpty()) return out;
+        for (Scheduled s : all) {
+            String hay = (s.later.text + " " + s.chat.label()).toLowerCase(java.util.Locale.ROOT);
+            boolean allWords = true;
+            for (String w : wanted) if (!hay.contains(w)) { allWords = false; break; }
+            if (allWords) out.add(s);
         }
-        return null;
+        return out;
+    }
+
+    static String noMatchReply(String query) {
+        return "No scheduled message or reminder matches \"" + (query == null ? "" : query.trim())
+                + "\" in the chats you may check. Nothing was cancelled. Say you couldn't find it and ask the user "
+                + "which reminder they mean; do not touch Clock or Calendar.";
+    }
+
+    static String candidatesReply(List<Scheduled> candidates, String query) {
+        StringBuilder b = new StringBuilder("More than one scheduled message or reminder matches \"")
+                .append(query == null ? "" : query.trim()).append("\". Nothing was cancelled. Ask the user which one "
+                        + "they mean, then call cancel_scheduled with its id:");
+        for (Scheduled s : candidates) {
+            b.append("\n").append(s.later.id).append(": ").append(s.chat.label()).append(": ")
+                    .append(english(s.later.at)).append(": ")
+                    .append(s.later.remind ? "[reminder] " : "[message] ").append(s.later.text);
+        }
+        return b.toString();
+    }
+
+    /** Marker Tools sees when the user's own request did not ask for cancellation: show an approval card first. */
+    static final String CONFIRM_PREFIX = "MAYA_CONFIRM_CANCEL\u0000";
+
+    static String confirmPayload(Scheduled s) {
+        return CONFIRM_PREFIX + s.chat.id + "\u0000" + s.later.id + "\u0000" + cancelCardSummary(s);
+    }
+
+    static String cancelCardSummary(Scheduled s) {
+        return "Cancel this " + (s.later.remind ? "reminder" : "scheduled message") + "?\n"
+                + s.chat.label() + "\n" + english(s.later.at) + "\n" + s.later.text;
     }
 
     /** What the agent is told after a requested cancel, naming exactly what was cancelled. */
@@ -481,6 +560,9 @@ public final class Schedules extends BroadcastReceiver {
                 + ") in chat \"" + s.chat.label() + "\" at " + english(s.later.at) + ": " + s.later.text
                 + ". Tell the user this was cancelled. Clock and Calendar were not touched.";
     }
+
+    static final String CROSS_CHAT_REFUSAL = "Scheduled jobs, notification rules and helper chats may only list or "
+            + "cancel reminders in their own chat. Nothing was cancelled.";
 
     private static PendingIntent alarm(Context c, String id, long at) {
         // one alarm per chat: told apart by its data, which the extras don't do
@@ -829,19 +911,43 @@ public final class Schedules extends BroadcastReceiver {
             Sessions.Session s = hub.sessions.find(chat);
             if (s == null) return "This chat is gone.";
             listen(c);
+            boolean restricted = restrictedReminderRun(s, Triggers.ruleRun(chat));
             switch (name) {
                 case "schedule_message": return scheduleMessage(c, s, a);
                 case "cancel_scheduled": {
-                    String id = a.optString("id").trim();
-                    boolean asked = a.optBoolean("user_requested", false);
-                    Scheduled found = findLater(hub.sessions.all, id);
-                    String refusal = cancelRefusal(id, asked, found != null);
-                    if (refusal != null) return refusal;
-                    if (cancelLaterById(c, found.chat.id, found.later.id)) return cancelledLine(found);
-                    return listAll(hub.sessions.all);
+                    String query = a.optString("id").trim();
+                    if (query.isEmpty()) return "Give the id or a few words from the reminder to cancel. Nothing was cancelled.";
+                    List<Scheduled> found = matches(visibleChats(hub.sessions.all, s, restricted), query);
+                    if (found.isEmpty()) return noMatchReply(query);
+                    if (found.size() > 1) return candidatesReply(found, query);
+                    Scheduled target = found.get(0);
+                    if (!explicitCancelRequest(hub.ownRequest(s))) return confirmPayload(target);
+                    if (cancelLaterById(c, target.chat.id, target.later.id)) return cancelledLine(target);
+                    return noMatchReply(query);
                 }
-                default: return listAll(hub.sessions.all);
+                default: return listFor(s, hub.sessions.all, restricted);
             }
+        });
+        main.post(t);
+        return t.get();
+    }
+
+    /** Cancels one reminder after the user approved the cancel card (Tools only; never a model-supplied flag). */
+    static String confirmedCancel(Context c, String requesterChat, String targetChat, String targetId) throws Exception {
+        if (requesterChat == null || targetChat == null || targetId == null) return "Nothing was cancelled.";
+        java.util.concurrent.FutureTask<String> t = new java.util.concurrent.FutureTask<>(() -> {
+            ChatHub hub = ChatHub.get(c);
+            Sessions.Session requester = hub.sessions.find(requesterChat);
+            if (requester == null) return "This chat is gone.";
+            if (restrictedReminderRun(requester, Triggers.ruleRun(requesterChat)) && !requesterChat.equals(targetChat))
+                return CROSS_CHAT_REFUSAL;
+            Sessions.Session target = hub.sessions.find(targetChat);
+            if (target == null) return noMatchReply(targetId);
+            Later later = null;
+            for (Later l : target.later) if (l != null && l.id.equals(targetId)) { later = l; break; }
+            if (later == null) return noMatchReply(targetId);
+            String line = cancelledLine(new Scheduled(target, later));
+            return cancelLaterById(c, targetChat, targetId) ? line : noMatchReply(targetId);
         });
         main.post(t);
         return t.get();

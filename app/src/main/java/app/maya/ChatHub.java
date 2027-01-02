@@ -4791,9 +4791,14 @@ final class ChatHub {
         return w.openAppScreenBlock(query, pkg, label, isBrowser, ownUserRequest(s), onHiddenDisplay, runAllowed, shopOnceSite);
     }
 
-    /** User's own request and typed notes for this run — never incoming-message (rule) or page text. */
+    /** User's own request and typed notes for this run - never incoming-message (rule) or page text. */
     private String ownUserRequest(Sessions.Session s) {
         return ownUserRequest(s, this::byId, ruleRuns::contains);
+    }
+
+    /** User's own typed or spoken request for this run, for checks like cancelling only what they asked to cancel. */
+    String ownRequest(Sessions.Session s) {
+        return ownUserRequest(s);
     }
 
     /**
