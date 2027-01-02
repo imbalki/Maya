@@ -79,11 +79,6 @@ final class Tools {
     private static final ThreadLocal<Boolean> USER_SCREEN = new ThreadLocal<>();
     /** What this call's last tap or typing went to: how Maya notes the step for a routine (see noteStep). */
     private static final ThreadLocal<AccessibilityNodeInfo> REC_NODE = new ThreadLocal<>();
-    /** The mail app package when this tap was the one Send tap for the just-approved mail. */
-    private static final ThreadLocal<String> MAIL_SEND_TAP = new ThreadLocal<>();
-    /** The accessibility window id under a bare point tap (for the one unreadable Send tap). */
-    private static final ThreadLocal<Integer> TAP_WINDOW_ID = new ThreadLocal<>();
-    private static final ThreadLocal<int[]> TAP_POINT = new ThreadLocal<>();
     private final BrowserTools browser;
     private final PhoneTools phone;
 
@@ -3666,49 +3661,14 @@ final class Tools {
                                 && java.util.Objects.equals(candidate.screen, screenKey())) pendingShopTap = candidate;
                     }
                 }
-                return mailTapResult(result);
+                return result;
             }
             if (!a.has("x") || !a.has("y")) throw new IllegalArgumentException("Give element or x and y.");
-            return mailTapResult(tapPoint(a.getInt("x"), a.getInt("y"), longPress));
+            return tapPoint(a.getInt("x"), a.getInt("y"), longPress);
         } finally {
             releasePressHold();
             passThrough(false);
         }
-    }
-
-    /** After the one approved Send tap, check whether the mail went and append the result. */
-    private String mailTapResult(String result) throws InterruptedException {
-        String pkg = MAIL_SEND_TAP.get();
-        MAIL_SEND_TAP.remove();
-        if (pkg == null || result == null || !(result.startsWith("Tapped") || result.startsWith("Clicked"))) return result;
-        return result + "\n" + checkMailSendAfterTap(pkg);
-    }
-
-    private String checkMailSendAfterTap(String pkg) throws InterruptedException {
-        Thread.sleep(1800);
-        String chat = McpServer.CALLER_CHAT.get(), run = McpServer.CALLER_RUN.get();
-        AccessibilityNodeInfo root = null;
-        for (AccessibilityWindowInfo w : windows()) {
-            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-            AccessibilityNodeInfo r = FreshTree.root(w);
-            if (r != null && pkg.equals(str(r.getPackageName()))) {
-                root = r;
-                if (w.isActive()) break;
-            }
-        }
-        if (root == null) {
-            MailFlow.Sent st = MailFlow.afterSend(null, false, false);
-            MailFlow.sendChecked(chat, run, st);
-            return MailFlow.afterSendLine(st);
-        }
-        MailFlow.Draft d = readMail(root);
-        boolean compose = !d.to.isEmpty() || d.subject != null || d.body != null;
-        List<String> found = new ArrayList<>();
-        texts(root, found, new int[]{300});
-        MailFlow.Sent st = MailFlow.afterSend(found, compose, pkg.equals(frontPkg()));
-        MailFlow.sendChecked(chat, run, st);
-        if (st == MailFlow.Sent.SENT) MailFlow.clear(chat, run);
-        return MailFlow.afterSendLine(st);
     }
 
     /** Each chat's taps that weren't what it wanted (see TapMemory), by screenKey. */
@@ -3759,16 +3719,8 @@ final class Tools {
         }
         final String press = button(hit); // (read before anyone is asked)
         if (OtpCopy.held() && OtpCopy.pasteMenu(press)) return OtpCopy.LEAVE_IT;
-        AccessibilityWindowInfo tapWindow = Guard.windowAt(ws, x, y);
-        TAP_WINDOW_ID.set(tapWindow == null ? -1 : tapWindow.getId());
-        TAP_POINT.set(new int[]{x, y});
-        try {
-            String blocked = guard(null, hit, owner);
-            if (blocked != null) return blocked;
-        } finally {
-            TAP_WINDOW_ID.remove();
-            TAP_POINT.remove();
-        }
+        String blocked = guard(null, hit, owner);
+        if (blocked != null) return blocked;
         if (WAITED.get()) { // what was approved must still be what's under the finger
             was = readyAgain();
             if (!TapPlan.same(press, button(Guard.nodeAt(windows(), x, y)), true)) return TAP_CHANGED;
@@ -4311,26 +4263,6 @@ final class Tools {
         final AccessibilityNodeInfo target = picked;
         final AccessibilityNodeInfo named = reach != null ? reach : target;
         if (target == null) {
-            String mailChat = McpServer.CALLER_CHAT.get(), mailRun = McpServer.CALLER_RUN.get();
-            Integer tapWin = TAP_WINDOW_ID.get();
-            int winId = tapWin == null ? -1 : tapWin;
-            String pendingPkg = MailFlow.pendingPackage(mailChat, mailRun);
-            boolean mailWin = MailFlow.hasMailWindow(mailChat, mailRun, winId)
-                    && (windowPkg == null || pendingPkg != null && pendingPkg.equalsIgnoreCase(windowPkg.trim()));
-            if (mailWin) {
-                int[] pt = TAP_POINT.get();
-                DisplayMetrics dm = svc.getResources().getDisplayMetrics();
-                String winPkg = windowPkg != null ? windowPkg : pendingPkg;
-                if (MailFlow.takeUnreadSendTap(mailChat, mailRun, winPkg, winId,
-                        pt == null ? -1 : pt[0], pt == null ? -1 : pt[1], dm.widthPixels, dm.heightPixels,
-                        System.currentTimeMillis())) {
-                    Guard.log("mail_send_tap_go", "go");
-                    MAIL_SEND_TAP.set(pendingPkg != null ? pendingPkg : "");
-                    return null;
-                }
-                Guard.log("mail_send_refused", "refuse");
-                return MailFlow.SEND_CANT_TAP;
-            }
             String unread = Guard.unreadRefuse(windowPkg);
             if (unread != null) {
                 Guard.log("unreadRefuse", "unread");
@@ -4412,19 +4344,6 @@ final class Tools {
                 request, runKey,
                 () -> SignInGuard.phoneTapPress(svc, runKey, target, hit, reach, windows(), svc.getPackageName(), pkg, frontName(), label, viewId, textBox, true));
         if (signIn != null) return signIn.isEmpty() ? null : signIn;
-        if (isMailSend && must == Guard.Must.SEND
-                && MailFlow.hasPendingMail(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get())) {
-            AccessibilityNodeInfo top = target;
-            for (int i = 0; i < 60 && top != null && top.getParent() != null; i++) top = top.getParent();
-            MailFlow.Draft md = top == null ? null : readMail(top);
-            if (MailFlow.takeApprovedSendTap(McpServer.CALLER_CHAT.get(), McpServer.CALLER_RUN.get(), pkg,
-                    target.getWindowId(), md, System.currentTimeMillis())) {
-                if (note != null) note.took = true;
-                Guard.log("mail_send_approved", "go");
-                MAIL_SEND_TAP.set(pkg);
-                return null;
-            }
-        }
         if ("trust".equals(mode) && must == null && !settingsAsk) {
             Guard.log("trust", "go");
             return null;
@@ -7905,9 +7824,8 @@ final class Tools {
         if (notGiven != null) {
             return "Not opened: this mail uses a " + notGiven + " that the user did not give. " + References.ASK_FIRST;
         }
-        long now = System.currentTimeMillis();
-        if (MailFlow.hasOpenUnsentMail(chat, run, now)) {
-            return "BLOCKED: a finished draft from this job is already open in the mail app and wasn't confirmed sent. "
+        if (MailFlow.mailOpenedInRun(chat, run)) {
+            return "BLOCKED: a draft from this job was already opened in the mail app. "
                     + "Don't open a second draft; ask the user to tap Send there or close it first.";
         }
         String pkg = MailFlow.mailAppFor(installedMailApps(svc));
@@ -7943,7 +7861,6 @@ final class Tools {
         if (to != null && to.activityInfo != null) {
             ChatHub.get(svc).noteMayaOpenedApp(callerChat, to.activityInfo.packageName);
         }
-        long approvedAt = System.currentTimeMillis();
         ReturnToChat.Run destination = ChatHub.get(svc).returnRun(chat, run);
         if (destination != null) {
             ReturnToChat.movedToScreen(destination);
@@ -7956,6 +7873,7 @@ final class Tools {
         } catch (Exception e) {
             return "Could not open a new mail.";
         }
+        MailFlow.noteMailOpened(chat, run, System.currentTimeMillis());
         String line = MailFlow.readyLine(app);
         return "Opened " + (app == null ? "the mail app" : app) + " once with the final mail. Do not tap Send, "
                 + "do not take a screenshot, and do not call any more tools. Reply exactly: \"" + line + "\" "
@@ -7991,23 +7909,6 @@ final class Tools {
                         return false;
                     }
                 });
-    }
-
-    /** The active app window Maya just opened for the approved mail (matched by package when readable). */
-    private int mailWindowId(String pkg) {
-        int best = -1, bestLayer = Integer.MIN_VALUE;
-        for (AccessibilityWindowInfo w : windows()) {
-            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-            AccessibilityNodeInfo r = FreshTree.root(w);
-            String wp = r == null || r.getPackageName() == null ? null : r.getPackageName().toString();
-            if (wp != null && pkg != null && !pkg.equals(wp)) continue;
-            if (w.isActive()) return w.getId();
-            if (w.getLayer() > bestLayer) {
-                bestLayer = w.getLayer();
-                best = w.getId();
-            }
-        }
-        return best;
     }
 
     /** Opens a WhatsApp / WhatsApp Business chat directly by intent with optional text or picture; never sends. */

@@ -15,7 +15,7 @@ public class MailReadyFlowTest {
         assertEquals("Your mail is ready in the mail app. Tap Send.", MailFlow.readyLine(null));
         String tools = TestFiles.read("src/main/java/app/maya/Tools.java");
         int open = tools.indexOf("private String openMail(String url)");
-        int end = tools.indexOf("private int mailWindowId(", open);
+        int end = tools.indexOf("/** Read one phone browser page", open);
         String body = tools.substring(open, end);
         assertTrue(body.contains("MailFlow.readyLine(app)"));
         assertTrue(body.contains("Never say the mail was sent"));

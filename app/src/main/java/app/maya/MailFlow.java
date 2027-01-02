@@ -677,10 +677,6 @@ final class MailFlow {
 
     // ------------------------------------------------------------------ write the whole mail first, then send once
 
-    /** Said when Send cannot be tapped in the compose window Maya opened after the mail was approved. */
-    static final String SEND_CANT_TAP = "Can't tap Send here: the finished mail is open in the mail app. Tell the user "
-            + "in one line to tap Send themselves; don't open another draft.";
-
     /** The exact final line after the mail card is approved and the mail app is left open for the user to send. */
     static String readyLine(String appName) {
         String app = Guard.cleanText(appName);
@@ -788,214 +784,29 @@ final class MailFlow {
         return mailAppFor(installed) != null;
     }
 
-    /** The one approved mail send of a run, opened once in the mail app. */
-    private static final class Approved {
-        final String chat, run, pkg;
-        final Mailto mail;
-        final long approvedAt;
-        long openedAt, screenshotAt;
-        int windowId = -1;
-        boolean used, sent;
 
-        Approved(String chat, String run, String pkg, Mailto mail, long approvedAt) {
-            this.chat = chat;
-            this.run = run;
-            this.pkg = pkg;
-            this.mail = mail;
-            this.approvedAt = approvedAt;
-        }
-    }
+    /** One run's approved mail was opened in the mail app, so a second draft in the same run is refused. */
+    private static final long KEEP_MS = 30 * 60_000L;
+    private static final java.util.Map<String, Long> MAIL_OPENED = new java.util.HashMap<>();
 
-    private static final long SEND_WINDOW_MS = 2 * 60_000L;
-    /** Strict window for one Send tap in an unreadable compose window: within one minute of the approval. */
-    private static final long UNREAD_SEND_MS = 60_000L;
-    /** A screenshot used to place that one Send tap must be fresh. */
-    private static final long FRESH_SCREENSHOT_MS = 30_000L;
-    private static final long KEEP_MS = 15 * 60_000L;
-    private static final java.util.Map<String, Approved> PENDING = new java.util.HashMap<>();
-
-    private static String key(String chat, String run) {
+    private static String runKey(String chat, String run) {
         return String.valueOf(chat) + "\u0000" + String.valueOf(run);
     }
 
-    private static void cleanup(long now) {
-        PENDING.entrySet().removeIf(e -> {
-            Approved p = e.getValue();
-            long at = p.openedAt > 0 ? p.openedAt : p.approvedAt;
-            return now - at > KEEP_MS || now < at - 60_000L;
-        });
+    private static void cleanupOpened(long now) {
+        MAIL_OPENED.entrySet().removeIf(e -> now - e.getValue() > KEEP_MS || now < e.getValue() - 60_000L);
     }
 
-    /** The user approved this exact mail on Maya's card. */
-    static synchronized void approved(String chat, String run, String pkg, Mailto mail, long now) {
-        cleanup(now);
-        PENDING.put(key(chat, run), new Approved(chat, run, pkg, mail, now));
+    /** The approved mail was opened in the mail app for this run. */
+    static synchronized void noteMailOpened(String chat, String run, long now) {
+        if (chat == null || run == null) return;
+        cleanupOpened(now);
+        MAIL_OPENED.put(runKey(chat, run), now);
     }
 
-    /** The mail app was opened once with the approved text (the compose window Maya itself opened). */
-    static synchronized void opened(String chat, String run, int windowId, long now) {
-        Approved p = PENDING.get(key(chat, run));
-        if (p != null && p.openedAt == 0) {
-            p.openedAt = now;
-            p.windowId = windowId;
-        }
-    }
-
-    static synchronized boolean hasPendingMail(String chat, String run) {
-        cleanup(System.currentTimeMillis());
-        return PENDING.containsKey(key(chat, run));
-    }
-
-    /** Is this the exact compose window Maya opened for the approved mail? */
-    static synchronized boolean hasMailWindow(String chat, String run, int windowId) {
-        cleanup(System.currentTimeMillis());
-        Approved p = PENDING.get(key(chat, run));
-        return p != null && p.openedAt > 0 && p.windowId >= 0 && p.windowId == windowId;
-    }
-
-    /** The mail app package of the approved mail of this run, or null. */
-    static synchronized String pendingPackage(String chat, String run) {
-        Approved p = PENDING.get(key(chat, run));
-        return p == null ? null : p.pkg;
-    }
-
-    /** A draft from an approved mail is still open and not confirmed sent: never open a second one. */
-    static synchronized boolean hasOpenUnsentMail(String chat, String run, long now) {
-        cleanup(now);
-        Approved p = PENDING.get(key(chat, run));
-        return p != null && p.openedAt > 0 && !p.sent;
-    }
-
-    private static boolean pkgMatches(Approved p, String pkg) {
-        if (pkg == null) return false;
-        String got = pkg.trim().toLowerCase(Locale.ROOT);
-        if (p.pkg != null) return p.pkg.equalsIgnoreCase(got);
-        return SendRules.mailApp(got);
-    }
-
-    static String normText(String s) {
-        if (s == null) return "";
-        return s.replace("\r\n", "\n").replace('\r', '\n').trim();
-    }
-
-    private static List<String> emails(String[] raw) {
-        List<String> out = new ArrayList<>();
-        if (raw == null) return out;
-        for (String r : raw) {
-            if (r == null) continue;
-            java.util.regex.Matcher m = FULL_ADDRESS.matcher(r);
-            if (m.find()) {
-                String e = m.group().toLowerCase(Locale.ROOT);
-                if (!out.contains(e)) out.add(e);
-            } else if (!r.trim().isEmpty()) {
-                String e = r.trim().toLowerCase(Locale.ROOT);
-                if (!out.contains(e)) out.add(e);
-            }
-        }
-        java.util.Collections.sort(out);
-        return out;
-    }
-
-    private static List<String> emailsOf(List<String> raw) {
-        return emails(raw == null ? null : raw.toArray(new String[0]));
-    }
-
-    /** Does the compose screen still hold exactly the mail the user approved? */
-    static boolean matches(Mailto mail, Draft d) {
-        if (mail == null || d == null) return false;
-        if (!d.ccBccSeen || d.receiversHidden) return false;
-        return emails(mail.addresses).equals(emailsOf(d.to))
-                && emails(mail.cc).equals(emailsOf(d.cc))
-                && emails(mail.bcc).equals(emailsOf(d.bcc))
-                && normText(mail.subject).equals(normText(d.subject))
-                && normText(mail.body).equals(normText(d.body));
-    }
-
-    /**
-     * A Send tap in a readable compose window: allowed once, without a second card, only when the window still
-     * shows the exact approved mail. A changed mail drops the approval so Maya asks again on a Send card.
-     */
-    static synchronized boolean takeApprovedSendTap(String chat, String run, String pkg, int windowId,
-                                                    Draft screen, long now) {
-        cleanup(now);
-        String k = key(chat, run);
-        Approved p = PENDING.get(k);
-        if (p == null || p.used || p.openedAt <= 0) return false;
-        if (now - p.openedAt > SEND_WINDOW_MS || now < p.openedAt - 5000) return false;
-        if (!pkgMatches(p, pkg)) return false;
-        if (p.windowId < 0 || windowId != p.windowId) return false;
-        if (screen == null || !matches(p.mail, screen)) {
-            PENDING.remove(k); // (the text changed after approval: ask again)
-            return false;
-        }
-        p.used = true;
-        return true;
-    }
-
-    /** A fresh screenshot was taken in this run (needed before placing the one unreadable Send tap). */
-    static synchronized void noteScreenshot(String chat, String run, long now) {
-        Approved p = PENDING.get(key(chat, run));
-        if (p != null && p.openedAt > 0) p.screenshotAt = now;
-    }
-
-    /** The small top-right area where a mail app puts Send (never the middle or bottom of the compose screen). */
-    static boolean inUnreadSendArea(int x, int y, int width, int height) {
-        if (width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width || y >= height) return false;
-        return y <= (int) Math.ceil(height * 0.18) && x >= (int) Math.floor(width * 0.60);
-    }
-
-    /**
-     * A tap in a compose window Maya cannot read is allowed only for Send: one tap, inside the small top-right Send
-     * area, in the exact compose window Maya just opened for the approved mail app package, within one minute of the
-     * approval and with a fresh screenshot taken after opening. Everything else stays refused.
-     */
-    static synchronized boolean takeUnreadSendTap(String chat, String run, String windowPkg, int windowId,
-                                                  int x, int y, int width, int height, long now) {
-        cleanup(now);
-        Approved p = PENDING.get(key(chat, run));
-        if (p == null || p.used || p.openedAt <= 0 || p.approvedAt <= 0) return false;
-        if (now < p.approvedAt || now - p.approvedAt > UNREAD_SEND_MS) return false;
-        if (p.windowId < 0 || windowId != p.windowId) return false;
-        if (p.pkg == null || windowPkg == null || !p.pkg.equalsIgnoreCase(windowPkg.trim())) return false;
-        if (p.screenshotAt <= 0 || p.screenshotAt < p.openedAt || now < p.screenshotAt
-                || now - p.screenshotAt > FRESH_SCREENSHOT_MS) return false;
-        if (!inUnreadSendArea(x, y, width, height)) return false;
-        p.used = true;
-        return true;
-    }
-
-    enum Sent { SENT, NOT_SENT, UNKNOWN }
-
-    /** After the one Send tap: did the mail go? (compose closed or a sent notice shown = sent). */
-    static Sent afterSend(List<String> texts, boolean composeVisible, boolean mailAppInFront) {
-        StringBuilder b = new StringBuilder();
-        if (texts != null) {
-            for (String t : texts) if (t != null) b.append(t.toLowerCase(Locale.ROOT)).append('\n');
-        }
-        String all = b.toString();
-        if (all.contains("message sent") || all.contains("email sent") || all.contains("mail sent")
-                || all.contains("message has been sent") || all.contains("sent successfully")) return Sent.SENT;
-        if (composeVisible) return Sent.NOT_SENT;
-        if (mailAppInFront) return Sent.SENT;
-        return Sent.UNKNOWN;
-    }
-
-    static synchronized void sendChecked(String chat, String run, Sent state) {
-        Approved p = PENDING.get(key(chat, run));
-        if (p == null) return;
-        if (state == Sent.SENT) p.sent = true;
-    }
-
-    static synchronized void clear(String chat, String run) {
-        PENDING.remove(key(chat, run));
-    }
-
-    /** One-line result Maya tells the model after the Send tap was checked. */
-    static String afterSendLine(Sent state) {
-        if (state == Sent.SENT) return "Maya checked: the mail was sent.";
-        if (state == Sent.NOT_SENT) return "Maya checked: the compose window is still open, so the mail was not sent. "
-                + "Leave it open for the user to tap Send; don't open another draft.";
-        return "Maya couldn't tell whether the mail went: check the screen once (the compose window or Sent) and tell "
-                + "the user plainly; leave the finished mail open if it is still there.";
+    /** True once the approved mail was opened in this run: never open a second draft in the same run. */
+    static synchronized boolean mailOpenedInRun(String chat, String run) {
+        cleanupOpened(System.currentTimeMillis());
+        return chat != null && run != null && MAIL_OPENED.containsKey(runKey(chat, run));
     }
 }
