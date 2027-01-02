@@ -33,12 +33,12 @@ public class ProductFollowUpTest {
     public void firstReadKeepsAllBankOffersDeliveryEmiAndOtherFactsForFollowUps() {
         ShopPageMemory memory = new ShopPageMemory();
         memory.ownerSaid("Delivery PIN: " + PIN_A, false);
-        String html = "<h1>Atlas Phone (128 GB, Blue)</h1><div>Price: ?12,000</div><div>M.R.P.: ?14,000</div>"
-                + "<div>Bank offer: ?1,000 off with Sample One Bank Credit Card</div>"
-                + "<div>Bank offer: ?2,500 instant discount with Sample Two Bank Debit Card</div>"
-                + "<div>Bank offer: ?500 cashback on Sample Three Bank UPI</div>"
-                + "<div>Exchange available up to ?3,000</div>"
-                + "<div>EMI starts at ?1,250 per month</div>"
+        String html = "<h1>Atlas Phone (128 GB, Blue)</h1><div>Price: ₹12,000</div><div>M.R.P.: ₹14,000</div>"
+                + "<div>Bank offer: ₹1,000 off with Sample One Bank Credit Card</div>"
+                + "<div>Bank offer: ₹2,500 instant discount with Sample Two Bank Debit Card</div>"
+                + "<div>Bank offer: ₹500 cashback on Sample Three Bank UPI</div>"
+                + "<div>Exchange available up to ₹3,000</div>"
+                + "<div>EMI starts at ₹1,250 per month</div>"
                 + "<div>In stock</div><div>Sold by Test Shop</div>"
                 + "<div>Delivery to " + PIN_A + " by Tuesday</div>"
                 + "<div>Express delivery to " + PIN_A + " tomorrow</div>"
@@ -53,9 +53,9 @@ public class ProductFollowUpTest {
                     !entry.fact(field, memory.pin()).isEmpty());
         }
         String reply = entry.reply(NOW + 60_000, memory.pin(), true);
-        for (String expected : new String[]{"Sample One Bank Credit Card", "?1,000", "Sample Two Bank Debit Card",
-                "?2,500", "Sample Three Bank UPI", "?500", "EMI starts at ?1,250 per month",
-                "Tuesday", "tomorrow", "chat's postal PIN", "M.R.P.", "?14,000", "?3,000", "Test Shop",
+        for (String expected : new String[]{"Sample One Bank Credit Card", "₹1,000", "Sample Two Bank Debit Card",
+                "₹2,500", "Sample Three Bank UPI", "₹500", "EMI starts at ₹1,250 per month",
+                "Tuesday", "tomorrow", "chat's postal PIN", "M.R.P.", "₹14,000", "₹3,000", "Test Shop",
                 "In stock", "1 year warranty", "4.4 out of 5"}) {
             assertTrue(expected + " missing in " + reply, reply.contains(expected));
         }
@@ -69,13 +69,13 @@ public class ProductFollowUpTest {
     @Test
     public void trulyMissingFactIsReadAgainOnlyOnceAndSaysSo() {
         ShopPageMemory memory = new ShopPageMemory();
-        ShopPageMemory.Entry first = read(memory, "", NOW, "<h1>Atlas Phone</h1><div>Price: ?12,000</div><div>In stock</div>");
+        ShopPageMemory.Entry first = read(memory, "", NOW, "<h1>Atlas Phone</h1><div>Price: ₹12,000</div><div>In stock</div>");
         assertTrue(first.reply(NOW, "", true).contains("Not on the page:"));
         ShopPageMemory.Read again = memory.begin(ITEM, "warranty", NOW + 1);
         assertTrue("a missing fact opens the page once", again.fetch);
         ShopPageMemory.Entry second;
         try {
-            second = memory.keep(page("<h1>Atlas Phone</h1><div>Price: ?12,000</div><div>In stock</div>"), again, NOW + 1);
+            second = memory.keep(page("<h1>Atlas Phone</h1><div>Price: ₹12,000</div><div>In stock</div>"), again, NOW + 1);
         } finally {
             memory.end(again);
         }
@@ -88,3 +88,4 @@ public class ProductFollowUpTest {
         assertEquals("In stock", second.facts.get(ShopPageMemory.Field.STOCK));
     }
 }
+

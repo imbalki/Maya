@@ -16,7 +16,7 @@ public class SearchLimitsTest {
     private static final long NOW = 10_000;
 
     @Test
-    public void webQuestionAllowsSixLookUpsThenAnswersWithUncertainty() {
+    public void webQuestionAllowsSixLookUpsThenAnswersWithUncertainty() throws Exception {
         SearchWatch w = new SearchWatch("Find the opening hours of the city museum", NOW);
         String[] distinct = {"museum entry fee", "city art gallery cost", "parking hours downtown",
                 "bus route map", "weather tomorrow rain", "train timetable station"};
@@ -32,7 +32,7 @@ public class SearchLimitsTest {
     }
 
     @Test
-    public void aSearchThatOnlyChangesAWordOrTwoIsNotRepeated() {
+    public void aSearchThatOnlyChangesAWordOrTwoIsNotRepeated() throws Exception {
         assertTrue(SearchWatch.similarSearch("museum ticket price", "museum ticket price delhi"));
         assertTrue(SearchWatch.similarSearch("coconut water order online", "coconut water online order"));
         assertFalse(SearchWatch.similarSearch("museum ticket price", "coconut water price"));
@@ -48,7 +48,7 @@ public class SearchLimitsTest {
     }
 
     @Test
-    public void aShopStopsAfterFifteenStepsAndOtherShopsGoOn() {
+    public void aShopStopsAfterFifteenStepsAndOtherShopsGoOn() throws Exception {
         SearchWatch w = new SearchWatch("Find the price of Atlas Phone", NOW, true);
         JSONObject a = new JSONObject().put("url", SHOP_A);
         for (int i = 0; i < 15; i++) {
@@ -68,7 +68,7 @@ public class SearchLimitsTest {
     }
 
     @Test
-    public void aWallOrTheSameFailureTwiceStopsThatShopWithOneLine() {
+    public void aWallOrTheSameFailureTwiceStopsThatShopWithOneLine() throws Exception {
         SearchWatch wall = new SearchWatch("Find the price of Atlas Phone", NOW, true);
         ShopPage.Result signIn = ShopPage.Result.fail(SHOP_A, "shopone.example", "sign-in required",
                 ShopPage.FailureKind.BROWSER_FAILED);
@@ -102,3 +102,4 @@ public class SearchLimitsTest {
         assertFalse("one ordinary failure is not a wall", location.shopParked(SHOP_B));
     }
 }
+
