@@ -798,8 +798,8 @@ public class SignInGuardTest {
                 js.contains("if (form) scan(form, true);") && js.contains("else scan(document, false);"));
         assertTrue("a pressed form still counts its visually hidden filled password",
                 js.contains("// a form's own password counts even when visually hidden") && js.contains("if (inForm) {"));
-        assertTrue("a page scan skips hidden passwords",
-                js.contains("!form && vis && !searchForm"));
+        assertTrue("a page scan skips hidden passwords even beside a search field",
+                js.contains("} else if (!form && vis) {") && !js.contains("!form && vis && !searchForm"));
         assertTrue("submit-like words count outside a form with a visible filled password",
                 js.contains("function submitWord(l)") && js.contains("submitWord(lab)")
                         && js.contains("!form && fi.hasPw && fi.pwFilled && submitWord(lab)"));

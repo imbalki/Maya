@@ -646,6 +646,8 @@ if command -v node >/dev/null; then
   n=$((n + 1))
   node ./opencode-notes.mjs || failed=$((failed + 1))
   n=$((n + 1))
+  node ./browser-js.mjs || failed=$((failed + 1))
+  n=$((n + 1))
   bash ./maya-share.sh || failed=$((failed + 1))
 else echo "skip opencode-notes and maya-share (no node)"; fi
 echo "$n fixtures and runs, $failed failed"

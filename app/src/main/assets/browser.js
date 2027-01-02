@@ -343,7 +343,7 @@
               pwFilled = true;
               if (inp.getAttribute('data-maya-user-typed') !== '1') untrustedPw = true;
             }
-          } else if (!form && vis && !searchForm) {
+          } else if (!form && vis) {
             fields.push(inp.tagName.toLowerCase() + ':' + kind + ':' + (inp.name || inp.id || ''));
             hasPw = true;
             var auto2 = false;
