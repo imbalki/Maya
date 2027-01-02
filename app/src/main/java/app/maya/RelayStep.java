@@ -66,17 +66,19 @@ final class RelayStep {
         boolean warned = false;
         for (int number = 1; number <= ATTEMPTS && !cancelled; number++) {
             long usefulAt = System.nanoTime();
+            // Some models think without showing anything for a while: the last try gives them that time.
+            int startMs = number == ATTEMPTS ? Math.max(firstMs, idleMs) : firstMs;
             boolean committed = false, finished = false;
             List<byte[]> prefix = new ArrayList<>();
             int prefixSize = 0;
             reply.attempt(number);
-            try (Attempt attempt = new Attempt(request, firstMs, idleMs)) {
+            try (Attempt attempt = new Attempt(request, startMs, idleMs)) {
                 Part head = null;
                 while (!cancelled) {
                     Part part = attempt.parts.poll();
                     long observed = part == null ? System.nanoTime() : part.at;
                     long quiet = TimeUnit.NANOSECONDS.toMillis(observed - usefulAt);
-                    if (quiet >= (committed ? idleMs : firstMs)) {
+                    if (quiet >= (committed ? idleMs : startMs)) {
                         if (committed) {
                             if (finished || head.code < 200 || head.code >= 300) reply.end();
                             else reply.fail(INTERRUPTED, true);
@@ -89,7 +91,7 @@ final class RelayStep {
                         warned = true;
                         reply.slow(committed);
                     }
-                    if (part == null) part = attempt.parts.poll(Math.min(100, (committed ? idleMs : firstMs) - quiet),
+                    if (part == null) part = attempt.parts.poll(Math.min(100, (committed ? idleMs : startMs) - quiet),
                             TimeUnit.MILLISECONDS);
                     if (part == null) continue;
                     if (cancelled) return;
